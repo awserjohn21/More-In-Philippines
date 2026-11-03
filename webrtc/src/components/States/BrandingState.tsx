@@ -12,6 +12,11 @@ export interface HostBranding {
   logo_data_url: string | null;
   banner_headline: string | null;
   banner_image_data_url: string | null;
+  /** Who is accountable for personal data on this instance, shown in the privacy notice. */
+  privacy_org_name: string | null;
+  privacy_org_address: string | null;
+  privacy_contact_name: string | null;
+  privacy_contact_email: string | null;
 }
 
 export const EMPTY_BRANDING: HostBranding = {
@@ -24,6 +29,10 @@ export const EMPTY_BRANDING: HostBranding = {
   logo_data_url: null,
   banner_headline: null,
   banner_image_data_url: null,
+  privacy_org_name: null,
+  privacy_org_address: null,
+  privacy_contact_name: null,
+  privacy_contact_email: null,
 };
 
 /** The name shown wherever branding has not been set. */

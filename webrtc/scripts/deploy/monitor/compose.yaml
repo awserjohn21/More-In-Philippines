@@ -1,0 +1,37 @@
+# The deploy monitor on the mini PC: http://serverlan.local:8787
+# Start or update from this folder: docker compose up -d --build
+name: deploy-monitor
+
+services:
+  monitor:
+    build: .
+    image: deploy-monitor:local
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Asia/Manila
+      # The mini PC usually goes off around then; a deploy expected to end
+      # later is flagged. "none" turns the warning off.
+      SHUTDOWN_AT: "17:04"
+    # The host's systemd-journal group, so autodeploy.service's journal is
+    # readable without root. Check with: getent group systemd-journal
+    group_add:
+      - "${JOURNAL_GID:-999}"
+    volumes:
+      - data:/data
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      # Optional: a read-only Google Cloud key (deploy-monitor.json) turns on
+      # naming who deployed, from the audit log. See README.md.
+      - ./secrets:/secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

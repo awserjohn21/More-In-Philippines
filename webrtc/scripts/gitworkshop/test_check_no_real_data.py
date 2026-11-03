@@ -268,6 +268,33 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("users.lightning_contact", out)
 
+    def run_guard_without_real_sources(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = guard.main([*extra, str(self.tree)])
+        return code, out.getvalue()
+
+    def test_without_real_sources_a_clean_tree_passes(self):
+        self.write_dump({("users", "npub"): NPUB_A})
+        self.put("README.md", f"ask {NPUB_A}\n")
+        code, out = self.run_guard_without_real_sources()
+        self.assertEqual(code, 0, out)
+
+    def test_without_real_sources_an_nsec_is_still_refused(self):
+        self.put("keys.txt", f"{NSEC_C}\n")
+        code, out = self.run_guard_without_real_sources()
+        self.assertEqual(code, 1)
+        self.assertIn("keys.txt:1: nsec", out)
+
+    def test_without_real_sources_a_risky_file_is_still_refused(self):
+        self.put(".env", "SECRET=x\n")
+        code, _ = self.run_guard_without_real_sources()
+        self.assertEqual(code, 1)
+
+    def test_one_real_source_without_the_other_exits_2(self):
+        code, _ = self.run_guard_without_real_sources("--real-dump", str(self.dump))
+        self.assertEqual(code, 2)
+
     def test_output_never_shows_a_full_value(self):
         name = "Madeup Q. Person"
         self.write_dump(

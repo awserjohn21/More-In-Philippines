@@ -209,6 +209,10 @@ interface BrandingFields {
   iconKey: string;
   logo: string | null;
   bannerImage: string | null;
+  privacyOrgName: string;
+  privacyOrgAddress: string;
+  privacyContactName: string;
+  privacyContactEmail: string;
 }
 
 const fieldsOf = (b: HostBranding): BrandingFields => ({
@@ -220,7 +224,14 @@ const fieldsOf = (b: HostBranding): BrandingFields => ({
   iconKey: b.icon_key ?? "",
   logo: b.logo_data_url ?? null,
   bannerImage: b.banner_image_data_url ?? null,
+  privacyOrgName: b.privacy_org_name ?? "",
+  privacyOrgAddress: b.privacy_org_address ?? "",
+  privacyContactName: b.privacy_contact_name ?? "",
+  privacyContactEmail: b.privacy_contact_email ?? "",
 });
+
+/** Same shape the server enforces: one '@', a local part, a dotted domain, no whitespace. */
+const PRIVACY_EMAIL = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 
 const sectionLabelSx = { fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", color: "text.secondary" } as const;
 
@@ -248,6 +259,10 @@ function BrandingPanel() {
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
   const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [privacyOrgName, setPrivacyOrgName] = useState("");
+  const [privacyOrgAddress, setPrivacyOrgAddress] = useState("");
+  const [privacyContactName, setPrivacyContactName] = useState("");
+  const [privacyContactEmail, setPrivacyContactEmail] = useState("");
   const [saved, setSaved] = useState<BrandingFields | null>(null);
   const [previewMode, setPreviewMode] = useState<"light" | "dark">(appMode === "dark" ? "dark" : "light");
   const [loading, setLoading] = useState(true);
@@ -267,6 +282,10 @@ function BrandingPanel() {
     setIconKey(f.iconKey);
     setLogo(f.logo);
     setBannerImage(f.bannerImage);
+    setPrivacyOrgName(f.privacyOrgName);
+    setPrivacyOrgAddress(f.privacyOrgAddress);
+    setPrivacyContactName(f.privacyContactName);
+    setPrivacyContactEmail(f.privacyContactEmail);
   }, []);
 
   const hydrate = useCallback((b: HostBranding) => {
@@ -314,7 +333,9 @@ function BrandingPanel() {
 
   const current: BrandingFields = {
     productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
+    privacyOrgName, privacyOrgAddress, privacyContactName, privacyContactEmail,
   };
+  const privacyEmailInvalid = privacyContactEmail.trim() !== "" && !PRIVACY_EMAIL.test(privacyContactEmail.trim());
   const dirty = saved !== null && (Object.keys(current) as (keyof BrandingFields)[]).some((k) => current[k] !== saved[k]);
 
   const buttonRatio = getContrastRatio(previewTheme.palette.primary.main, previewTheme.palette.primary.contrastText);
@@ -355,6 +376,10 @@ function BrandingPanel() {
       showAlert("Fix the highlighted colour before saving.", "warning");
       return;
     }
+    if (privacyEmailInvalid) {
+      showAlert("Fix the privacy contact email before saving.", "warning");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -368,6 +393,10 @@ function BrandingPanel() {
         icon_key: iconKey,
         logo_data_url: logo ?? "",
         banner_image_data_url: bannerImage,
+        privacy_org_name: privacyOrgName,
+        privacy_org_address: privacyOrgAddress,
+        privacy_contact_name: privacyContactName,
+        privacy_contact_email: privacyContactEmail,
       });
       hydrate(data);
       // Push into the shared store so the rest of the app rebrands without a reload.
@@ -457,6 +486,57 @@ function BrandingPanel() {
                 fullWidth
                 slotProps={{ htmlInput: { maxLength: 160 } }}
                 helperText={`Shown on the About page. Leave empty to show nothing. ${welcomeLine.length}/160`}
+              />
+            </Stack>
+          </Card>
+
+          <Card sx={{ p: 2.25 }}>
+            <Stack spacing={2}>
+              <Typography sx={sectionLabelSx}>Privacy notice contact</Typography>
+              <Typography variant="caption" color="text.secondary">
+                These appear on the public Privacy Notice. In most jurisdictions an unnamed operator or an
+                unreachable privacy contact is itself a compliance problem, so fill in all four. Not cleared by
+                "Reset to defaults".
+              </Typography>
+              <TextField
+                label="Organisation name"
+                value={privacyOrgName}
+                onChange={(e) => setPrivacyOrgName(e.target.value)}
+                size="small"
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: 120 } }}
+                helperText={`Registered name of the organisation operating this instance. ${privacyOrgName.length}/120`}
+              />
+              <TextField
+                label="Organisation address"
+                value={privacyOrgAddress}
+                onChange={(e) => setPrivacyOrgAddress(e.target.value)}
+                size="small"
+                fullWidth
+                multiline
+                minRows={3}
+                slotProps={{ htmlInput: { maxLength: 400 } }}
+                helperText={`Postal address; line breaks are kept. ${privacyOrgAddress.length}/400`}
+              />
+              <TextField
+                label="Privacy contact name"
+                value={privacyContactName}
+                onChange={(e) => setPrivacyContactName(e.target.value)}
+                size="small"
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: 120 } }}
+                helperText={`Data protection officer or privacy contact, name or title. ${privacyContactName.length}/120`}
+              />
+              <TextField
+                label="Privacy contact email"
+                type="email"
+                value={privacyContactEmail}
+                onChange={(e) => setPrivacyContactEmail(e.target.value)}
+                size="small"
+                fullWidth
+                error={privacyEmailInvalid}
+                slotProps={{ htmlInput: { maxLength: 254 } }}
+                helperText={privacyEmailInvalid ? "Enter an email address like name@example.org." : "Where people send privacy requests."}
               />
             </Stack>
           </Card>

@@ -1,0 +1,4 @@
+tests
+secrets
+__pycache__
+*.md

@@ -1,5 +1,5 @@
-import { Box, Divider, Stack, Typography } from "@mui/material";
-import { useProductName } from "../States/BrandingState";
+import { Box, Divider, Link, Stack, Typography } from "@mui/material";
+import { useBrandingState, useProductName } from "../States/BrandingState";
 
 /**
  * The privacy notice itself, with no page chrome.
@@ -23,7 +23,7 @@ import { useProductName } from "../States/BrandingState";
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <Box component="section">
-      <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 1 }}>
+      <Typography variant="h5" component="h2" sx={{ fontWeight: 600, mb: 1 }}>
         {title}
       </Typography>
       <Stack spacing={1.25}>{children}</Stack>
@@ -36,6 +36,52 @@ function P({ children }: { children: React.ReactNode }) {
     <Typography variant="body2" color="text.secondary">
       {children}
     </Typography>
+  );
+}
+
+/** The Host's registered details from Branding; a neutral line until they are filled in. */
+function Operator() {
+  const productName = useProductName();
+  const org = useBrandingState((s) => s.branding.privacy_org_name);
+  const address = useBrandingState((s) => s.branding.privacy_org_address);
+  const contact = useBrandingState((s) => s.branding.privacy_contact_name);
+  const email = useBrandingState((s) => s.branding.privacy_contact_email);
+
+  if (!org && !email) {
+    return (
+      <P>
+        <strong>{productName}</strong> is responsible for your personal information on this
+        service. The operator&apos;s registered name, address and privacy contact have not been
+        published here yet; until they are, ask through the support channel in the application.
+      </P>
+    );
+  }
+  return (
+    <>
+      <P>
+        <strong>{org ?? productName}</strong>
+        {org && org !== productName ? <>, which operates {productName},</> : null} is responsible
+        for your personal information on this service.
+      </P>
+      <Box
+        sx={{ borderLeft: "3px solid", borderColor: "divider", pl: 1.5, py: 0.25 }}
+        data-testid="privacy-operator"
+      >
+        {org && <Typography variant="body2" sx={{ fontWeight: 600 }}>{org}</Typography>}
+        {address && (
+          <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-line" }}>
+            {address}
+          </Typography>
+        )}
+        {(contact || email) && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: address || org ? 1 : 0 }}>
+            Privacy contact: {contact}
+            {contact && email ? " · " : null}
+            {email && <Link href={`mailto:${email}`}>{email}</Link>}
+          </Typography>
+        )}
+      </Box>
+    </>
   );
 }
 
@@ -58,13 +104,7 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
       <Divider />
 
       <Section title="Who is responsible for your data">
-        <P>
-          <strong>{productName}</strong> is responsible for your personal information on this
-          service.{" "}
-          <strong>PLACEHOLDER — the Host operating this instance must complete this:</strong>{" "}
-          registered name, address, country, and the contact details of the data protection
-          officer or privacy contact.
-        </P>
+        <Operator />
         <P>
           Each deployment of this software is operated independently and may be in a different
           country, so {productName} — not the software's authors — is accountable for your data

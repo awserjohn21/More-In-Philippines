@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, Chip, Container, InputAdornment, TextField, Typography, useMediaQuery, useTheme, alpha } from '@mui/material';
+import { Box, Button, Chip, Container, InputAdornment, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import api from './components/Utils/apiClient';
 import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
-import Logomark from './components/Misc/Logomark';
-import StatusLink from './components/Status/StatusLink';
+import PublicFooter from './components/Landing/PublicFooter';
 import { usePracticeAreas } from './components/Utils/practiceAreas';
-import { landingBandBackground, landingDeepest } from './components/Landing/landingHero';
+import { landingBandBackground } from './components/Landing/landingHero';
 import { LandingMascot, LandingPromos, PracticeAreaTiles } from './components/Landing/LandingExtras';
 import type { Lawyer } from './components/Client/Lawyers/LawyerCard';
 
@@ -64,25 +63,6 @@ function App() {
   };
 
   if (checking) return null;
-
-  const { brand } = theme.palette;
-  const onDark = brand.onDark;
-  const dim = alpha(onDark, 0.72);
-  // Every stop derives from the Host's sidebar/accent tokens, so a rebrand restyles the page.
-  const deepest = landingDeepest(theme);
-  const focusOnDark = { outline: `2px solid ${onDark}`, outlineOffset: 2 };
-  const footerLink = {
-    color: dim,
-    textDecoration: 'underline',
-    textUnderlineOffset: 3,
-    display: 'inline-flex',
-    alignItems: 'center',
-    minHeight: 44,
-    px: 0.5,
-    fontSize: '0.8rem',
-    '&:hover': { color: brand.goldBright },
-    '&:focus-visible': { ...focusOnDark, color: brand.goldBright },
-  };
 
   return (
     <Box
@@ -251,57 +231,7 @@ function App() {
         </Box>
       </Box>
 
-      <Box component="footer" sx={{ bgcolor: deepest, color: dim, flex: '0 0 auto', pt: { xs: 2.5, md: 1.25 }, pb: { xs: 1, md: 1.25 } }}>
-        <Container maxWidth="lg">
-          <Box
-            sx={{
-              display: 'grid',
-              alignItems: 'center',
-              // Phones stack brand and links; from md they share one row.
-              gridTemplateColumns: { xs: '1fr', md: 'auto 1fr' },
-              rowGap: 1,
-              columnGap: 3,
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-              <Logomark color={onDark} />
-              <Typography variant="caption" sx={{ color: dim }}>
-                © All rights reserved
-              </Typography>
-            </Box>
-            <Box
-              component="nav"
-              aria-label="Footer"
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: { xs: 'flex-start', md: 'flex-end' },
-                gap: 1.5,
-                flexWrap: 'wrap',
-                // Each link is a 44px touch target with its text centred in it; pulling the row out to
-                // the text edges lines it up with the logo.
-                mx: -0.5,
-              }}
-            >
-              <Typography component="a" href="/about" sx={footerLink}>
-                About
-              </Typography>
-              <Typography component="a" href="/privacy" sx={footerLink}>
-                Privacy
-              </Typography>
-              <Box
-                sx={{
-                  '& button': { minHeight: 44, px: 0.5, fontSize: '0.8rem', textDecoration: 'underline', textUnderlineOffset: '3px' },
-                  '& button:hover': { color: `${brand.goldBright} !important` },
-                  '& button.Mui-focusVisible': { ...focusOnDark, color: brand.goldBright },
-                }}
-              >
-                <StatusLink color={dim} />
-              </Box>
-            </Box>
-          </Box>
-        </Container>
-      </Box>
+      <PublicFooter />
     </Box>
   );
 }

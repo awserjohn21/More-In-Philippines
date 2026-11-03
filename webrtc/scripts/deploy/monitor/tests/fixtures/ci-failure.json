@@ -1,0 +1,61 @@
+{
+  "ci": {
+    "conclusion": "failure",
+    "coverage": "complete",
+    "revision_matched": true,
+    "runs": [
+      {
+        "attempt_of": 1,
+        "classification": "maintainer-directed",
+        "commit": "98431d1349b0597835ba059acbdb2defc04e4668",
+        "conclusion": "failure",
+        "coordinator": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5",
+        "evidence": [
+          {
+            "authors": [
+              "npub1esv6qa96hzu2dpt4rc9p40esq3pldd5h2p2jlp93p8nr7ykdsuasqr8pqx"
+            ],
+            "classification": "maintainer-directed",
+            "kind": "maintainer-request",
+            "scope": "run",
+            "summary": "Covered by a maintainer request"
+          }
+        ],
+        "integrity": {
+          "commit_present": true,
+          "workflow_hash_matches": true
+        },
+        "jobs": [
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "build-backend",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          },
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "failure",
+            "job": "integration-tests",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          }
+        ],
+        "run_id": "79b8d82a4088f01e6136b9bf66210166b62f160f99e6ce83c3e5c34aefed92f2",
+        "state": "concluded",
+        "workflow": ".ngit/act/workflows/ci.yml"
+      }
+    ],
+    "state": "concluded"
+  },
+  "command_status": "ok",
+  "entity": "ci",
+  "target": {
+    "commit": "98431d1349b0597835ba059acbdb2defc04e4668",
+    "commit_ish": "98431d1 (98431d13)",
+    "kind": "commit",
+    "queried": [
+      "98431d1349b0597835ba059acbdb2defc04e4668"
+    ]
+  }
+}

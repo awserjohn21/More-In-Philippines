@@ -201,9 +201,10 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `118` | pagination | `118_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first, and counts the waiting requests. Additive only. |
 | `119` | app download | `119_app_download_links.sql`: table `app_download_links (id, ip_hash, issued_at)` plus an `issued_at` index, one row per signed link to the MoreInLaw Android APK on R2 storage, counted to cap 5 links per visitor and 1,000 per day. Additive only. |
 | `120` | landing-orgs (org federation) | `120_org_federation.sql`: tables `federation_orgs` (each known organization's signed kind-30779 registration, address-proof and peer status), `org_verifications` (this Host's private verifications and notes), `peer_verification_lists` (signed lists cached from approved peers) and the `federation_state` singleton. Additive only. |
-| `121` | prod-repair | `121_lar_previously_approved_repair.sql` — repeats 082's `lawyer_approval_requests.previously_approved` column and latch backfill for a database that never ran 082: production was built from `prod-schema.sql`, which skipped 082, and 082 was archived before production could run it, so every lawyer approval returned 500. Applied by hand on the production VM on 2026-10-30; a no-op wherever the column exists. 082's `users` sync triggers are left out (103 dropped them). Additive only. |
+| `121` | dev2 | `121_host_branding_privacy_contact.sql` — `host_branding.privacy_org_name`, `privacy_org_address`, `privacy_contact_name`, `privacy_contact_email` (≤120/400/120/254 chars): operator details shown on the public Privacy Notice. |
+| `122` | prod-repair | `122_lar_previously_approved_repair.sql` — repeats 082's `lawyer_approval_requests.previously_approved` column and latch backfill for a database that never ran 082: production was built from `prod-schema.sql`, which skipped 082, and 082 was archived before production could run it, so every lawyer approval returned 500. Applied by hand on the production VM on 2026-10-30; a no-op wherever the column exists. 082's `users` sync triggers are left out (103 dropped them). Additive only. |
 
-Next free number: **122**.
+Next free number: **123**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
