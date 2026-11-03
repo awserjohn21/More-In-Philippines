@@ -85,7 +85,7 @@ push() {
     cat >&2 <<EOF
 pr.sh: the push guard is missing or out of date. Install it, then rerun:
   h="\$(git rev-parse --git-path hooks)"
-  [ -e "\$h/pre-push.previous" ] || [ ! -e "\$h/pre-push" ] || mv "\$h/pre-push" "\$h/pre-push.previous"
+  [ ! -e "\$h/pre-push" ] || grep -q '^# moreinlaw-push-guard' "\$h/pre-push" || mv "\$h/pre-push" "\$h/pre-push.previous"
   cp $rel "\$h/pre-push"
   chmod +x "\$h/pre-push"
 EOF

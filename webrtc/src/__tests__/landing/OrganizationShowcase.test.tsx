@@ -29,25 +29,41 @@ const summary = (orgs: unknown[], name: string | null = 'main-dev Law') => ({
 beforeEach(() => mockedApi.get.mockReset());
 
 describe('OrganizationShowcase', () => {
-  it('splits verified-by-us from all, sorted by verifications then name', async () => {
+  it('features verified-by-us orgs once, and lists the rest sorted by verifications then name', async () => {
     mockedApi.get.mockResolvedValue(
       summary([
         org({ coord: 'c1', name: 'Zed Org' }),
-        org({ coord: 'c2', name: 'Alpha Org' }),
+        org({ coord: 'c2', name: 'Alpha Org', verified_by_count: 2 }),
         org({ coord: 'c3', name: 'Popular Org', verified_by_count: 3, verified_by_us: true }),
       ]),
     );
     render(<OrganizationShowcase />);
     const verified = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
     expect(within(verified).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(verified).getByText('Verified by us')).toBeInTheDocument();
+    expect(within(verified).getByText('Popular Org')).toBeInTheDocument();
+    expect(within(verified).getByText('✓ Verified by 3 firms')).toBeInTheDocument();
+    expect(within(verified).getByRole('link', { name: 'Visit portal →' })).toHaveAttribute('href', 'https://org.test/');
 
     const all = screen.getByRole('list', { name: 'All organizations' });
     const names = within(all).getAllByRole('listitem').map((n) => n.textContent ?? '');
-    expect(names[0]).toContain('Popular Org');
-    expect(names[1]).toContain('Alpha Org');
-    expect(names[2]).toContain('Zed Org');
-    expect(within(all).getByText('✓ Verified by 3 firms')).toBeInTheDocument();
+    expect(names).toHaveLength(2);
+    expect(names[0]).toContain('Alpha Org');
+    expect(names[1]).toContain('Zed Org');
+    expect(within(all).queryByText('Popular Org')).not.toBeInTheDocument();
+  });
+
+  it('explains what verified means', async () => {
+    mockedApi.get.mockResolvedValue(summary([org()]));
+    render(<OrganizationShowcase />);
+    expect(await screen.findByRole('heading', { name: 'What does verified mean?' })).toBeInTheDocument();
+  });
+
+  it('marks this site instead of offering a visit link', async () => {
+    mockedApi.get.mockResolvedValue(summary([org({ coord: 'me', name: 'main-dev Law', is_self: true })]));
+    render(<OrganizationShowcase />);
+    const all = await screen.findByRole('list', { name: 'All organizations' });
+    expect(within(all).getByText('This site')).toBeInTheDocument();
+    expect(within(all).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('uses the singular for one firm and shows no chip for zero', async () => {

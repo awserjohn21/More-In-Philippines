@@ -55,6 +55,16 @@ function App() {
     checkSession();
   }, [navigate]);
 
+  // iOS Safari ignores overscroll-behavior on the body, so a bounce shows the body's own colour;
+  // match the page's so it reads as part of the page, not an empty strip under the grid.
+  useEffect(() => {
+    const previous = document.body.style.backgroundColor;
+    document.body.style.backgroundColor = theme.palette.brand.desk;
+    return () => {
+      document.body.style.backgroundColor = previous;
+    };
+  }, [theme.palette.brand.desk]);
+
   const pickArea = (a: string) => {
     setArea(a);
     setFilterOpen(false);
@@ -89,6 +99,7 @@ function App() {
             flex: '1 1 auto',
             minHeight: 0,
             overflowY: fitScreen ? 'hidden' : 'auto',
+            overscrollBehaviorY: 'contain',
             display: 'flex',
             flexDirection: 'column',
             // Vibrant brand-colour glows and a fine line texture; the cards stay solid on top.
