@@ -100,7 +100,8 @@ setup (including the push guard, step 5) in [MIGRATION_GUIDE.md](MIGRATION_GUIDE
   Never a branch per change, never start the work on the `pr/` branch.
 - Commit on your own branch, then `webrtc/scripts/gitworkshop/pr.sh push` (runs
   `check.sh`, pushes your branch, moves its `pr/` twin up to it and pushes that). After a
-  maintainer merges, `pr.sh sync`. A branch cannot be deleted on origin through
+  maintainer merges, `pr.sh sync`. The push that opens a pull request needs `--title` and
+  `--body FILE` (or `--interactive`), written to the PR conventions. A branch cannot be deleted on origin through
   `nostr://`, so merged `pr/` branches stay there; `push` drops them locally.
 - Commits carry the author's npub as name and email, never a real name; the push guard
   refuses anything else. Never a raw `git push`, `git push --all` or `ngit send`.

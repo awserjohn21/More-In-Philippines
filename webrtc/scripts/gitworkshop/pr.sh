@@ -13,25 +13,31 @@
 # The branch you are on is your name, so nothing is configured.
 #
 # Usage:
-#   scripts/pr.sh push [--force]
+#   scripts/pr.sh push [--force] [--title TEXT --body FILE | --interactive]
 #       check, push your branch, move its twin up to it (making a dated one when
 #       there is none or the last is merged) and push that. Stops before the
 #       twin if origin refuses your branch. --force is for after an amend or
 #       rebase and uses --force-with-lease on both branches.
+#       A push that opens a pull request must bring its title and description,
+#       written to .github/instructions/github-pr-writing-conventions.instructions.md:
+#       --title with --body (a Markdown file), or --interactive (-i), which asks
+#       for them and needs a terminal. A push to a pull request that is already
+#       open takes neither; ngit pr set-subject / set-cover-note change them.
 #   scripts/pr.sh sync
 #       merge origin's base branch into your branch, for after a maintainer
 #       merged your pull request. Never pushes and never rewrites history.
 #
 # Exit codes: 0 done, 1 refused, 2 usage.
 # The commit author check lives in hooks/pre-push; this only makes sure the
-# hook is installed. PR_CHECK, PR_GUARD_SRC and PR_TODAY exist for the tests.
+# hook is installed. PR_CHECK, PR_GUARD_SRC, PR_TODAY, PR_NGIT and PR_ASSUME_TTY exist for the tests.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="${PR_CHECK:-$HERE/check.sh}"
 GUARD_SRC="${PR_GUARD_SRC:-$HERE/hooks/pre-push}"
+NGIT="${PR_NGIT:-ngit}"
 
-usage() { echo "Usage: scripts/pr.sh push [--force] | sync" >&2; exit 2; }
+usage() { echo "Usage: scripts/pr.sh push [--force] [--title TEXT --body FILE | --interactive] | sync" >&2; exit 2; }
 refuse() { echo "pr.sh: $*" >&2; exit 1; }
 
 clean_tree() { [[ -z "$(git status --porcelain)" ]] || refuse "uncommitted changes: commit or stash them first"; }
@@ -74,9 +80,68 @@ new_twin() {
   echo "$name"
 }
 
+# The headings the convention fixes. Checked in the script because the text is
+# the one thing here that cannot be fixed after the fact by a rerun.
+HEADINGS=("## 📋 Summary" "## 🔗 Associated Issue" "## 🖥️ Steps to Test Locally" "## ✅ Steps to Test")
+
+check_text() {
+  [[ -n "$1" && "$1" != *$'\n'* ]] || refuse "the title must be one line that is not empty"
+  local h
+  for h in "${HEADINGS[@]}"; do
+    grep -qxF -- "$h" <<<"$2" || refuse "the description lacks the heading '$h'"
+  done
+}
+
+# Prompts go to stderr so they show even when stdout is captured.
+ask() { local a=""; printf '%s ' "$1" >&2; IFS= read -r a || true; printf '%s' "$a"; }
+
+ask_lines() {
+  local l; echo "$1 (empty line to finish)" >&2
+  while IFS= read -r l && [[ -n "$l" ]]; do printf '%s\n' "$l"; done
+}
+
+bullets() { sed 's/^/- /' <<<"$1"; }
+
+# Sets title and desc from the questions, for a person with no text prepared.
+ask_text() {
+  local twin="$1" summary issue build prereq steps
+  title="$(ask "Title (start with a verb such as Add or Fix):")"
+  [[ -n "$title" ]] || refuse "a title is required, nothing pushed"
+  summary="$(ask_lines "Summary, one change per line:")"
+  [[ -n "$summary" ]] || refuse "a summary is required, nothing pushed"
+  issue="$(ask "Issue link (gitworkshop):")"
+  [[ -n "$issue" ]] || refuse "an issue link is required, nothing pushed"
+  build="$(ask_lines "Build steps, one command per line:")"
+  prereq="$(ask_lines "Prerequisites, optional:")"
+  steps="$(ask_lines "Steps to test, each 'Run X and confirm Y':")"
+  [[ -n "$steps" ]] || refuse "at least one step to test is required, nothing pushed"
+  desc="$(
+    printf '## 📋 Summary\n\n%s\n\n' "$(bullets "$summary")"
+    printf '## 🔗 Associated Issue\n\n- Issue: %s\n\n' "$issue"
+    printf '## 🖥️ Steps to Test Locally\n\n**Branch:** `%s`\n\n' "$twin"
+    [[ -z "$build" ]] || printf '**Build Steps:**\n\n```sh\n%s\n```\n\n' "$build"
+    [[ -z "$prereq" ]] || printf '**Prerequisites:**\n\n%s\n\n' "$(bullets "$prereq")"
+    printf '## ✅ Steps to Test\n\n%s\n' "$(bullets "$steps")"
+  )"
+  check_text "$title" "$desc"
+  printf '\n%s\n\n%s\n\n' "$title" "$desc" >&2
+  [[ "$(ask "Push this pull request? [y/N]")" =~ ^[yY]$ ]] || refuse "declined, nothing pushed"
+}
+
 push() {
-  local force=0
-  for a in "$@"; do [[ "$a" == --force ]] && force=1 || usage; done
+  local force=0 interactive=0 title="" body="" has_title=0 has_body=0 desc=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force) force=1 ;;
+      --interactive|-i) interactive=1 ;;
+      --title) [[ $# -ge 2 ]] || usage; title="$2"; has_title=1; shift ;;
+      --body) [[ $# -ge 2 ]] || usage; body="$2"; has_body=1; shift ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  [[ "$has_title" == "$has_body" ]] || usage
+  [[ "$interactive" == 0 || "$has_title" == 0 ]] || usage
 
   local base b; base="$(base_branch)"; b="$(own_branch "$base")"
   clean_tree
@@ -106,6 +171,29 @@ EOF
   elif [[ "$force" == 0 ]] && ! git merge-base --is-ancestor "$twin" "$b"; then
     refuse "$twin is not behind $b (amended or rebased?): rerun with --force"
   fi
+
+  # Opening is judged on origin's copy, not on `fresh`: a twin whose first push
+  # failed is still unopened, and a rerun without text would open it untitled.
+  local opening=0 pr_opts=()
+  git show-ref --verify -q "refs/remotes/origin/$twin" || opening=1
+  if [[ "$opening" == 1 ]]; then
+    if [[ "$interactive" == 1 ]]; then
+      [[ -t 0 || -n "${PR_ASSUME_TTY:-}" ]] || refuse "--interactive needs a terminal: use --title and --body"
+      ask_text "$twin"
+    elif [[ "$has_title" == 1 ]]; then
+      [[ -f "$body" ]] || refuse "no such body file: $body"
+      desc="$(<"$body")"
+      check_text "$title" "$desc"
+    else
+      refuse "opening $twin needs a title and description: pass --title and --body FILE, or --interactive"
+    fi
+    # Only the title travels as a push option. git writes every non-ASCII byte of a
+    # push option as an octal escape and ngit does not decode it, so the emojis in
+    # the headings arrived as digits; the description is set through ngit instead.
+    pr_opts=(-o "title=$title")
+  elif [[ "$has_title" == 1 || "$interactive" == 1 ]]; then
+    refuse "$twin is already open: change its text with ngit pr set-subject and ngit pr set-cover-note"
+  fi
   "$CHECK" || refuse "checks failed, nothing pushed"
 
   local own_lease=() pr_lease=()
@@ -115,9 +203,16 @@ EOF
   git push -u "${own_lease[@]}" origin "refs/heads/$b:refs/heads/$b" \
     || refuse "origin did not accept $b; nothing was sent to $twin"
   git branch -f "$twin" "$b"
-  git push -u "${pr_lease[@]}" origin "refs/heads/$twin:refs/heads/$twin" \
-    || refuse "$b is pushed but $twin is not: rerun scripts/pr.sh push to send it"
+  local pushed
+  pushed="$(git push -u "${pr_lease[@]}" "${pr_opts[@]}" origin "refs/heads/$twin:refs/heads/$twin" 2>&1)" \
+    || { printf '%s\n' "$pushed" >&2; refuse "$b is pushed but $twin is not: rerun scripts/pr.sh push to send it"; }
+  printf '%s\n' "$pushed"
   [[ -z "$merged" ]] || git branch -D "$merged" >/dev/null
+  if [[ "$opening" == 1 ]]; then
+    local id; id="$(grep -oE -m1 'refs/nostr/[0-9a-f]{64}' <<<"$pushed" | head -1 || true)"; id="${id#refs/nostr/}"
+    [[ -n "$id" ]] && "$NGIT" pr set-cover-note "$id" --body "$desc" >/dev/null \
+      || refuse "$twin is open but its description is not set; run ngit pr set-cover-note ${id:-<id from ngit pr list>} --body FILE"
+  fi
   echo "pull request branch: $twin"
 }
 
