@@ -15,9 +15,11 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
+from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
-from .board import KIND_ADVERT, KINDS, Board, decode_npub, pr_title, profile_name
+from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
+                    repo_maintainers)
 from .estimate import Estimator
 from .history import History
 from .journal import parse_runs
@@ -67,6 +69,9 @@ class Config:
         self.workflow = env("CI_WORKFLOW", ".ngit/act/workflows/ci.yml")
         # NGIT_CI_MAX_CONCURRENT_JOBS on serverlan: one runner per slot.
         self.ci_capacity = int(env("CI_CAPACITY", "2"))
+        # The coordinator's act-logs folder, mounted read-only; without it jobs show only what the relays say.
+        self.act_logs = env("ACT_LOGS_DIR", "/act-logs")
+        self.act_poll_secs = int(env("ACT_POLL_SECS", "5"))
         self.ci_relays = env("CI_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://index.ngit.dev").split(",")
         self.lookup_relays = env("LOOKUP_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://purplepag.es,"
                                                   "wss://relay.damus.io,wss://nos.lol").split(",")
@@ -151,6 +156,9 @@ class Monitor:
         self.board_state = {}
         self.prs, self.names, self.lookup_tries = {}, {}, {}
         self.authors = {}
+        # Both replaced whole, never changed in place: the board thread reads them.
+        self.renames, self.maintainers = {}, {}
+        self.act_logs = ActLogs(cfg.act_logs)
         self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
@@ -194,7 +202,9 @@ class Monitor:
         return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status()}
 
     def job_steps(self, run_id, job):
-        log = self.board.job_log(run_id, job) if run_id and job else None
+        if not (run_id and job):
+            return None
+        log = self.board.job_log(run_id, job) or self.act_logs.job_log(run_id, job)
         return parse_act_log(log) if log else None
 
     def health(self):
@@ -205,7 +215,7 @@ class Monitor:
         state = self.board.build(datetime.now(cfg.tz), heads={repo_name(cfg.repo): self.head,
                                                                repo_name(cfg.offline_repo): self.offline_head},
                                  tz=cfg.tz, shutdown_at=cfg.shutdown_at, prs=self.prs, names=self.names,
-                                 authors=self.authors)
+                                 authors=self.authors, renames=self.renames, live=self.act_logs.live())
         stream = self.stream.status()
         if not stream["connected"] and clock.monotonic() - self.started > 60:
             state["warnings"].insert(0, {"level": "error", "text": (
@@ -224,6 +234,15 @@ class Monitor:
             except Exception:  # the page keeps the last good state
                 log.exception("CI board build failed")
 
+    def act_loop(self):
+        while True:
+            try:
+                if self.act_logs.poll(self.board.unfinished()):
+                    self.dirty.set()
+            except Exception:  # live job states are a nicety; the relays' results still arrive
+                log.exception("Reading act's output failed")
+            clock.sleep(self.cfg.act_poll_secs)
+
     def lookup(self, wanted, store, command, key_of, value_of):
         if not wanted:
             return False
@@ -241,6 +260,28 @@ class Monitor:
                     store[k] = ""
         return bool(found)
 
+    def refresh_maintainers(self, shown):
+        found = dict(self.maintainers)
+        for owner, repo in {(o, r) for _, o, r in shown.values() if o}:
+            events = nak_events(["nak", "req", "-k", "30617", "-a", owner, "-d", repo, *self.cfg.lookup_relays])
+            if events:
+                found[(owner, repo)] = repo_maintainers(max(events, key=lambda e: e["created_at"]))
+        self.maintainers = found
+
+    def refresh_renames(self, shown):
+        """Re-read every shown PR's renames: a title can change at any time, unlike its author's name."""
+        if not shown:
+            return False
+        # Until the repository's maintainers are known, its owner stands in for them.
+        allowed = {pr: {author, owner, *self.maintainers.get((owner, repo), ())} - {None}
+                   for pr, (author, owner, repo) in shown.items()}
+        events = nak_events(["nak", "req", "-k", str(KIND_LABEL), "-t", "L=#subject",
+                             *[a for pr in sorted(shown) for a in ("-e", pr)], *self.cfg.lookup_relays])
+        renames = pr_renames(events, allowed, self.renames)
+        changed = renames != self.renames
+        self.renames = renames
+        return changed
+
     def lookup_loop(self):
         relays = self.cfg.lookup_relays
         next_advert = 0
@@ -253,6 +294,10 @@ class Monitor:
                 changed |= self.lookup(want["names"], self.names,
                                        lambda pks: ["nak", "req", "-k", "0", *[a for p in pks for a in ("-a", p)], *relays],
                                        lambda e: e.get("pubkey"), profile_name)
+                shown = self.board.shown_prs()
+                if clock.monotonic() >= next_advert:
+                    self.refresh_maintainers(shown)
+                changed |= self.refresh_renames(shown)
                 if changed:
                     self.dirty.set()
                 if clock.monotonic() >= next_advert:
@@ -263,7 +308,7 @@ class Monitor:
                                              *self.cfg.ci_relays]):
                         self.on_ci_event(event)
             except Exception as e:  # names and the advertisement are niceties; the board works without them
-                log.warning("PR, name and advertisement lookup: %s", e)
+                log.warning("PR, rename, name and advertisement lookup: %s", e)
             clock.sleep(30)
 
     def poll(self):
@@ -418,7 +463,7 @@ def main():
     monitor.ci.start()
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
-    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop):
+    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop):
         threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)
     httpd = ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor))
