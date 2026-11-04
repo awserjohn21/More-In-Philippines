@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-10-30, after `db/migrations/120_org_federation.sql`.
+2026-11-04, after `db/migrations/123_probono_no_monthly_client_limit.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1318,6 +1318,10 @@ tracking.
 - pro_bono_monthly_usage: PRIMARY KEY (id); FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - pro_bono_monthly_usage: FOREIGN KEY (code_id) → pro_bono_codes(id) ON DELETE CASCADE
 - pro_bono_monthly_usage: FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
+
+> Note: `pro_bono_monthly_usage` is the record of each redemption. It has no unique key on
+> (user_id, booking_month, booking_year): a client may redeem several codes in a month. The limit is
+> on the lawyer's side, at most 10 unused codes at once (checked by the paywall handler).
 
 > Note: codes are no longer stored. A code is derived with an HMAC (`PROBONO_CODE_HMAC_KEY`) from
 > values kept on the row, and recomputed for display. Redemption looks up `code_hash`, the SHA-256

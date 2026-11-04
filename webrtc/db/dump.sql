@@ -3223,14 +3223,6 @@ ALTER TABLE ONLY public.tickets
 
 
 --
--- Name: pro_bono_monthly_usage unique_user_month; Type: CONSTRAINT; Schema: public; Owner: test_user
---
-
-ALTER TABLE ONLY public.pro_bono_monthly_usage
-    ADD CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year);
-
-
---
 -- Name: user_invites user_invites_pkey; Type: CONSTRAINT; Schema: public; Owner: test_user
 --
 

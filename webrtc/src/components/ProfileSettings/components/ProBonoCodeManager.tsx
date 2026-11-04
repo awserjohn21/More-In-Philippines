@@ -1,3 +1,7 @@
+// A lawyer's pro bono codes: generate one for this month, copy the unused ones to give to clients,
+// and see which are used. At most 10 unused codes at once and a yearly limit apply, and the
+// server's refusal is shown as is. This runs when a lawyer asks why Generate is missing, a code
+// will not copy, or their count looks wrong.
 import { useState, useEffect } from "react";
 import {
   Box,
@@ -12,13 +16,7 @@ import {
   List,
   ListItem,
   ListItemText,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
   LinearProgress,
-  alpha,
 } from "@mui/material";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -28,7 +26,6 @@ import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import EditIcon from "@mui/icons-material/Edit";
 import axios from "axios";
 import api from "../../Utils/apiClient";
-import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
@@ -62,12 +59,15 @@ interface ProBonoManagerProps {
   surface?: "sage" | "plain";
 }
 
+/** Mirrors MAX_ACTIVE_PROBONO_CODES in the paywall; the server's 409 is the real gate. */
+const MAX_ACTIVE_CODES = 10;
+
 const MONTHS = [
   "", "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
 
-/** Monthly Pro Bono codes tab: status card for current month + available/history lists. */
+/** Monthly Pro Bono codes tab: generate form with the active-code count, plus available/history lists. */
 export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }: ProBonoManagerProps) {
   const [codes, setCodes] = useState<MonthlyProBonoCode[]>([]);
   const [settings, setSettings] = useState<ProBonoSettings | null>(null);
@@ -77,8 +77,6 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const embedded = useIsEmbedded();
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [editingLimit, setEditingLimit] = useState(false);
   const [limitInput, setLimitInput] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
@@ -187,12 +185,6 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const isCodeActive = (code: MonthlyProBonoCode) => {
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
-    return code.valid_month === currentMonth && code.valid_year === currentYear;
-  };
-
   const isCodeExpired = (code: MonthlyProBonoCode) => {
     const currentMonth = now.getMonth() + 1;
     const currentYear = now.getFullYear();
@@ -206,7 +198,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const getUsageChip = (code: MonthlyProBonoCode) => {
     if (code.is_used) return <Chip label="Used" size="small" color="default" />;
     if (isCodeExpired(code)) return <Chip label="Expired" size="small" color="error" />;
-    if (isCodeActive(code)) return <Chip label="Active" size="small" color="success" />;
+    if (code.valid_month === now.getMonth() + 1 && code.valid_year === now.getFullYear()) {
+      return <Chip label="Active" size="small" color="success" />;
+    }
     return <Chip label="Scheduled" size="small" color="info" />;
   };
 
@@ -250,18 +244,13 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     };
   }, [lawyerId]);
 
-  // A code minted for a client outside the Philippines is already reserved for that client, so it
-  // is never the lawyer's own code to hand out this month.
-  const activeCode = codes.find((c) => isCodeActive(c) && isCounted(c));
+  // A code minted for a client outside the Philippines is reserved for that client, and the
+  // server leaves reserved codes out of the 10, so the count does too.
+  const activeCount = codes.filter((c) => !c.is_used && !isCodeExpired(c) && isCounted(c)).length;
+  const activeLimitReached = activeCount >= MAX_ACTIVE_CODES;
   const availableCodes = codes.filter((c) => !c.is_used);
   const historyCodes = codes.filter((c) => c.is_used);
   const limitReached = settings != null && settings.remaining <= 0;
-
-  const thisMonthBorderColor = activeCode
-    ? activeCode.is_used
-      ? "text.disabled"
-      : "success.main"
-    : "divider";
 
   return (
     <Stack spacing={3}>
@@ -277,8 +266,8 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         }}
       >
         <Typography variant="body2" color="text.secondary">
-          Each code is valid for one month only and can be redeemed once per client per month,
-          across all lawyers.
+          Each code is valid for one month, works once for one booking, and only with you. You can
+          hold up to {MAX_ACTIVE_CODES} unused codes at a time.
         </Typography>
       </Box>
 
@@ -343,7 +332,6 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         </Box>
       )}
 
-      {/* This Month card */}
       {loading ? (
         <Box sx={{ textAlign: "center", py: 4 }}>
           <CircularProgress color="primary" />
@@ -352,99 +340,33 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         <Box
           sx={{
             border: "1px solid",
-            borderColor: thisMonthBorderColor,
+            borderColor: "divider",
             borderRadius: 2,
             p: 2.5,
-            transition: "border-color 300ms",
             ...(surface === "sage" && { bgcolor: "brand.sage" }),
           }}
         >
-          {/* Header row */}
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2 }}>
             <CalendarMonthIcon sx={{ color: "primary.main", flexShrink: 0 }} />
             <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }}>
               {MONTHS[validMonth]} {validYear}
             </Typography>
-            {activeCode
-              ? getStatusChip(activeCode)
-              : <Chip label="No Code Yet" size="small" color="default" />}
+            <Chip
+              label={`${activeCount} of ${MAX_ACTIVE_CODES} active`}
+              size="small"
+              color={activeLimitReached ? "warning" : "default"}
+            />
           </Box>
 
-          {/* State: active and available */}
-          {activeCode && !activeCode.is_used && (
-            <>
-              <Box sx={{ display: "flex", gap: 1, alignItems: "center", mb: 1 }}>
-                <TextField
-                  value={activeCode.code ?? "Unavailable"}
-                  fullWidth
-                  size="small"
-                  slotProps={{
-                    input: {
-                      readOnly: true,
-                      style: { fontFamily: "monospace", fontSize: "0.78rem" },
-                    },
-                  }}
-                />
-                <IconButton
-                  size="small"
-                  disabled={!activeCode.code}
-                  onClick={() => copyToClipboard(activeCode.code)}
-                  sx={{
-                    ...(embedded
-                      ? { bgcolor: (t) => alpha(copiedCode === activeCode.code ? t.palette.success.main : t.palette.text.primary, 0.12) }
-                      : { border: "1px solid", borderColor: copiedCode === activeCode.code ? "success.main" : "divider" }),
-                    borderRadius: 1,
-                    px: 1.5,
-                    flexShrink: 0,
-                    color: copiedCode === activeCode.code ? "success.main" : "text.secondary",
-                    transition: "color 200ms, border-color 200ms",
-                  }}
-                >
-                  {copiedCode === activeCode.code
-                    ? <CheckIcon fontSize="small" />
-                    : <ContentCopyIcon fontSize="small" />}
-                </IconButton>
-              </Box>
-              <Typography variant="caption" color="text.secondary">
-                Valid this month only · One redemption per client
-              </Typography>
-            </>
-          )}
-
-          {/* State: already redeemed */}
-          {activeCode && activeCode.is_used && (
-            <Typography variant="body2" color="text.secondary">
-              This month's code has already been redeemed.
-            </Typography>
-            )}
-
-            {activeCode && !limitReached && isBadged && (
-              <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button
-                  variant="text"
-                  size="small"
-                  onClick={() => setConfirmOpen(true)}
-                  sx={{ textTransform: "none", mt: 1.5, alignSelf: "flex-end" }}
-                >
-                  Generate another code for {MONTHS[validMonth]}
-                </Button>
-              </Box>
-            )}
-
-          {/* State: not verified — needs a badge before any code can be issued */}
           {badgeChecked && !isBadged && (
-            <Alert severity="info" sx={{ mt: activeCode ? 1.5 : 0 }}>
+            <Alert severity="info">
               Your account needs a verification badge before you can issue pro bono codes.
               Badges are granted by Super Admin/Paralegal approval.
             </Alert>
           )}
 
-          {/* State: no code yet — show generate form */}
-          {!activeCode && !limitReached && isBadged && (
+          {isBadged && !limitReached && !activeLimitReached && (
             <>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                No code generated for this month yet.
-              </Typography>
               <TextField
                 label="Note (optional)"
                 placeholder="e.g., Low-income client assistance"
@@ -476,9 +398,15 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             </>
           )}
 
-          {/* State: annual limit reached — no generate action available */}
+          {isBadged && !limitReached && activeLimitReached && (
+            <Alert severity="info">
+              You already have {MAX_ACTIVE_CODES} unused pro bono codes. Give one out or wait until
+              one is used or expires.
+            </Alert>
+          )}
+
           {limitReached && settings && isBadged && (
-            <Alert severity="warning" sx={{ mt: activeCode ? 1.5 : 0 }}>
+            <Alert severity="warning">
               You've reached your annual pro bono code limit of {settings.annual_limit} for{" "}
               {settings.valid_year}.
             </Alert>
@@ -543,11 +471,15 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
               >
                 <ListItemText
                   primary={
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {code.valid_period}
+                    <Typography variant="body2" sx={{ fontFamily: "monospace", fontWeight: 600 }}>
+                      {code.code ?? "Unavailable"}
                     </Typography>
                   }
-                  secondary={getStatusChip(code)}
+                  secondary={
+                    <>
+                      {code.valid_period} {getStatusChip(code)}
+                    </>
+                  }
                 />
               </ListItem>
             ))}
@@ -611,40 +543,6 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           </List>
         )}
       </Box>
-      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
-        <DialogTitle>Generate another pro bono code?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            You've already generated your pro bono code for {MONTHS[validMonth]} {validYear}.
-            Are you sure you want to generate another one?
-          </DialogContentText>
-          <TextField
-            label="Note (optional)"
-            placeholder="e.g., Low-income client assistance"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            disabled={generating}
-            size="small"
-            fullWidth
-            sx={{ mt: 2 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)} disabled={generating}>
-            No
-          </Button>
-          <Button
-            variant="contained"
-            onClick={async () => {
-              await generateCode();
-              setConfirmOpen(false);
-            }}
-            disabled={generating}
-          >
-            {generating ? "Generating…" : "Yes, generate"}
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Stack>
   );
 }

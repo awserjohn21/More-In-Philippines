@@ -202,8 +202,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `119` | app download | `119_app_download_links.sql`: table `app_download_links (id, ip_hash, issued_at)` plus an `issued_at` index, one row per signed link to the MoreInLaw Android APK on R2 storage, counted to cap 5 links per visitor and 1,000 per day. Additive only. |
 | `120` | landing-orgs (org federation) | `120_org_federation.sql`: tables `federation_orgs` (each known organization's signed kind-30779 registration, address-proof and peer status), `org_verifications` (this Host's private verifications and notes), `peer_verification_lists` (signed lists cached from approved peers) and the `federation_state` singleton. Additive only. |
 | `121` | dev2 | `121_host_branding_privacy_contact.sql` — `host_branding.privacy_org_name`, `privacy_org_address`, `privacy_contact_name`, `privacy_contact_email` (≤120/400/120/254 chars): operator details shown on the public Privacy Notice. |
+| `123` | dev2 | `123_probono_no_monthly_client_limit.sql` — drops `pro_bono_monthly_usage.unique_user_month`: a client may redeem several pro bono codes in a month; a lawyer is capped at 10 unused codes by the paywall handler instead. 122 is claimed by `prod-repair` on `dev6`. |
 
-Next free number: **122**.
+Next free number: **124**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
