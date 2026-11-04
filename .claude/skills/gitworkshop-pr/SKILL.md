@@ -15,6 +15,13 @@ one branch; its pull request twin is the dated `pr/<branch>-<YYYYMMDD>`.
   twin while its pull request is open and makes a new dated one once it is merged, dropping
   the merged one locally. Never a raw `git push`, `git push --all` or `ngit send`. If it says
   your branch is pushed but the twin is not, tell the user; rerunning `push` finishes it.
+  **A push that opens a pull request needs its title and description**
+  (a new dated twin, or a twin whose first push failed). Draft them following
+  `.github/instructions/github-pr-writing-conventions.instructions.md`, show them to the user,
+  write the body as plain Markdown (no four-backtick fence) to a scratchpad file, then run
+  `pr.sh push --title "…" --body FILE`. A push to a pull request that is already open takes no
+  text; `ngit pr set-subject <id> --subject …` and `ngit pr set-cover-note <id> --body …`
+  change it. People can run `pr.sh push --interactive`, which asks for the text; it needs a terminal.
 - **After a merge:** `webrtc/scripts/gitworkshop/pr.sh sync` merges the base branch into your branch. It never pushes.
   On conflicts, tell the user and stop.
 - **After an amend or rebase:** **ask** before `push --force`; it rewrites public history.

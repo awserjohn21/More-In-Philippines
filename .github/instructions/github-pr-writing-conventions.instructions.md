@@ -45,9 +45,9 @@ Write the PR body in GitHub-flavored Markdown. Keep it concise, organized, and a
 
 ### 🔗 Associated Issue
 
-- Always include this section. Assume a GitHub issue was created before the PR was opened.
+- Always include this section. Assume an issue was created on gitworkshop before the PR was opened.
 - Link exactly one issue per PR by default.
-- Use the label `GitHub Issue:` followed by the full URL.
+- Use the label `Issue:` followed by the full gitworkshop URL.
 - If multiple issues are closed, list each on its own line with its label.
 
 ### 🖥️ Steps to Test Locally
@@ -106,7 +106,7 @@ The body block:
 
 ## 🔗 Associated Issue
 
-- GitHub Issue: https://github.com/org/repo/issues/N   ← always present; fill in the URL
+- Issue: <full gitworkshop issue URL>   ← always present; fill in the URL
 
 ## 🖥️ Steps to Test Locally
 
