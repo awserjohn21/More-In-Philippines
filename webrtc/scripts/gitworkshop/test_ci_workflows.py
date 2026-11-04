@@ -34,6 +34,9 @@ COMMAND_WORDS = {"npm", "cargo", "rustup", "python3", "bash"}
 DRIFT_TEST = "python3 -B webrtc/scripts/gitworkshop/test_ci_workflows.py"
 # Repairs a corrupt restored cache and never fails, so it is not a check.
 REPAIR_SCRIPT = "discard-corrupt-target.sh"
+# A step only GitHub's changes job can switch on. ngit-ci has no changes job and always runs
+# the full Jest, which already includes this step's test, so mirroring it would run it twice.
+GITHUB_SCOPED_STEP = "needs.changes.outputs.version_only == 'true'"
 
 
 def load(path):
@@ -79,6 +82,8 @@ def commands(workflow, job):
     default_wd = spec.get("defaults", {}).get("run", {}).get("working-directory")
     out = []
     for step in spec.get("steps", []):
+        if step.get("if") == GITHUB_SCOPED_STEP:
+            continue
         for line in logical_lines(step.get("run", "")):
             line = normalize(line)
             if is_check(line):
