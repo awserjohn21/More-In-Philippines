@@ -25,7 +25,9 @@ const renderHome = () =>
 
 const mockNavigate = jest.fn();
 
-// Counts card renders: each LawyerCard renders exactly one Avatar.
+// Counts card renders: each LawyerCard renders exactly one Avatar. The top bar's account avatar
+// is left out: its name loads asynchronously and landed inside a counted window on CI, failing
+// the "nothing new" test with a count of 1.
 let mockAvatarRenders = 0;
 jest.mock('@mui/material', () => {
   const actual = jest.requireActual('@mui/material');
@@ -33,7 +35,7 @@ jest.mock('@mui/material', () => {
   return {
     ...actual,
     Avatar: (props: Record<string, unknown>) => {
-      mockAvatarRenders += 1;
+      if (props['data-testid'] !== 'user-avatar') mockAvatarRenders += 1;
       return React.createElement(actual.Avatar, props);
     },
   };
@@ -868,7 +870,11 @@ describe('Client home dashboard', () => {
       let release!: () => void;
       const held = new Promise<void>((resolve) => { release = resolve; });
       mockedApi.get.mockImplementation((url: string) => {
-        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        // Held with the roster so the top bar's own name load lands inside the counted window, as
+        // it does on a loaded CI runner.
+        if (url === '/db_api/user') {
+          return held.then(() => ({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } }));
+        }
         if (url === '/db_api/lawyers') {
           return held.then(() => ({ data: cached.map((l) => ({ id: Number(l.id), npub: l.npub, verified_name: l.legalName })) }));
         }
