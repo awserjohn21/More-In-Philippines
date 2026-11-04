@@ -8,7 +8,8 @@ export default tseslint.config(
   // `src/mls-wasm-pkg` is wasm-pack output: gitignored, rewritten by every `npm run
   // build:mls`, and not ours to style. Linting it reported errors that appeared and vanished
   // with rebuilds rather than with edits, which reads as the branch having broken something.
-  { ignores: ['dist', 'src/mls-wasm-pkg'] },
+  // .remember holds a Claude plugin's temp files, not app code; one broke lint and blocked a push.
+  { ignores: ['dist', 'src/mls-wasm-pkg', '.remember'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
