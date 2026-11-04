@@ -91,7 +91,7 @@ services:
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINs:-https://${DEPLOY_DOMAIN}}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://${DEPLOY_DOMAIN}}
       # Base URL baked into every Super Admin invite link. Without it the backend falls back to
       # https://localhost:5173, so every paralegal invite would point at the recipient's own
       # machine — a link that generates cleanly, looks plausible and goes nowhere.
