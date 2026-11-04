@@ -157,8 +157,10 @@ export async function performNostrLogin<T = unknown>(opts: {
   signer: LoginSigner;
   endpoint: string;
   http?: AxiosInstance;
+  /** Only after the user confirmed that a key with no account should become a client. */
+  registerIfNew?: boolean;
 }): Promise<T> {
-  const { signer, endpoint } = opts;
+  const { signer, endpoint, registerIfNew } = opts;
   const http = opts.http ?? api;
 
   const challenge = await fetchLoginChallenge(signer.npub, http);
@@ -166,7 +168,12 @@ export async function performNostrLogin<T = unknown>(opts: {
 
   const resp = await http.post(
     endpoint,
-    { npub: signer.npub, signature: signed.sig, event: signed },
+    {
+      npub: signer.npub,
+      signature: signed.sig,
+      event: signed,
+      ...(registerIfNew ? { register_if_new: true } : {}),
+    },
     { withCredentials: true }
   );
 

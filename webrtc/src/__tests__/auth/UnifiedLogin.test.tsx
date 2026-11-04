@@ -223,6 +223,67 @@ describe("UnifiedLogin", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/signup");
   });
 
+  describe("registering a key that has no account", () => {
+    const notFound = {
+      isAxiosError: true,
+      response: { status: 404, data: { error: "This key isn't registered", code: "USER_NOT_FOUND" } },
+    };
+    const clientLogin = {
+      status: "ok",
+      role: "client",
+      message: "Login successful",
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      rejection_feedback: null,
+    };
+
+    async function pasteUnregisteredKey() {
+      const user = userEvent.setup();
+      mockPerformNostrLogin.mockReset();
+      mockPerformNostrLogin.mockRejectedValueOnce(notFound);
+      renderAt("/login");
+      await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+      await user.click(screen.getByRole("button", { name: /log in/i }));
+      await screen.findByRole("button", { name: /register this key as a client/i });
+      return user;
+    }
+
+    it("never asks the server to register on the first attempt", async () => {
+      await pasteUnregisteredKey();
+      expect(mockPerformNostrLogin).toHaveBeenCalledTimes(1);
+      expect(mockPerformNostrLogin.mock.calls[0][0].registerIfNew).toBeFalsy();
+    });
+
+    it("names the key it read, so a mistyped one can be spotted before anything is created", async () => {
+      await pasteUnregisteredKey();
+      expect(screen.getByText(/npub1abc/)).toBeInTheDocument();
+    });
+
+    it("signs in again with registerIfNew and lands the new client on /home", async () => {
+      const user = await pasteUnregisteredKey();
+      mockPerformNostrLogin.mockResolvedValueOnce(clientLogin);
+
+      await user.click(screen.getByRole("button", { name: /register this key as a client/i }));
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
+      expect(mockPerformNostrLogin).toHaveBeenCalledTimes(2);
+      expect(mockPerformNostrLogin.mock.calls[1][0]).toMatchObject({
+        signer: NSEC_STUB,
+        endpoint: "/api/login/verify_unified",
+        registerIfNew: true,
+      });
+    });
+
+    it("clears the pasted key once the account is registered", async () => {
+      const user = await pasteUnregisteredKey();
+      mockPerformNostrLogin.mockResolvedValueOnce(clientLogin);
+      await user.click(screen.getByRole("button", { name: /register this key as a client/i }));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+      expect(screen.getByLabelText(/secret key/i, { selector: "input" })).toHaveValue("");
+    });
+  });
+
   it("shows an error for a generic (non-404) failure without a signup link", async () => {
     const user = userEvent.setup();
     mockPerformNostrLogin.mockRejectedValue({
@@ -236,6 +297,7 @@ describe("UnifiedLogin", () => {
 
     expect(await screen.findByText(/invalid signature/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /create an account/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /register this key/i })).not.toBeInTheDocument();
   });
 
   it("warns and does not call the endpoint when no NIP-07 extension is present", async () => {
