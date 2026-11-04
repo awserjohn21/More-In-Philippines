@@ -4,8 +4,8 @@
 //
 // This runs when a client signs in or opens the Dashboard. It goes wrong as: "Could not load
 // lawyers. Please try again." or "No lawyers available right now." when lawyers exist, the lawyers
-// in the wrong order, a lawyer shown as not in their room when they are (room status refreshes
-// every 15 seconds), "Location access denied — showing lawyers in default order." after the
+// in the wrong order, a lawyer shown as offline (no "Join conference") while their app is open (online status
+// refreshes every 15 seconds and counts a lawyer who pinged in the last 150 seconds), "Location access denied — showing lawyers in default order." after the
 // location prompt is refused, or a consultation card with the wrong status (Ready, Upcoming,
 // Completed, Cancelled).
 
@@ -917,8 +917,8 @@ function CHome() {
   // gate, so any logged-in client can read it). Each lawyer's static room id
   // equals their user id (see create_room_for_user in the Rust backend), so
   // matching room_id === lawyer.id gives the real, joinable room — no seed
-  // data involved. Polled every 15s so "active" reflects the lawyer actually
-  // being in-room right now, not a stale snapshot.
+  // data involved. Polled every 15s; "active" means the lawyer is online (their app
+  // pinged within 150s), not that anyone is in the room.
   useEffect(() => {
     let cancelled = false;
     const fetchRooms = async () => {

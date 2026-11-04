@@ -203,8 +203,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `120` | landing-orgs (org federation) | `120_org_federation.sql`: tables `federation_orgs` (each known organization's signed kind-30779 registration, address-proof and peer status), `org_verifications` (this Host's private verifications and notes), `peer_verification_lists` (signed lists cached from approved peers) and the `federation_state` singleton. Additive only. |
 | `121` | dev2 | `121_host_branding_privacy_contact.sql` — `host_branding.privacy_org_name`, `privacy_org_address`, `privacy_contact_name`, `privacy_contact_email` (≤120/400/120/254 chars): operator details shown on the public Privacy Notice. |
 | `123` | dev2 | `123_probono_no_monthly_client_limit.sql` — drops `pro_bono_monthly_usage.unique_user_month`: a client may redeem several pro bono codes in a month; a lawyer is capped at 10 unused codes by the paywall handler instead. 122 is claimed by `prod-repair` on `dev6`. |
+| `124` | dev2 | `124_room_host_last_seen.sql` — `rooms.host_last_seen_at` (timestamptz, nullable): the lawyer app's last presence heartbeat; the client Dashboard shows "Join conference" while it is within 150 seconds. Additive only. |
 
-Next free number: **124**.
+Next free number: **125**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

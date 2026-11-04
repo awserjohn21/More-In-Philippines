@@ -27,6 +27,7 @@ jest.mock('../../components/Utils/apiClient', () => ({
     get: jest.fn(),
     post: jest.fn(),
   },
+  extractApiError: jest.fn(() => 'error'),
 }));
 
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({

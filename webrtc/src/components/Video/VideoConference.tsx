@@ -7,6 +7,7 @@ import {
   Box,
   Typography,
   Avatar,
+  Chip,
   IconButton,
   Button,
   Tooltip,
@@ -58,6 +59,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
+import { mergeKnock, type KnockRequest } from "./knockRequests";
 import SessionEndingWarning from "./SessionEndingWarning";
 import PresenceLinkBanner from "./PresenceLinkBanner";
 import { stateAfterDrop, type PresenceLinkState } from "./presenceLink";
@@ -273,6 +275,8 @@ interface PresenceMessage {
   type: string;
   from?: string;
   displayName?: string;
+  /** On "knock": the knocking account, so two clients with one name stay two rows. */
+  userId?: number | null;
   message?: string;
   participants?: Record<string, string>;
   /** Stable Nostr identity of the peer named in `from`/join payloads — used to key
@@ -741,7 +745,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
-  const [knockRequests, setKnockRequests] = useState<{ peerId: string; displayName: string }[]>([]);
+  const [knockRequests, setKnockRequests] = useState<KnockRequest[]>([]);
+  const [knockPanelHidden, setKnockPanelHidden] = useState(false);
   const [isHostAbsent, setIsHostAbsent] = useState(false);
   const [sessionEnded, setSessionEnded] = useState(false);
   /** Why the session ended, straight from the server. Drives the overlay's wording — a session
@@ -2770,7 +2775,10 @@ const buildDspChainSafe = async (
   const knockCountRef = useRef(0);
   useEffect(() => {
     if (role !== "admin") return;
-    if (knockRequests.length > knockCountRef.current) playKnockSound();
+    if (knockRequests.length > knockCountRef.current) {
+      playKnockSound();
+      setKnockPanelHidden(false);
+    }
     knockCountRef.current = knockRequests.length;
   }, [knockRequests.length, role]);
 
@@ -3554,14 +3562,9 @@ const buildDspChainSafe = async (
       }
 
       if (type === "knock" && role === "admin" && from) {
-        setKnockRequests((prev) => {
-          if (prev.some((r) => r.peerId === from)) return prev;
-          // Replace any existing entry with the same display name (handles client refresh —
-          // new peerId, same person) so the lawyer never sees two rows for one person.
-          const name = msg.displayName || "Participant";
-          const deduped = prev.filter((r) => r.displayName !== name);
-          return [...deduped, { peerId: from, displayName: name }];
-        });
+        setKnockRequests((prev) =>
+          mergeKnock(prev, { peerId: from, displayName: msg.displayName || "Participant", userId: msg.userId }),
+        );
         return;
       }
 
@@ -5805,9 +5808,22 @@ const buildDspChainSafe = async (
 
       {/* ── Knock notifications (lawyer only) ──────────────────── */}
       {knockRequests.length > 0 && participantList.length < 5 && (
+        knockPanelHidden ? (
+        <Chip
+          className="knock-panel"
+          icon={<MeetingRoomIcon />}
+          label={`${knockRequests.length} waiting`}
+          color="warning"
+          onClick={() => setKnockPanelHidden(false)}
+          sx={{ position: "fixed", top: 20, right: 8, zIndex: 2100, fontWeight: 700 }}
+        />
+        ) : (
         <Box className="knock-panel" sx={{
-          position: "fixed", top: 2.5, right: 2.5, zIndex: 2100,
-          maxWidth: 360, width: "100%",
+          position: "fixed", top: 20, zIndex: 2100,
+          // Phones: inset from both edges. A fixed 100% width plus a right offset used to push
+          // the panel off the left edge.
+          left: { xs: 8, sm: "auto" }, right: { xs: 8, sm: 20 },
+          width: { xs: "auto", sm: 360 },
           display: "flex", flexDirection: "column", gap: 1.5,
           animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",
           "@keyframes knock-slide-in": {
@@ -5829,6 +5845,9 @@ const buildDspChainSafe = async (
             }}>
               {knockRequests.length}
             </Typography>
+            <IconButton size="small" aria-label="Hide waiting list" onClick={() => setKnockPanelHidden(true)}>
+              <CloseIcon fontSize="small" />
+            </IconButton>
           </Box>
 
           {knockRequests.map((req) => (
@@ -5908,6 +5927,7 @@ const buildDspChainSafe = async (
             </Box>
           ))}
         </Box>
+        )
       )}
     </Box>
   );

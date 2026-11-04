@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 
 /// Information about a chat or conference room.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub struct RoomInfo {
     /// Unique identifier for the room.
     pub room_id: i32,

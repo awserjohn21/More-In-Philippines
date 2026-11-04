@@ -932,7 +932,8 @@ CREATE TABLE public.rooms (
     room_name character varying(255) NOT NULL,
     user_count integer NOT NULL,
     active boolean DEFAULT false NOT NULL,
-    session_epoch integer DEFAULT 1 NOT NULL
+    session_epoch integer DEFAULT 1 NOT NULL,
+    host_last_seen_at timestamp with time zone
 );
 
 

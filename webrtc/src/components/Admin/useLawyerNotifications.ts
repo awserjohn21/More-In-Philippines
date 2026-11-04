@@ -19,7 +19,7 @@ import { fetchNotifications, markNotificationRead, type NotificationItem } from 
  * "gone once handled" rule the other sources get for free from their own queries.
  */
 
-export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder" | "payment";
+export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder" | "payment" | "room";
 
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
  *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
@@ -38,6 +38,7 @@ const RELEVANT_NOTIF_TYPES = new Set([
   "referral_accepted",
   "referral_declined",
   "payment_received",
+  "room_knock",
 ]);
 
 export interface LawyerNotification {
@@ -200,7 +201,7 @@ export function useLawyerNotifications() {
         }
         const parsedBody = (() => {
           try {
-            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number }) : {};
+            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number; client_name?: string }) : {};
           } catch { return {}; }
         })();
         const clientNpub = parsedBody.client_npub;
@@ -228,6 +229,14 @@ export function useLawyerNotifications() {
                   ? ["referral", "Referral accepted", "A colleague took over the matter you referred. Settle any fee with them in chat.", "/admin/counsel"]
                   : n.notif_type === "referral_declined"
                     ? ["referral", "Referral declined", "A colleague declined the matter you referred. It is still yours.", "/admin/counsel"]
+                    : n.notif_type === "room_knock"
+                      // The room id is the lawyer's own, so the dashboard's Join room is the way in.
+                      ? [
+                          "room",
+                          "A client is waiting in your room",
+                          `${parsedBody.client_name ?? "A client"} is waiting in your room.`,
+                          "/admin/dashboard",
+                        ]
                     : n.notif_type === "payment_received"
                       ? [
                           "payment",

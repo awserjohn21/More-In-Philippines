@@ -80,7 +80,10 @@ pub async fn create_room_for_user(
     Ok(())
 }
 
-/// Lists every room and whether it is active, so the Dashboard can show a lawyer as in their room.
+/// Seconds a lawyer's last heartbeat keeps them "online": two missed 60s pings.
+pub const LAWYER_ONLINE_WINDOW_SECS: f64 = 150.0;
+
+/// Lists every room and whether its lawyer is online, so the Dashboard can offer to join.
 ///
 /// Fetches a list of all existing rooms.
 ///
@@ -89,10 +92,14 @@ pub async fn get_rooms(
     _req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(
-        RoomInfo,
-        "SELECT room_id, room_name, user_count, active FROM rooms"
+    // `active` means the lawyer's app pinged recently, not that anyone is in the room: only a
+    // fresh login used to set it and a closed tab never cleared it.
+    let result = sqlx::query_as::<_, RoomInfo>(
+        "SELECT room_id, room_name, user_count,
+                COALESCE(host_last_seen_at > now() - make_interval(secs => $1), false) AS active
+         FROM rooms",
     )
+    .bind(LAWYER_ONLINE_WINDOW_SECS)
     .fetch_all(pool.get_ref())
     .await;
 
