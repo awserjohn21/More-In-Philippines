@@ -46,6 +46,11 @@ pub struct VerifyLoginRequest {
     /// token in the response body. Absent from the web login.
     #[serde(default)]
     pub client: LoginClient,
+    /// The user was shown that this key has no account and chose to register it as a client.
+    /// Absent means an unknown key is refused with `USER_NOT_FOUND`, so pasting a mistyped key
+    /// can never create an account by itself.
+    #[serde(default)]
+    pub register_if_new: bool,
 }
 
 /// Body of `POST /api/login/refresh` for a caller that cannot send the refresh cookie.
@@ -391,4 +396,26 @@ pub struct InnerData {
 pub struct DocSigning {
     /// Path or identifier for the key file used for signing.
     pub key_file: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BODY: &str = r#"{"npub":"npub1x","signature":"sig","event":
+        {"kind":22242,"created_at":1,"tags":[],"content":"c","pubkey":"ab"}}"#;
+
+    #[test]
+    fn a_login_body_without_register_if_new_does_not_register() {
+        let req: VerifyLoginRequest = serde_json::from_str(BODY).unwrap();
+        assert!(!req.register_if_new);
+    }
+
+    #[test]
+    fn register_if_new_is_read_when_sent() {
+        let mut body: serde_json::Value = serde_json::from_str(BODY).unwrap();
+        body["register_if_new"] = serde_json::json!(true);
+        let req: VerifyLoginRequest = serde_json::from_value(body).unwrap();
+        assert!(req.register_if_new);
+    }
 }

@@ -18,6 +18,9 @@ services:
     # readable without root. Check with: getent group systemd-journal
     group_add:
       - "${JOURNAL_GID:-999}"
+      # 999 is also ngit-ci's group inside the CI coordinator, which may read
+      # act's output (the act guard writes it with umask 027). Compose refuses
+      # the same group twice; if the two ever differ, add the coordinator's.
     volumes:
       - data:/data
       - /var/log/journal:/var/log/journal:ro
@@ -25,6 +28,14 @@ services:
       # Optional: a read-only Google Cloud key (deploy-monitor.json) turns on
       # naming who deployed, from the audit log. See README.md.
       - ./secrets:/secrets:ro
+      # act's output as a CI run goes, the only place a job's state shows
+      # before ngit-ci publishes every job's result at the end of the run.
+      - type: volume
+        source: ngit-ci-data
+        target: /act-logs
+        read_only: true
+        volume:
+          subpath: act-logs
     read_only: true
     tmpfs:
       - /tmp
@@ -35,3 +46,6 @@ services:
 
 volumes:
   data:
+  ngit-ci-data:
+    external: true
+    name: ngit-ci_coordinator-data

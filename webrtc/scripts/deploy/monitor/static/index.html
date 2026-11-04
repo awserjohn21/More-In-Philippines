@@ -755,29 +755,34 @@ function renderRun() {
 function renderJobPanel(r, job) {
   const panel = $("job-panel");
   if (!job) { panel.innerHTML = `<div class="job-empty">Pick a job to see its steps.</div>`; renderedPanel = null; return; }
-  const key = `${r.id}/${job.name}`, finished = !["pending", "running"].includes(job.state);
+  const key = `${r.id}/${job.name}`, finished = !["pending", "running"].includes(job.state), live = job.state === "running";
   const log = logs.get(key);
   if (finished && (!log || log.state !== job.state)) loadLog(r, job);
-  const stamp = `${key}:${job.state}:${log ? (log.loading ? "loading" : "ready") : "none"}`;
+  else if (live && (!log || (!log.loading && Date.now() - log.at >= LIVE_LOG_MS))) loadLog(r, job);
+  // A live log keeps its steps on screen while the next copy loads, so only a new copy redraws it.
+  const stamp = `${key}:${job.state}:${!log ? "none" : log.steps ? log.at : log.loading ? "loading" : "empty"}`;
   if (renderedPanel === stamp) return;
   renderedPanel = stamp;
   const word = {success: "Succeeded", failure: "Failed", running: "Running", pending: "Waiting to start", "not-run": "Did not run"}[job.state] || RUN_WORD[job.state] || job.state;
   let body;
-  if (!finished) body = `<div class="job-empty">${job.state === "running" ? "This job is still running. Its log appears here when it finishes." : "This job hasn't started yet."}</div>`;
-  else if (!log || log.loading) body = `<div class="job-empty">Loading the log…</div>`;
-  else if (!log.steps) body = `<div class="job-empty">ngit-ci didn't publish a log for this job.</div>`;
-  else body = log.steps.map((s, i) => stepHtml(key, s, i)).join("");
+  if (!finished && !live) body = `<div class="job-empty">This job hasn't started yet.</div>`;
+  else if (!log || (log.loading && !log.steps)) body = `<div class="job-empty">Loading the log…</div>`;
+  else if (!log.steps) body = `<div class="job-empty">${live ? "This job is running, but the runner's output can't be read yet. Its log appears here when it finishes."
+    : "ngit-ci didn't publish a log for this job."}</div>`;
+  else body = log.steps.map((s, i) => stepHtml(key, s, i, live && i === log.steps.length - 1)).join("");
   // A log cut to its tail ("Earlier output") leaves out most steps, so its steps don't add up to the job's time.
   const whole = log && log.steps && log.steps.length && log.steps[0].name !== "Earlier output";
   const secs = whole ? log.steps.reduce((t, s) => t + (s.secs || 0), 0) : null;
-  panel.innerHTML = `<div class="job-head"><h2>${esc(job.name)}</h2><p>${word}${secs ? ` in ${dur(secs)}` : ""}</p></div>${body}`;
+  panel.innerHTML = `<div class="job-head"><h2>${esc(job.name)}</h2><p>${word}${live ? (log && log.steps ? ", live from the runner" : "") : secs ? ` in ${dur(secs)}` : ""}</p></div>${body}`;
   panel.querySelectorAll("details.step").forEach((d) => d.addEventListener("toggle", () => openSteps.set(d.dataset.key, d.open)));
   panel.querySelectorAll(".show-all").forEach((b) => { b.onclick = () => { showAll.add(b.dataset.key); renderedPanel = null; renderJobPanel(r, job); }; });
 }
 const LOG_LIMIT = 200;
-function stepHtml(key, s, i) {
-  const k = `${key}#${i}`, kind = s.state === "failure" ? "failure" : s.state === "success" ? "success" : "neutral";
-  const open = openSteps.has(k) ? openSteps.get(k) : kind === "failure";
+// ngit-ci publishes a job's log only when the whole run ends, so a running job's log is read from the runner's copy.
+const LIVE_LOG_MS = 5000;
+function stepHtml(key, s, i, current) {
+  const k = `${key}#${i}`, kind = current ? "running" : s.state === "failure" ? "failure" : s.state === "success" ? "success" : "neutral";
+  const open = openSteps.has(k) ? openSteps.get(k) : kind === "failure" || current;
   const lines = s.lines || [], cut = showAll.has(k) ? 0 : Math.max(0, lines.length - LOG_LIMIT);
   const shown = lines.slice(cut).map((l, j) => `<div><span class="ln">${cut + j + 1}</span><span${/❌|exitcode|error/i.test(l) ? ' class="err"' : ""}>${esc(l)}</span></div>`).join("");
   return `<details class="step" data-key="${esc(k)}"${open ? " open" : ""}><summary>${ui("chevron", "chev")}${st(kind)}<span class="sname">${esc(s.name)}</span>
@@ -786,14 +791,14 @@ function stepHtml(key, s, i) {
     <div class="log">${shown || `<div><span class="ln"></span><span>No output.</span></div>`}</div></details>`;
 }
 async function loadLog(r, job) {
-  const key = `${r.id}/${job.name}`;
-  logs.set(key, {state: job.state, loading: true});
+  const key = `${r.id}/${job.name}`, prev = logs.get(key);
+  logs.set(key, {state: job.state, loading: true, at: Date.now(), steps: prev && prev.state === job.state ? prev.steps : null});
   try {
     const res = await fetch(`api/job-log?run=${encodeURIComponent(r.id)}&job=${encodeURIComponent(job.name)}`, {cache: "no-store"});
     const data = await res.json();
-    logs.set(key, {state: job.state, steps: data.steps || null});
+    logs.set(key, {state: job.state, at: Date.now(), steps: data.steps || null});
   } catch (e) {
-    logs.set(key, {state: job.state, steps: null});
+    logs.set(key, {state: job.state, at: Date.now(), steps: null});
   }
   if (view === "run" && r.id.startsWith(runKey || "~") && selectedJob === job.name) renderJobPanel(r, job);
 }
@@ -974,6 +979,7 @@ $("toast").onclick = () => { $("toast").hidden = true; };
 route();
 connect();
 setInterval(tick, 1000);
+setInterval(() => { if (view === "run") renderRun(); }, LIVE_LOG_MS);
 </script>
 </body>
 </html>
