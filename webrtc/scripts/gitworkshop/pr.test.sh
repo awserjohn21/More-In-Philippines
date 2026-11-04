@@ -19,7 +19,8 @@ ROOT_TMP="${TMPDIR:-/tmp}"
 PASS=0
 FAIL=0
 
-fail() { echo "    $*"; return 1; }
+# Ends the test: with `return` a failed check mid-test passed whenever the last line did.
+fail() { echo "    $*"; exit 1; }
 
 w() { git -C "$T/work" "$@"; }
 
@@ -282,7 +283,9 @@ t_push_opening_needs_title_and_body() {
 t_push_sends_the_title_as_an_option_and_the_description_through_ngit() {
   own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
   opt refs/heads/pr/dev4-20261103 "title=Add x" >/dev/null || fail "no title: $(cat "$T/options")"
-  grep -q "description=" "$T/options" && fail "the description went as a push option"
+  # ngit refuses a title without a description; the Markdown one would arrive octal-escaped.
+  opt refs/heads/pr/dev4-20261103 "description=Add x" >/dev/null || fail "no description option: $(cat "$T/options")"
+  grep -q "description=.*Summary" "$T/options" && fail "the Markdown description went as a push option"
   grep -q "^refs/heads/dev4 " "$T/options" && fail "options sent with the own branch"
   grep -q "^pr set-cover-note 0*1 --body ## 📋 Summary" "$T/ngit.log" || fail "no cover note: $(cat "$T/ngit.log")"
   for h in "🔗 Associated Issue" "🖥️ Steps to Test Locally" "✅ Steps to Test"; do
@@ -449,7 +452,7 @@ HOOK
   git -C "$T/work" fetch -q origin
   git -C "$T/work" branch -q -u origin/main-dev
   git -C "$T/work" remote set-head origin main-dev >/dev/null
-  if "$t" >"$T/why" 2>&1; then
+  if ( "$t" ) >"$T/why" 2>&1; then
     PASS=$((PASS + 1)); echo "PASS $t"
   else
     FAIL=$((FAIL + 1)); echo "FAIL $t"

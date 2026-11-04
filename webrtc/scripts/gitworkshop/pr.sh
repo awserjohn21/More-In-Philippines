@@ -187,10 +187,10 @@ EOF
     else
       refuse "opening $twin needs a title and description: pass --title and --body FILE, or --interactive"
     fi
-    # Only the title travels as a push option. git writes every non-ASCII byte of a
-    # push option as an octal escape and ngit does not decode it, so the emojis in
-    # the headings arrived as digits; the description is set through ngit instead.
-    pr_opts=(-o "title=$title")
+    # git writes every non-ASCII byte of a push option as an octal escape and ngit does
+    # not decode it, so the emojis in the headings arrived as digits; the description is
+    # set through ngit instead. ngit refuses a title alone, so the title stands in for it.
+    pr_opts=(-o "title=$title" -o "description=$title")
   elif [[ "$has_title" == 1 || "$interactive" == 1 ]]; then
     refuse "$twin is already open: change its text with ngit pr set-subject and ngit pr set-cover-note"
   fi
