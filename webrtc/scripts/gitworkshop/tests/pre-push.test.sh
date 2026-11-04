@@ -129,10 +129,18 @@ t_a_deletion_is_not_checked() {
   gpush "$GW" :topic || fail "$(cat "$T/out")"
 }
 
-t_no_real_files_refuses_the_push() {
+t_no_real_files_skips_the_comparison_with_a_warning() {
   unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
-  if gpush "$GW" main; then fail "pushed with nothing to check against"; return; fi
-  grep -q "no real dump.sql" "$T/out" || fail "$(cat "$T/out")"
+  gpush "$GW" main || { fail "$(cat "$T/out")"; return; }
+  grep -q "skipping the real-data comparison" "$T/out" || fail "no warning: $(cat "$T/out")"
+}
+
+t_no_real_files_still_refuses_a_name_that_is_not_an_npub() {
+  unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
+  GIT_AUTHOR_NAME="Juan D." GIT_AUTHOR_EMAIL=juan@gmail.com GIT_COMMITTER_NAME="Juan D." GIT_COMMITTER_EMAIL=juan@gmail.com \
+    git -C "$T/src" commit -q --allow-empty -m "by a person"
+  if gpush "$GW" main; then fail "pushed a real name"; return; fi
+  grep -q "not an npub" "$T/out" || fail "$(cat "$T/out")"
 }
 
 t_the_clones_own_real_files_are_used_by_default() {
@@ -146,11 +154,12 @@ t_the_clones_own_real_files_are_used_by_default() {
   grep -q "docs/note.md" "$T/out" || fail "$(cat "$T/out")"
 }
 
-t_real_files_that_are_the_made_up_copy_refuse_the_push() {
+t_real_files_that_are_the_made_up_copy_are_skipped_with_a_warning() {
   mkdir -p "$T/src/webrtc/ci/ngit/db"
   cp "$FIX/made-up.sql" "$T/src/webrtc/ci/ngit/db/dump.sql"
   cp "$FIX/made-up.sql" "$T/private/dump.sql"
-  if gpush "$GW" main; then fail "checked against the made-up copy"; return; fi
+  gpush "$GW" main || { fail "$(cat "$T/out")"; return; }
+  grep -q "skipping the real-data comparison" "$T/out" || fail "no warning: $(cat "$T/out")"
   grep -q "is the made-up copy" "$T/out" || fail "$(cat "$T/out")"
 }
 
@@ -242,6 +251,21 @@ t_merging_a_pull_request_this_clone_never_fetched_is_refused() {
   merge_a_submission || return
   if gpush gw main; then fail "pushed the submission's identity"; return; fi
   grep -q "Display Name <$DEV_NPUB>" "$T/out" || fail "$(cat "$T/out")"
+}
+
+# An old guard moved aside by a reinstall used to be run as its own "previous" hook, forever.
+t_an_old_guard_left_as_previous_is_not_run() {
+  cp "$TOOLS/hooks/pre-push" "$T/src/.git/hooks/pre-push.previous"
+  timeout 20 git -C "$T/src" push "$T/plain.git" main >"$T/out" 2>&1 \
+    || { fail "hung or refused: $(cat "$T/out")"; return; }
+}
+
+t_a_foreign_previous_hook_still_runs_and_can_refuse() {
+  printf '#!/bin/sh\nexit 1\n' >"$T/src/.git/hooks/pre-push.previous"
+  chmod +x "$T/src/.git/hooks/pre-push.previous"
+  if timeout 20 git -C "$T/src" push "$T/plain.git" main >"$T/out" 2>&1; then
+    fail "ignored the foreign previous hook's refusal"
+  fi
 }
 
 t_other_remotes_do_not_check_identities() {

@@ -85,6 +85,14 @@ describe('VdBridgeNavigator in the MoreInLaw web view', () => {
     expect(completeBridgeLogin).not.toHaveBeenCalled();
   });
 
+  it('hides the page behind the question with the app\'s own dark background', async () => {
+    renderAt('');
+    void ask()(payload);
+    await screen.findByText('Sign in from the MoreInLaw app?');
+    const backdrop = document.querySelector('.MuiBackdrop-root') as HTMLElement;
+    expect(backdrop).toHaveStyle({ backgroundColor: 'rgb(18, 24, 27)' });
+  });
+
   it('answers no on Cancel', async () => {
     renderAt('');
     const answer = ask()(payload);

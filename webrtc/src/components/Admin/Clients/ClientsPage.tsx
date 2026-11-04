@@ -104,6 +104,7 @@ function PendingRequest({
   showPassedTag: boolean;
   onDecide: (id: number, action: "confirm" | "decline") => void;
 }) {
+  const embedded = useIsEmbedded();
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
   const [loadingProof, setLoadingProof] = useState(false);
@@ -127,7 +128,7 @@ function PendingRequest({
   };
 
   return (
-    <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: "8px", p: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) } : { border: "1px solid", borderColor: "warning.main" }), borderRadius: "8px", p: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
       <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
         <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
           <Typography sx={{ fontWeight: 600 }}>
@@ -149,7 +150,7 @@ function PendingRequest({
           <Typography variant="body2" color="text.secondary">No payment proof attached</Typography>
         )}
         {proofUrl && (
-          <Box component="img" src={proofUrl} alt="Payment proof" sx={{ display: "block", mt: 1, maxWidth: "100%", borderRadius: 1, border: "1px solid", borderColor: "divider" }} />
+          <Box component="img" src={proofUrl} alt="Payment proof" sx={{ display: "block", mt: 1, maxWidth: "100%", borderRadius: 1, ...(!embedded && { border: "1px solid", borderColor: "divider" }) }} />
         )}
         {proofError && <Alert severity="warning" sx={{ py: 0, mt: 1 }}>{proofError}</Alert>}
       </Box>
@@ -193,8 +194,9 @@ function SessionRow({ booking, status, now }: { booking: LawyerBooking; status: 
 }
 
 function Stat({ label, value, color }: { label: string; value: string; color?: string }) {
+  const embedded = useIsEmbedded();
   return (
-    <Box sx={{ border: 1, borderColor: "divider", borderRadius: "8px", px: 1.75, py: 1.25, minWidth: 0 }}>
+    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.text.primary, 0.06) } : { border: 1, borderColor: "divider" }), borderRadius: "8px", px: 1.75, py: 1.25, minWidth: 0 }}>
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.68rem" }}>
         {label}
       </Typography>
@@ -218,6 +220,7 @@ function ClientFile({
   onBack: () => void;
   onAnswered: () => void;
 }) {
+  const embedded = useIsEmbedded();
   const [bookings, setBookings] = useState<LawyerBooking[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   /** The slot currently being decided, so only its own buttons disable. */
@@ -350,7 +353,7 @@ function ClientFile({
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, mb: 1.25 }}>
             Sessions
           </Typography>
-          <Box sx={{ border: 1, borderColor: "divider", borderRadius: "8px", overflow: "hidden" }}>
+          <Box sx={{ ...(!embedded && { border: 1, borderColor: "divider" }), borderRadius: "8px", overflow: "hidden" }}>
             {sessions.slice(0, SESSIONS_SHOWN).map(({ b, status }) => (
               <SessionRow key={b.id} booking={b} status={status} now={now} />
             ))}
@@ -592,11 +595,11 @@ export default function ClientsPage() {
                             <Box component="span" sx={{ flex: 1, minWidth: 0, fontFamily: SERIF, fontSize: 17, fontWeight: 600, lineHeight: 1.2, overflowWrap: "anywhere" }}>
                               {label.text}
                             </Box>
-                            <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
+                            <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
                               {status.label}
                             </Box>
                           </Box>
-                          <Box component="span" sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", pt: 1.25, borderTop: 1, borderColor: "divider", fontSize: 13, color: "text.secondary" }}>
+                          <Box component="span" sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", pt: 1.25, fontSize: 13, color: "text.secondary" }}>
                             <Box component="span" sx={{ display: "flex", gap: 0.5 }}>
                               <span>Consults</span>
                               <Box component="span" sx={{ fontFamily: MONO, color: "text.primary", fontWeight: 500 }}>{m.consultations}</Box>

@@ -13,28 +13,19 @@ use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::host_branding::{
     decode_data_url, validate_banner_headline, validate_banner_image, validate_color,
-    validate_icon_key, validate_logo_data_url, validate_product_name, validate_welcome_line,
-    HostBrandingResponse, UpdateHostBrandingRequest,
+    validate_icon_key, validate_logo_data_url, validate_privacy_contact_email,
+    validate_privacy_contact_name, validate_privacy_org_address, validate_privacy_org_name,
+    validate_product_name, validate_welcome_line, HostBrandingResponse, UpdateHostBrandingRequest,
 };
-
-type BrandingRow = (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
 
 const SELECT_COLS: &str =
     "product_name, welcome_line, accent_color, sidebar_color, highlight_color, \
-                           icon_key, logo_data_url, banner_headline, banner_image_data_url";
+                           icon_key, logo_data_url, banner_headline, banner_image_data_url, \
+                           privacy_org_name, privacy_org_address, privacy_contact_name, \
+                           privacy_contact_email";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
-    let row: Option<BrandingRow> = sqlx::query_as(&format!(
+    let row: Option<HostBrandingResponse> = sqlx::query_as(&format!(
         "SELECT {SELECT_COLS} FROM host_branding WHERE id = 1"
     ))
     .fetch_optional(pool)
@@ -45,28 +36,7 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     })?;
 
     // A missing row is the default branding, not an error: the instance simply looks as built.
-    let (
-        product_name,
-        welcome_line,
-        accent_color,
-        sidebar_color,
-        highlight_color,
-        icon_key,
-        logo_data_url,
-        banner_headline,
-        banner_image_data_url,
-    ) = row.unwrap_or_default();
-    Ok(HostBrandingResponse {
-        product_name,
-        welcome_line,
-        accent_color,
-        sidebar_color,
-        highlight_color,
-        icon_key,
-        logo_data_url,
-        banner_headline,
-        banner_image_data_url,
-    })
+    Ok(row.unwrap_or_default())
 }
 
 /// 400 carrying a machine code so the frontend can point at the offending field.
@@ -140,6 +110,14 @@ pub async fn update_host_branding(
         .map_err(|m| bad_field("INVALID_BANNER_HEADLINE", m))?;
     let banner_image = validate_banner_image(body.banner_image_data_url.as_ref())
         .map_err(|m| bad_field("INVALID_BANNER_IMAGE", m))?;
+    let privacy_org = validate_privacy_org_name(body.privacy_org_name.as_ref())
+        .map_err(|m| bad_field("INVALID_PRIVACY_CONTACT", m))?;
+    let privacy_addr = validate_privacy_org_address(body.privacy_org_address.as_ref())
+        .map_err(|m| bad_field("INVALID_PRIVACY_CONTACT", m))?;
+    let privacy_cname = validate_privacy_contact_name(body.privacy_contact_name.as_ref())
+        .map_err(|m| bad_field("INVALID_PRIVACY_CONTACT", m))?;
+    let privacy_email = validate_privacy_contact_email(body.privacy_contact_email.as_ref())
+        .map_err(|m| bad_field("INVALID_PRIVACY_CONTACT", m))?;
 
     let (name_set, name_val) = name.to_bind();
     let (welcome_set, welcome_val) = welcome.to_bind();
@@ -150,6 +128,10 @@ pub async fn update_host_branding(
     let (logo_set, logo_val) = logo.to_bind();
     let (headline_set, headline_val) = banner_headline.to_bind();
     let (banner_img_set, banner_img_val) = banner_image.to_bind();
+    let (p_org_set, p_org_val) = privacy_org.to_bind();
+    let (p_addr_set, p_addr_val) = privacy_addr.to_bind();
+    let (p_cname_set, p_cname_val) = privacy_cname.to_bind();
+    let (p_email_set, p_email_val) = privacy_email.to_bind();
 
     // The row is seeded by the migration, but an ON CONFLICT upsert means a database that
     // somehow lost it still takes the write rather than silently updating nothing.
@@ -157,8 +139,11 @@ pub async fn update_host_branding(
         "INSERT INTO host_branding (id, product_name, accent_color, sidebar_color,
                                     highlight_color, icon_key, logo_data_url,
                                     welcome_line, banner_headline, banner_image_data_url,
+                                    privacy_org_name, privacy_org_address,
+                                    privacy_contact_name, privacy_contact_email,
                                     updated_by_user_id, updated_at)
-         VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19, $13, now())
+         VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19,
+                 $21, $23, $25, $27, $13, now())
          ON CONFLICT (id) DO UPDATE SET
              product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
              accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
@@ -170,6 +155,13 @@ pub async fn update_host_branding(
              banner_headline = CASE WHEN $16 THEN $17 ELSE host_branding.banner_headline END,
              banner_image_data_url =
                  CASE WHEN $18 THEN $19 ELSE host_branding.banner_image_data_url END,
+             privacy_org_name = CASE WHEN $20 THEN $21 ELSE host_branding.privacy_org_name END,
+             privacy_org_address =
+                 CASE WHEN $22 THEN $23 ELSE host_branding.privacy_org_address END,
+             privacy_contact_name =
+                 CASE WHEN $24 THEN $25 ELSE host_branding.privacy_contact_name END,
+             privacy_contact_email =
+                 CASE WHEN $26 THEN $27 ELSE host_branding.privacy_contact_email END,
              updated_by_user_id = $13,
              updated_at         = now()",
     )
@@ -192,6 +184,14 @@ pub async fn update_host_branding(
     .bind(headline_val)
     .bind(banner_img_set)
     .bind(banner_img_val)
+    .bind(p_org_set)
+    .bind(p_org_val)
+    .bind(p_addr_set)
+    .bind(p_addr_val)
+    .bind(p_cname_set)
+    .bind(p_cname_val)
+    .bind(p_email_set)
+    .bind(p_email_val)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -220,6 +220,10 @@ pub async fn update_host_branding(
                 "logo_changed": logo_set,
                 "banner_headline_changed": headline_set,
                 "banner_image_changed": banner_img_set,
+                "privacy_org_name_changed": p_org_set,
+                "privacy_org_address_changed": p_addr_set,
+                "privacy_contact_name_changed": p_cname_set,
+                "privacy_contact_email_changed": p_email_set,
             })),
         },
     )

@@ -1,0 +1,127 @@
+# Deploy monitor
+
+A read-only page on the mini PC (`serverlan`) that shows where a deploy stands,
+what each server runs and how healthy it is, and what ngit-ci is running for
+MoreInLaw - Online and Offline: **http://serverlan.local:8787**. For scripts:
+`/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
+CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
+servers' health checks with 90 days of history at `/api/health`.
+
+The page is live: it holds `/api/stream` open and redraws on every change,
+with no refresh. CI follows the relays as events arrive; the deploy sources
+are checked every 10 seconds.
+
+Four tabs sit in a sidebar (across the top on a phone), each with its status
+beside it. Links open a tab (`#overview`, `#servers`, `#health`, `#ci`,
+`#ci-online`, `#ci-offline`) or a CI run (`#run-` and the run's first 8 hex
+characters). Night mode, at the foot of the sidebar, switches between Auto (the
+device's setting), Light and Dark, remembered per browser. The finer facts
+(check interval, typical times, coordinator heartbeat, audit log) sit behind
+**About this page**.
+
+- **Overview**: one sentence saying what the auto deploy is doing (with the
+  step, a progress bar and the expected finish while deploying), one warning
+  line ("and N more"), a tile each for the test server, production and Online
+  and Offline CI, and the five latest deploys and runs. Every tile and item
+  opens its detail.
+- **Servers**: `main` → test server → production side by side, each with its
+  version, commit message, author and when it got there, and how far behind
+  the one before it is. Below, the version history: a test deploy opens to its
+  steps (cloning and checking CI, building, pushing, copying,
+  backup/migrate/roll) with each one's start and length.
+- **Health**: each server's health-check parts (API and sign-in, video
+  consultations, chat attachments, Nostr relays) with response time, uptime,
+  the server's reason when one is not up, and 90 days of history. A day turns
+  red at 1% of its checks down and yellow at 5% not up: a deploy's restart
+  fails a few of a part's ~400 daily checks, which is not an outage.
+- **CI**, laid out like GitHub Actions: runs of the last two days, filterable
+  by repository, with status, title, commit, author, branch, age and length,
+  one line for the two runners, and the queue in start order with each run's
+  estimated start and end (a repository filter keeps a run's place in the
+  whole line, since both share the runners). A run opens to its jobs, a
+  job to its steps and their log, with the failed step open. A job's log
+  arrives when the job ends, since ngit-ci publishes it with the job's result,
+  and can be only the end of a long log, shown as "Earlier output".
+
+The expected finish adds CI time left, the wait for the next timer check and
+the deploy, each the median of the last five runs (CI times the monitor has
+seen, deploy step times from the journal); until there are any, 15 min for CI
+and about 25 min for a deploy. ngit-ci does not publish which dind (`dind` or
+`dind-b`) a run uses, so runners are numbered in the order their runs started.
+
+Warnings: CI is red or never started (with the `ngit ci trigger` command to
+start it); the auto deploy has stopped checking; a deploy was stopped
+part-way; a deploy or run should end after the mini PC's usual 5:04 PM
+shutdown; the auto deploy counts a commit as done although the test server
+runs something else (with the command that clears it); a server is not
+answering; the CI coordinator's heartbeat has stopped; the relays are
+unreachable; more runs report running than there are runners.
+
+A pop-up appears when a `main`'s CI ends or the test server's version changes
+(a desktop notification too, where the browser allows one: it needs HTTPS or
+localhost, so not over plain `http://serverlan.local`).
+
+## Where the facts come from
+
+| What | Source |
+|---|---|
+| `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
+| CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
+| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| Offline's `main` | `git ls-remote` |
+| Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
+| Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
+| What each server runs | the public `/backend/api/version` and `/backend/api/status` |
+| Health | each server's public `/backend/api/status`: its parts and their 90 days |
+| When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
+| Who deployed by hand (optional) | Google Cloud's audit log, below |
+
+The container runs as an unprivileged user in the host's `systemd-journal`
+group. It has a read-only root filesystem, no capabilities and no Docker
+socket. It shows only the `==>` step lines, never the raw deploy logs.
+
+## Run or update it
+
+From this folder on the mini PC (a copy lives in `~/deploy-monitor`):
+
+```bash
+docker compose up -d --build
+```
+
+It restarts with the machine (`restart: unless-stopped`). History lives in
+the `deploy-monitor_data` volume.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+The fixtures are a real `autodeploy.service` journal (2026-10-23 to
+2026-10-30) and real `ngit ci status --json` output.
+
+## Naming who deployed (off until a key is added)
+
+Production is deployed from a maintainer's laptop, so the mini PC cannot see
+who did it. Every maintainer deploy borrows `cd-deployer`, though, and Google
+logs each borrow under the person's own account. With a read-only key, the
+monitor names everyone who borrowed it shortly before a server's version
+changed: 30 minutes for production, 90 for a by-hand test deploy.
+
+1. In the Google Cloud console, create a service account `deploy-monitor` with
+   the role **Private Logs Viewer** (`roles/logging.privateLogViewer`); the
+   borrow records are data-access logs, which plain Logs Viewer cannot read.
+   Create a JSON key for it.
+2. On the mini PC, from `~/deploy-monitor`:
+   ```bash
+   cp ~/Downloads/<key>.json secrets/deploy-monitor.json
+   sudo chown 10001:10001 secrets/deploy-monitor.json && sudo chmod 400 secrets/deploy-monitor.json
+   docker compose restart
+   ```
+3. The page footer then says the audit log is on. Rotate the key like
+   `test-deployer`'s.
+
+This part has not run against the real audit log yet: the log filter
+(`resource.labels.email_id`) is unconfirmed until a key exists. If the footer
+shows an "audit log" error, that filter is the first suspect. If two
+maintainers borrowed the account within the window, both are named.

@@ -1,10 +1,39 @@
 import { useMemo, useState } from 'react';
-import { Box, Button, Collapse, Container, Divider, Paper, TextField, Typography } from '@mui/material';
+import { Box, Button, Collapse, Divider, Link, TextField, Typography } from '@mui/material';
+import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
+import VideoCameraFrontOutlinedIcon from '@mui/icons-material/VideoCameraFrontOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
+import { ANDROID_ROBOT_CC_NOTICE, ANDROID_TRADEMARK_NOTICE } from '../../config/androidApp';
 import { notices, texts, projectLicense } from 'virtual:oss-notices';
-import PublicNav from '../Misc/PublicNav';
+import PublicPageShell from '../Landing/PublicPageShell';
 import { useBrandingState, useProductName } from '../States/BrandingState';
 
 const SOFTWARE = 'MoreInLaw';
+
+// Keep each line true of what the app does; the privacy notice holds the precise wording.
+const FEATURES = [
+  {
+    icon: <VerifiedUserOutlinedIcon />,
+    title: 'Verified lawyers',
+    text: 'Every lawyer listed has been checked before they can take bookings. Browse by practice area and see who fits.',
+  },
+  {
+    icon: <VideoCameraFrontOutlinedIcon />,
+    title: 'Consultations online',
+    text: 'Book a time, then meet by video and work on documents together in the same session.',
+  },
+  {
+    icon: <LockOutlinedIcon />,
+    title: 'Private by design',
+    text: 'Chat with your lawyer is end-to-end encrypted, calls are not recorded by the service, and there are no passwords to leak.',
+  },
+  {
+    icon: <VolunteerActivismOutlinedIcon />,
+    title: 'Pro Bono help',
+    text: 'If you cannot afford a lawyer, apply for free legal assistance. A lawyer reviews your application.',
+  },
+];
 
 /** A collapsible licence text; the text is only mounted while open, which keeps ~hundreds of rows cheap. */
 function Disclosure({ label, text, id }: { label: string; text: string; id: string }) {
@@ -59,16 +88,9 @@ export default function AboutPage() {
   }, [query]);
 
   return (
-    <>
-      <PublicNav />
-      <Container maxWidth="md" sx={{ py: { xs: 4, md: 6 } }}>
-        <Paper variant="outlined" sx={{ p: { xs: 2.5, md: 4 }, borderRadius: 2 }}>
-          <Typography component="h1" variant="h4" sx={{ mb: 3 }}>
-            About &amp; licences
-          </Typography>
-
+    <PublicPageShell eyebrow="About" title={`About ${productName}`} subtitle={welcome ?? undefined}>
           <Box component="section" aria-labelledby="about-site">
-            <Typography id="about-site" component="h2" variant="h6" sx={{ mb: 1 }}>
+            <Typography id="about-site" component="h2" variant="h5" sx={{ mb: 1 }}>
               About this site
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
@@ -79,14 +101,37 @@ export default function AboutPage() {
                 {productName}
               </Typography>
             </Box>
-            {welcome && <Typography sx={{ mb: 1 }}>{welcome}</Typography>}
-            <Typography>This site runs {SOFTWARE} software.</Typography>
+            <Typography sx={{ mb: 1 }}>
+              {productName} connects people who need legal help with verified lawyers, from finding
+              the right one to meeting them online.
+            </Typography>
+            <Typography color="text.secondary">This site runs {SOFTWARE} software.</Typography>
+          </Box>
+
+          <Box
+            component="ul"
+            aria-label="What you can do here"
+            sx={{ listStyle: 'none', m: 0, mt: 3, p: 0, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' } }}
+          >
+            {FEATURES.map((f) => (
+              <Box
+                component="li"
+                key={f.title}
+                sx={{ display: 'flex', gap: 1.5, p: 2, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'brand.desk' }}
+              >
+                <Box aria-hidden sx={{ color: 'primary.main', display: 'flex', pt: 0.25 }}>{f.icon}</Box>
+                <Box>
+                  <Typography sx={{ fontWeight: 600 }}>{f.title}</Typography>
+                  <Typography variant="body2" color="text.secondary">{f.text}</Typography>
+                </Box>
+              </Box>
+            ))}
           </Box>
 
           <Divider sx={{ my: 3 }} />
 
           <Box component="section" aria-labelledby="about-licence">
-            <Typography id="about-licence" component="h2" variant="h6" sx={{ mb: 1 }}>
+            <Typography id="about-licence" component="h2" variant="h5" sx={{ mb: 1 }}>
               Software licence
             </Typography>
             {projectLicense ? (
@@ -106,7 +151,7 @@ export default function AboutPage() {
           <Divider sx={{ my: 3 }} />
 
           <Box component="section" aria-labelledby="about-oss">
-            <Typography id="about-oss" component="h2" variant="h6" sx={{ mb: 1 }}>
+            <Typography id="about-oss" component="h2" variant="h5" sx={{ mb: 1 }}>
               Open-source notices
             </Typography>
             <Typography sx={{ mb: 2 }}>
@@ -151,8 +196,22 @@ export default function AboutPage() {
               })}
             </Box>
           </Box>
-        </Paper>
-      </Container>
-    </>
+
+          <Divider sx={{ my: 3 }} />
+
+          <Box component="section" aria-labelledby="about-trademarks">
+            <Typography id="about-trademarks" component="h2" variant="h5" sx={{ mb: 1 }}>
+              Trademarks
+            </Typography>
+            <Typography sx={{ mb: 1 }}>{ANDROID_TRADEMARK_NOTICE}</Typography>
+            <Typography>
+              {ANDROID_ROBOT_CC_NOTICE.replace('Creative Commons 3.0 Attribution License.', '')}
+              <Link href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">
+                Creative Commons 3.0 Attribution License
+              </Link>
+              .
+            </Typography>
+          </Box>
+    </PublicPageShell>
   );
 }

@@ -11,15 +11,20 @@
 #
 # It runs the checkout's own webrtc/scripts/gitworkshop/ tools (or
 # $GITWORKSHOP_TOOLS) against the real files lib/real-sources.sh finds, and
-# fails closed: no guard or no real files means no push.
+# warns and skips the real-data comparison when the real files are missing.
 #
 # Install, keeping whatever pre-push hook the clone had. Safe to rerun:
 #   h="$(git rev-parse --git-path hooks)"
-#   [ -e "$h/pre-push.previous" ] || [ ! -e "$h/pre-push" ] || mv "$h/pre-push" "$h/pre-push.previous"
+#   [ ! -e "$h/pre-push" ] || grep -q '^# moreinlaw-push-guard' "$h/pre-push" || mv "$h/pre-push" "$h/pre-push.previous"
 #   cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
 #
 # git passes the remote's name and address as arguments, and one line per
 # ref on standard input: "<local ref> <local id> <remote ref> <remote id>".
+
+# moreinlaw-push-guard
+# The line above marks this file as the guard. A reinstall moves an old hook aside as
+# pre-push.previous only when it lacks the marker; otherwise an old guard became its own
+# "previous" hook and the push never finished.
 
 set -uo pipefail
 
@@ -79,20 +84,24 @@ Commit as your npub (webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md, item 8). 
       [[ -f "$tools/$f" ]] || refuse "cannot find $tools/$f, so this push to $url cannot be checked for real data"
     done
     source "$tools/lib/real-sources.sh"
-    resolve_real_sources "$top" || refuse "$REAL_SOURCES_ERROR"
-
-    scratch="$(mktemp -d)"
-    trap 'rm -rf -- "$scratch"' EXIT
-    python3 -I -B "$tools/lib/export-objects.py" --out "$scratch" -- "${revs[@]}" \
-      || refuse "could not read what this push adds, so it was not checked"
-    run_guard "$tools" "$scratch" >&2 \
-      || refuse "refusing to publish real data to $remote ($url), listed above (files/<blob>/<path>, or messages/<id>.txt). Every Nostr repository is public."
+    # The real files are kept private, so most clones lack them: without them
+    # the push warns and skips this comparison instead of refusing.
+    if resolve_real_sources "$top"; then
+      scratch="$(mktemp -d)"
+      trap 'rm -rf -- "$scratch"' EXIT
+      python3 -I -B "$tools/lib/export-objects.py" --out "$scratch" -- "${revs[@]}" \
+        || refuse "could not read what this push adds, so it was not checked"
+      run_guard "$tools" "$scratch" >&2 \
+        || refuse "refusing to publish real data to $remote ($url), listed above (files/<blob>/<path>, or messages/<id>.txt). Every Nostr repository is public."
+    else
+      echo "pre-push: skipping the real-data comparison: $REAL_SOURCES_ERROR" >&2
+    fi
   fi
 fi
 
 # The hook that was here before this one (renamed pre-push.previous at
 # install). Its exit code becomes this hook's, so it can still cancel the push.
 previous="$(git rev-parse --git-path hooks)/pre-push.previous"
-if [[ -x "$previous" ]]; then
+if [[ -x "$previous" ]] && ! grep -q '^# moreinlaw-push-guard' "$previous"; then
   printf '%s' "$refs${refs:+$'\n'}" | "$previous" "$@"
 fi
