@@ -333,16 +333,22 @@ class Board:
             runs = self._runs(0).values()
         return {r.pr: (r.pr_author, r.owner, r.repo) for r in runs if r.pr}
 
-    def build(self, now, heads, tz, shutdown_at, prs, names, authors=None, renames=None):
+    def unfinished(self):
         with self.lock:
-            return _Build(self, now, heads, tz, shutdown_at, prs, names, authors or {}, renames or {}).state()
+            return {r.id for r in self._runs(datetime.now().timestamp()).values() if not r.finished_at}
+
+    def build(self, now, heads, tz, shutdown_at, prs, names, authors=None, renames=None, live=None):
+        """`live` is what act has written for each running run so far, from `ActLogs.live()`."""
+        with self.lock:
+            return _Build(self, now, heads, tz, shutdown_at, prs, names, authors or {}, renames or {},
+                          live or {}).state()
 
 
 class _Build:
-    def __init__(self, board, now, heads, tz, shutdown_at, prs, names, authors, renames):
+    def __init__(self, board, now, heads, tz, shutdown_at, prs, names, authors, renames, live):
         self.b, self.now, self.heads, self.tz = board, now, heads, tz
         self.shutdown_at, self.prs, self.names, self.authors = shutdown_at, prs, names, authors
-        self.renames = renames
+        self.renames, self.live = renames, live
         self.now_ts = now.timestamp()
         self.runs = self._sorted(board._runs(self.now_ts).values())
         self.warnings = []
@@ -389,7 +395,14 @@ class _Build:
             for name, conclusions in quoted.items():
                 if len(done.get(name, [])) < len(conclusions):
                     done[name] = conclusions
-        names = list(expected) + sorted(n for n in done if n not in expected)
+        started = {}
+        if not run.finished_at:
+            # A published Job Result is the record; act's own output only runs ahead of it.
+            for name, job in self.live.get(run.id, {}).items():
+                started[name] = job["legs_started"]
+                if len(done.get(name, [])) < len(job["legs_done"]):
+                    done[name] = list(job["legs_done"])
+        names = list(expected) + sorted(n for n in {*done, *started} if n not in expected)
         out = []
         for name in names:
             got = done.get(name, [])
@@ -398,7 +411,7 @@ class _Build:
                 state = next(c for c in got if c not in GREEN)
             elif got and len(got) >= (total or 0):
                 state = "success"
-            elif got:
+            elif got or started.get(name):
                 state = "running"
             else:
                 state = "pending" if not run.finished_at else "not-run"

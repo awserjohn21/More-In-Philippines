@@ -54,9 +54,9 @@ def board_with(extra=()):
     return b
 
 
-def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None, authors=None, renames=None):
+def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None, authors=None, renames=None, live=None):
     return b.build(now, heads=heads or {}, tz=TZ, shutdown_at=shutdown_at, prs=prs or {}, names=names or {},
-                   authors=authors or {}, renames=renames)
+                   authors=authors or {}, renames=renames, live=live)
 
 
 class Parsing(unittest.TestCase):
@@ -123,6 +123,36 @@ class Runners(unittest.TestCase):
         self.assertEqual(run["jobs_done"], 4)
         self.assertEqual(run["failed_jobs"], ["budgets", "verify"])
         self.assertEqual({j["name"]: j["state"] for j in run["jobs"]}["rust"], "success")
+
+    LIVE = {RUNNING: {"build-backend": {"legs_started": 1, "legs_done": ["success"]},
+                      "migrations": {"legs_started": 1, "legs_done": ["failure"]},
+                      "integration-tests": {"legs_started": 3, "legs_done": ["success"]}}}
+
+    def test_a_running_runs_job_takes_its_state_from_the_live_log(self):
+        run = build(board_with(), live=self.LIVE)["runners"][0]["run"]
+        jobs = {j["name"]: j for j in run["jobs"]}
+        self.assertEqual(jobs["build-backend"]["state"], "success")
+        self.assertEqual(jobs["migrations"]["state"], "failure")
+        self.assertEqual((jobs["integration-tests"]["state"], jobs["integration-tests"]["legs_done"]), ("running", 1))
+        self.assertEqual(jobs["frontend"]["state"], "pending")
+        self.assertEqual(run["jobs_done"], 2)
+        self.assertEqual(run["failed_jobs"], ["migrations"])
+
+    def test_a_published_job_result_wins_over_the_live_log(self):
+        live = {RUNNING: {"rust": {"legs_started": 1, "legs_done": ["failure"]}}}
+        relinked = []
+        for j in (e for e in events() if e["kind"] == 9841):
+            j["id"] = "f" + j["id"][1:]
+            for t in j["tags"]:
+                if t[0] == "q" and t[1].startswith("39842:"):
+                    t[1] = f"39842:{COORD}:{RUNNING}"
+            relinked.append(j)
+        run = build(board_with(relinked), live=live)["runners"][0]["run"]
+        self.assertEqual({j["name"]: j["state"] for j in run["jobs"]}["rust"], "success")
+
+    def test_without_live_data_jobs_stay_pending(self):
+        run = build(board_with(), live={})["runners"][0]["run"]
+        self.assertEqual({j["state"] for j in run["jobs"]}, {"pending"})
 
     def test_estimated_finish_is_the_median_of_recent_green_runs(self):
         run = build(board_with())["runners"][0]["run"]

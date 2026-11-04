@@ -15,6 +15,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
+from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
 from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
@@ -68,6 +69,9 @@ class Config:
         self.workflow = env("CI_WORKFLOW", ".ngit/act/workflows/ci.yml")
         # NGIT_CI_MAX_CONCURRENT_JOBS on serverlan: one runner per slot.
         self.ci_capacity = int(env("CI_CAPACITY", "2"))
+        # The coordinator's act-logs folder, mounted read-only; without it jobs show only what the relays say.
+        self.act_logs = env("ACT_LOGS_DIR", "/act-logs")
+        self.act_poll_secs = int(env("ACT_POLL_SECS", "5"))
         self.ci_relays = env("CI_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://index.ngit.dev").split(",")
         self.lookup_relays = env("LOOKUP_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://purplepag.es,"
                                                   "wss://relay.damus.io,wss://nos.lol").split(",")
@@ -154,6 +158,7 @@ class Monitor:
         self.authors = {}
         # Both replaced whole, never changed in place: the board thread reads them.
         self.renames, self.maintainers = {}, {}
+        self.act_logs = ActLogs(cfg.act_logs)
         self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
@@ -197,7 +202,9 @@ class Monitor:
         return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status()}
 
     def job_steps(self, run_id, job):
-        log = self.board.job_log(run_id, job) if run_id and job else None
+        if not (run_id and job):
+            return None
+        log = self.board.job_log(run_id, job) or self.act_logs.job_log(run_id, job)
         return parse_act_log(log) if log else None
 
     def health(self):
@@ -208,7 +215,7 @@ class Monitor:
         state = self.board.build(datetime.now(cfg.tz), heads={repo_name(cfg.repo): self.head,
                                                                repo_name(cfg.offline_repo): self.offline_head},
                                  tz=cfg.tz, shutdown_at=cfg.shutdown_at, prs=self.prs, names=self.names,
-                                 authors=self.authors, renames=self.renames)
+                                 authors=self.authors, renames=self.renames, live=self.act_logs.live())
         stream = self.stream.status()
         if not stream["connected"] and clock.monotonic() - self.started > 60:
             state["warnings"].insert(0, {"level": "error", "text": (
@@ -226,6 +233,15 @@ class Monitor:
                 self.hub.publish(self.current())
             except Exception:  # the page keeps the last good state
                 log.exception("CI board build failed")
+
+    def act_loop(self):
+        while True:
+            try:
+                if self.act_logs.poll(self.board.unfinished()):
+                    self.dirty.set()
+            except Exception:  # live job states are a nicety; the relays' results still arrive
+                log.exception("Reading act's output failed")
+            clock.sleep(self.cfg.act_poll_secs)
 
     def lookup(self, wanted, store, command, key_of, value_of):
         if not wanted:
@@ -447,7 +463,7 @@ def main():
     monitor.ci.start()
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
-    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop):
+    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop):
         threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)
     httpd = ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor))
