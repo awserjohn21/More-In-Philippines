@@ -5,7 +5,8 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from deploymon.board import Board, decode_npub, encode_nevent, encode_npub, pr_title, profile_name
+from deploymon.board import (Board, decode_npub, encode_nevent, encode_npub, pr_renames, pr_title, profile_name,
+                             repo_maintainers)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TZ = ZoneInfo("Asia/Manila")
@@ -53,9 +54,9 @@ def board_with(extra=()):
     return b
 
 
-def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None, authors=None):
+def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None, authors=None, renames=None):
     return b.build(now, heads=heads or {}, tz=TZ, shutdown_at=shutdown_at, prs=prs or {}, names=names or {},
-                   authors=authors or {})
+                   authors=authors or {}, renames=renames)
 
 
 class Parsing(unittest.TestCase):
@@ -328,6 +329,52 @@ class JobLogs(unittest.TestCase):
         job = next(e for e in events() if e["kind"] == 9841)
         run_id = next(t[1] for t in job["tags"] if t[0] == "q" and t[1].startswith("39842:")).rsplit(":", 1)[-1]
         self.assertIsNone(b.job_log(run_id, "no-such-job"))
+
+
+class Renames(unittest.TestCase):
+    PR = "1fda8987ffb1aa7909eb9b1e48cc882a94c35c9daa6631f81de6a2a906b28273"
+    KEN = "e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827"
+    MAINTAINER = "cc19a074bab8b8a685751e0a1abf300443f6b69750552f84b109e63f12cd873b"
+    OWNER = "7c35a033c097c6c0c30059fd3473f35711a2b62592813b7abd459027f9b075d9"
+
+    def rename(self, subject, at, by=KEN, pr=PR, namespace="#subject"):
+        return {"kind": 1985, "pubkey": by, "created_at": at,
+                "tags": [["L", namespace], ["l", subject, namespace], ["e", pr, "wss://relay.ngit.dev"], ["p", by]]}
+
+    def allowed(self, *extra):
+        return {self.PR: {self.KEN, *extra}}
+
+    def test_a_rename_replaces_the_opening_title(self):
+        run = build(board_with(), prs={self.PR: "Add the CI tab"},
+                    renames={self.PR: (100, "Show the CI queue")})["runners"][0]["run"]
+        self.assertEqual(run["pr"]["title"], "Show the CI queue")
+
+    def test_the_newest_rename_wins(self):
+        events = [self.rename("Second", 200), self.rename("First", 100)]
+        self.assertEqual(pr_renames(events, self.allowed()), {self.PR: (200, "Second")})
+
+    def test_an_older_rename_does_not_replace_a_known_newer_one(self):
+        known = {self.PR: (300, "Known")}
+        self.assertEqual(pr_renames([self.rename("Older", 200)], self.allowed(), known), known)
+        self.assertEqual(pr_renames([], self.allowed(), known), known)
+
+    def test_other_labels_are_not_renames(self):
+        self.assertEqual(pr_renames([self.rename("enhancement", 100, namespace="#t")], self.allowed()), {})
+
+    def test_a_rename_by_a_maintainer_counts_and_by_a_stranger_does_not(self):
+        events = [self.rename("By a maintainer", 100, by=self.MAINTAINER), self.rename("By a stranger", 200, by="00" * 32)]
+        self.assertEqual(pr_renames(events, self.allowed(self.MAINTAINER)), {self.PR: (100, "By a maintainer")})
+
+    def test_a_rename_of_a_pr_not_on_the_board_is_ignored(self):
+        known = {"ff" * 32: (100, "Gone")}
+        self.assertEqual(pr_renames([self.rename("Elsewhere", 100, pr="ee" * 32)], self.allowed(), known), {})
+
+    def test_shown_prs_names_each_prs_author_and_repo(self):
+        self.assertEqual(board_with().shown_prs()[self.PR], (self.KEN, self.OWNER, "MoreInLaw-Online"))
+
+    def test_repo_maintainers_includes_the_signer(self):
+        event = {"kind": 30617, "pubkey": "aa" * 32, "tags": [["d", "r"], ["maintainers", "bb" * 32, "cc" * 32]]}
+        self.assertEqual(repo_maintainers(event), {"aa" * 32, "bb" * 32, "cc" * 32})
 
 
 class Pruning(unittest.TestCase):

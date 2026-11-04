@@ -67,7 +67,7 @@ localhost, so not over plain `http://serverlan.local`).
 |---|---|
 | `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
 | CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
-| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each; renames (`ngit pr set-subject`, label 1985) re-read every 30 seconds, from the PR's author or a maintainer the repository announcement (30617) lists |
 | Offline's `main` | `git ls-remote` |
 | Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |

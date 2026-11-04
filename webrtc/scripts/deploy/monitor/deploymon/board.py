@@ -16,7 +16,8 @@ KIND_JOB_RESULT = 9841
 KIND_RESULT = 9842
 KIND_PROGRESS = 39842
 KIND_ADVERT = 19843
-KINDS = (KIND_JOB_RESULT, KIND_RESULT, KIND_PROGRESS, KIND_ADVERT)
+KIND_LABEL = 1985
+KINDS =(KIND_JOB_RESULT, KIND_RESULT, KIND_PROGRESS, KIND_ADVERT)
 # Fifteen minutes until the board has seen a green run of that repository.
 DEFAULT_SECS = 15 * 60
 RECENT_RUNS = 5
@@ -96,6 +97,32 @@ def pr_title(event):
         return subject[:160]
     first = (event.get("content") or "").strip().split("\n", 1)[0]
     return first[:160] or None
+
+
+def pr_renames(events, allowed, known=None):
+    """The newest `ngit pr set-subject` rename of each PR in `allowed`, as {pr: (created_at, subject)}.
+
+    `allowed` maps a PR to who may rename it: ngit lets only its author and the
+    repository's maintainers, but a relay takes a label from anyone. `known` is
+    kept unless a newer rename arrives, because a relay that fails answers with
+    nothing, and that must not put the old title back.
+    """
+    out = {pr: v for pr, v in (known or {}).items() if pr in allowed}
+    for e in events:
+        t = _tags(e)
+        if e.get("kind") != KIND_LABEL or ["#subject"] not in [v[:1] for v in t.get("L", [])]:
+            continue
+        subject = next((v[0] for v in t.get("l", []) if len(v) > 1 and v[1] == "#subject" and v[0]), None)
+        pr = _first(t, "e")
+        if not subject or pr not in allowed or e.get("pubkey") not in allowed[pr]:
+            continue
+        if pr not in out or e["created_at"] > out[pr][0]:
+            out[pr] = (e["created_at"], subject[:160])
+    return out
+
+
+def repo_maintainers(event):
+    return {event.get("pubkey"), *(p for v in _tags(event).get("maintainers", []) for p in v)} - {None}
 
 
 def profile_name(event):
@@ -300,15 +327,22 @@ class Board:
                 "commits": {r.commit for r in runs
                             if repo and r.repo == repo and not r.pr and r.commit and r.commit not in authors}}
 
-    def build(self, now, heads, tz, shutdown_at, prs, names, authors=None):
+    def shown_prs(self):
+        """Each PR the board shows, as {pr: (its author, the repository's owner, the repository)}."""
         with self.lock:
-            return _Build(self, now, heads, tz, shutdown_at, prs, names, authors or {}).state()
+            runs = self._runs(0).values()
+        return {r.pr: (r.pr_author, r.owner, r.repo) for r in runs if r.pr}
+
+    def build(self, now, heads, tz, shutdown_at, prs, names, authors=None, renames=None):
+        with self.lock:
+            return _Build(self, now, heads, tz, shutdown_at, prs, names, authors or {}, renames or {}).state()
 
 
 class _Build:
-    def __init__(self, board, now, heads, tz, shutdown_at, prs, names, authors):
+    def __init__(self, board, now, heads, tz, shutdown_at, prs, names, authors, renames):
         self.b, self.now, self.heads, self.tz = board, now, heads, tz
         self.shutdown_at, self.prs, self.names, self.authors = shutdown_at, prs, names, authors
+        self.renames = renames
         self.now_ts = now.timestamp()
         self.runs = self._sorted(board._runs(self.now_ts).values())
         self.warnings = []
@@ -380,7 +414,8 @@ class _Build:
         pr = None
         link = None
         if r.pr:
-            pr = {"id": r.pr, "title": self.prs.get(r.pr) or None,
+            renamed = self.renames.get(r.pr)
+            pr = {"id": r.pr, "title": (renamed and renamed[1]) or self.prs.get(r.pr) or None,
                   "author": self.names.get(r.pr_author) or (encode_npub(r.pr_author)[:16] + "…" if r.pr_author else None)}
         if r.owner:
             base = f"{self.b.web}/{encode_npub(r.owner)}/{self.b.relay_host}/{r.repo}"

@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 from . import sources
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
-from .board import KIND_ADVERT, KINDS, Board, decode_npub, pr_title, profile_name
+from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
+                    repo_maintainers)
 from .estimate import Estimator
 from .history import History
 from .journal import parse_runs
@@ -151,6 +152,8 @@ class Monitor:
         self.board_state = {}
         self.prs, self.names, self.lookup_tries = {}, {}, {}
         self.authors = {}
+        # Both replaced whole, never changed in place: the board thread reads them.
+        self.renames, self.maintainers = {}, {}
         self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
@@ -205,7 +208,7 @@ class Monitor:
         state = self.board.build(datetime.now(cfg.tz), heads={repo_name(cfg.repo): self.head,
                                                                repo_name(cfg.offline_repo): self.offline_head},
                                  tz=cfg.tz, shutdown_at=cfg.shutdown_at, prs=self.prs, names=self.names,
-                                 authors=self.authors)
+                                 authors=self.authors, renames=self.renames)
         stream = self.stream.status()
         if not stream["connected"] and clock.monotonic() - self.started > 60:
             state["warnings"].insert(0, {"level": "error", "text": (
@@ -241,6 +244,28 @@ class Monitor:
                     store[k] = ""
         return bool(found)
 
+    def refresh_maintainers(self, shown):
+        found = dict(self.maintainers)
+        for owner, repo in {(o, r) for _, o, r in shown.values() if o}:
+            events = nak_events(["nak", "req", "-k", "30617", "-a", owner, "-d", repo, *self.cfg.lookup_relays])
+            if events:
+                found[(owner, repo)] = repo_maintainers(max(events, key=lambda e: e["created_at"]))
+        self.maintainers = found
+
+    def refresh_renames(self, shown):
+        """Re-read every shown PR's renames: a title can change at any time, unlike its author's name."""
+        if not shown:
+            return False
+        # Until the repository's maintainers are known, its owner stands in for them.
+        allowed = {pr: {author, owner, *self.maintainers.get((owner, repo), ())} - {None}
+                   for pr, (author, owner, repo) in shown.items()}
+        events = nak_events(["nak", "req", "-k", str(KIND_LABEL), "-t", "L=#subject",
+                             *[a for pr in sorted(shown) for a in ("-e", pr)], *self.cfg.lookup_relays])
+        renames = pr_renames(events, allowed, self.renames)
+        changed = renames != self.renames
+        self.renames = renames
+        return changed
+
     def lookup_loop(self):
         relays = self.cfg.lookup_relays
         next_advert = 0
@@ -253,6 +278,10 @@ class Monitor:
                 changed |= self.lookup(want["names"], self.names,
                                        lambda pks: ["nak", "req", "-k", "0", *[a for p in pks for a in ("-a", p)], *relays],
                                        lambda e: e.get("pubkey"), profile_name)
+                shown = self.board.shown_prs()
+                if clock.monotonic() >= next_advert:
+                    self.refresh_maintainers(shown)
+                changed |= self.refresh_renames(shown)
                 if changed:
                     self.dirty.set()
                 if clock.monotonic() >= next_advert:
@@ -263,7 +292,7 @@ class Monitor:
                                              *self.cfg.ci_relays]):
                         self.on_ci_event(event)
             except Exception as e:  # names and the advertisement are niceties; the board works without them
-                log.warning("PR, name and advertisement lookup: %s", e)
+                log.warning("PR, rename, name and advertisement lookup: %s", e)
             clock.sleep(30)
 
     def poll(self):
