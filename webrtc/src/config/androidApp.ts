@@ -42,3 +42,12 @@ export const ANDROID_APP_FILE_IDS: readonly string[] = [
   "1NuKSEXZifgFpqvUobYSovq_Gf6uZKHvb", // dev5
   "1ih6EU7yLkEmVy-KtTa8y0v_oFJfILP3A", // dev6
 ];
+
+/**
+ * Google's brand guidelines ask for these wherever "Android" is named. The footer carries the short
+ * form on every public page; the About page carries the full sentences.
+ */
+export const ANDROID_TRADEMARK_NOTICE = "Android is a trademark of Google LLC.";
+export const ANDROID_ROBOT_CC_NOTICE =
+  "The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.";
+export const ANDROID_FOOTER_NOTICE = `${ANDROID_TRADEMARK_NOTICE} Android robot: CC BY 3.0, Google.`;

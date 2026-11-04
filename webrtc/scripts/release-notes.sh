@@ -23,7 +23,7 @@ if [[ -n "${SUMMARY:-}" ]]; then
 fi
 
 if [[ -z "$base" ]]; then
-  echo "First tagged release of MIL - Online. From the next release on, these notes list what changed since the one before."
+  echo "First tagged release of MoreInLaw. From the next release on, these notes list what changed since the one before."
   exit 0
 fi
 

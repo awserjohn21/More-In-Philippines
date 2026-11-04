@@ -253,6 +253,21 @@ t_merging_a_pull_request_this_clone_never_fetched_is_refused() {
   grep -q "Display Name <$DEV_NPUB>" "$T/out" || fail "$(cat "$T/out")"
 }
 
+# An old guard moved aside by a reinstall used to be run as its own "previous" hook, forever.
+t_an_old_guard_left_as_previous_is_not_run() {
+  cp "$TOOLS/hooks/pre-push" "$T/src/.git/hooks/pre-push.previous"
+  timeout 20 git -C "$T/src" push "$T/plain.git" main >"$T/out" 2>&1 \
+    || { fail "hung or refused: $(cat "$T/out")"; return; }
+}
+
+t_a_foreign_previous_hook_still_runs_and_can_refuse() {
+  printf '#!/bin/sh\nexit 1\n' >"$T/src/.git/hooks/pre-push.previous"
+  chmod +x "$T/src/.git/hooks/pre-push.previous"
+  if timeout 20 git -C "$T/src" push "$T/plain.git" main >"$T/out" 2>&1; then
+    fail "ignored the foreign previous hook's refusal"
+  fi
+}
+
 t_other_remotes_do_not_check_identities() {
   commit_as octo "$GH" octo "$GH"
   gpush "$T/plain.git" main || fail "$(cat "$T/out")"

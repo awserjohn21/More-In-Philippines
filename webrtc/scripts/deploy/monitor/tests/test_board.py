@@ -53,8 +53,9 @@ def board_with(extra=()):
     return b
 
 
-def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None):
-    return b.build(now, heads=heads or {}, tz=TZ, shutdown_at=shutdown_at, prs=prs or {}, names=names or {})
+def build(b, now=NOW, heads=None, shutdown_at=None, prs=None, names=None, authors=None):
+    return b.build(now, heads=heads or {}, tz=TZ, shutdown_at=shutdown_at, prs=prs or {}, names=names or {},
+                   authors=authors or {})
 
 
 class Parsing(unittest.TestCase):
@@ -271,13 +272,62 @@ class Links(unittest.TestCase):
         self.assertIn("1fda8987ffb1aa7909eb9b1e48cc882a94c35c9daa6631f81de6a2a906b28273", want["prs"])
         self.assertIn("e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827", want["names"])
         self.assertEqual(b.wanted(prs={p: "" for p in want["prs"]}, names={n: "" for n in want["names"]}),
-                         {"prs": set(), "names": set()})
+                         {"prs": set(), "names": set(), "commits": set()})
 
     def test_pr_title_and_profile_name(self):
         self.assertEqual(pr_title({"kind": 1618, "tags": [["subject", "Fix it"]], "content": "body"}), "Fix it")
         self.assertEqual(pr_title({"kind": 1618, "tags": [], "content": "First line\nmore"}), "First line")
         self.assertEqual(profile_name({"kind": 0, "content": json.dumps({"display_name": "teammate-c", "name": "k"})}), "teammate-c")
         self.assertEqual(profile_name({"kind": 0, "content": "not json"}), None)
+
+
+class Authors(unittest.TestCase):
+    KEN = "e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827"
+    OTHER_PUSH = "7e74f38b1758a6ec07011acc8a6ddf5f7f9c20d2"
+
+    def push_run(self, **kw):
+        return next(r for r in build(board_with(), **kw)["recent"] if r["trigger"] == "push" and r["commit"] == ONLINE_MAIN)
+
+    def test_a_push_run_names_its_commit_author(self):
+        self.assertEqual(self.push_run(authors={ONLINE_MAIN: "teammate-b"})["author"], "teammate-b")
+
+    def test_an_npub_author_shows_its_profile_name(self):
+        run = self.push_run(names={self.KEN: "teammate-c"}, authors={ONLINE_MAIN: encode_npub(self.KEN)})
+        self.assertEqual(run["author"], "teammate-c")
+
+    def test_an_npub_without_a_profile_name_stays_an_npub(self):
+        run = self.push_run(names={self.KEN: ""}, authors={ONLINE_MAIN: encode_npub(self.KEN)})
+        self.assertEqual(run["author"], encode_npub(self.KEN))
+
+    def test_a_pull_request_run_names_the_pull_request_author(self):
+        run = build(board_with(), names={self.KEN: "teammate-c"})["runners"][0]["run"]
+        self.assertEqual(run["author"], "teammate-c")
+
+    def test_wanted_commits_are_the_repos_own_runs_without_a_pull_request(self):
+        b = board_with()
+        want = b.wanted(prs={}, names={}, authors={}, repo="MoreInLaw-Online")
+        self.assertEqual(want["commits"], {ONLINE_MAIN, self.OTHER_PUSH})
+        known = {ONLINE_MAIN: "teammate-b", self.OTHER_PUSH: "teammate-b"}
+        self.assertEqual(b.wanted(prs={}, names={}, authors=known, repo="MoreInLaw-Online")["commits"], set())
+
+    def test_npub_authors_are_wanted_for_their_names(self):
+        want = board_with().wanted(prs={}, names={}, authors={ONLINE_MAIN: encode_npub(self.KEN), self.OTHER_PUSH: "teammate-b"})
+        self.assertIn(self.KEN, want["names"])
+        self.assertEqual(want["commits"], set())
+
+
+class JobLogs(unittest.TestCase):
+    def test_a_runs_job_log_is_its_published_log(self):
+        job = next(e for e in events() if e["kind"] == 9841 and ["job", "budgets"] in [t[:2] for t in e["tags"]])
+        run_id = next(t[1] for t in job["tags"] if t[0] == "q" and t[1].startswith("39842:")).rsplit(":", 1)[-1]
+        self.assertEqual(board_with().job_log(run_id, "budgets"), job["content"])
+
+    def test_an_unknown_run_or_job_has_no_log(self):
+        b = board_with()
+        self.assertIsNone(b.job_log("0" * 64, "budgets"))
+        job = next(e for e in events() if e["kind"] == 9841)
+        run_id = next(t[1] for t in job["tags"] if t[0] == "q" and t[1].startswith("39842:")).rsplit(":", 1)[-1]
+        self.assertIsNone(b.job_log(run_id, "no-such-job"))
 
 
 class Pruning(unittest.TestCase):

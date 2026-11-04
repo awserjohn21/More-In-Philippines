@@ -236,22 +236,22 @@ t_a_failed_label_pushes_no_tag() {
 t_the_tag_is_annotated_with_the_title_and_stage() {
   release 1.0.0 --stage beta || { fail "$(cat "$T/out")"; return; }
   [[ "$(git -C "$T/gw.git" cat-file -t v1.0.0)" == tag ]] || { fail "not an annotated tag"; return; }
-  tag_message v1.0.0 | head -1 | grep -qx "MIL - Online 1.0.0 (beta)" || fail "$(tag_message v1.0.0)"
+  tag_message v1.0.0 | head -1 | grep -qx "MoreInLaw 1.0.0 (beta)" || fail "$(tag_message v1.0.0)"
 }
 
 t_the_stage_is_alpha_by_default() {
   release 1.0.0 || { fail "$(cat "$T/out")"; return; }
-  tag_message v1.0.0 | head -1 | grep -qx "MIL - Online 1.0.0 (alpha)" || fail "$(tag_message v1.0.0)"
+  tag_message v1.0.0 | head -1 | grep -qx "MoreInLaw 1.0.0 (alpha)" || fail "$(tag_message v1.0.0)"
 }
 
 t_a_stable_title_has_no_stage() {
   release 1.0.0 --stage stable || { fail "$(cat "$T/out")"; return; }
-  tag_message v1.0.0 | head -1 | grep -qx "MIL - Online 1.0.0" || fail "$(tag_message v1.0.0)"
+  tag_message v1.0.0 | head -1 | grep -qx "MoreInLaw 1.0.0" || fail "$(tag_message v1.0.0)"
 }
 
 t_a_pre_release_says_so() {
   release 1.0.0-rc.1 --stage "release candidate" || { fail "$(cat "$T/out")"; return; }
-  tag_message v1.0.0-rc.1 | head -1 | grep -qx "MIL - Online 1.0.0-rc.1 (release candidate)" || { fail "$(tag_message v1.0.0-rc.1)"; return; }
+  tag_message v1.0.0-rc.1 | head -1 | grep -qx "MoreInLaw 1.0.0-rc.1 (release candidate)" || { fail "$(tag_message v1.0.0-rc.1)"; return; }
   tag_message v1.0.0-rc.1 | grep -q "^Pre-release" || fail "$(tag_message v1.0.0-rc.1)"
 }
 
@@ -263,6 +263,18 @@ t_the_notes_list_the_changes_since_the_last_release() {
   grep -q "\*\*chat:\*\* add read receipts" <<<"$msg" || { fail "$msg"; return; }
   grep -q "\*\*auth:\*\* keep the session after a refresh" <<<"$msg" || { fail "$msg"; return; }
   grep -q "since v0.9.0" <<<"$msg" || fail "$msg"
+}
+
+# gitworkshop's history began as one commit without GitHub's tags, so its
+# first release takes this path.
+t_the_first_release_names_the_product() {
+  git -C "$T/gw.git" tag -d v0.9.0 >/dev/null
+  release 0.9.1 --summary "Continues from v0.9.0" || { fail "$(cat "$T/out")"; return; }
+  local msg
+  msg=$(tag_message v0.9.1)
+  grep -q "Continues from v0.9.0" <<<"$msg" || { fail "$msg"; return; }
+  grep -q "First tagged release of MoreInLaw\." <<<"$msg" || { fail "$msg"; return; }
+  if grep -q "MIL - Online" <<<"$msg"; then fail "$msg"; fi
 }
 
 # GitHub's compare page does not hold gitworkshop's commits.

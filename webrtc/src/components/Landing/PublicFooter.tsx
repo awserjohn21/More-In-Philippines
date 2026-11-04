@@ -1,6 +1,7 @@
 import { Box, Container, Typography, useTheme, alpha } from '@mui/material';
 import Logomark from '../Misc/Logomark';
 import StatusLink from '../Status/StatusLink';
+import { ANDROID_FOOTER_NOTICE } from '../../config/androidApp';
 import { landingDeepest } from './landingHero';
 
 /** The landing page's dark footer, shared by the public pages so they end the same way. */
@@ -40,6 +41,9 @@ export default function PublicFooter() {
             <Logomark color={onDark} />
             <Typography variant="caption" sx={{ color: dim }}>
               © All rights reserved
+            </Typography>
+            <Typography variant="caption" sx={{ color: dim }}>
+              {ANDROID_FOOTER_NOTICE}
             </Typography>
           </Box>
           <Box

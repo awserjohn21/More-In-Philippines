@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Box, Button, Collapse, Divider, TextField, Typography } from '@mui/material';
+import { Box, Button, Collapse, Divider, Link, TextField, Typography } from '@mui/material';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
 import VideoCameraFrontOutlinedIcon from '@mui/icons-material/VideoCameraFrontOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
+import { ANDROID_ROBOT_CC_NOTICE, ANDROID_TRADEMARK_NOTICE } from '../../config/androidApp';
 import { notices, texts, projectLicense } from 'virtual:oss-notices';
 import PublicPageShell from '../Landing/PublicPageShell';
 import { useBrandingState, useProductName } from '../States/BrandingState';
@@ -194,6 +195,22 @@ export default function AboutPage() {
                 );
               })}
             </Box>
+          </Box>
+
+          <Divider sx={{ my: 3 }} />
+
+          <Box component="section" aria-labelledby="about-trademarks">
+            <Typography id="about-trademarks" component="h2" variant="h5" sx={{ mb: 1 }}>
+              Trademarks
+            </Typography>
+            <Typography sx={{ mb: 1 }}>{ANDROID_TRADEMARK_NOTICE}</Typography>
+            <Typography>
+              {ANDROID_ROBOT_CC_NOTICE.replace('Creative Commons 3.0 Attribution License.', '')}
+              <Link href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">
+                Creative Commons 3.0 Attribution License
+              </Link>
+              .
+            </Typography>
           </Box>
     </PublicPageShell>
   );
