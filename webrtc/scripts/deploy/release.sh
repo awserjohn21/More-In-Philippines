@@ -15,7 +15,7 @@
 #              tags cannot hold "+")
 #   <commit>   a commit on gitworkshop's main; main's tip by default
 #   --stage    alpha (default), beta, "release candidate" or stable; shown in
-#              the title, "MIL - Online 1.0.0 (beta)"
+#              the title, "MoreInLaw 1.0.0 (beta)"
 #   --summary  a line above the notes, such as what QA should test
 #
 # Nothing is built: it refuses a version that exists (as a tag on gitworkshop
@@ -88,7 +88,7 @@ done
 
 # GitHub's compare link would point at commits the mirror rewrote.
 notes=$(SUMMARY="$summary" bash webrtc/scripts/release-notes.sh "$tag" "$sha" | grep -v '^\*\*Full changelog\*\*')
-if [[ "$stage" == stable ]]; then title="MIL - Online $version"; else title="MIL - Online $version ($stage)"; fi
+if [[ "$stage" == stable ]]; then title="MoreInLaw $version"; else title="MoreInLaw $version ($stage)"; fi
 [[ "$version" != *-* ]] || notes="Pre-release: not the latest version.
 
 $notes"

@@ -277,9 +277,6 @@ After a merge, a timer on the mini PC checks `main` every 5 minutes. When it
 finds a new commit with green checks, it deploys it to the test server. You do
 nothing. If the checks are not green yet, it tries again on its next run.
 
-Until migration day this timer is **off**, and GitHub still deploys the test
-server.
-
 To deploy one commit to the test server by hand (for example while the timer
 is off):
 
