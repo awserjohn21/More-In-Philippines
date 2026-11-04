@@ -1,23 +1,24 @@
-// The New message picker that lists approved lawyers to start a chat with, searchable by name or
-// practice area. This runs when a client or lawyer presses New on their Messages page. When it
-// fails they see "Couldn't load lawyers", an empty list, or an error after choosing someone.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// The New message picker lists approved lawyers and shows the chosen one's profile before a chat
+// starts. This runs when a client or lawyer presses New on their Messages page. When it fails
+// they see "Couldn't load lawyers", an empty list, or an error after pressing Start chat.
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  Alert, Avatar, Box, Button, ButtonBase, CircularProgress, Dialog, IconButton,
+  Alert, alpha, Avatar, Box, Button, ButtonBase, Chip, CircularProgress, Dialog, IconButton,
   InputAdornment, Skeleton, Stack, TextField, Typography, useMediaQuery, useTheme,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PersonOutlineIcon from "@mui/icons-material/PersonOutlined";
 import api from "../Utils/apiClient";
-import { convertToHex, fetchMetadataMany, resolveDisplayName } from "../Utils/NostrUtilsGlobal";
+import { convertToHex, fetchMetadataMany, resolveDisplayName, sanitizeBio } from "../Utils/NostrUtilsGlobal";
 import { directoryLawyerName, legalNameOf, shortNpub } from "../Utils/npubDisplay";
-import VerifiedBadge from "../Utils/VerifiedBadge";
 import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import { useProductName } from "../States/BrandingState";
 import { CHAT_TRANSPORT } from "../../config/api";
+import { lawyerLocation } from "./Lawyers/lawyerLocation";
+import type { Lawyer } from "./Lawyers/LawyerCard";
 
 interface LawyerApiRow {
   id: number;
@@ -26,6 +27,7 @@ interface LawyerApiRow {
   has_badge?: boolean;
   nostr_display_name?: string | null;
   verified_name?: string | null;
+  years_of_practice?: number | null;
 }
 
 interface LawyerOption {
@@ -38,10 +40,21 @@ interface LawyerOption {
   picture: string | null;
   areas: string[];
   hasBadge: boolean;
+  yearsOfPractice: number | null;
+  /** Bio and place come from the relay profile, so both stay empty until it answers. */
+  about: string;
+  location: string;
 }
 
-const AVATAR = 44;
+const AVATAR = 36;
+const PREVIEW_AVATAR = 72;
+const LIST_WIDTH = 340;
 const MAX_AREAS = 2;
+
+// A bad `practicing_since` makes the server send a negative or fractional number; showing "-3
+// years" is worse than showing nothing.
+const validYears = (n: number | null | undefined): number | null =>
+  typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
 
 function toOption(l: LawyerApiRow): LawyerOption {
   const name = directoryLawyerName(l);
@@ -53,6 +66,9 @@ function toOption(l: LawyerApiRow): LawyerOption {
     picture: null,
     areas: l.specialization ?? [],
     hasBadge: !!l.has_badge,
+    yearsOfPractice: validYears(l.years_of_practice),
+    about: "",
+    location: "",
   };
 }
 
@@ -64,71 +80,199 @@ function areasLine(areas: string[]): string {
   return [...areas.slice(0, MAX_AREAS), ...(more > 0 ? [`+${more}`] : [])].join(" · ");
 }
 
-function LawyerRow({ lawyer, busy, disabled, onPick }: {
+function yearsLabel(n: number): string {
+  if (n === 0) return "Less than a year";
+  return n === 1 ? "1 year" : `${n} years`;
+}
+
+function LawyerRow({ lawyer, selected, disabled, onSelect }: {
   lawyer: LawyerOption;
-  busy: boolean;
+  selected: boolean;
   disabled: boolean;
-  onPick: (npub: string) => void;
+  onSelect: (npub: string) => void;
 }) {
   const productName = useProductName();
   return (
     <ButtonBase
       focusRipple
       disabled={disabled}
-      onClick={() => onPick(lawyer.npub)}
+      aria-pressed={selected}
+      onClick={() => onSelect(lawyer.npub)}
       sx={{
-        width: "100%", justifyContent: "flex-start", gap: 1.5, textAlign: "left",
-        px: 1.5, py: 1.25, borderRadius: 2,
-        border: "1px solid", borderColor: "divider", bgcolor: "brand.card",
-        opacity: disabled && !busy ? 0.5 : 1,
-        transition: "border-color 160ms ease, box-shadow 160ms ease",
-        "&:hover, &.Mui-focusVisible": { borderColor: "primary.main", boxShadow: 2 },
+        width: "100%", minHeight: 56, justifyContent: "flex-start", gap: 1.5, textAlign: "left",
+        px: 1.25, py: 0.75, borderRadius: 2,
+        border: "1px solid",
+        borderColor: selected ? (t) => alpha(t.palette.primary.main, 0.35) : "transparent",
+        bgcolor: selected ? (t) => alpha(t.palette.primary.main, 0.1) : "transparent",
+        opacity: disabled && !selected ? 0.5 : 1,
+        transition: "background-color 140ms ease, border-color 140ms ease",
+        "&:hover, &.Mui-focusVisible": {
+          bgcolor: selected ? (t) => alpha(t.palette.primary.main, 0.1) : "action.hover",
+        },
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}
     >
-      <VerifiedBadge verified avatarSize={AVATAR}>
-        <Avatar
-          src={lawyer.picture ?? undefined}
-          alt=""
-          sx={{ width: AVATAR, height: AVATAR, bgcolor: "brand.band", color: "primary.main", fontWeight: 600 }}
-        >
-          {lawyer.named ? lawyer.name.charAt(0).toUpperCase() : <PersonOutlineIcon />}
-        </Avatar>
-      </VerifiedBadge>
+      <Avatar
+        src={lawyer.picture ?? undefined}
+        alt=""
+        sx={{
+          width: AVATAR, height: AVATAR, fontSize: "0.9rem", fontWeight: 600, flexShrink: 0,
+          bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: "primary.main",
+        }}
+      >
+        {lawyer.named ? lawyer.name.charAt(0).toUpperCase() : <PersonOutlineIcon fontSize="small" />}
+      </Avatar>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", minWidth: 0 }}>
-          <Typography
-            noWrap
-            sx={{
-              fontSize: "0.95rem",
-              fontWeight: lawyer.named ? 700 : 500,
-              color: lawyer.named ? "text.primary" : "text.secondary",
-            }}
-          >
-            {lawyer.name}
-          </Typography>
-          {lawyer.hasBadge && (
-            <Box component="img" src="/badges/badge.svg" alt={`Certified by ${productName}`} sx={{ width: 18, height: 18, flexShrink: 0 }} />
-          )}
-        </Stack>
+        <Typography
+          noWrap
+          sx={{
+            fontSize: "0.9rem",
+            fontWeight: lawyer.named ? 700 : 500,
+            color: lawyer.named ? "text.primary" : "text.secondary",
+          }}
+        >
+          {lawyer.name}
+        </Typography>
         {lawyer.areas.length > 0 && (
           <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
             {areasLine(lawyer.areas)}
           </Typography>
         )}
       </Box>
-      {busy
-        ? <CircularProgress size={18} sx={{ flexShrink: 0 }} />
-        : <ChevronRightIcon sx={{ color: "text.disabled", flexShrink: 0 }} />}
+      {lawyer.hasBadge && (
+        <Box component="img" src="/badges/badge.svg" alt={`Certified by ${productName}`} sx={{ width: 18, height: 18, flexShrink: 0 }} />
+      )}
     </ButtonBase>
+  );
+}
+
+function EncryptionNote() {
+  return (
+    <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", color: "text.secondary" }}>
+      <LockOutlinedIcon sx={{ fontSize: 14 }} />
+      <Typography variant="caption">{chatEncryptionLabel(CHAT_TRANSPORT).caption}</Typography>
+    </Stack>
+  );
+}
+
+function PreviewPlaceholder() {
+  return (
+    <Stack spacing={1.5} sx={{ flex: 1, alignItems: "center", justifyContent: "center", px: 4, textAlign: "center" }}>
+      <Typography color="text.secondary">Pick a lawyer to see their profile.</Typography>
+      <EncryptionNote />
+    </Stack>
+  );
+}
+
+function LawyerPreview({ lawyer, startingNpub, onStart, headingRef }: {
+  lawyer: LawyerOption;
+  startingNpub: string | null;
+  onStart: (npub: string) => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const productName = useProductName();
+  const fields: [string, string][] = [];
+  if (lawyer.yearsOfPractice !== null) fields.push(["Years in practice", yearsLabel(lawyer.yearsOfPractice)]);
+  if (lawyer.location) fields.push(["Location", lawyer.location]);
+  if (lawyer.about) fields.push(["About", lawyer.about]);
+  const starting = startingNpub === lawyer.npub;
+
+  return (
+    <>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: { xs: 3, sm: 5 }, py: 1 }}>
+        <Stack direction="row" spacing={2.25} sx={{ alignItems: "center" }}>
+          <Avatar
+            src={lawyer.picture ?? undefined}
+            alt=""
+            sx={{
+              width: PREVIEW_AVATAR, height: PREVIEW_AVATAR, fontSize: "1.9rem", fontWeight: 600, flexShrink: 0,
+              bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: "primary.main",
+            }}
+          >
+            {lawyer.named ? lawyer.name.charAt(0).toUpperCase() : <PersonOutlineIcon fontSize="large" />}
+          </Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              ref={headingRef}
+              component="h3"
+              variant="h5"
+              tabIndex={-1}
+              sx={{ fontWeight: 600, wordBreak: "break-word", outline: "none" }}
+            >
+              {lawyer.name}
+            </Typography>
+            {lawyer.hasBadge && (
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", mt: 0.5 }}>
+                <Box component="img" src="/badges/badge.svg" alt="" sx={{ width: 16, height: 16 }} />
+                <Typography variant="body2" color="text.secondary">Certified by {productName}</Typography>
+              </Stack>
+            )}
+          </Box>
+        </Stack>
+
+        {lawyer.areas.length > 0 && (
+          <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mt: 2.5 }}>
+            {lawyer.areas.map((a) => <Chip key={a} label={a} size="small" />)}
+          </Stack>
+        )}
+
+        {fields.length > 0 ? (
+          <Box
+            sx={{
+              mt: 2.5, p: 2, border: "1px solid", borderColor: "divider", borderRadius: 2,
+              display: "grid", gap: 1.75,
+              gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" },
+            }}
+          >
+            {fields.map(([label, value]) => (
+              <Box key={label} sx={label === "About" ? { gridColumn: "1 / -1" } : undefined}>
+                <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.6 }}>
+                  {label}
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={label === "About"
+                    ? { display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" }
+                    : undefined}
+                >
+                  {value}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+        ) : (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5 }}>
+            This lawyer hasn't added profile details yet.
+          </Typography>
+        )}
+      </Box>
+
+      <Stack
+        direction="row"
+        spacing={2}
+        sx={{ alignItems: "center", justifyContent: "space-between", px: { xs: 3, sm: 5 }, py: 1.75 }}
+      >
+        <EncryptionNote />
+        <Button
+          variant="contained"
+          aria-label="Start chat"
+          disabled={startingNpub !== null}
+          onClick={() => onStart(lawyer.npub)}
+          // 44px on a phone, where it is tapped; 36px with a pointer.
+          sx={{ minWidth: 104, height: { xs: 44, sm: 36 }, px: 2.25, textTransform: "none", fontWeight: 600 }}
+        >
+          {starting ? <CircularProgress size={18} color="inherit" /> : "Start chat"}
+        </Button>
+      </Stack>
+    </>
   );
 }
 
 /**
  * The "New message → Choose a lawyer" picker on the client's and the lawyer's Messages pages.
- * Lists every approved lawyer with their photo, practice areas and badge, searchable by name or
- * practice area; picking one calls `onPick`, which opens or creates the chat. `startError` is
- * shown here because the picker stays open when opening the chat fails. `excludeNpub` keeps a
+ * A searchable list of approved lawyers sits beside the chosen lawyer's profile; Start chat calls
+ * `onPick`, which opens or creates the chat. On a phone the two are separate screens. `startError`
+ * is shown here because the picker stays open when opening the chat fails. `excludeNpub` keeps a
  * lawyer out of their own list.
  */
 export default function NewMessageDialog({ open, onClose, onPick, startingNpub, startError, excludeNpub }: {
@@ -144,7 +288,9 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
   const [lawyers, setLawyers] = useState<LawyerOption[]>([]);
   const [phase, setPhase] = useState<"loading" | "error" | "ready">("loading");
   const [query, setQuery] = useState("");
+  const [selectedNpub, setSelectedNpub] = useState<string | null>(null);
   const loadedRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const loadLawyers = useCallback(async () => {
     setPhase("loading");
@@ -170,11 +316,19 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
           const meta = profiles.get(hexByNpub.get(o.npub) ?? "");
           if (!meta) return o;
           const name = resolveDisplayName(meta);
+          // `Metadata.label` is typed as a string, but profiles publish the geocoder's object.
+          const label: unknown = meta.label;
+          const place = lawyerLocation({
+            label: typeof label === "object" && label !== null ? (label as Lawyer["label"]) : undefined,
+            address: meta.address,
+          });
           return {
             ...o,
             name: o.legalName ? o.name : name ?? o.name,
             named: o.named || !!name,
             picture: meta.picture?.trim() || o.picture,
+            about: sanitizeBio(meta.about).trim() || o.about,
+            location: place || o.location,
           };
         }),
       );
@@ -197,13 +351,32 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
       : others,
     [others, needle],
   );
+  // Derived from what is listed, so a search that hides the chosen lawyer also clears the
+  // preview instead of showing someone who is not in the list.
+  const selected = useMemo(() => visible.find((l) => l.npub === selectedNpub) ?? null, [visible, selectedNpub]);
+  const selectedKey = selected?.npub ?? null;
+
+  // The preview replaces the list on a phone, so a screen reader would otherwise stay on a row
+  // that is no longer there.
+  useEffect(() => {
+    if (fullScreen && selectedKey) headingRef.current?.focus();
+  }, [fullScreen, selectedKey]);
+
+  const showList = !fullScreen || !selected;
+  const showPreview = !fullScreen || !!selected;
+  const errorInList = fullScreen && !selected;
+  const errorAlert = startError ? (
+    <Alert severity="error" sx={{ mx: { xs: 3, sm: errorInList ? 3 : 5 }, mt: 1 }}>
+      {startError}
+    </Alert>
+  ) : null;
 
   return (
     <Dialog
       open={open}
       onClose={onClose}
       fullScreen={fullScreen}
-      maxWidth="xs"
+      maxWidth="md"
       fullWidth
       aria-labelledby="new-message-title"
       slotProps={{
@@ -213,122 +386,156 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
             // Fixed, so the dialog doesn't shrink and grow with every keystroke in the search.
             height: fullScreen ? undefined : "min(640px, 85vh)",
             display: "flex",
-            flexDirection: "column",
+            flexDirection: "row",
+            overflow: "hidden",
           },
         },
-        transition: { onExited: () => setQuery("") },
+        transition: {
+          onExited: () => {
+            setQuery("");
+            setSelectedNpub(null);
+          },
+        },
       }}
     >
-      <Box sx={{ px: 3, pt: 2.5, pb: 2, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Stack direction="row" sx={{ alignItems: "flex-start" }}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
-              New message
-            </Typography>
-            <Typography id="new-message-title" variant="h6" component="h2" sx={{ fontWeight: 600 }}>
-              Choose a lawyer
-            </Typography>
-          </Box>
-          <IconButton aria-label="Close" onClick={onClose} edge="end" sx={{ mt: -0.5 }}>
-            <CloseIcon />
-          </IconButton>
-        </Stack>
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", mt: 0.5, color: "text.secondary" }}>
-          <LockOutlinedIcon sx={{ fontSize: 14 }} />
-          <Typography variant="caption">{chatEncryptionLabel(CHAT_TRANSPORT).caption}</Typography>
-        </Stack>
-        <TextField
-          autoFocus
-          fullWidth
-          size="small"
-          placeholder="Search by name or practice area"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          sx={{ mt: 2 }}
-          slotProps={{
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" />
-                </InputAdornment>
-              ),
-            },
-            htmlInput: { "aria-label": "Search lawyers" },
+      {showList && (
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+            // Not `brand.band` in light: that tan is saturated enough to turn the whole list pane
+            // into a brown block, with a heavy selected row and washed-out avatars on top.
+            bgcolor: theme.palette.mode === "dark" ? "brand.band" : "brand.card",
+            ...(fullScreen
+              ? { flex: 1 }
+              : { width: LIST_WIDTH, flexShrink: 0, borderRight: "1px solid", borderColor: "divider" }),
           }}
-        />
-      </Box>
+        >
+          <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}>
+            <Stack direction="row" sx={{ alignItems: "flex-start" }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
+                  New message
+                </Typography>
+                <Typography id="new-message-title" variant="h6" component="h2" sx={{ fontWeight: 600 }}>
+                  Choose a lawyer
+                </Typography>
+              </Box>
+              {fullScreen && (
+                <IconButton aria-label="Close" onClick={onClose} edge="end" sx={{ mt: -0.5 }}>
+                  <CloseIcon />
+                </IconButton>
+              )}
+            </Stack>
+            <TextField
+              autoFocus
+              fullWidth
+              size="small"
+              placeholder="Search by name or practice area"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              sx={{ mt: 1.75 }}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" />
+                    </InputAdornment>
+                  ),
+                },
+                htmlInput: { "aria-label": "Search lawyers" },
+              }}
+            />
+          </Box>
 
-      {startError && (
-        <Alert severity="error" sx={{ mx: 3, mt: 2 }}>
-          {startError}
-        </Alert>
+          {errorInList && errorAlert}
+
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1 }}>
+            {phase === "loading" && (
+              <Stack spacing={1} aria-hidden>
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.25, py: 0.75 }}>
+                    <Skeleton variant="circular" width={AVATAR} height={AVATAR} />
+                    <Box sx={{ flex: 1 }}>
+                      <Skeleton variant="text" width="55%" height={20} />
+                      <Skeleton variant="text" width="35%" height={14} />
+                    </Box>
+                  </Box>
+                ))}
+              </Stack>
+            )}
+
+            {phase === "error" && (
+              <Alert
+                severity="error"
+                action={
+                  <Button size="small" color="error" onClick={() => void loadLawyers()}>
+                    Retry
+                  </Button>
+                }
+              >
+                Couldn't load lawyers. Check your connection and try again.
+              </Alert>
+            )}
+
+            {phase === "ready" && others.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
+                No lawyers are available to message right now.
+              </Typography>
+            )}
+
+            {phase === "ready" && others.length > 0 && visible.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center", wordBreak: "break-word" }}>
+                No lawyers match "{query.trim()}".
+              </Typography>
+            )}
+
+            {phase === "ready" && visible.length > 0 && (
+              <Stack component="ul" spacing={0.25} sx={{ listStyle: "none", m: 0, p: 0 }}>
+                {visible.map((l) => (
+                  <li key={l.npub}>
+                    <LawyerRow
+                      lawyer={l}
+                      selected={l.npub === selectedKey}
+                      disabled={startingNpub !== null}
+                      onSelect={setSelectedNpub}
+                    />
+                  </li>
+                ))}
+              </Stack>
+            )}
+          </Box>
+        </Box>
       )}
 
-      <Box
-        sx={{
-          flex: 1,
-          overflowY: "auto",
-          px: 3,
-          py: 2,
-          // Ends above the rounded bottom corners, so a full list scrolls inside the dialog
-          // instead of running into its edge.
-          ...(fullScreen ? {} : { mb: 2, borderBottom: "1px solid", borderColor: "divider" }),
-        }}
-      >
-        {phase === "loading" && (
-          <Stack spacing={1} aria-hidden>
-            {[0, 1, 2, 3].map((i) => (
-              <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, py: 1.25 }}>
-                <Skeleton variant="circular" width={AVATAR} height={AVATAR} />
-                <Box sx={{ flex: 1 }}>
-                  <Skeleton variant="text" width="55%" height={20} />
-                  <Skeleton variant="text" width="35%" height={14} />
-                </Box>
-              </Box>
-            ))}
+      {showPreview && (
+        <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", px: 1.5, pt: 1.5, pb: 0.5 }}>
+            {fullScreen && selected ? (
+              <IconButton aria-label="Back to lawyers" onClick={() => setSelectedNpub(null)}>
+                <ArrowBackIcon />
+              </IconButton>
+            ) : <span />}
+            <IconButton aria-label="Close" onClick={onClose}>
+              <CloseIcon />
+            </IconButton>
           </Stack>
-        )}
 
-        {phase === "error" && (
-          <Alert
-            severity="error"
-            action={
-              <Button size="small" color="error" onClick={() => void loadLawyers()}>
-                Retry
-              </Button>
-            }
-          >
-            Couldn't load lawyers. Check your connection and try again.
-          </Alert>
-        )}
+          {!errorInList && errorAlert}
 
-        {phase === "ready" && others.length === 0 && (
-          <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
-            No lawyers are available to message right now.
-          </Typography>
-        )}
-
-        {phase === "ready" && others.length > 0 && visible.length === 0 && (
-          <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center", wordBreak: "break-word" }}>
-            No lawyers match "{query.trim()}".
-          </Typography>
-        )}
-
-        {phase === "ready" && visible.length > 0 && (
-          <Stack component="ul" spacing={1} sx={{ listStyle: "none", m: 0, p: 0 }}>
-            {visible.map((l) => (
-              <li key={l.npub}>
-                <LawyerRow
-                  lawyer={l}
-                  busy={startingNpub === l.npub}
-                  disabled={startingNpub !== null}
-                  onPick={onPick}
-                />
-              </li>
-            ))}
-          </Stack>
-        )}
-      </Box>
+          {selected ? (
+            <LawyerPreview
+              lawyer={selected}
+              startingNpub={startingNpub}
+              onStart={onPick}
+              headingRef={headingRef}
+            />
+          ) : (
+            <PreviewPlaceholder />
+          )}
+        </Box>
+      )}
     </Dialog>
   );
 }
