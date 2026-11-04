@@ -1,3 +1,6 @@
+// The New message picker that lists approved lawyers to start a chat with, searchable by name or
+// practice area. This runs when a client or lawyer presses New on their Messages page. When it
+// fails they see "Couldn't load lawyers", an empty list, or an error after choosing someone.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, Avatar, Box, Button, ButtonBase, CircularProgress, Dialog, IconButton,
@@ -122,17 +125,19 @@ function LawyerRow({ lawyer, busy, disabled, onPick }: {
 }
 
 /**
- * The "New message → Choose a lawyer" picker on the client's Messages page. Lists every
- * approved lawyer with their photo, practice areas and badge, searchable by name or practice
- * area; picking one calls `onPick`, which opens or creates the chat. `startError` is shown here
- * because the picker stays open when opening the chat fails.
+ * The "New message → Choose a lawyer" picker on the client's and the lawyer's Messages pages.
+ * Lists every approved lawyer with their photo, practice areas and badge, searchable by name or
+ * practice area; picking one calls `onPick`, which opens or creates the chat. `startError` is
+ * shown here because the picker stays open when opening the chat fails. `excludeNpub` keeps a
+ * lawyer out of their own list.
  */
-export default function NewMessageDialog({ open, onClose, onPick, startingNpub, startError }: {
+export default function NewMessageDialog({ open, onClose, onPick, startingNpub, startError, excludeNpub }: {
   open: boolean;
   onClose: () => void;
   onPick: (npub: string) => void;
   startingNpub: string | null;
   startError: string | null;
+  excludeNpub?: string | null;
 }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
@@ -185,11 +190,12 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
   }, [open, loadLawyers]);
 
   const needle = query.trim().toLowerCase();
+  const others = useMemo(() => lawyers.filter((l) => l.npub !== excludeNpub), [lawyers, excludeNpub]);
   const visible = useMemo(
     () => needle
-      ? lawyers.filter((l) => l.name.toLowerCase().includes(needle) || l.areas.some((a) => a.toLowerCase().includes(needle)))
-      : lawyers,
-    [lawyers, needle],
+      ? others.filter((l) => l.name.toLowerCase().includes(needle) || l.areas.some((a) => a.toLowerCase().includes(needle)))
+      : others,
+    [others, needle],
   );
 
   return (
@@ -296,13 +302,13 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
           </Alert>
         )}
 
-        {phase === "ready" && lawyers.length === 0 && (
+        {phase === "ready" && others.length === 0 && (
           <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
             No lawyers are available to message right now.
           </Typography>
         )}
 
-        {phase === "ready" && lawyers.length > 0 && visible.length === 0 && (
+        {phase === "ready" && others.length > 0 && visible.length === 0 && (
           <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center", wordBreak: "break-word" }}>
             No lawyers match "{query.trim()}".
           </Typography>

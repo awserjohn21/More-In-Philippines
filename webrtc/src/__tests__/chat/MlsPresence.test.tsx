@@ -9,7 +9,8 @@ import { showAlert } from "../../components/Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { markChatOpen } from "../../components/Chat/openChats";
 import { useNewMessageAnnouncements } from "../../components/Chat/newMessageNotice";
-import { putCachedMessages } from "../../components/Utils/chatCache";
+import { getCachedPeerActivity, putCachedMessages } from "../../components/Utils/chatCache";
+import { adoptConversation, resetConversationAdoption } from "../../components/Chat/conversationAdoption";
 import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
 import { createDmCatchUp } from "../../components/Chat/dmCatchUp";
@@ -96,6 +97,12 @@ jest.mock("nostr-tools", () => ({
 
 jest.mock("../../components/Utils/chatCache", () => ({
 	putCachedMessages: jest.fn(async () => {}),
+	getCachedPeerActivity: jest.fn(async () => new Map()),
+}));
+
+jest.mock("../../components/Chat/conversationAdoption", () => ({
+	adoptConversation: jest.fn(async () => "listed"),
+	resetConversationAdoption: jest.fn(),
 }));
 
 // The real module pulls in the whole socket; presence only asks it one question.
@@ -142,6 +149,9 @@ describe("MlsPresence", () => {
 		sessionMessages = {};
 		(isRetiredRoomGroup as jest.Mock).mockReturnValue(false);
 		(ensureOwnKeyPackagePublished as jest.Mock).mockResolvedValue(true);
+		(adoptConversation as jest.Mock).mockResolvedValue("listed");
+		(getCachedPeerActivity as jest.Mock).mockResolvedValue(new Map());
+		(api.get as jest.Mock).mockResolvedValue({ data: { conversations: [] } });
 
 		// Re-set explicitly: jest.clearAllMocks() resets calls but NOT an
 		// implementation set without "Once", so a test that makes this reject
@@ -348,6 +358,78 @@ describe("MlsPresence", () => {
 		expect(putCachedMessages).not.toHaveBeenCalled();
 		expect(showAlert).not.toHaveBeenCalled();
 		expect(session.createMessage).not.toHaveBeenCalled();
+	});
+
+	// --- a chat started elsewhere (e.g. the phone app) ----------------------------------
+
+	it("lists a background message from someone with no conversation yet, before announcing it", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(adoptConversation).toHaveBeenCalledWith("npub-ownhex", "npub-peer");
+		const listed = (adoptConversation as jest.Mock).mock.invocationCallOrder[0];
+		const announced = (notifyConversationListChanged as jest.Mock).mock.invocationCallOrder[0];
+		expect(listed).toBeLessThan(announced);
+	});
+
+	it("drops a message the server refuses: not recorded, not announced, no receipt", async () => {
+		(adoptConversation as jest.Mock).mockResolvedValue("refused");
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(putCachedMessages).not.toHaveBeenCalled();
+		expect(notifyConversationListChanged).not.toHaveBeenCalled();
+		expect(showAlert).not.toHaveBeenCalled();
+		expect(session.createMessage).not.toHaveBeenCalled();
+	});
+
+	it("a failed listing still records and announces the message", async () => {
+		(adoptConversation as jest.Mock).mockResolvedValue("failed");
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledTimes(1);
+		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
+		expect(session.createMessage).toHaveBeenCalledWith("dm-1", "", JSON.stringify([["ack-of", "m1"]]), undefined);
+	});
+
+	it("on start, lists people who messaged earlier but have no conversation", async () => {
+		(api.get as jest.Mock).mockResolvedValue({ data: { conversations: [{ peer_npub: "npub-peer" }] } });
+		(getCachedPeerActivity as jest.Mock).mockResolvedValue(
+			new Map([
+				["npub-peer", {}],
+				["npub-phone", {}],
+			]),
+		);
+		render(<MlsPresence />);
+		await flush();
+
+		expect(adoptConversation).toHaveBeenCalledTimes(1);
+		expect(adoptConversation).toHaveBeenCalledWith("npub-ownhex", "npub-phone");
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
+	});
+
+	it("on start, a refused earlier sender doesn't refresh the list", async () => {
+		(adoptConversation as jest.Mock).mockResolvedValue("refused");
+		(getCachedPeerActivity as jest.Mock).mockResolvedValue(new Map([["npub-phone", {}]]));
+		render(<MlsPresence />);
+		await flush();
+
+		expect(adoptConversation).toHaveBeenCalledWith("npub-ownhex", "npub-phone");
+		expect(notifyConversationListChanged).not.toHaveBeenCalled();
+	});
+
+	it("forgets who was refused when the account signs out", async () => {
+		const { unmount } = render(<MlsPresence />);
+		await flush();
+		unmount();
+		expect(resetConversationAdoption).toHaveBeenCalled();
 	});
 
 	// --- receipts: the sender sees Delivered once this app has the message -------------
@@ -565,6 +647,23 @@ describe("MlsPresence", () => {
 			} finally {
 				card.unmount();
 			}
+		});
+
+		it("drops a refused message found by catch-up too", async () => {
+			render(<MlsPresence />);
+			await flush();
+			(adoptConversation as jest.Mock).mockResolvedValue("refused");
+			mockCatchUpDeps?.onMessage("npub-client", {
+				id: "m1",
+				conversation_id: -1,
+				sender_user_id: "client",
+				body: "hi from another client",
+				created_at: new Date().toISOString(),
+			});
+			await flush();
+			expect(adoptConversation).toHaveBeenCalledWith("npub-ownhex", "npub-client");
+			expect(putCachedMessages).not.toHaveBeenCalled();
+			expect(notifyConversationListChanged).not.toHaveBeenCalled();
 		});
 
 		it("our own messages echoed during catch-up are not recorded as new", async () => {

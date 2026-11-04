@@ -1,3 +1,7 @@
+// The lawyer's Chat tab: conversations with clients and colleagues, and a New button to message
+// another lawyer. This runs when the lawyer opens Chat or picks a conversation. When it fails
+// they report "No conversations yet" despite messages, a thread that won't load, or the Invoice,
+// Contract and Refund buttons missing for a client.
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
@@ -13,6 +17,7 @@ import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ChatDiagPanel from "../../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../../Chat/chatDiagVisibility";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
+import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
@@ -47,6 +52,7 @@ import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
 import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
+import NewMessageDialog from "../../Client/NewMessageDialog";
 import { usePageTitle } from "../../Chat/unreadTitle";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -68,6 +74,7 @@ interface Conversation {
   lastBody: string | null;
   lastMessageIsMine: boolean;
   unread: number;
+  peerIsLawyer: boolean;
 }
 
 interface ConversationApiRow {
@@ -75,6 +82,7 @@ interface ConversationApiRow {
   peer_user_id: number;
   peer_npub: string;
   peer_profile_pic: string | null;
+  peer_is_lawyer?: boolean;
   last_message_at: string | null;
   last_message_body: string | null;
   last_message_sender_user_id: number | null;
@@ -122,6 +130,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
+    peerIsLawyer: row.peer_is_lawyer ?? false,
     ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
@@ -146,6 +155,10 @@ export default function LawyerMessages() {
 
   const [replyText, setReplyText] = useState("");
   const [refundOpen, setRefundOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [startingNpub, setStartingNpub] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const ownNpub = useTokenState((s) => s.npub);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
@@ -369,6 +382,23 @@ export default function LawyerMessages() {
 
   // ── select conversation ────────────────────────────────────────────────────
 
+  /** Opens (or creates) the thread with a colleague, then selects it. */
+  const startConversation = useCallback(async (npub: string) => {
+    setStartingNpub(npub);
+    setStartError(null);
+    try {
+      await api.get(`/api/chat/conversations/with/${npub}`);
+      await loadConversations(false);
+      setSelectedNpub(npub);
+      setMobileView("thread");
+      setComposeOpen(false);
+    } catch (err) {
+      setStartError(extractApiError(err));
+    } finally {
+      setStartingNpub(null);
+    }
+  }, [loadConversations]);
+
   const selectConversation = useCallback(async (conv: Conversation) => {
     if (conv.peerNpub !== selectedNpub && !(await confirmDiscardUnsent(hasUnsent))) return;
     setSelectedNpub(conv.peerNpub);
@@ -456,10 +486,18 @@ export default function LawyerMessages() {
       >
         <Typography
           variant="caption"
-          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}
+          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1 }}
         >
-          Client Conversations
+          Conversations
         </Typography>
+        <Button
+          size="small"
+          startIcon={<AddCommentOutlinedIcon sx={{ fontSize: 18 }} />}
+          onClick={() => setComposeOpen(true)}
+          sx={{ textTransform: "none" }}
+        >
+          New
+        </Button>
       </Box>
 
       <Box sx={{ flex: 1, overflowY: "auto", py: 0.75 }}>
@@ -493,7 +531,7 @@ export default function LawyerMessages() {
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, py: 6, px: 3 }}>
             <ForumOutlinedIcon sx={{ fontSize: 40, color: "text.disabled" }} />
             <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-              No messages yet. Clients who book appointments will appear here.
+              No conversations yet. Message a colleague with New, or wait for a client to book.
             </Typography>
           </Box>
         )}
@@ -841,30 +879,32 @@ export default function LawyerMessages() {
               conversation's client. The other two have no backend yet (no amount entry,
               no upload), so clicking shows an honest "not wired up" toast rather than
               inserting a fabricated invoice or contract card. "Attach" isn't here —
-              that's the AttachmentPicker below. */}
-          <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
-            {[
-              { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
-              { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
-              { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
-            ].map((pill) => (
-              <Chip
-                key={pill.label}
-                icon={pill.icon}
-                label={pill.label}
-                size="small"
-                onClick={() => (pill.label === "Refund" ? setRefundOpen(true) : notWiredUp(pill.label))}
-                sx={{
-                  bgcolor: "action.hover",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  color: pill.color,
-                  fontSize: "0.68rem",
-                  "& .MuiChip-icon": { color: pill.color },
-                }}
-              />
-            ))}
-          </Stack>
+              that's the AttachmentPicker below. A colleague has nothing to invoice or refund. */}
+          {!activeConv?.peerIsLawyer && (
+            <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
+              {[
+                { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
+                { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
+                { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
+              ].map((pill) => (
+                <Chip
+                  key={pill.label}
+                  icon={pill.icon}
+                  label={pill.label}
+                  size="small"
+                  onClick={() => (pill.label === "Refund" ? setRefundOpen(true) : notWiredUp(pill.label))}
+                  sx={{
+                    bgcolor: "action.hover",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    color: pill.color,
+                    fontSize: "0.68rem",
+                    "& .MuiChip-icon": { color: pill.color },
+                  }}
+                />
+              ))}
+            </Stack>
+          )}
 
           <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
             <AttachmentPicker
@@ -879,7 +919,7 @@ export default function LawyerMessages() {
               maxRows={4}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
-              placeholder="Reply to client…"
+              placeholder={activeConv?.peerIsLawyer ? "Reply to colleague…" : "Reply to client…"}
               variant="outlined"
               size="small"
               fullWidth
@@ -950,7 +990,7 @@ export default function LawyerMessages() {
         />
       )}
 
-      {activeConv && (
+      {activeConv && !activeConv.peerIsLawyer && (
         <RefundModal
           open={refundOpen}
           onClose={() => setRefundOpen(false)}
@@ -958,6 +998,15 @@ export default function LawyerMessages() {
           clientName={activeConv.displayName}
         />
       )}
+
+      <NewMessageDialog
+        open={composeOpen}
+        onClose={() => { setComposeOpen(false); setStartError(null); }}
+        onPick={(npub) => void startConversation(npub)}
+        startingNpub={startingNpub}
+        startError={startError}
+        excludeNpub={ownNpub}
+      />
     </Box>
   );
 }

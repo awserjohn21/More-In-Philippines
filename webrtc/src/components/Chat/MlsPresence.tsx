@@ -1,3 +1,7 @@
+// Keeps chat working on every page, so new messages pop up and reach the Messages list without
+// that chat open. This runs while a client or lawyer is signed in. When it fails they report no
+// "New message received" alert, a chat from the phone app missing from the list, or others
+// unable to start a chat with them.
 import { useEffect, useRef } from "react";
 import { nip19 } from "nostr-tools";
 import { useTokenState } from "../States/AuthStates";
@@ -10,7 +14,7 @@ import { getSharedInbox } from "../Utils/mlsInboxShared";
 import { ACK_OF_TAG, isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
 import { isRetiredRoomGroup } from "../Utils/mlsChatSocket";
 import { mlsToChatMessage } from "../Utils/mlsChatMessage";
-import { putCachedMessages } from "../Utils/chatCache";
+import { getCachedPeerActivity, putCachedMessages } from "../Utils/chatCache";
 import { resolveMlsRelays, sendGroupMessage } from "../Utils/mlsTransport";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
@@ -18,6 +22,7 @@ import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks
 import { isChatOpenWith } from "./openChats";
 import { announceNewMessage } from "./newMessageNotice";
 import { createDmCatchUp, type DmCatchUp } from "./dmCatchUp";
+import { adoptConversation, resetConversationAdoption } from "./conversationAdoption";
 import api from "../Utils/apiClient";
 import { getCachedPeerInvite, putCachedPeerInvite } from "../Utils/mlsStateCache";
 import type { ChatMessage } from "../Utils/chatSocket";
@@ -216,9 +221,10 @@ export default function MlsPresence() {
           onMessage: (peerNpub, message) => {
             const peerHex = String(message.sender_user_id);
             if (peerHex === ownPubkeyHex || cancelled) return;
-            void recordBackgroundMessage(peerHex, peerNpub, message, Date.parse(message.created_at)).catch((e) =>
-              log("could not record a message from catch-up:", e),
-            );
+            void (async () => {
+              if ((await adoptConversation(ownNpub, peerNpub)) === "refused" || cancelled) return;
+              await recordBackgroundMessage(peerHex, peerNpub, message, Date.parse(message.created_at));
+            })().catch((e) => log("could not record a message from catch-up:", e));
           },
         });
       }
@@ -313,8 +319,17 @@ export default function MlsPresence() {
               roomGroupVerdicts.set(mlsGroupId, isRoom);
             }
             if (isRoom || cancelled) return;
+            const peerNpub = nip19.npubEncode(peerHex);
+            // The list only shows chats the server knows, and the server decides who may chat
+            // (lawyer↔lawyer, lawyer↔client). A chat started on the phone app has no record yet;
+            // a refused sender, such as another client, gets no record, no pop-up and no receipt.
+            if ((await adoptConversation(ownNpub, peerNpub)) === "refused") {
+              log("message from someone this account may not chat with; ignored");
+              return;
+            }
+            if (cancelled) return;
             const message = mlsToChatMessage(msg);
-            await recordBackgroundMessage(peerHex, nip19.npubEncode(peerHex), message, msg.createdAt * 1000);
+            await recordBackgroundMessage(peerHex, peerNpub, message, msg.createdAt * 1000);
             sendReceipt(mlsGroupId, String(message.id));
           } catch (e) {
             log("could not record a background message:", e);
@@ -322,13 +337,19 @@ export default function MlsPresence() {
         })();
       });
 
+      let rows: { peer_npub: string }[] | null = null;
+      try {
+        const { data } = await api.get<{ conversations?: { peer_npub: string }[] }>("/api/chat/conversations");
+        rows = data.conversations ?? [];
+      } catch (e) {
+        console.warn("[mls] could not list conversations:", e);
+      }
+
       // Offline delivery: on a fresh login or a new device this engine has no room for some
       // conversations, and nothing would build one until that chat is opened.
-      if (catchUp) {
+      if (catchUp && rows) {
         try {
-          const { data } = await api.get<{ conversations?: { peer_npub: string }[] }>("/api/chat/conversations");
           const groups = await session.getGroups();
-          const rows = data.conversations ?? [];
           const missing = rows.filter((row) => {
             const peerHex = convertToHex(row.peer_npub);
             return (
@@ -345,8 +366,23 @@ export default function MlsPresence() {
           console.warn(`[mls] catch-up: ${missing.length} of ${rows.length} conversation(s) have no room on this device`);
           if (!cancelled) missing.forEach((row) => catchUp?.enqueue(row.peer_npub));
         } catch (e) {
-          console.warn("[mls] catch-up: could not list conversations:", e);
+          console.warn("[mls] catch-up: could not look up this device's rooms:", e);
         }
+      }
+
+      // Someone whose message arrived while their chat couldn't be listed (the server was
+      // unreachable) would otherwise stay off the list until they write again.
+      if (rows) {
+        const listedPeers = new Set(rows.map((row) => row.peer_npub));
+        void (async () => {
+          const earlier = [...(await getCachedPeerActivity(ownNpub)).keys()].filter((p) => !listedPeers.has(p));
+          let added = false;
+          for (const peerNpub of earlier) {
+            if (cancelled) return;
+            if ((await adoptConversation(ownNpub, peerNpub)) === "listed") added = true;
+          }
+          if (added && !cancelled) notifyConversationListChanged();
+        })().catch((e) => log("could not list earlier senders:", e));
       }
     };
 
@@ -395,6 +431,7 @@ export default function MlsPresence() {
       unregisterUnrouted?.();
       unsubscribePaused?.();
       catchUp?.stop();
+      resetConversationAdoption();
     };
   }, [loggedIn, npub, authContext, ownership]);
 

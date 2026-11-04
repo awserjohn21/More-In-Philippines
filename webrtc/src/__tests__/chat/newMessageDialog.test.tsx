@@ -1,12 +1,15 @@
 /**
- * The client's "New message → Choose a lawyer" picker: who it shows, how it searches, that the
- * rows are real buttons, and that a failure is said out loud instead of passing for an empty list.
+ * The "New message → Choose a lawyer" picker on the client's and the lawyer's Messages pages: who
+ * it shows, how it searches, that the rows are real buttons, and that a failure is said out loud
+ * instead of passing for an empty list.
  */
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import NewMessageDialog from "../../components/Client/NewMessageDialog";
 import ClientMessages from "../../components/Client/ClientMessages";
+import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
+import { useTokenState } from "../../components/States/AuthStates";
 import { shortNpub } from "../../components/Utils/npubDisplay";
 
 const ALICE = "npub1alicexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
@@ -194,6 +197,16 @@ describe("NewMessageDialog", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("You can't message this lawyer.");
 	});
 
+	it("leaves the signed-in person out of the lawyer list", async () => {
+		serveLawyers([
+			lawyer(1, ALICE, { nostr_display_name: "Alice Reyes" }),
+			lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+		]);
+		renderDialog({ excludeNpub: ALICE });
+		await screen.findByRole("button", { name: /bong cruz/i });
+		expect(screen.queryByRole("button", { name: /alice reyes/i })).not.toBeInTheDocument();
+	});
+
 	it("closes from the close button", async () => {
 		const user = userEvent.setup();
 		serveLawyers([]);
@@ -223,5 +236,102 @@ describe("ClientMessages — starting a chat from the picker", () => {
 
 		const dialog = screen.getByRole("dialog");
 		expect(await within(dialog).findByText("You can't message this lawyer.")).toBeInTheDocument();
+	});
+});
+
+describe("LawyerMessages — messaging a colleague", () => {
+	type Row = { conversation_id: number; peer_user_id: number; peer_npub: string; peer_is_lawyer?: boolean };
+	const row = (id: number, npub: string, peerIsLawyer: boolean): Row => ({
+		conversation_id: id,
+		peer_user_id: id,
+		peer_npub: npub,
+		peer_is_lawyer: peerIsLawyer,
+	});
+
+	const serve = (conversations: Row[], onResolve?: (npub: string) => void) =>
+		mockApiGet.mockImplementation(async (url: string) => {
+			if (url === "/api/chat/conversations") return { data: { conversations } };
+			if (url === "/db_api/lawyers") {
+				return {
+					data: [
+						lawyer(1, ALICE, { nostr_display_name: "Alice Reyes" }),
+						lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+					],
+				};
+			}
+			if (url.startsWith("/api/chat/conversations/with/")) {
+				onResolve?.(url.split("/").pop() as string);
+				return { data: { conversation_id: 9 } };
+			}
+			return { data: {} };
+		});
+
+	const renderPage = () =>
+		render(
+			<MemoryRouter initialEntries={["/lawyer/chat"]}>
+				<LawyerMessages />
+			</MemoryRouter>,
+		);
+
+	// The lawyer page's own short form, not npubDisplay's.
+	const listName = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
+
+	beforeEach(() => useTokenState.setState({ npub: ALICE }));
+	afterEach(() => useTokenState.setState({ npub: null }));
+
+	it("a lawyer starts a chat with a colleague from New, never with themselves", async () => {
+		const user = userEvent.setup();
+		const resolved: string[] = [];
+		serve([], (npub) => resolved.push(npub));
+		renderPage();
+
+		await user.click(await screen.findByRole("button", { name: /^new$/i }));
+		const dialog = screen.getByRole("dialog");
+		expect(within(dialog).queryByRole("button", { name: /alice reyes/i })).not.toBeInTheDocument();
+		await user.click(await within(dialog).findByRole("button", { name: /bong cruz/i }));
+
+		expect(resolved).toEqual([BONG]);
+		await waitForElementToBeRemoved(() => screen.queryByRole("dialog"));
+	});
+
+	it("shows the server's reason when the chat can't be opened", async () => {
+		const user = userEvent.setup();
+		serve([]);
+		const base = mockApiGet.getMockImplementation() as (url: string) => Promise<unknown>;
+		mockApiGet.mockImplementation(async (url: string) => {
+			if (url.startsWith("/api/chat/conversations/with/")) throw new Error("403");
+			return base(url);
+		});
+		renderPage();
+
+		await user.click(await screen.findByRole("button", { name: /^new$/i }));
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+
+		const dialog = screen.getByRole("dialog");
+		expect(await within(dialog).findByText("You can't message this lawyer.")).toBeInTheDocument();
+	});
+
+	it("shows Invoice, Contract and Refund only when the other person is a client", async () => {
+		const user = userEvent.setup();
+		const CLIENT = "npub1clientxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+		serve([row(1, BONG, true), row(2, CLIENT, false)]);
+		renderPage();
+
+		await user.click(await screen.findByText(listName(BONG)));
+		expect(await screen.findByPlaceholderText("Reply to colleague…")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /refund/i })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /invoice/i })).not.toBeInTheDocument();
+
+		await user.click(screen.getByText(listName(CLIENT)));
+		expect(await screen.findByPlaceholderText("Reply to client…")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /refund/i })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /invoice/i })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /contract/i })).toBeInTheDocument();
+	});
+
+	it("an empty list says how to start a conversation", async () => {
+		serve([]);
+		renderPage();
+		expect(await screen.findByText(/message a colleague with new/i)).toBeInTheDocument();
 	});
 });
