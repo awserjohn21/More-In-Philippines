@@ -1689,6 +1689,7 @@ mod npub_binding_tests {
                 pubkey: ev.pubkey.to_string(),
             },
             client: Default::default(),
+            register_if_new: false,
         };
         (store, form)
     }
