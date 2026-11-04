@@ -34,7 +34,8 @@ import { usePageTitle } from "../Chat/unreadTitle";
 /**
  * The one login page.
  *
- * Every persona pastes an nsec (or uses a NIP-07 extension) here; the server resolves the role
+ * Every persona pastes an nsec (or uses a NIP-07 extension) here; a key from another Nostr app
+ * that has no account yet can be registered as a client in one click after the page names it. The server resolves the role
  * from the `users` row and this page routes accordingly via `LOGIN_POLICIES`. Replaces five
  * per-role pages that each hardcoded their own endpoint, their own post-login state writes, and
  * their own destination — an arrangement that required the user to already know which URL served
@@ -44,6 +45,8 @@ import { usePageTitle } from "../Chat/unreadTitle";
  * `formData.nsec` slot was shared by all five pages and kept a typed secret alive across route
  * changes.
  */
+const shortNpub = (npub: string) => (npub.length <= 20 ? npub : `${npub.slice(0, 12)}…${npub.slice(-6)}`);
+
 function UnifiedLogin() {
   usePageTitle("Sign in");
   const navigate = useNavigate();
@@ -70,7 +73,7 @@ function UnifiedLogin() {
   };
 
   /** Both entry points funnel through here, so nsec and extension login can't diverge. */
-  const runLogin = async (makeSigner: () => LoginSigner | Promise<LoginSigner>) => {
+  const runLogin = async (makeSigner: () => LoginSigner | Promise<LoginSigner>, registerIfNew = false) => {
     setLoading(true);
     setError(null);
 
@@ -91,7 +94,12 @@ function UnifiedLogin() {
       const resp = await performNostrLogin<UnifiedLoginResponse>({
         signer,
         endpoint: "/api/login/verify_unified",
+        registerIfNew,
       });
+
+      // The key was only needed to sign; nothing here should keep it once signed in.
+      setNsec("");
+      setLastSigner(null);
 
       applyLoginSideEffects(resp, signer);
 
@@ -161,8 +169,24 @@ function UnifiedLogin() {
           {error.message}
           {error.unregistered && (
             <Box sx={{ mt: 1.5 }}>
+              {lastSigner && (
+                <Typography variant="body2" sx={{ mb: 1.5, overflowWrap: "anywhere" }}>
+                  Key read: {shortNpub(lastSigner.npub)}. If that is not your key, check what you pasted.
+                </Typography>
+              )}
+              {lastSigner && (
+                <Button
+                  variant="contained"
+                  size="small"
+                  disabled={loading}
+                  sx={{ mr: 1 }}
+                  onClick={() => void runLogin(() => lastSigner, true)}
+                >
+                  Register this key as a client and log in
+                </Button>
+              )}
               <Button
-                variant="contained"
+                variant="outlined"
                 size="small"
                 onClick={() => {
                   // Hand the key that just failed login to signup, so it registers *this*

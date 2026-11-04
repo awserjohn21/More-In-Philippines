@@ -1,63 +1,65 @@
 # Deploy monitor
 
 A read-only page on the mini PC (`serverlan`) that shows where a deploy stands,
-and what ngit-ci is running for MoreInLaw - Online and Offline:
-**http://serverlan.local:8787** (`#ci` opens the CI tab; JSON for scripts at
-`/api/state`, the same pushed live as Server-Sent Events at `/api/stream`).
+what each server runs and how healthy it is, and what ngit-ci is running for
+MoreInLaw - Online and Offline: **http://serverlan.local:8787**. For scripts:
+`/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
+CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
+servers' health checks with 90 days of history at `/api/health`.
 
 The page is live: it holds `/api/stream` open and redraws on every change,
-with no refresh. The CI tab follows the relays as events arrive; the deploy
-tab's sources are checked every 10 seconds.
+with no refresh. CI follows the relays as events arrive; the deploy sources
+are checked every 10 seconds.
 
-The **Deploy** tab shows:
+Four tabs sit in a sidebar (across the top on a phone), each with its status
+beside it. Links open a tab (`#overview`, `#servers`, `#health`, `#ci`,
+`#ci-online`, `#ci-offline`) or a CI run (`#run-` and the run's first 8 hex
+characters). Night mode, at the foot of the sidebar, switches between Auto (the
+device's setting), Light and Dark, remembered per browser. The finer facts
+(check interval, typical times, coordinator heartbeat, audit log) sit behind
+**About this page**.
 
-- **The auto deploy pipeline**: `main`'s newest commit on gitworkshop, its
-  ngit-ci result per job, and the step `autodeploy.service` is on: waiting for
-  CI, then building, pushing, copying, and backup/migrate/roll. It also shows
-  when the last check ran and when the next one is due.
-- **An estimated finish time**: CI time left, plus the wait for the next timer
-  check, plus the deploy. The timings are medians of the last five runs: CI
-  times the monitor has seen, and deploy phase times from the journal. Until
-  there are any, it uses 15 min for CI and about 25 min for a deploy.
-- **The test server and production**: the commit and release label each runs,
-  when it changed, who deployed it, health, and how far behind `main` or the
-  test server it is.
-- **Recent deploys**, with how long each took and the result (deployed,
-  failed, stopped).
-- **Warnings**:
-  - CI is red, or CI never started (with the `ngit ci trigger` command to
-    start it).
-  - The auto deploy has stopped checking.
-  - A deploy was stopped part-way.
-  - A deploy is expected to end after the mini PC's usual 5:04 PM shutdown.
-  - The auto deploy counts a commit as done although the test server runs
-    something else (with the command that clears it).
-  - A server is not answering.
+- **Overview**: one sentence saying what the auto deploy is doing (with the
+  step, a progress bar and the expected finish while deploying), one warning
+  line ("and N more"), a tile each for the test server, production and Online
+  and Offline CI, and the five latest deploys and runs. Every tile and item
+  opens its detail.
+- **Servers**: `main` → test server → production side by side, each with its
+  version, commit message, author and when it got there, and how far behind
+  the one before it is. Below, the version history: a test deploy opens to its
+  steps (cloning and checking CI, building, pushing, copying,
+  backup/migrate/roll) with each one's start and length.
+- **Health**: each server's health-check parts (API and sign-in, video
+  consultations, chat attachments, Nostr relays) with response time, uptime,
+  the server's reason when one is not up, and 90 days of history. A day turns
+  red at 1% of its checks down and yellow at 5% not up: a deploy's restart
+  fails a few of a part's ~400 daily checks, which is not an outage.
+- **CI**, laid out like GitHub Actions: runs of the last two days, filterable
+  by repository, with status, title, commit, author, branch, age and length,
+  one line for the two runners, and the queue in start order with each run's
+  estimated start and end (a repository filter keeps a run's place in the
+  whole line, since both share the runners). A run opens to its jobs, a
+  job to its steps and their log, with the failed step open. A job's log
+  arrives when the job ends, since ngit-ci publishes it with the job's result,
+  and can be only the end of a long log, shown as "Earlier output".
 
-The **CI** tab shows:
+The expected finish adds CI time left, the wait for the next timer check and
+the deploy, each the median of the last five runs (CI times the monitor has
+seen, deploy step times from the journal); until there are any, 15 min for CI
+and about 25 min for a deploy. ngit-ci does not publish which dind (`dind` or
+`dind-b`) a run uses, so runners are numbered in the order their runs started.
 
-- **`main` of Online and Offline**: the newest commit, its CI state (queued,
-  running, passed, failed) and each job's result.
-- **The two runners on serverlan** (`NGIT_CI_MAX_CONCURRENT_JOBS=2`): what each
-  is running (repository, pull request title and author, or the branch
-  pushed), a live elapsed time, and the expected finish from the median of
-  that repository's last five green runs. ngit-ci does not publish which dind
-  (`dind` or `dind-b`) a run uses, so runners are numbered in the order their
-  runs started; a run keeps its number until it ends. Job results arrive all
-  at once when a run ends, so a running run lists its jobs as pending.
-- **The queue**, in the order runs were queued, with how long each has waited
-  and when it should start and end. Runs of the coordinator's other
-  repositories (More-In-Philippines, MoreInLaw-Download) show too: they hold
-  the same runners.
-- **Recent runs** of the last two days, filterable by repository, with the
-  failed jobs.
-- **Warnings**: the coordinator's heartbeat has stopped (serverlan or ngit-ci
-  off), a `main` is red, a run is expected to end after the 5:04 PM shutdown,
-  the relays are unreachable, more runs report running than there are
-  runners.
-- A pop-up when a `main`'s CI ends or the test server's version changes
-  (a desktop notification too, where the browser allows one: it needs HTTPS
-  or localhost, so not over plain `http://serverlan.local`).
+Warnings: CI is red or never started (with the `ngit ci trigger` command to
+start it); the auto deploy has stopped checking; a deploy was stopped
+part-way; a deploy or run should end after the mini PC's usual 5:04 PM
+shutdown; the auto deploy counts a commit as done although the test server
+runs something else (with the command that clears it); a server is not
+answering; the CI coordinator's heartbeat has stopped; the relays are
+unreachable; more runs report running than there are runners.
+
+A pop-up appears when a `main`'s CI ends or the test server's version changes
+(a desktop notification too, where the browser allows one: it needs HTTPS or
+localhost, so not over plain `http://serverlan.local`).
 
 ## Where the facts come from
 
@@ -65,10 +67,12 @@ The **CI** tab shows:
 |---|---|
 | `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
 | CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
-| The CI tab | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
 | Offline's `main` | `git ls-remote` |
+| Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
+| Health | each server's public `/backend/api/status`: its parts and their 90 days |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
 | Who deployed by hand (optional) | Google Cloud's audit log, below |
 

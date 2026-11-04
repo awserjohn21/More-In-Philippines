@@ -49,15 +49,28 @@ def ls_remote_head(https_url):
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 
+def components_of(status):
+    """A server's health-check parts from its /backend/api/status, as the Health tab shows them."""
+    parts = (status or {}).get("components")
+    if not isinstance(parts, list):
+        return None
+    keep = ("key", "name", "status", "latencyMs", "uptimePercent", "detail")
+    return [{**{k: c.get(k) for k in keep},
+             "days": [{k: d.get(k) for k in ("date", "up", "degraded", "down")} for d in c.get("days") or []]}
+            for c in parts]
+
+
 def read_server(base_url):
-    out = {"url": base_url, "version": None, "overall": None, "error": None}
+    out = {"url": base_url, "version": None, "overall": None, "components": None, "error": None}
     try:
         out["version"] = _get_json(f"{base_url}/backend/api/version").get("version")
     except Exception as e:  # any failure means "not answering"
         out["error"] = str(e) or type(e).__name__
         return out
     try:
-        out["overall"] = _get_json(f"{base_url}/backend/api/status").get("overall")
+        status = _get_json(f"{base_url}/backend/api/status")
+        out["overall"] = status.get("overall")
+        out["components"] = components_of(status)
     except Exception:  # the version alone is enough
         pass
     return out

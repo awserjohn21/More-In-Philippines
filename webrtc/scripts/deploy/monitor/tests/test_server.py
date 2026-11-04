@@ -41,6 +41,12 @@ class FakeMonitor:
         self.hub = Hub()
         self.hub.publish({"hello": "world"})
 
+    def job_steps(self, run, job):
+        return [{"name": "Install", "state": "success", "secs": 1.0, "lines": ["ok"]}] if (run, job) == ("r1", "build") else None
+
+    def health(self):
+        return {"test": [{"key": "api"}], "production": None}
+
 
 class Endpoints(unittest.TestCase):
     def setUp(self):
@@ -64,6 +70,20 @@ class Endpoints(unittest.TestCase):
             self.assertEqual(json.loads(self.next_data(r)), {"hello": "world"})
             self.monitor.hub.publish({"hello": "again"})
             self.assertEqual(json.loads(self.next_data(r)), {"hello": "again"})
+
+    def get_json(self, path):
+        with urllib.request.urlopen(f"{self.base}{path}", timeout=5) as r:
+            return json.load(r)
+
+    def test_job_log_returns_the_jobs_steps(self):
+        self.assertEqual(self.get_json("/api/job-log?run=r1&job=build")["steps"][0]["name"], "Install")
+
+    def test_an_unknown_job_log_is_null(self):
+        self.assertEqual(self.get_json("/api/job-log?run=r1&job=nope"), {"steps": None})
+        self.assertEqual(self.get_json("/api/job-log"), {"steps": None})
+
+    def test_health_returns_both_servers_parts(self):
+        self.assertEqual(self.get_json("/api/health"), {"test": [{"key": "api"}], "production": None})
 
     @staticmethod
     def next_data(r):
