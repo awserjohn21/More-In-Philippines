@@ -95,6 +95,42 @@ describe('OrganizationShowcase', () => {
     expect(screen.getByText(/has not verified any organization yet/)).toBeInTheDocument();
   });
 
+  it('summarises the directory in a stat strip', async () => {
+    mockedApi.get.mockResolvedValue(
+      summary([
+        org({ coord: 'c1', name: 'A', verified_by_us: true, verified_by_count: 2 }),
+        org({ coord: 'c2', name: 'B', verified_by_count: 1 }),
+        org({ coord: 'c3', name: 'C' }),
+      ]),
+    );
+    render(<OrganizationShowcase />);
+    const strip = await screen.findByRole('group', { name: 'Directory summary' });
+    expect(within(strip).getByText('Listed').previousSibling).toHaveTextContent('3');
+    expect(within(strip).getByText('Verified by us').previousSibling).toHaveTextContent('1');
+    expect(within(strip).getByText('Vouched for by a firm').previousSibling).toHaveTextContent('2');
+  });
+
+  it('puts a gold seal on each featured organization', async () => {
+    mockedApi.get.mockResolvedValue(summary([org({ coord: 'c1', name: 'Sealed', verified_by_us: true })]));
+    render(<OrganizationShowcase />);
+    const verified = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
+    expect(within(verified).getByLabelText('Verified seal')).toBeInTheDocument();
+  });
+
+  it('lays out how verification works as three numbered steps', async () => {
+    mockedApi.get.mockResolvedValue(summary([org()]));
+    render(<OrganizationShowcase />);
+    const steps = await screen.findByRole('list', { name: 'How verification works' });
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('says what will appear in an empty block', async () => {
+    mockedApi.get.mockResolvedValue(summary([], null));
+    render(<OrganizationShowcase />);
+    expect(await screen.findByText('Organizations this firm verifies appear here.')).toBeInTheDocument();
+    expect(screen.getByText('Organizations appear here once they register on their own portal.')).toBeInTheDocument();
+  });
+
   it('shows the API error in an alert', async () => {
     mockedApi.get.mockRejectedValue(new Error('down'));
     render(<OrganizationShowcase />);
