@@ -2624,8 +2624,16 @@ impl Handler<GetPendingKnocks> for WebSocketManager {
 }
 
 /// Body of the `room_knock` notification; the bell composes the sentence from it.
+///
+/// The name is what the client typed, so it is trimmed and capped before a lawyer reads it.
 fn room_knock_body(display_name: &str) -> String {
-    json!({ "client_name": display_name }).to_string()
+    let name: String = display_name.trim().chars().take(80).collect();
+    let name = if name.is_empty() {
+        "A client".to_string()
+    } else {
+        name
+    };
+    json!({ "client_name": name }).to_string()
 }
 
 /// One unread notice per waiting client. A read one is deleted first so a later knock from the
@@ -3480,6 +3488,15 @@ mod tests {
 
             assert_eq!(here, vec!["Client".to_string()]);
             assert!(elsewhere.is_empty());
+        }
+
+        #[test]
+        fn room_knock_body_caps_and_defaults_the_name() {
+            let long = "x".repeat(200);
+            let body: serde_json::Value = serde_json::from_str(&room_knock_body(&long)).unwrap();
+            assert_eq!(body["client_name"].as_str().unwrap().chars().count(), 80);
+            let blank: serde_json::Value = serde_json::from_str(&room_knock_body("  ")).unwrap();
+            assert_eq!(blank["client_name"], "A client");
         }
 
         #[test]
