@@ -8,9 +8,10 @@
 // lawyers, "Could not load lawyers. Please try again." or "No lawyers available right now." when
 // lawyers exist, "No lawyers match your search." for a name that is listed, the lawyers in the
 // wrong order, "Nearest first" greyed out with "Location is off" after the location prompt is
-// refused, a lawyer shown as not in their room when they are (room status refreshes every 15
-// seconds), the carousel or the grid pages not moving, or a consultation card with the wrong
-// status (Ready, Upcoming, Completed, Cancelled).
+// refused, a lawyer shown as offline (no "Join conference") while their app is open (online
+// status refreshes every 15 seconds and counts a lawyer who pinged in the last 150 seconds), the
+// carousel or the grid pages not moving, or a consultation card with the wrong status (Ready,
+// Upcoming, Completed, Cancelled).
 
 import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
@@ -1279,8 +1280,8 @@ function CHome() {
   // gate, so any logged-in client can read it). Each lawyer's static room id
   // equals their user id (see create_room_for_user in the Rust backend), so
   // matching room_id === lawyer.id gives the real, joinable room — no seed
-  // data involved. Polled every 15s so "active" reflects the lawyer actually
-  // being in-room right now, not a stale snapshot.
+  // data involved. Polled every 15s; "active" means the lawyer is online (their app
+  // pinged within 150s), not that anyone is in the room.
   useEffect(() => {
     let cancelled = false;
     const fetchRooms = async () => {

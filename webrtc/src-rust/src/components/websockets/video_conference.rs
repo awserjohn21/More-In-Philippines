@@ -16,6 +16,9 @@ use crate::components::authentication::room_auth::{
     account_is_active, record_admission, room_access,
 };
 use crate::components::errors::ApiError;
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
 use crate::components::services::session_document_lifecycle::withdraw_ended_session;
 
 // Top-level imports and actor declarations stay the same
@@ -1486,21 +1489,21 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
-        // 4. Replay any pending knock requests to a newly joined host so they can
-        //    admit clients who knocked before anyone was in the room. Only the host, whose
-        //    `role` was proven from its token, ever learns who is waiting.
-        //    Skipped for re-registrations (is_new_peer = false) to prevent duplicate
-        //    knock cards appearing in the UI on the lawyer's side.
-        if is_new_peer && msg.role.as_deref() == Some("admin") {
-            let pending_in_room: Vec<(String, String)> = {
+        // 4. Replay any pending knock requests to a host who registers, so they can admit
+        //    clients who knocked before anyone was in the room. Only the host, whose `role`
+        //    was proven from its token, ever learns who is waiting.
+        //    Runs on re-registrations too: a host socket that dropped and came back missed the
+        //    knocks sent meanwhile. The client merges duplicates by account (`mergeKnock`).
+        if msg.role.as_deref() == Some("admin") {
+            let pending_in_room: Vec<(String, String, i32)> = {
                 let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 pending
                     .iter()
                     .filter(|(_, p)| p.room_id == msg.room_id)
-                    .map(|(id, p)| (id.clone(), p.display_name.clone()))
+                    .map(|(id, p)| (id.clone(), p.display_name.clone(), p.user_id))
                     .collect()
             };
-            for (pending_peer_id, pending_display_name) in &pending_in_room {
+            for (pending_peer_id, pending_display_name, pending_user_id) in &pending_in_room {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: pending_peer_id.clone(),
                     to: Some(msg.id.clone()),
@@ -1509,6 +1512,7 @@ impl Handler<RegisterSession> for WebSocketManager {
                         "type": "knock",
                         "from": pending_peer_id,
                         "displayName": pending_display_name,
+                        "userId": pending_user_id,
                     })
                     .to_string(),
                 });
@@ -1800,6 +1804,22 @@ impl Handler<KnockSession> for WebSocketManager {
             .unwrap_or_else(|p| p.into_inner())
             .get(&msg.room_id)
             .cloned();
+        let host_is_live = existing_peers
+            .iter()
+            .any(|(id, _)| host_peer.as_deref() == Some(id.as_str()));
+        if !host_is_live {
+            if let Some(lawyer_id) = parse_room_id(&msg.room_id) {
+                let pool = self.db_pool.clone();
+                let (client_id, display_name) = (msg.user_id, msg.display_name.clone());
+                actix::spawn(async move {
+                    if let Err(e) =
+                        notify_lawyer_of_knock(&pool, lawyer_id, client_id, &display_name).await
+                    {
+                        error!(error = ?e, lawyer_id, "[lobby] failed to notify the lawyer of a knock");
+                    }
+                });
+            }
+        }
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         for (peer_id, _) in existing_peers
             .iter()
@@ -1814,6 +1834,7 @@ impl Handler<KnockSession> for WebSocketManager {
                         "type": "knock",
                         "from": msg.id,
                         "displayName": msg.display_name,
+                        "userId": msg.user_id,
                     })
                     .to_string(),
                 });
@@ -2582,6 +2603,69 @@ impl Handler<IsDocumentPresented> for WebSocketManager {
 }
 
 /// Actix message: HTTP handler queries in-memory room occupancy (bypasses stale DB count).
+/// Display names of the clients waiting in a room's lobby, for the lawyer's presence heartbeat.
+#[derive(Message)]
+#[rtype(result = "Vec<String>")]
+pub struct GetPendingKnocks {
+    pub room_id: String,
+}
+
+impl Handler<GetPendingKnocks> for WebSocketManager {
+    type Result = Vec<String>;
+
+    fn handle(&mut self, msg: GetPendingKnocks, _: &mut Self::Context) -> Vec<String> {
+        let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        pending
+            .values()
+            .filter(|p| p.room_id == msg.room_id)
+            .map(|p| p.display_name.clone())
+            .collect()
+    }
+}
+
+/// Body of the `room_knock` notification; the bell composes the sentence from it.
+///
+/// The name is what the client typed, so it is trimmed and capped before a lawyer reads it.
+fn room_knock_body(display_name: &str) -> String {
+    let name: String = display_name.trim().chars().take(80).collect();
+    let name = if name.is_empty() {
+        "A client".to_string()
+    } else {
+        name
+    };
+    json!({ "client_name": name }).to_string()
+}
+
+/// One unread notice per waiting client. A read one is deleted first so a later knock from the
+/// same client notifies again; while one is unread the dedupe index swallows reconnect knocks.
+async fn notify_lawyer_of_knock(
+    pool: &PgPool,
+    lawyer_id: i32,
+    client_id: i32,
+    display_name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM notifications
+         WHERE recipient_user_id = $1 AND notif_type = $2 AND reference_id = $3
+           AND read_at IS NOT NULL",
+    )
+    .bind(lawyer_id)
+    .bind(NotifType::RoomKnock.as_str())
+    .bind(client_id as i64)
+    .execute(pool)
+    .await?;
+    create_notification(
+        pool,
+        CreateNotificationParams {
+            recipient_user_id: lawyer_id,
+            notif_type: NotifType::RoomKnock,
+            body: Some(&room_knock_body(display_name)),
+            reference_id: Some(client_id as i64),
+        },
+    )
+    .await
+}
+
 #[derive(Message)]
 #[rtype(result = "usize")]
 pub struct GetRoomOccupancy {
@@ -3320,6 +3404,106 @@ mod tests {
 
             assert_eq!(knocks_seen(&guest).await, 0);
             assert_eq!(knocks_seen(&host).await, 1);
+        }
+
+        /// A host socket that re-registered after a drop missed the knocks sent meanwhile, so
+        /// the replay runs on every admin registration; the client merges duplicates.
+        #[actix::test]
+        async fn knocks_are_replayed_when_the_host_reregisters() {
+            let knocker = Probe(Seen::default()).start();
+            let host = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&knocker);
+
+            join(&mut mgr, "host", &host, Some("admin"));
+            join(&mut mgr, "host", &host, Some("admin"));
+
+            assert_eq!(knocks_seen(&host).await, 2);
+        }
+
+        /// The client dedupes by account, so two people both called "Participant" stay two rows.
+        #[actix::test]
+        async fn a_knock_forwarded_to_the_host_carries_the_user_id() {
+            let host = Probe(Seen::default()).start();
+            let knocker = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            seat(&mgr, "42", "host", &host);
+            mgr.host_peers
+                .lock()
+                .unwrap()
+                .insert("42".to_string(), "host".to_string());
+
+            knock_at(&mut mgr, "42", &knocker);
+            let seen = host.send(Drain).await.unwrap();
+
+            let knock = seen
+                .texts
+                .iter()
+                .find(|t| t.contains("\"type\":\"knock\""))
+                .expect("host heard the knock");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(knock).unwrap()["userId"],
+                7
+            );
+        }
+
+        #[actix::test]
+        async fn a_replayed_knock_carries_the_user_id() {
+            let knocker = Probe(Seen::default()).start();
+            let host = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&knocker);
+
+            join(&mut mgr, "host", &host, Some("admin"));
+            let seen = host.send(Drain).await.unwrap();
+
+            let knock = seen
+                .texts
+                .iter()
+                .find(|t| t.contains("\"type\":\"knock\""))
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(knock).unwrap()["userId"],
+                7
+            );
+        }
+
+        #[actix::test]
+        async fn pending_knocks_are_listed_for_their_room_only() {
+            let knocker = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&knocker);
+
+            let here = Handler::handle(
+                &mut mgr,
+                GetPendingKnocks {
+                    room_id: "42".to_string(),
+                },
+                &mut Context::new(),
+            );
+            let elsewhere = Handler::handle(
+                &mut mgr,
+                GetPendingKnocks {
+                    room_id: "30".to_string(),
+                },
+                &mut Context::new(),
+            );
+
+            assert_eq!(here, vec!["Client".to_string()]);
+            assert!(elsewhere.is_empty());
+        }
+
+        #[test]
+        fn room_knock_body_caps_and_defaults_the_name() {
+            let long = "x".repeat(200);
+            let body: serde_json::Value = serde_json::from_str(&room_knock_body(&long)).unwrap();
+            assert_eq!(body["client_name"].as_str().unwrap().chars().count(), 80);
+            let blank: serde_json::Value = serde_json::from_str(&room_knock_body("  ")).unwrap();
+            assert_eq!(blank["client_name"], "A client");
+        }
+
+        #[test]
+        fn room_knock_body_names_the_client() {
+            let body: serde_json::Value =
+                serde_json::from_str(&room_knock_body("Ana \"A\"")).unwrap();
+            assert_eq!(body["client_name"], "Ana \"A\"");
         }
     }
 }

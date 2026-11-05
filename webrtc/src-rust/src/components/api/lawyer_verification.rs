@@ -55,7 +55,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/service_key", web::get().to(get_service_key))
             .route("/upload_urls", web::post().to(post_upload_urls))
             .route("/submissions", web::post().to(post_submission))
-            .route("/watermarked_copy", web::get().to(get_watermarked_copy)),
+            .route("/watermarked_copy", web::get().to(get_watermarked_copy))
+            .route("/withdraw", web::post().to(post_withdraw)),
     );
 }
 
@@ -344,6 +345,12 @@ async fn load_caller(pool: &PgPool, claims: &Claims) -> Result<Caller, ApiError>
     })
 }
 
+/// Whether an application may be withdrawn. Pending is left to the reviewer, and a key that was
+/// ever approved goes through revocation instead, so withdrawing cannot shed a revocation.
+fn may_withdraw(approval: &str, previously_approved: bool, pending_submission: bool) -> bool {
+    approval == "rejected" && !previously_approved && !pending_submission
+}
+
 /// The caller's verification state, folded to one word. Pure so the precedence is testable.
 fn verification_state(
     approval: &str,
@@ -510,6 +517,81 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         ));
     }
     Ok(HttpResponse::Ok().json(body))
+}
+
+/// POST /api/lawyer_verification/withdraw
+/// Turns a rejected applicant back into a client. Applying moved the role from client to lawyer
+/// and nothing moved it back, so a rejected applicant was locked out of messages and calls until
+/// they resubmitted. Removing the request row is what makes `account_approval` read 'approved'
+/// again; the decided submission rows stay as the review record, and their evidence is destroyed
+/// by `affidavit_evidence_retention` as for any decision.
+pub async fn post_withdraw(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let mut tx = pool.begin().await.map_err(ApiError::Db)?;
+    let row: Option<(String, bool, Option<String>, Option<bool>, bool)> = sqlx::query_as(
+        "SELECT u.role, (u.deactivated_at IS NOT NULL), lar.approval_status::text,
+                lar.previously_approved,
+                EXISTS (SELECT 1 FROM affidavit_screening_submissions s
+                         WHERE s.lawyer_id = u.id AND s.status = 'pending')
+           FROM users u
+           LEFT JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+          WHERE u.id = $1
+          FOR UPDATE OF u",
+    )
+    .bind(claims.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading application to withdraw");
+        ApiError::Db(e)
+    })?;
+    let Some((role, deactivated, approval, previously_approved, pending)) = row else {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    };
+    if role != "lawyer" || deactivated {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    }
+    if !may_withdraw(
+        approval.as_deref().unwrap_or("pending"),
+        previously_approved.unwrap_or(false),
+        pending,
+    ) {
+        return Err(ApiError::ConflictWithCode(
+            "Only a rejected application can be withdrawn".into(),
+            "NOT_WITHDRAWABLE",
+        ));
+    }
+
+    sqlx::query("UPDATE users SET role = 'client' WHERE id = $1")
+        .bind(claims.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::Db)?;
+    sqlx::query("DELETE FROM lawyer_approval_requests WHERE user_id = $1")
+        .bind(claims.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::Db)?;
+    tx.commit().await.map_err(ApiError::Db)?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "other",
+            event_type: "verification.withdrawn",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Rejected lawyer application withdrawn; account is a client again",
+            details: None,
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "role": "client" })))
 }
 
 /// GET /api/lawyer_verification/service_key
@@ -1286,6 +1368,15 @@ mod tests {
             verification_state("pending", "active", false, 0, true),
             "none"
         );
+    }
+
+    #[test]
+    fn only_a_rejected_never_approved_application_can_be_withdrawn() {
+        assert!(may_withdraw("rejected", false, false));
+        assert!(!may_withdraw("pending", false, false));
+        assert!(!may_withdraw("approved", false, false));
+        assert!(!may_withdraw("rejected", true, false));
+        assert!(!may_withdraw("rejected", false, true));
     }
 
     // The phone shows these in a "Why" card; only a revoked lawyer may see them, so a lawyer back

@@ -192,6 +192,24 @@ describe('useLawyerNotifications', () => {
     expect(result.current.items[0].detail).toContain('25,000 sats');
   });
 
+  it('tells the lawyer a client is waiting in their room, by name', async () => {
+    respond([], [], [], [], [{
+      id: 61, notif_type: 'room_knock', title: 'A client is waiting in your room',
+      body: '{"client_name":"Ana"}',
+      reference_id: 9, created_at: '2026-11-04T07:10:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({
+        id: 'notification-61', kind: 'room', title: 'A client is waiting in your room',
+        detail: 'Ana is waiting in your room.', href: '/admin/dashboard', sourceNotificationId: 61,
+      }),
+    ]);
+  });
+
   it('orders newest first and sorts undated items last', async () => {
     respond(
       [booking({ id: 1, start_time: '2026-08-10T10:00:00Z' })],

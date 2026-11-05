@@ -88,7 +88,12 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
     // Same paywall sequence a typed code takes: validate, book the slot, then burn the code.
     const paths = mockPaywallFetch.mock.calls.map((c) => c[0] as string);
     expect(paths[0]).toContain("validate-monthly-probono-code");
-    expect(paths.some((p) => p.includes("use-monthly-probono-code"))).toBe(true);
+    const useIndex = paths.findIndex((p) => p.includes("use-monthly-probono-code"));
+    expect(useIndex).toBeGreaterThan(-1);
+    // Redeemed by the code itself: a bare id is sequential and guessable.
+    const useBody = JSON.parse((mockPaywallFetch.mock.calls[useIndex][1] as { body: string }).body);
+    expect(useBody.code).toBe(CODE);
+    expect(useBody.code_id).toBeUndefined();
     expect(mockApiPost).toHaveBeenCalledWith(
       expect.stringContaining("add_booked_slot"),
       expect.anything(),
@@ -121,6 +126,15 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
     // stays filled so they can retry or pay another way.
     expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
     expect(await screen.findByDisplayValue(CODE)).toBeInTheDocument();
+  });
+
+  it("does not tell the client they are limited to one pro bono booking a month", async () => {
+    mockPaywallFetch.mockImplementation(() => jsonOnce({ valid: false, message: "Invalid code" }));
+
+    renderModal();
+
+    expect(await screen.findByDisplayValue(CODE)).toBeInTheDocument();
+    expect(screen.queryByText(/one booking per month/i)).toBeNull();
   });
 
   it("does not redeem when there is no slot to book against", async () => {

@@ -15,8 +15,9 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, ButtonBase, Skeleton, Alert, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, ButtonBase, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
 } from "@mui/material"
+import CloseIcon from "@mui/icons-material/Close"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
@@ -48,6 +49,7 @@ import type { BookingResponse } from "./Calendar/LawyerCalendar"
 import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
 import { usePageTitle } from "../Chat/unreadTitle";
+import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
 
 // Five cards fit a phone screen; more turns the list into a long scroll.
 const EMBED_PAGE_SIZE = 5
@@ -119,6 +121,10 @@ const AdminMain = () => {
     const [filter, setFilter] = useState<RequestFilter>("all")
     const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
     const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
+    const { waiting } = useLawyerPresenceHeartbeat(isLawyer === true)
+    // Keyed on who is waiting, so a dismissed notice comes back when someone else knocks.
+    const waitingKey = waiting.join("|")
+    const [dismissedWaitingKey, setDismissedWaitingKey] = useState("")
 
     useEffect(() => {
         const tick = setInterval(() => setNow(new Date()), 30000)
@@ -832,6 +838,24 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
+            <Snackbar
+                open={waiting.length > 0 && waitingKey !== dismissedWaitingKey}
+                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+            >
+                <Alert
+                    severity="info"
+                    action={
+                        <>
+                            <Button color="inherit" size="small" onClick={joinSession}>Join room</Button>
+                            <IconButton size="small" color="inherit" aria-label="Dismiss" onClick={() => setDismissedWaitingKey(waitingKey)}><CloseIcon fontSize="small" /></IconButton>
+                        </>
+                    }
+                >
+                    {waiting.length === 1
+                        ? `${waiting[0]} is waiting in your room`
+                        : `${waiting.length} clients are waiting in your room`}
+                </Alert>
+            </Snackbar>
             {sheet.element}
         </Box>
     )

@@ -39,9 +39,11 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   one line for the two runners, and the queue in start order with each run's
   estimated start and end (a repository filter keeps a run's place in the
   whole line, since both share the runners). A run opens to its jobs, a
-  job to its steps and their log, with the failed step open. A job's log
-  arrives when the job ends, since ngit-ci publishes it with the job's result,
-  and can be only the end of a long log, shown as "Earlier output".
+  job to its steps and their log, with the failed step open. ngit-ci
+  publishes every job's result and log only when the whole run ends, so
+  while it runs, jobs and logs come from act's own output on the runner,
+  refreshed every 5 seconds. A published log can be only the end of a long
+  log, shown as "Earlier output".
 
 The expected finish adds CI time left, the wait for the next timer check and
 the deploy, each the median of the last five runs (CI times the monitor has
@@ -67,7 +69,8 @@ localhost, so not over plain `http://serverlan.local`).
 |---|---|
 | `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
 | CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
-| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| The CI tab, job logs included | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each; renames (`ngit pr set-subject`, label 1985) re-read every 30 seconds, from the PR's author or a maintainer the repository announcement (30617) lists |
+| A running CI run's jobs and logs | act's output as the coordinator's act guard copies it, `/data/act-logs` in the `ngit-ci_coordinator-data` volume, mounted read-only; readable through the coordinator's group (999), as the act guard writes it with umask 027. Without it, jobs show only once the run ends |
 | Offline's `main` | `git ls-remote` |
 | Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
