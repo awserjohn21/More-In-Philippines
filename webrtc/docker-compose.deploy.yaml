@@ -107,12 +107,6 @@ services:
       # variable goes inert the moment the first one exists — so a lost key means hand-written
       # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
-      # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
-      # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
-      # for an environment with no real destination. Without them passed through at all,
-      # though, there was no way to switch it on — tickets would insert and never be delivered.
-      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
-      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.
@@ -168,8 +162,6 @@ services:
       #     HOST_ORG_URL: the boot fails.
       #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
       #     applications from, and how often (services/host_registry.rs).
-      #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
-      #    they can also be set from the dashboard, which stores them in the database.)
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
       #     Logging); anything else, or unset, is the human-readable format.
       HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}

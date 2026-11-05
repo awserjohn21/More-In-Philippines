@@ -1,4 +1,5 @@
-// The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room,
+// The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room
+// (with a Guest link button to bring one person in without an account),
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
 // and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
@@ -50,6 +51,7 @@ import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
+import GuestLinkDialog from "./GuestLinkDialog";
 
 // Five cards fit a phone screen; more turns the list into a long scroll.
 const EMBED_PAGE_SIZE = 5
@@ -125,6 +127,7 @@ const AdminMain = () => {
     // Keyed on who is waiting, so a dismissed notice comes back when someone else knocks.
     const waitingKey = waiting.join("|")
     const [dismissedWaitingKey, setDismissedWaitingKey] = useState("")
+    const [guestLinkOpen, setGuestLinkOpen] = useState(false)
 
     useEffect(() => {
         const tick = setInterval(() => setNow(new Date()), 30000)
@@ -391,6 +394,14 @@ const AdminMain = () => {
                         {occupied ? "Join session" : "Open room"}
                     </Button>
                 )}
+                <Button
+                    variant="text"
+                    onClick={() => setGuestLinkOpen(true)}
+                    sx={{ minHeight: 44, textTransform: "none" }}
+                >
+                    Guest link
+                </Button>
+                <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
             </Box>
         )
     }

@@ -1,7 +1,6 @@
 //! Background worker that publishes the kind-30777 lawyer badge to Nostr relays, with
-//! retry/backoff. Same dequeue/backoff shape as `github_issue_outbox` (poll, claim a batch with
-//! `FOR UPDATE SKIP LOCKED`, exponential backoff, abandon after `max_attempts`), applied to
-//! `account_badges.nostr_delivery_status` (migration 069) instead of `support_tickets`.
+//! retry/backoff: poll, claim a batch with `FOR UPDATE SKIP LOCKED`, exponential backoff, abandon
+//! after `max_attempts`, on `account_badges.nostr_delivery_status` (migration 069).
 //!
 //! `attempt_account_badge` (`badge_issuance.rs`) never blocks on Nostr: it inserts the platform
 //! badge row with `nostr_delivery_status = 'pending'` and returns immediately. This worker is
@@ -43,7 +42,7 @@ struct BadgeRow {
     retired_reviewed_hash: Option<String>,
 }
 
-/// Starts the Nostr badge outbox worker. Runs unconditionally — like the GitHub outbox, it
+/// Starts the Nostr badge outbox worker. Runs unconditionally: it
 /// resolves whether it's configured (`HOST_OPERATOR_NSEC`/`HOST_BADGE_RELAYS`) per attempt via
 /// `try_publish_badge`, and self-throttles to `pending` (no wasted attempts) when it isn't.
 pub fn start_nostr_badge_outbox_worker(pool: PgPool) {
@@ -202,8 +201,7 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u
         }
         Err(BadgeError::Unconfigured) => {
             // Not a delivery failure — the Host key/relays simply aren't configured yet.
-            // Revert the claim back to `pending` without touching attempts/backoff, same as
-            // github_issue_outbox's unconfigured-target handling.
+            // Revert the claim back to `pending` without touching attempts/backoff.
             if let Err(e) = revert_to_pending_unconfigured(pool, row.id, poll_ms).await {
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to revert unconfigured row to pending");
             }

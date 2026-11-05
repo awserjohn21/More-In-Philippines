@@ -124,12 +124,12 @@ class BothWorkflowsRunTheSameChecks(unittest.TestCase):
                 self.assertTrue(gh or job == "build-backend", f"no checks found in GitHub's {job}")
                 self.assertEqual(commands(self.ng, job), gh)
 
-    def test_the_same_25_collections_as_on_disk(self):
+    def test_the_same_24_collections_as_on_disk(self):
         on_disk = sorted(p.name for p in (WEBRTC / "postman/collections").glob("*.json"))
         made_up = sorted(p.name for p in (WEBRTC / "ci/ngit/postman/collections").glob("*.json"))
         gh = self.gh["jobs"]["integration-tests"]["strategy"]["matrix"]["collection"]
         ng = self.ng["jobs"]["integration-tests"]["strategy"]["matrix"]["collection"]
-        self.assertEqual(len(gh), 25)
+        self.assertEqual(len(gh), 24)
         self.assertEqual(ng, gh)
         self.assertEqual(sorted(gh), on_disk)
         self.assertEqual(made_up, on_disk)

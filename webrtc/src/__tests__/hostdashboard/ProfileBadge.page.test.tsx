@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 
 import api from '../../components/Utils/apiClient';
 import ProfileBadge from '../../components/ProfileSettings/components/ProfileBadge';
+import { useTokenState } from '../../components/States/AuthStates';
+import { EMPTY_BRANDING, useBrandingState } from '../../components/States/BrandingState';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -26,7 +28,15 @@ jest.mock('../../components/Utils/NostrUtilsMan', () => ({
   publishProfileBadges: jest.fn(),
 }));
 
+let profile: Record<string, string> | null = null;
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  __esModule: true,
+  convertToHex: (npub: string) => `hex-${npub}`,
+  fetchMetadata: jest.fn(() => Promise.resolve(profile)),
+}));
+
 const mockedApi = api as unknown as { get: jest.Mock };
+const NPUB = 'npub1fh3d677rr5aaq8ecn3tk7eg0e3vzeh5xl7jvgr5av7a5kmcn2wwqzskee8';
 
 function badge(badge_type: string, extra: Record<string, unknown> = {}) {
   return {
@@ -52,6 +62,43 @@ describe('ProfileBadge on the Host dashboard (page layout)', () => {
   beforeEach(() => {
     mockedApi.get.mockReset();
     role = 'super_admin';
+    profile = { display_name: 'Juan dela Cruz' };
+    useTokenState.setState({ npub: NPUB });
+    useBrandingState.setState({ branding: { ...EMPTY_BRANDING, product_name: 'main-dev Law' }, loaded: true });
+  });
+
+  it('shows the badge as an ID card drawn from data, with no picture and no download', async () => {
+    serve(badge('host'));
+    render(<ProfileBadge layout="page" />);
+
+    const card = await screen.findByRole('region', { name: 'Host badge' });
+    expect(await within(card).findByText('Juan dela Cruz')).toBeInTheDocument();
+    expect(within(card).getByText('main-dev Law')).toBeInTheDocument();
+    expect(within(card).getByText('npub1fh3...kee8')).toBeInTheDocument();
+    expect(within(card).getByText('Active')).toBeInTheDocument();
+    expect(within(card).getByText('2')).toBeInTheDocument();
+    expect(document.querySelector('img[src^="data:image/jpeg"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save to device' })).not.toBeInTheDocument();
+  });
+
+  it('names the holder by short key when their profile has no name', async () => {
+    profile = null;
+    serve(badge('host'));
+    render(<ProfileBadge layout="page" />);
+
+    const card = await screen.findByRole('region', { name: 'Host badge' });
+    expect(within(card).getAllByText('npub1fh3...kee8').length).toBeGreaterThan(0);
+  });
+
+  it('copies the full public key from the card', async () => {
+    const writeText = jest.fn();
+    Object.assign(navigator, { clipboard: { writeText } });
+    serve(badge('host'));
+    render(<ProfileBadge layout="page" />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy public key' }));
+
+    expect(writeText).toHaveBeenCalledWith(NPUB);
   });
 
   it('says what the badge is, and calls the Host "Host"', async () => {
@@ -72,15 +119,6 @@ describe('ProfileBadge on the Host dashboard (page layout)', () => {
 
     const panel = await screen.findByRole('region', { name: 'What this badge is' });
     expect(within(panel).getByText(/shows you are a paralegal on this deployment/)).toBeInTheDocument();
-  });
-
-  it('confirms the file name after saving to the device', async () => {
-    serve(badge('host'));
-    render(<ProfileBadge layout="page" />);
-
-    await userEvent.click(await screen.findByRole('button', { name: 'Save to device' }));
-
-    expect(screen.getByText('Saved as moreinlaw-host-badge.jpg')).toBeInTheDocument();
   });
 
   it('lists earlier versions on request, marking the current one', async () => {

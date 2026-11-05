@@ -131,6 +131,11 @@ pub async fn room_access(
     if !row.active {
         return Ok(RoomAccess::Denied);
     }
+    if claims.role == "guest"
+        && !crate::components::api::guest_links::guest_may_use_room(pool, claims, room_id).await?
+    {
+        return Ok(RoomAccess::Denied);
+    }
 
     Ok(if is_host {
         RoomAccess::Host

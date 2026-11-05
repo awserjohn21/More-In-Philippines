@@ -205,8 +205,10 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `122` | prod-repair | `122_lar_previously_approved_repair.sql` — repeats 082's `lawyer_approval_requests.previously_approved` column and latch backfill for a database that never ran 082: production was built from `prod-schema.sql`, which skipped 082, and 082 was archived before production could run it, so every lawyer approval returned 500. Applied by hand on the production VM on 2026-10-30; a no-op wherever the column exists. 082's `users` sync triggers are left out (103 dropped them). Additive only. |
 | `123` | dev2 | `123_probono_no_monthly_client_limit.sql` — drops `pro_bono_monthly_usage.unique_user_month`: a client may redeem several pro bono codes in a month; a lawyer is capped at 10 unused codes by the paywall handler instead. 122 is claimed by `prod-repair` on `dev6`. |
 | `124` | dev2 | `124_room_host_last_seen.sql` — `rooms.host_last_seen_at` (timestamptz, nullable): the lawyer app's last presence heartbeat; the client Dashboard shows "Join conference" while it is within 150 seconds. Additive only. |
+| `125` | (another branch) | Taken, per the owner on 2026-11-05; not yet recorded here by its branch. |
+| `126` | dev2 | `126_room_guest_links.sql` — `users_role_check` gains `guest` (full list rewritten); new `room_guest_links` (token hash, room, expiry, bound guest, last-seen ping, closed reason): a lawyer's one-person link into their video room. Additive only. |
 
-Next free number: **125**.
+Next free number: **127**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

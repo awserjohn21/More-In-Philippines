@@ -15,7 +15,6 @@ describe("hostPageTitle", () => {
     ["/host/logs", "Server Logs"],
     ["/host/permissions", "Tab Permissions"],
     ["/host/badge", "My Badge"],
-    ["/host/github-config", "GitHub Integration"],
     ["/host/branding", "Branding"],
   ])("%s is %s", (path, title) => {
     expect(hostPageTitle(path, true)).toBe(title);
