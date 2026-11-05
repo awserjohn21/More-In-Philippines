@@ -47,4 +47,19 @@ describe("bridge accounts", () => {
     });
     expect(localStorage.getItem("accountInfo.client")).toBeNull();
   });
+
+  it("asks the server to create a client account only when the app says so", async () => {
+    const post = (await import("../../components/Utils/apiClient")).default.post as jest.Mock;
+    const payload = {
+      npub: "npub1x",
+      signature: "sig",
+      event: { kind: 42069, created_at: 0, tags: [], content: "", pubkey: CLIENT },
+    };
+    post.mockClear();
+    await completeBridgeLogin(payload);
+    expect(post.mock.calls[0][1]).not.toHaveProperty("register_if_new");
+
+    await completeBridgeLogin({ ...payload, registerIfNew: true });
+    expect(post.mock.calls[1][1]).toMatchObject({ register_if_new: true });
+  });
 });

@@ -30,7 +30,8 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
-import VdBridgeNavigator from '../Auth/VdBridgeNavigator';
+import VdBridgeNavigator, { BRIDGE_PATH } from '../Auth/VdBridgeNavigator';
+import BridgePage from '../Auth/BridgePage';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
@@ -198,6 +199,8 @@ function Main() {
         <Route element={<EmbedClientLayout />}>
           <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
         </Route>
+        {/* Public: it is where a sign-in from the MoreInLaw app arrives, before any session. */}
+        <Route path={BRIDGE_PATH} element={<BridgePage />} />
         <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'

@@ -48,7 +48,12 @@
   paths verify with the same backend call and set the same session state; only
   how the signed payload arrives differs.
 
-  A THIRD MESSAGE GOES THE OTHER WAY: VD's report button posts
+  BOTH PATHS END ON ONE PAGE, `/app/bridge` (BridgePage.tsx). It asks, signs in, and explains a
+  failure itself. A signed event works once, so Try again and Sign up post
+  `vd-bridge-login-request` back to the app, which answers with a fresh `vd-bridge-login`. Only
+  app builds that send `appRole` can answer, so the page offers those buttons only to them.
+
+  A FURTHER MESSAGE GOES THE OTHER WAY: VD's report button posts
   `vd-ad-errors-request` and this page answers with its recent error lines, so
   a report filed from inside the app carries them. Unlike login, nothing
   server-side protects that reply, and this app sends no X-Frame-Options, so any
@@ -83,20 +88,33 @@ export type BridgeLoginPayload = {
   npub: string;
   signature: string;
   event: BridgeLoginEvent;
+  /** The app's own idea of who is signed in. Only picks which buttons a failure offers: the
+   *  server resolves the real role. Absent from app builds that cannot answer a retry request. */
+  appRole?: "client" | "lawyer";
+  /** Set on a retry the person asked for with Sign up: the server then makes a client account. */
+  registerIfNew?: boolean;
 };
 
-type BridgeLoginMessage = BridgeLoginPayload & { type: "vd-bridge-login" };
+export type BridgeReply = (status: string, detail?: string, code?: string) => void;
 
-function isBridgeLoginMessage(data: unknown): data is BridgeLoginMessage {
-  if (typeof data !== "object" || data === null) return false;
+/** One sign-in for /app/bridge to ask about. `reply` answers the app; a link has no one to answer. */
+export type BridgeRequest = { payload: BridgeLoginPayload; via: "link" | "app"; reply?: BridgeReply };
+
+/** Copies only the fields this page understands, so a message cannot smuggle anything else into
+ *  the request body. Null for anything that is not a signed login. */
+export function parseBridgePayload(data: unknown): BridgeLoginPayload | null {
+  if (typeof data !== "object" || data === null) return null;
   const d = data as Record<string, unknown>;
-  return (
-    d.type === "vd-bridge-login" &&
-    typeof d.npub === "string" &&
-    typeof d.signature === "string" &&
-    typeof d.event === "object" &&
-    d.event !== null
-  );
+  const event = d.event as BridgeLoginEvent | null | undefined;
+  if (typeof d.npub !== "string" || typeof d.signature !== "string") return null;
+  if (typeof event !== "object" || event === null || typeof event.pubkey !== "string") return null;
+  return {
+    npub: d.npub,
+    signature: d.signature,
+    event,
+    appRole: d.appRole === "client" || d.appRole === "lawyer" ? d.appRole : undefined,
+    registerIfNew: d.registerIfNew === true,
+  };
 }
 
 const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
@@ -140,15 +158,15 @@ export function forgetOtherAccounts(pubkeyHex: string): void {
  * Shared by both delivery paths (the iframe's `postMessage` listener below,
  * and `VdBridgeNavigator.tsx`'s `vdlogin` URL parameter for the system-browser
  * path), so the verification and session-setting logic exists exactly once.
- * Returns the backend's reported status (`"ok"`, `"pending_approval"`, ...);
+ * Returns the backend's response (`status` is `"ok"`, `"pending_approval"`, ...);
  * throws on a network or verification failure, for the caller to handle
  * however fits its own delivery mechanism.
  */
-export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<string> {
+export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<UnifiedLoginResponse> {
   const { npub, signature, event } = payload;
   const resp = await api.post<UnifiedLoginResponse>(
     "/api/login/verify_unified",
-    { npub, signature, event },
+    { npub, signature, event, ...(payload.registerIfNew === true && { register_if_new: true }) },
     { withCredentials: true }
   );
 
@@ -173,23 +191,33 @@ export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<
   setActiveAuthContext(role);
 
   // No `window.location.assign(...)` here: a full reload wipes the token just
-  // set above. `VdBridgeNavigator` does the navigation from inside `<Router>`;
-  // its header comment has the device bug that taught this.
-  window.dispatchEvent(new CustomEvent("vd-bridge-authenticated", { detail: resp.data }));
-
-  return resp.data.status;
+  // set above. BridgePage navigates from inside `<Router>`; VdBridgeNavigator's
+  // header comment has the device bug that taught this.
+  return resp.data;
 }
 
-/** True once, so a second postMessage (a stray retry, a reloaded iframe
- * firing before the reply lands) cannot start two logins racing each other. */
+/** True from a sign-in message until its final reply, so a second postMessage (a stray retry, a
+ * reloaded iframe firing before the reply lands) cannot start two logins racing each other. */
 let handling = false;
 
-/** Set by VdBridgeNavigator, which owns the dialog: an embedded sign-in asks
- * the person first, as the `?vdlogin=` link already does. */
-let askToConfirm: ((payload: BridgeLoginPayload) => Promise<boolean>) | null = null;
+/** Where the last sign-in came from, so a retry request goes back to that app and nowhere else. */
+let appOrigin: string | null = null;
 
-export function setBridgeConfirm(ask: ((payload: BridgeLoginPayload) => Promise<boolean>) | null): void {
-  askToConfirm = ask;
+/** Set by VdBridgeNavigator: every sign-in from the app is asked about on /app/bridge. */
+let onRequest: ((request: BridgeRequest) => void) | null = null;
+
+export function setBridgeHandler(handler: ((request: BridgeRequest) => void) | null): void {
+  onRequest = handler;
+}
+
+/**
+ * Asks the app for a freshly signed login: the one it sent is single-use. False when there is no
+ * app to ask (a browser tab, or nothing has arrived yet).
+ */
+export function requestFreshLogin(registerIfNew: boolean): boolean {
+  if (!appOrigin || window.self === window.top) return false;
+  window.parent.postMessage({ type: "vd-bridge-login-request", registerIfNew }, appOrigin);
+  return true;
 }
 
 const VD_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
@@ -235,33 +263,30 @@ export function installVdBridgeListener(): void {
 
   window.addEventListener("message", (ev: MessageEvent) => {
     if (answerVdErrorRequest(ev)) return;
-    if (!isBridgeLoginMessage(ev.data) || handling) return;
+    if (ev.data?.type !== "vd-bridge-login" || handling) return;
+    const payload = parseBridgePayload(ev.data);
+    if (!payload) return;
     handling = true;
+    appOrigin = ev.origin;
 
-    const reply = (status: string, detail?: string, code?: string) => {
+    const reply: BridgeReply = (status, detail, code) => {
+      // "confirm" only lifts the app's cover; the sign-in is still open.
+      if (status !== "confirm") handling = false;
       ev.source?.postMessage({ type: "vd-bridge-login-result", status, detail, code }, {
         targetOrigin: ev.origin,
       } as WindowPostMessageOptions);
     };
 
-    let confirmed: Promise<boolean> = Promise.resolve(true);
-    /* The question guards against signing in to someone else's account. An account this browser
-       already holds was confirmed before, and asking again on every menu tap read as the app
-       having lost the sign-in. */
-    if (askToConfirm && !holdsAccount(ev.data.event.pubkey)) {
-      // First, so the app lifts its "signing you in" cover, which would hide the question.
-      reply("confirm");
-      confirmed = askToConfirm(ev.data);
+    if (onRequest) {
+      onRequest({ payload, via: "app", reply });
+      return;
     }
-
-    confirmed
-      .then((ok) => (ok ? completeBridgeLogin(ev.data).then((status) => reply(status)) : reply("cancelled")))
+    // Before the router mounts nothing can ask, which is how this worked before the question existed.
+    completeBridgeLogin(payload)
+      .then((resp) => reply(resp.status))
       .catch((err) => {
         const { detail, code } = bridgeErrorReply(err);
         reply("error", detail, code);
-      })
-      .finally(() => {
-        handling = false;
       });
   });
 }
