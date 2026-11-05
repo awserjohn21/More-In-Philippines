@@ -918,7 +918,8 @@ CREATE TABLE public.rooms (
     room_name character varying(255) NOT NULL,
     user_count integer NOT NULL,
     active boolean DEFAULT false NOT NULL,
-    session_epoch integer DEFAULT 1 NOT NULL
+    session_epoch integer DEFAULT 1 NOT NULL,
+    host_last_seen_at timestamp with time zone
 );
 
 
@@ -3220,14 +3221,6 @@ ALTER TABLE ONLY public.support_tickets
 
 ALTER TABLE ONLY public.tickets
     ADD CONSTRAINT tickets_pkey PRIMARY KEY (id);
-
-
---
--- Name: pro_bono_monthly_usage unique_user_month; Type: CONSTRAINT; Schema: public; Owner: test_user
---
-
-ALTER TABLE ONLY public.pro_bono_monthly_usage
-    ADD CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year);
 
 
 --
@@ -6582,7 +6575,7 @@ INSERT INTO public.federation_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/121_host_branding_privacy_contact.sql. Host-set operator details for the
--- public Privacy Notice (org name, address, contact name and email).
+-- public Privacy Notice (organisation name, address, privacy contact name and email).
 -- ---------------------------------------------------------------------------
 ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS privacy_org_name TEXT;
 ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS privacy_org_address TEXT;

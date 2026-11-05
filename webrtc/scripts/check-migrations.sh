@@ -18,6 +18,9 @@
 #      included, so a NOT NULL column added without a default fails here like it would there),
 #      or fails when run a second time. CLAUDE.md requires re-runnable migrations because the
 #      shared dev database is caught up by hand.
+#   0. The made-up data and its CI copy have drifted apart: webrtc/db/dump.sql and
+#      webrtc/postman/collections must stay identical to webrtc/ci/ngit/db/dump.sql and
+#      webrtc/ci/ngit/postman/collections. Checked on every PR, migration or not.
 #   4. webrtc/db/dump.sql -- what CI's integration tests and every new database are built from --
 #      does not match what the migrations produce. Schema changes are written twice, once as a
 #      migration and once mirrored into dump.sql; this is the check that the two agree. It found
@@ -55,6 +58,25 @@ base_sql() { git ls-tree --name-only "$BASE" "$MIG/" | grep '\.sql$' | xargs -rn
 
 failed=0
 fail() { echo "!!! $*" >&2; failed=1; }
+
+# --- 0. the made-up data and its CI copy are the same files ---------------------------------
+# Since migration day webrtc/db/dump.sql and webrtc/postman/collections are the made-up copies,
+# and webrtc/ci/ngit/ holds the same files for ngit-ci's integration tests. When a change
+# reaches only one side, CI tests a different schema than the servers get, and the push guard,
+# which recognises the made-up dump by comparing it with the CI copy, takes webrtc/db/dump.sql
+# for the real data and reports every value in it as real.
+CI_DUMP=webrtc/ci/ngit/db/dump.sql
+POSTMAN=webrtc/postman/collections
+CI_POSTMAN=webrtc/ci/ngit/postman/collections
+if [ "$(head_blob "$DUMP" || true)" != "$(head_blob "$CI_DUMP" || true)" ]; then
+  fail "$DUMP and $CI_DUMP differ. They are the same made-up file: make every change in both."
+fi
+if [ -n "$HEAD_REF" ]; then
+  postman_same() { git diff --quiet "$HEAD_REF:$POSTMAN" "$HEAD_REF:$CI_POSTMAN" 2> /dev/null; }
+else
+  postman_same() { diff -rq "$POSTMAN" "$CI_POSTMAN" > /dev/null 2>&1; }
+fi
+postman_same || fail "$POSTMAN and $CI_POSTMAN differ. They are the same made-up files: make every change in both."
 
 # --- 1. migrations already on the base branch are untouched ---------------------------------
 for name in $(base_sql); do
