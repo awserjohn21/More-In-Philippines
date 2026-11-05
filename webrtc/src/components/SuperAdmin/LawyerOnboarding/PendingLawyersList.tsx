@@ -1,3 +1,8 @@
+// Lists every lawyer application with its status and the AI result the phone reported.
+// The Host reviews, approves or rejects from here. If the list fails to load, it shows an
+// error and an empty table. This runs when the Host opens Lawyer onboarding and reports a
+// missing application, a wrong status or a blank AI screening column.
+
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -195,10 +200,19 @@ function LawyerStatusPill({ lawyer }: { lawyer: LawyerApplication }) {
 function classificationColor(label: string | null): "success" | "error" | "warning" | "default" {
   if (!label) return "default";
   const l = label.toLowerCase();
-  if (l.includes("approve") || l.includes("compliant")) return "success";
+  // "non" is tested first: "affidavit_non_compliant" also contains "compliant".
   if (l.includes("reject") || l.includes("non")) return "error";
+  if (l.includes("approve") || l.includes("compliant") || l.includes("stamp")) return "success";
   return "warning";
 }
+
+const SCREENING_WORDS: Record<string, string> = {
+  affidavit_compliant: "Compliant",
+  affidavit_non_compliant: "Non-compliant",
+  affidavit_unreadable: "Unreadable",
+  stamp_recognised: "Stamp recognised",
+};
+const screeningWord = (label: string) => SCREENING_WORDS[label] ?? label;
 
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -210,7 +224,7 @@ const formatDay = (iso: string | null) =>
  *  height and footer position never shift between pages or filters. */
 const PAGE_SIZE = 6;
 /** Every row — real, filler and skeleton — is pinned to this so the panel is the same
- *  height on every page. Sized for the tallest cell: the AI chip over its confidence line. */
+ *  height on every page. */
 const ROW_HEIGHT = 68;
 const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
@@ -1002,20 +1016,32 @@ function PendingLawyersList() {
 
                       <TableCell>
                         {l.classification_label ? (
-                          <>
-                            <Chip
-                              label={l.classification_label}
-                              size="small"
-                              color={classificationColor(l.classification_label)}
-                              variant="outlined"
-                              sx={{ fontSize: "0.58rem", textTransform: "uppercase", height: 22 }}
-                            />
-                            {l.classification_confidence != null && (
-                              <Typography sx={{ fontSize: "0.66rem", color: "text.secondary", mt: 0.5 }}>
-                                {(l.classification_confidence * 100).toFixed(1)}% confidence
-                              </Typography>
-                            )}
-                          </>
+                          (() => {
+                            const tone = classificationColor(l.classification_label);
+                            return (
+                              <Chip
+                                size="small"
+                                label={
+                                  <>
+                                    {screeningWord(l.classification_label)}
+                                    {l.classification_confidence != null && (
+                                      <Box component="span" sx={{ ml: 0.75, fontWeight: 500, opacity: 0.8 }}>
+                                        {Math.round(l.classification_confidence * 100)}%
+                                      </Box>
+                                    )}
+                                  </>
+                                }
+                                sx={{
+                                  height: 22,
+                                  borderRadius: "6px",
+                                  fontSize: "0.7rem",
+                                  fontWeight: 600,
+                                  bgcolor: tone === "default" ? "action.hover" : `${tone}.light`,
+                                  color: tone === "default" ? "text.secondary" : `${tone}.main`,
+                                }}
+                              />
+                            );
+                          })()
                         ) : (
                           <Typography sx={{ color: "text.disabled" }}>—</Typography>
                         )}
