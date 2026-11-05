@@ -40,7 +40,6 @@ const PARALEGAL_ACCESS: Partial<Record<TabKey, string>> = {
 const HOST_ONLY_REASON: Partial<Record<TabKey, string>> = {
   accounts: "Creates accounts, so it stays with the Host.",
   tab_permissions: "This page: who can open what.",
-  github_config: "Where issue reports are filed.",
   branding: "Changes the look for everyone.",
 };
 

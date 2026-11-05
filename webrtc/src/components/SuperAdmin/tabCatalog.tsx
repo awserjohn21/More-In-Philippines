@@ -5,7 +5,6 @@ import GroupAddIcon from "@mui/icons-material/GroupAdd";
 import ArticleIcon from "@mui/icons-material/Article";
 import TuneIcon from "@mui/icons-material/Tune";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
-import GitHubIcon from "@mui/icons-material/GitHub";
 import PaletteIcon from "@mui/icons-material/Palette";
 import { AuthContextRole } from "../Utils/AuthContext";
 
@@ -17,8 +16,8 @@ import { AuthContextRole } from "../Utils/AuthContext";
  * without a cycle.
  *
  * `tickets` and `techadmin_calendar` were removed along with the Tech Admin role (issue #272 /
- * AD-100): the in-platform ticket board is gone, and every ticket is now filed as a GitHub
- * issue by the backend outbox worker.
+ * AD-100). Ticket filing and the GitHub settings tab went later: the phone app's crash report
+ * opens a pull request on gitworkshop instead.
  *
  * MUST be kept in sync with the Rust ceiling at
  * `webrtc/src-rust/src/components/structs/tab_permissions.rs` (`TAB_ELIGIBILITY`) — see
@@ -32,7 +31,6 @@ export const TAB_ORDER = [
   "accounts",
   "tab_permissions",
   "badge",
-  "github_config",
   "branding",
 ] as const;
 
@@ -53,11 +51,6 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
     path: "/host/permissions",
   },
   badge: { label: "My Badge", icon: <MilitaryTechIcon />, path: "/host/badge" },
-  github_config: {
-    label: "GitHub Integration",
-    icon: <GitHubIcon />,
-    path: "/host/github-config",
-  },
   branding: { label: "Branding", icon: <PaletteIcon />, path: "/host/branding" },
 };
 
@@ -70,9 +63,7 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  *
  * `accounts` and `tab_permissions` are Super-Admin-only: both are privilege delegation (invite
  * creation; editing this very matrix), so they are deliberately never Host-configurable and are
- * excluded from the TabPermissionsEditor grid (see TabPermissionsEditor.tsx). `github_config`
- * joins them for the same reason -- it carries a secret (the Host's GitHub token) and decides
- * where this deployment's operational tickets get filed. `branding` joins them because it sets
+ * excluded from the TabPermissionsEditor grid (see TabPermissionsEditor.tsx). `branding` joins them because it sets
  * the product name, palette and logo for the whole instance, including the pages shown before
  * anyone logs in -- that is the deployment's identity, not casework.
  *
@@ -89,7 +80,6 @@ export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
   badge: ["super_admin", "paralegal"],
   accounts: ["super_admin"],
   tab_permissions: ["super_admin"],
-  github_config: ["super_admin"],
   branding: ["super_admin"],
 };
 

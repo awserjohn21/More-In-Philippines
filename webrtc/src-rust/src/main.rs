@@ -65,8 +65,8 @@ use crate::components::api::lawyer_cleanup_settings::{
 use crate::components::api::notifications::{
     get_unread_count, list_notifications, mark_notification_read,
 };
-use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
 use crate::components::api::presence::lawyer_heartbeat;
+use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
 use crate::components::api::rooms::get_room_access;
 use crate::components::api::session_events::record_session_event;
 // `superadmin_screening`'s imports are deliberately absent: `dedf7e6` removed the firm-wide
@@ -74,7 +74,6 @@ use crate::components::api::session_events::record_session_event;
 // merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
 // would sit behind a guard that fails closed.
 use crate::components::api::bug_testing::simulate_server_error;
-use crate::components::api::support_tickets::create_ticket;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
@@ -112,9 +111,9 @@ use crate::components::database::database_query::{
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
-    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
-    join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
-    update_admin_calendar_event, update_task_status, update_unavailable_slot,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, join_room, leave_room,
+    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
+    update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::account_country::{get_account_country, set_account_country};
@@ -129,9 +128,6 @@ use crate::components::api::blossom::{
 };
 use crate::components::api::host_branding::{
     get_host_branding, get_host_branding_logo, update_host_branding,
-};
-use crate::components::api::host_github_config::{
-    get_host_github_config, update_host_github_config,
 };
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
@@ -148,11 +144,8 @@ use crate::components::services::affidavit_evidence_retention::start_affidavit_e
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
 use crate::components::services::booking_reminder::start_booking_reminder_worker;
+use crate::components::services::bug_log;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
-use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
-use crate::components::services::host_github_config_cache::{
-    start_host_github_config_refresher, HostGithubConfigCache,
-};
 use crate::components::services::host_registry::{start_host_registry_worker, MaintainerInstance};
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
@@ -165,8 +158,6 @@ use crate::components::services::session_document_lifecycle::start_session_docum
 use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
-use crate::components::services::vd_report_outbox::start_vd_report_outbox_worker;
-use crate::components::services::{bug_log, log_ring_buffer};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
@@ -220,13 +211,8 @@ fn json_error_handler(
     actix_web::error::InternalError::from_response(err, resp).into()
 }
 
-/// Installs the stdout formatter (unchanged: `LOG_FORMAT=json` for JSON lines, anything else
-/// for the compact human format) plus the in-process log ring buffer that `create_ticket`
-/// snapshots when a support ticket is filed.
-///
-/// Composed via `registry()` rather than the `fmt()` builder because the builder owns the whole
-/// subscriber and can't have a second layer added to it. Stdout behaviour must stay identical —
-/// the ring layer never writes anywhere and never emits events of its own.
+/// Installs the stdout formatter: `LOG_FORMAT=json` for JSON lines, anything else for the
+/// compact human format.
 fn init_logging() {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
@@ -243,8 +229,6 @@ fn init_logging() {
     tracing_subscriber::registry()
         .with(json_layer)
         .with(compact_layer)
-        // Bounded WARN+ ring read only by create_ticket — see services::log_ring_buffer.
-        .with(log_ring_buffer::layer())
         // Applied as a global (non-per-layer) filter, so `RUST_LOG` gates every layer above it
         // exactly as it did with the builder's `.with_env_filter(...)`.
         .with(env_filter)
@@ -378,29 +362,8 @@ async fn main() -> std::io::Result<()> {
     // `ServerHandle` exists — it drives both this token and actix's own graceful stop.
 
     start_slot_hold_sweeper(pool.clone());
-    // In-memory snapshot of the singleton `host_github_config` row -- the Host's own
-    // dashboard-configured GitHub repo/token for operationally-targeted tickets. Built once
-    // here, same "fail fast on a real DB error, but an unconfigured repo is a normal state"
-    // posture as `TabAccessCache` above. Reload failure on a missing/unset config is expected
-    // (a fresh deployment hasn't configured this yet) -- only a genuine `sqlx::Error` panics.
-    let host_github_config_cache = web::Data::new(HostGithubConfigCache::new());
-    host_github_config_cache
-        .reload(&pool)
-        .await
-        .expect("failed to load host_github_config into the cache");
-    start_host_github_config_refresher(host_github_config_cache.clone(), pool.clone());
-
-    // GitHub issue outbox worker: files every support ticket as a GitHub issue in the
-    // background, routing each one to either the maintainer repo (env-configured) or this
-    // deployment's Host repo (`host_github_config_cache`, dashboard-configured) based on the
-    // ticket's `target_repo`. Runs unconditionally now -- unlike before the maintainer/host
-    // split, it no longer self-disables when the maintainer env vars are unset, since it still
-    // needs to service Host-targeted tickets either way; each row resolves its own config at
-    // delivery time and stays `pending` if that one isn't configured yet.
-    start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
-
     // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
-    // background with retry/backoff (same shape as the GitHub outbox above). Runs
+    // background with retry/backoff. Runs
     // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
@@ -414,10 +377,6 @@ async fn main() -> std::io::Result<()> {
     // Org federation: every instance reads the other organizations' registrations from relays
     // and publishes its own set. Idles until the operator key and relays are configured.
     start_federation_worker(pool.clone());
-
-    // Sends each new support ticket, sealed, to the reporter's own MoreInLaw - Offline phone. Idles
-    // while HOST_OPERATOR_NSEC is unset (dev, CI).
-    start_vd_report_outbox_worker(pool.clone());
 
     // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
@@ -515,7 +474,6 @@ async fn main() -> std::io::Result<()> {
     // only). Not a global limiter.
     let invite_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
     let hello_limiter = IpRateLimiter::new(std::time::Duration::from_secs(30), 5);
-    let ticket_limiter = IpRateLimiter::new(std::time::Duration::from_secs(1), 20);
     // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
     // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
     // check in decode_qr, so a flood of otherwise-valid-sized requests can't still add up.
@@ -578,14 +536,10 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(MaintainerInstance(is_maintainer)))
             .app_data(tab_access_cache.clone())
-            .app_data(host_github_config_cache.clone())
             .app_data(approval_cache.clone())
-            // Raised from the 2 MB default to accommodate base64-encoded ticket-escalation
-            // screenshots stored directly in PostgreSQL (support_tickets.rs, up to
-            // MAX_SCREENSHOT_BYTES ~3 MB raw + base64/JSON overhead) — a permanent design
-            // choice, not an AWS-outage workaround. Affidavit/pro-bono/screening/payment-proof
-            // uploads no longer send inline base64 (they use presigned S3-family uploads), so
-            // this limit exists solely for the ticket-escalation flow now.
+            // 10 MB, not the 2 MB default. Its original reason, inline ticket screenshots, is gone;
+            // lower it only after checking no JSON route (branding logo, profile picture) sends
+            // more than 2 MB, or those requests start failing with 413.
             .app_data(
                 web::JsonConfig::default()
                     .limit(10 * 1024 * 1024)
@@ -850,15 +804,6 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_tab_permissions))
                             .route("", web::put().to(update_tab_permissions)),
-                    )
-                    // Host-editable GitHub integration config for operational (Host-targeted)
-                    // ticket routing -- see services::host_github_config_cache.
-                    .service(
-                        web::scope("/host/github_config")
-                            .wrap(from_fn(require_super_admin_role))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::get().to(get_host_github_config))
-                            .route("", web::put().to(update_host_github_config)),
                     )
                     // NIP-51 kind-30000 host-group roster -- see services::nostr_roster.
                     .service(
@@ -1162,21 +1107,6 @@ async fn main() -> std::io::Result<()> {
                     )
                     // AWS services
                     .route("/geocode", web::post().to(get_geocode_address))
-                    // Support Tickets — filing only. There is no more in-platform board
-                    // (claim/unclaim/resolve/reassign/escalate/due-date) or Tech Admin role to
-                    // operate it (issue #272 / AD-100); every ticket is filed as a GitHub issue
-                    // in the background by `services::github_issue_outbox`. Rate-limited:
-                    // universal escalation opens create_ticket to every authenticated role, so
-                    // this scope needs a flood guard.
-                    .service(
-                        web::scope("/tickets")
-                            .wrap(from_fn({
-                                let l = ticket_limiter.clone();
-                                move |req, next| l.clone().handle(req, next)
-                            }))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::post().to(create_ticket)),
-                    )
                     // Download links for the newest MoreInLaw - Online code chunks, for a signed-in
                     // MoreInLaw - Offline phone (any role); see api/vd_chunk.rs.
                     .service(

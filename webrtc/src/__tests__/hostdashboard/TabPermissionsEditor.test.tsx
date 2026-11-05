@@ -19,7 +19,7 @@ jest.mock('../../components/Utils/AlertContext', () => ({
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 
-const HOST_ONLY = ['accounts', 'tab_permissions', 'github_config', 'branding'];
+const HOST_ONLY = ['accounts', 'tab_permissions', 'branding'];
 
 /** A full matrix: the Host on everything, paralegals on nothing yet. */
 function seedRows() {
@@ -65,9 +65,10 @@ describe('TabPermissionsEditor', () => {
     await renderEditor();
 
     const hostOnly = screen.getByRole('region', { name: 'Host only' });
-    for (const label of ['Accounts', 'Tab Permissions', 'GitHub Integration', 'Branding']) {
+    for (const label of ['Accounts', 'Tab Permissions', 'Branding']) {
       expect(within(hostOnly).getByText(label)).toBeInTheDocument();
     }
+    expect(within(hostOnly).queryByText('GitHub Integration')).not.toBeInTheDocument();
     expect(within(hostOnly).queryAllByRole('switch')).toHaveLength(0);
   });
 

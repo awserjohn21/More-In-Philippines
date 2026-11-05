@@ -28,7 +28,6 @@ import AccountsPage from "./Accounts/AccountsPage";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
-import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import BrandingPanel from "./Branding/BrandingPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 import { HostPageHeader } from "./hostChrome";
@@ -67,7 +66,6 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
       <ProfileBadge layout="page" />
     </>
   ),
-  github_config: () => <HostGithubConfigPanel />,
   branding: () => <BrandingPanel />,
 };
 

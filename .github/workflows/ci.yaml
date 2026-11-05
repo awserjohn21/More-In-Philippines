@@ -285,7 +285,6 @@ jobs:
           - chat.json
           - db_api.json
           - host_branding.json
-          - host_github_config.json
           - host_group_roster.json
           - invites.json
           - lawyer_verification.json
@@ -299,7 +298,6 @@ jobs:
           - screening_submissions.json
           - superadmin_lawyer.json
           - tab_permissions.json
-          - tickets.json
 
     steps:
       - name: Checkout repository
@@ -336,14 +334,7 @@ jobs:
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
-          # tickets.json fires a handful of requests at the real, unmodified /api/tickets
-          # rate limiter (1 req/sec refill past its burst of 20) -- pace requests to match
-          # so the suite exercises production's actual limiter instead of tripping it
-          # via Newman's speed. Comfortably under the burst since the ticket board was
-          # removed (issue #272 / AD-100), but the pacing costs only a few seconds and
-          # removing it is the kind of change that turns into a flaky-CI bug report six
-          # months later. See postman/run-all.sh for the local-run equivalent.
-          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          NEWMAN_DELAY_MS: '1'
           # Unique per matrix leg per run -- self-hosted runners can run several legs
           # concurrently on the same Docker daemon, so without this every leg's
           # containers/networks/volumes would share the same default project name and

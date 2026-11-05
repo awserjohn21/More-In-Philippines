@@ -28,7 +28,7 @@ what "done right" looks like, so nobody has to rediscover them the hard way agai
 ## 1. Where tests live
 
 One collection file per domain, under `postman/collections/` — `auth.json`,
-`tickets.json`, `invites.json`, etc. Each one lines up with a `web::scope(...)`
+`pro_bono.json`, `invites.json`, etc. Each one lines up with a `web::scope(...)`
 block in `src-rust/src/main.rs`.
 
 **Adding routes to something that already exists?**
@@ -237,7 +237,7 @@ leg and `run-all.sh` starts it by name; for a manual single-collection run add
 **Running a single collection manually** (e.g. while iterating on one handler):
 
 ```bash
-COLLECTION_FILE=tickets.json docker compose --env-file .env.test up \
+COLLECTION_FILE=auth.json docker compose --env-file .env.test up \
   --exit-code-from newman --abort-on-container-exit
 ```
 
