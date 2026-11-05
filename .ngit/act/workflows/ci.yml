@@ -84,6 +84,7 @@ jobs:
           - booking_payments.json
           - chat.json
           - db_api.json
+          - guest_links.json
           - host_branding.json
           - host_group_roster.json
           - invites.json

@@ -59,6 +59,9 @@ use crate::components::api::badge::{
     create_badge_request, get_account_badge, get_account_badge_history, get_badge_request_status,
     get_lawyer_badge,
 };
+use crate::components::api::guest_links::{
+    create_guest_link, list_guest_links, redeem_guest_link, renew_guest_session, revoke_guest_link,
+};
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
@@ -473,6 +476,8 @@ async fn main() -> std::io::Result<()> {
     // authenticated role, so it needs a flood guard it didn't need while lawyer/super_admin
     // only). Not a global limiter.
     let invite_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
+    // Guessing a 32-byte token is infeasible; this caps signature-checking work per address.
+    let guest_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
     let hello_limiter = IpRateLimiter::new(std::time::Duration::from_secs(30), 5);
     // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
     // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
@@ -989,6 +994,30 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_approved_lawyer_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_matters)),
+                    )
+                    // A lawyer's one-person links into their own room (services::guest_link).
+                    .service(
+                        web::scope("/guest_links")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_guest_link))
+                            .route("", web::get().to(list_guest_links))
+                            .route("/{id}", web::delete().to(revoke_guest_link)),
+                    )
+                    // Opening a guest link needs no account: the signed challenge proves the
+                    // throwaway key and the token proves the link. Renew is the guest's ping.
+                    .service(
+                        web::scope("/guest")
+                            .wrap(from_fn({
+                                let l = guest_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route("/redeem", web::post().to(redeem_guest_link))
+                            .service(
+                                web::resource("/renew")
+                                    .wrap(from_fn(bearer_auth_middleware))
+                                    .route(web::post().to(renew_guest_session)),
+                            ),
                     )
                     // The lawyer app's presence ping. Approval guard, not just a lawyer role: a
                     // pending or rejected lawyer must never show as online.

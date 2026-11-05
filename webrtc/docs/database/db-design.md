@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-04, after `db/migrations/124_room_host_last_seen.sql`.
+2026-11-05, after `db/migrations/126_room_guest_links.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -61,7 +61,7 @@ org-federation docs say "there is no central maintainer here": every instance ru
 | country | character varying(2) | | |
 
 - PRIMARY KEY (id); UNIQUE (npub)
-- CHECK: role IN ('client','lawyer','paralegal','tech','host')
+- CHECK: role IN ('client','lawyer','paralegal','tech','host','guest')
 - CHECK: country ~ '^[A-Z]{2}$'
 - FOREIGN KEY (deactivated_by_user_id) → users(id) ON DELETE SET NULL
 - INDEX on (id) WHERE deactivated_at IS NULL
@@ -459,6 +459,10 @@ icon/logo), editable by the Host from the dashboard.
 | welcome_line | text | | |
 | banner_headline | text | | |
 | banner_image_data_url | text | | |
+| privacy_org_name | text | | |
+| privacy_org_address | text | | |
+| privacy_contact_name | text | | |
+| privacy_contact_email | text | | |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -469,6 +473,8 @@ icon/logo), editable by the Host from the dashboard.
 - CHECK: banner_headline IS NULL OR char_length(banner_headline) BETWEEN 1 AND 80
 - CHECK: banner_image_data_url IS NULL OR (a `data:image/png|jpeg|webp;base64,` URL AND
   char_length <= 2800000)
+- CHECK: privacy_org_name, privacy_org_address, privacy_contact_name, privacy_contact_email each NULL or
+  1–120 / 1–400 / 1–120 / 1–254 characters (migration 121; shown on the public Privacy Notice)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -1432,6 +1438,37 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - PRIMARY KEY (room_id, user_id)
 - FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
+
+## **`room_guest_links`** — a lawyer's one-person link into their video room, for a guest with no account.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | nextval |
+| room_id | integer | NOT NULL | |
+| token_hash | character(64) | NOT NULL | |
+| created_by | integer | NOT NULL | |
+| created_at | timestamptz | NOT NULL | now() |
+| expires_at | timestamptz | NOT NULL | |
+| guest_user_id | integer | | |
+| guest_npub | text | | |
+| used_at | timestamptz | | |
+| last_seen_at | timestamptz | | |
+| closed_at | timestamptz | | |
+| closed_reason | character varying(20) | | |
+
+- PRIMARY KEY (id); UNIQUE (token_hash)
+- CHECK: closed_reason IS NULL OR closed_reason IN ('revoked','session_ended','left')
+- CHECK: expires_at > created_at
+- INDEX on (room_id) WHERE closed_at IS NULL; INDEX on (guest_user_id) WHERE guest_user_id IS NOT NULL
+- FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
+- FOREIGN KEY (created_by) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
+
+> Note: only the SHA-256 of the link token is stored; the token itself is shown to the lawyer once.
+> The first person to open the link gets a throwaway `guest` account (`guest_user_id`, `guest_npub`)
+> and the link is bound to them. `last_seen_at` moves with the guest page's one-minute renew ping;
+> ten minutes without one closes the link. `expires_at` limits only an unused link. Rules live in
+> `services/guest_link.rs`.
 
 ## **`session_documents`** — index of binary files uploaded in a consultation's Documents tab.
 

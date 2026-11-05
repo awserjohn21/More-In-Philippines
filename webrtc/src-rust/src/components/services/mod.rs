@@ -13,6 +13,7 @@ pub mod challenge_sweeper;
 pub mod chunk_store;
 pub mod evidence_keys;
 pub mod gcs_signer;
+pub mod guest_link;
 pub mod host_registration;
 pub mod host_registry;
 pub mod host_registry_intake;

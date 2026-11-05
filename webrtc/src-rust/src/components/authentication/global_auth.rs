@@ -565,6 +565,21 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
                 ) {
                     Ok(token_data) => {
                         debug!(user_id = token_data.claims.user_id, role = %token_data.claims.role, token_type = %token_data.claims.token_type, "[AUTH] bearer token validated");
+                        // Default-deny for guest-link sessions: every route that only checks for a
+                        // bearer token would otherwise serve a guest. See services::guest_link.
+                        if token_data.claims.role == "guest"
+                            && !crate::components::services::guest_link::guest_path_allowed(
+                                req.path(),
+                            )
+                        {
+                            warn!(
+                                path = req.path(),
+                                "[AUTH] guest session refused outside the room"
+                            );
+                            return Err(ApiError::Forbidden(
+                                "Guests can only use the meeting room.".into(),
+                            ));
+                        }
                         return Ok(token_data.claims);
                     }
                     Err(e) => {

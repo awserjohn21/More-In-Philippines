@@ -322,6 +322,16 @@ impl WebSocketManager {
     /// job — the `EndSession` handler checks the sender is the host; the sweep has no
     /// sender to check, since it fires precisely because the host is gone.
     fn end_session_for_room(&self, room_id: &str, source: &str) {
+        if let Some(id) = parse_room_id(room_id) {
+            let pool = self.db_pool.clone();
+            actix::spawn(async move {
+                if let Err(e) =
+                    crate::components::api::guest_links::close_room_guest_links(&pool, id).await
+                {
+                    error!(error = ?e, room_id = id, "[session] failed to close guest links");
+                }
+            });
+        }
         let peer_ids_in_room: Vec<String> = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             let ids = rooms
@@ -2786,6 +2796,19 @@ pub async fn ws_index(
             "[ws] websocket rejected: inactive or unknown account"
         );
         return Err(ApiError::Forbidden("Account is not active.".into()));
+    }
+    // Knocking needs no booking, so without this a guest could knock on any lawyer's door.
+    if claims.role == "guest"
+        && !crate::components::api::guest_links::guest_may_use_room(
+            pool.get_ref(),
+            &claims,
+            room_id_i32,
+        )
+        .await?
+    {
+        return Err(ApiError::Forbidden(
+            "This guest link is for another room or has closed.".into(),
+        ));
     }
 
     let room_exists = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", room_id_i32)
