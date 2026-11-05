@@ -1,7 +1,13 @@
+// Keeps signed-in people off the login and sign-up pages and sends them where they belong: back to
+// the page that sent them there when it says so, otherwise their own home. It goes wrong as a
+// signed-in client landing on the full portal instead of the booking they were making.
+// This runs when someone opens /login or /signup, or is sent there by a page in the app.
+
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
 import { normalizeWireRole } from "../Utils/AuthContext";
+import { sanitizeRedirect } from "../Auth/loginPolicy";
 
 interface GuestOnlyRouteProps {
   children: React.ReactElement;
@@ -48,10 +54,22 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
     // looping. Approved lawyers and every other role fall through to the generic
     // per-role map (`ROLE_HOME`), which is now just one entry per role rather than a
     // hardcoded `lawyer -> /admin/dashboard` special case here.
+    const params = new URLSearchParams(location.search);
+    const redirect = sanitizeRedirect(params.get("redirect"));
+    const askedRole = params.get("role");
+    // A page that sent an already signed-in user here (e.g. Book inside /app) gets them back,
+    // keeping its /app prefix. Only for the role it asked for, never this page itself (a loop).
+    const returnTo =
+      redirect &&
+      role &&
+      (!askedRole || normalizeWireRole(askedRole) === role) &&
+      redirect.split(/[?#]/, 1)[0] !== location.pathname
+        ? redirect
+        : null;
     const resolvedFallback =
       role === "lawyer" && approvalStatus !== "approved"
         ? "/profile"
-        : (role && roleFallbacks?.[role]) ?? fallbackPath;
+        : returnTo ?? (role && roleFallbacks?.[role]) ?? fallbackPath;
     return (
       <Navigate
         to={resolvedFallback}
