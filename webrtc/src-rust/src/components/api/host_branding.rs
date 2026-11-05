@@ -1,7 +1,7 @@
 //! Host branding config. GET is public -- the login and landing pages are branded before
 //! anyone authenticates. PUT is Super Admin only (scope guard in `main.rs`).
 //!
-//! Runtime `sqlx::query` rather than the macros, matching `host_github_config`, so a new table
+//! Runtime `sqlx::query` rather than the macros, so a new table
 //! does not force a `.sqlx/` regeneration on every branch that builds this.
 
 use actix_web::{web, HttpRequest, HttpResponse};

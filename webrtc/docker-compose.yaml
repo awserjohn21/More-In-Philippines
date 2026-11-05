@@ -82,10 +82,6 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
       # Any other necessary environment variables for your Rust server
-      #
-      # Deliberately NOT setting HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL here: the
-      # GitHub issue outbox worker (services::github_issue_outbox) self-disables when
-      # they're unset, so CI never files real GitHub issues from a test run. Leave unset.
     depends_on:
       test-db:
         condition: service_healthy # Wait until the database passes its health check

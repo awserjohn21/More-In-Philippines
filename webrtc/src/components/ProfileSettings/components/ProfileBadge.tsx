@@ -1,3 +1,8 @@
+// The signed-in person's platform badge: a lawyer sees the badge image with save, copy and Nostr
+// publish; the Host and paralegals see it as an ID card on My Badge. It goes wrong as "Badge
+// pending" for someone already approved, "Couldn't load your badge", or a missing version list.
+// This runs when a lawyer opens their Profile badge, or a Host or paralegal opens My Badge.
+
 import { useEffect, useState } from "react";
 import { Box, Typography, Button, Card, CircularProgress, Alert } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -11,6 +16,7 @@ import { getActiveAuthContext } from "../../Utils/AuthContext";
 import { publishProfileBadges } from "../../Utils/NostrUtilsMan";
 import { useProductName } from "../../States/BrandingState";
 import { StatusPill } from "../../SuperAdmin/hostChrome";
+import BadgeIdCard from "./BadgeIdCard";
 
 /** One row of GET /api/account/badge/history: a version and when it was issued. */
 interface BadgeVersion {
@@ -65,8 +71,9 @@ type BadgeRequestState =
  * 404 is the expected "badge pending" state (e.g. a lawyer awaiting approval) and
  * is shown as an informational panel, never surfaced as an error alert.
  *
- * `layout="page"` is the Host dashboard's My Badge tab (Host and paralegals): the badge with
- * a "What this badge is" panel and its earlier versions. The lawyer Profile tab keeps the
+ * `layout="page"` is the Host dashboard's My Badge tab (Host and paralegals): the badge drawn
+ * as an ID card from its data, with no image and no download, beside a "What this badge is"
+ * panel and its earlier versions. The lawyer Profile tab keeps the
  * default card, which carries the Nostr publish step staff badges never have.
  */
 export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "page" } = {}) {
@@ -81,7 +88,6 @@ export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "p
     const [requestError, setRequestError] = useState<string | null>(null);
     const [nip58Publishing, setNip58Publishing] = useState(false);
     const [nip58Error, setNip58Error] = useState<string | null>(null);
-    const [savedFile, setSavedFile] = useState<string | null>(null);
     const [history, setHistory] = useState<HistoryState>({ status: "closed" });
 
     const toggleHistory = async () => {
@@ -181,7 +187,6 @@ export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "p
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        setSavedFile(link.download);
     };
 
     if (state.status === "loading") {
@@ -347,15 +352,6 @@ export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "p
                         Copy npub
                     </Button>
                 )}
-                {layout === "page" && savedFile && (
-                    <Typography
-                        role="status"
-                        variant="body2"
-                        sx={{ color: (t) => (t.palette.mode === "dark" ? t.palette.success.main : t.palette.success.dark) }}
-                    >
-                        Saved as {savedFile}
-                    </Typography>
-                )}
             </Box>
     );
 
@@ -364,8 +360,13 @@ export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "p
         return (
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, alignItems: "flex-start" }}>
                 <Box sx={{ flex: "3 1 480px", minWidth: 0 }}>
-                    {badgeCard}
-                    {actions}
+                    <BadgeIdCard
+                        badgeType={badge.badge_type}
+                        label={label}
+                        issuedAt={badge.issued_at}
+                        version={badge.badge_version}
+                        npub={npub}
+                    />
                 </Box>
                 <Box sx={{ flex: "2 1 300px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
                     <Card component="section" aria-label="What this badge is" elevation={0} sx={panelSx}>

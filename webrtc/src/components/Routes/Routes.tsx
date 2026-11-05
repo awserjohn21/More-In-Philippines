@@ -11,6 +11,7 @@ import AuthenticatedThemeProvider from './AuthenticatedThemeProvider';
 import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
+import JoinByLink from '../Guest/JoinByLink';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
 import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
@@ -159,6 +160,9 @@ function Main() {
             without an account is not a notice. */}
         <Route path="/privacy" element={<PrivacyNotice />} />
         <Route path="/session/:room" element={<SessionPage />} />
+        {/* A lawyer's guest link: public, the token is the only key. See Guest/JoinByLink. */}
+        <Route path="/join/:token" element={<JoinByLink />} />
+        <Route path="/join" element={<JoinByLink />} />
         {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
             `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
             are bookmarked. Retargeting those strings to /login is a separate cleanup. */}
