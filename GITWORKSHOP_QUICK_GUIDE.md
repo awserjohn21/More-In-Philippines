@@ -156,3 +156,20 @@ second one the same day) and removes the old twin from your computer. The old on
 on gitworkshop, because a branch cannot be deleted there through `nostr://`.
 
 There is one branch per developer, and a new dated twin for every pull request.
+
+## I changed dump.sql or a Postman collection. What else?
+
+**Make the same change in `webrtc/ci/ngit/`.** `webrtc/db/dump.sql` and
+`webrtc/postman/collections` are the made-up copies, and `webrtc/ci/ngit/`
+holds the same files for ngit-ci's integration tests. A migration's mirror
+goes into both `dump.sql` files; a Postman change goes into both folders.
+`check-migrations.sh` fails while they differ.
+
+**Point the push guard at the real data**, if you have a private copy of it.
+Without these, the guard compares against `webrtc/db/dump.sql`, which is
+made-up, and can report made-up values as real:
+
+```bash
+echo 'export GITWORKSHOP_REAL_DUMP=<private>/dump.sql' >> ~/.bashrc
+echo 'export GITWORKSHOP_REAL_POSTMAN=<private>/postman' >> ~/.bashrc
+```
