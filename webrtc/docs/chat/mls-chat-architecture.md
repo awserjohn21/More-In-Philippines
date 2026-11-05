@@ -141,6 +141,23 @@ the code deals with explicitly:
   live is therefore recorded explicitly, per peer, next to the snapshot
   (`putCachedActiveGroupId`) rather than guessed on each reload.
 
+**Who may chat, and chats started in another app:**
+
+- Lawyers may chat with lawyers and clients; clients only with lawyers
+  (`chat_pair_allowed` in `chat_auth.rs`, checked in `resolve_chat_peer`, which every
+  pairing path uses). Both people need an eligible account on this instance. A refused
+  pair gets the same 403 as an unknown npub, so it can't be used to find out who is a
+  client. Client↔client rows made before the rule stay in the table but aren't listed.
+- The Messages list is built from the server's `conversations` rows, and the encryption
+  layer never tells the server about a chat. So when a 1:1 message arrives from someone
+  with no row (typically a chat started in the MoreInLaw phone app), `MlsPresence` asks
+  the server to create one first (`adoptConversation`). If the server refuses, the
+  message is dropped: not stored, not announced, and no delivery receipt. The web can't
+  explain the refusal to the sender; the phone app is expected to check the rule before
+  sending.
+- Lawyers start a chat with a colleague from New on their Chat tab. Lawyer↔client chats
+  still start from the client's side (the picker or a booking).
+
 **Several devices, one tab per account:**
 
 - **One tab per account in each browser** (`chatTabLock.ts`). The first tab to

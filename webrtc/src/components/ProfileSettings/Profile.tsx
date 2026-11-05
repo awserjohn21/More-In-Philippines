@@ -18,6 +18,7 @@ import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata, sanitizeBio } from "../Utils/NostrUtilsGlobal";
 import VerifiedBadge from "../Utils/VerifiedBadge";
+import { usePageTitle } from "../Chat/unreadTitle";
 import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
@@ -31,6 +32,14 @@ const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-M
 
 const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 
+const TAB_TITLES: Record<number, string> = {
+    0: "Account",
+    1: "Nostr Settings",
+    2: "Wallet",
+    3: "Badge",
+    5: "Verification",
+};
+
 /** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
     const navigate = useNavigate();
@@ -39,6 +48,7 @@ function Profile() {
         (location.state as { openVerificationTab?: boolean } | null)?.openVerificationTab,
     );
     const [activeTab, setActiveTab] = useState(needsVerification ? 5 : 0);
+    usePageTitle(`Profile - ${TAB_TITLES[activeTab] ?? "Account"}`);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);

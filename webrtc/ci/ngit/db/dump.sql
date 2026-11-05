@@ -4232,13 +4232,14 @@ ON CONFLICT (room_id) DO NOTHING;
 -- wait on the hourly lifecycle sweeper. `sha256`/`size_bytes` match the
 -- collection's fixed upload body byte-for-byte -- changing either here
 -- without updating blossom.json's pre-signed `x`-tag tokens breaks the x-tag
--- check on every request.
+-- check on every request. The peer is an approved lawyer because an upload resolves its
+-- recipient through the chat pair rule, which refuses client-to-client.
 -- ============================================================
 
 INSERT INTO public.users (npub, is_lawyer, approval_status)
 VALUES
   ('npub1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm', false, 'approved'), -- uploader
-  ('npub18dqcxc4sj6leqs0jzue2pan7qzdny4suep3a5zkautvw088sdq9qgmq2sr', false, 'approved')  -- peer
+  ('npub18dqcxc4sj6leqs0jzue2pan7qzdny4suep3a5zkautvw088sdq9qgmq2sr', true,  'approved')  -- peer: a lawyer, since a client may only send to one
 ON CONFLICT (npub) DO NOTHING;
 
 INSERT INTO public.conversations (user_a_id, user_b_id)

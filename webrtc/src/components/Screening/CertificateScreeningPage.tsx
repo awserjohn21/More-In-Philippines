@@ -28,6 +28,7 @@ import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
+import { usePageTitle } from "../Chat/unreadTitle";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
 import CountryChooser from "./CountryChooser";
 import ProBonoRequestForm from "./ProBonoRequestForm";
@@ -96,6 +97,7 @@ export default function CertificateScreeningPage() {
   /** The account's country: undefined while loading, null when never chosen. */
   const [country, setCountry] = useState<string | null | undefined>(undefined);
   const [choosingCountry, setChoosingCountry] = useState(false);
+  usePageTitle(country && country !== "PH" ? "Request Pro Bono" : "Certificate of Indigency Screening");
 
   const loadCountry = () =>
     getAccountCountry()

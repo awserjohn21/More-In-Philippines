@@ -102,7 +102,12 @@ function makeBookings() {
   ];
 }
 
-type Booking = ReturnType<typeof makeBookings>[number];
+// Widened past what makeBookings() returns, so an individual test can add a reschedule/refund
+// to one booking without every other literal in this file having to carry both fields.
+type Booking = ReturnType<typeof makeBookings>[number] & {
+  pending_reschedule?: { id: number; requested_start_time: string; requested_end_time: string } | null;
+  pending_refund?: { id: number; status: string; amount_sats: number; original_rail: string } | null;
+};
 type Page = { items: Booking[]; next_cursor: { before_start: string; before_id: number } | null };
 
 /** Routes the page's requests the way the server splits them: the active list, one page of each
@@ -158,20 +163,16 @@ describe('Consultations (Bookings) page', () => {
     serveDefault();
   });
 
-  it('shows stat tiles reflecting real bookings, classified by real start/end times', async () => {
+  it('shows a summary line with real counts, classified by real start/end times', async () => {
     renderPage();
 
-    // 1 ready (in progress), 1 upcoming, 1 completed -> Scheduled=2, Ready now=1, Completed=1.
-    const scheduledTile = await screen.findByTestId('stat-tile-Scheduled');
-    expect(within(scheduledTile).getByText('2')).toBeInTheDocument();
-
-    const readyTile = screen.getByTestId('stat-tile-Ready now');
-    expect(within(readyTile).getByText('1')).toBeInTheDocument();
-
-    const completedTile = screen.getByTestId('stat-tile-Completed');
-    expect(within(completedTile).getByText('1')).toBeInTheDocument();
-
-    expect(screen.getByTestId('stat-tile-Consult hours')).toBeInTheDocument();
+    // 1 ready (in progress) + 1 upcoming -> 2 "upcoming"; neither is waiting on the lawyer;
+    // 1 completed (45 min) from the server totals.
+    const summary = await screen.findByTestId('summary-line');
+    expect(summary).toHaveTextContent('2 upcoming');
+    expect(summary).toHaveTextContent('1 completed');
+    expect(summary).toHaveTextContent('45m of advice so far');
+    expect(summary).not.toHaveTextContent('waiting on your lawyer');
   });
 
   it('shows the UpNext card for the in-progress consultation, with a placeholder name before enrichment resolves', async () => {
@@ -197,24 +198,31 @@ describe('Consultations (Bookings) page', () => {
     });
   });
 
-  it('lists scheduled and past consultations in their own sections', async () => {
+  it('lists the ready consultation only in the Ready card, and other scheduled ones in Upcoming', async () => {
     renderPage();
 
-    const scheduledSection = await screen.findByTestId('scheduled-section');
-    expect(within(scheduledSection).getByText('npub1mic…helle')).toBeInTheDocument();
+    const upNext = await screen.findByTestId('upnext-card');
+    expect(within(upNext).getByText('npub1sar…sarah')).toBeInTheDocument();
 
-    const pastSection = screen.getByTestId('past-section');
-    expect(within(pastSection).getByText('npub1jam…james')).toBeInTheDocument();
+    const upcomingGroup = screen.getByTestId('agenda-upcoming');
+    expect(within(upcomingGroup).getByText('npub1mic…helle')).toBeInTheDocument();
+    // The ready one is not duplicated into the Upcoming group.
+    expect(within(upcomingGroup).queryByText('npub1sar…sarah')).not.toBeInTheDocument();
+    expect(within(upcomingGroup).getByRole('button', { name: 'Reschedule' })).toBeEnabled();
+    expect(within(upcomingGroup).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+
+    const pastGroup = screen.getByTestId('agenda-past');
+    expect(within(pastGroup).getByText('npub1jam…james')).toBeInTheDocument();
   });
 
-  it('hides the Pending verification section when nothing is pending', async () => {
+  it('hides the Waiting group when nothing is pending or awaiting a reschedule answer', async () => {
     renderPage();
 
-    await screen.findByTestId('scheduled-section');
-    expect(screen.queryByTestId('pending-verification-section')).not.toBeInTheDocument();
+    await screen.findByTestId('agenda-upcoming');
+    expect(screen.queryByTestId('agenda-waiting')).not.toBeInTheDocument();
   });
 
-  it('shows the Pending verification section when a booking is pending', async () => {
+  it('shows the Waiting group when a booking is pending verification', async () => {
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
     serve({ active: [{
@@ -224,7 +232,26 @@ describe('Consultations (Bookings) page', () => {
     }] });
     renderPage();
 
-    expect(await screen.findByTestId('pending-verification-section')).toBeInTheDocument();
+    expect(await screen.findByTestId('agenda-waiting')).toBeInTheDocument();
+  });
+
+  it('puts a scheduled booking with a pending reschedule request in Waiting, not Upcoming', async () => {
+    const [ready, upcoming] = makeBookings();
+    serve({
+      active: [ready, {
+        ...upcoming,
+        pending_reschedule: { id: 55, requested_start_time: upcoming.start_time, requested_end_time: upcoming.end_time },
+      }],
+    });
+
+    renderPage();
+
+    const waiting = await screen.findByTestId('agenda-waiting');
+    expect(within(waiting).getByText('npub1mic…helle')).toBeInTheDocument();
+    expect(within(waiting).getByText(/reschedule requested/i)).toBeInTheDocument();
+    expect(within(waiting).getByRole('button', { name: 'Reschedule pending' })).toBeDisabled();
+    // The only non-ready scheduled booking moved into Waiting, so Upcoming has nothing left.
+    expect(screen.queryByTestId('agenda-upcoming')).not.toBeInTheDocument();
   });
 
   it('keeps a past unconfirmed booking flagged rather than rolling it into Completed', async () => {
@@ -232,7 +259,7 @@ describe('Consultations (Bookings) page', () => {
     // alone would call that "completed" and retire it from view, so the client would never
     // learn it was not honoured; it stays pending_verification instead.
     // The server's active list carries it (unconfirmed counts as active whatever the time), and
-    // the page must file it under Pending verification rather than Past rooms.
+    // the page must file it under Waiting rather than Past.
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
     serve({ active: [{
@@ -243,12 +270,12 @@ describe('Consultations (Bookings) page', () => {
 
     renderPage();
 
-    const pending = await screen.findByTestId('pending-verification-section');
-    expect(within(pending).getByText('npub1jam…james')).toBeInTheDocument();
-    expect(within(screen.getByTestId('past-section')).queryByText('npub1jam…james')).not.toBeInTheDocument();
+    const waiting = await screen.findByTestId('agenda-waiting');
+    expect(within(waiting).getByText('npub1jam…james')).toBeInTheDocument();
+    expect(within(screen.getByTestId('agenda-past')).queryByText('npub1jam…james')).not.toBeInTheDocument();
   });
 
-  it('takes the Completed and Consult hours tiles from the server totals, not the loaded page', async () => {
+  it('takes the summary line\'s completed count and advice time from the server totals, not the loaded page', async () => {
     // Only one past consultation is on screen, but the client has 7 (12 hours) in all.
     const [ready, upcoming, past] = makeBookings();
     serve({
@@ -259,9 +286,9 @@ describe('Consultations (Bookings) page', () => {
 
     renderPage();
 
-    const completedTile = await screen.findByTestId('stat-tile-Completed');
-    expect(within(completedTile).getByText('7')).toBeInTheDocument();
-    expect(within(screen.getByTestId('stat-tile-Consult hours')).getByText('12h')).toBeInTheDocument();
+    const summary = await screen.findByTestId('summary-line');
+    expect(summary).toHaveTextContent('7 completed');
+    expect(summary).toHaveTextContent('12h of advice so far');
   });
 
   it('loads older past consultations with Load more, then hides the button at the end', async () => {
@@ -282,7 +309,7 @@ describe('Consultations (Bookings) page', () => {
 
     renderPage();
 
-    const pastSection = await screen.findByTestId('past-section');
+    const pastSection = await screen.findByTestId('agenda-past');
     await userEvent.click(within(pastSection).getByRole('button', { name: /load more \(1 more\)/i }));
 
     expect(await within(pastSection).findByText('npub1osc…oscar')).toBeInTheDocument();
@@ -293,6 +320,39 @@ describe('Consultations (Bookings) page', () => {
     expect(within(pastSection).queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
   });
 
+  it('shows a Cancelled group with its own Load more, separate from Past', async () => {
+    const [ready, upcoming, past] = makeBookings();
+    const cancelledBooking = {
+      id: 6, lawyer_id: 9, lawyer_npub: 'npub1carla00000000000carla',
+      start_time: past.start_time, end_time: past.end_time,
+      status: 'cancelled', reason: null, attorney_confirmed: true,
+    };
+    serve({
+      active: [ready, upcoming],
+      completed: { items: [past], next_cursor: null },
+      cancelled: {
+        items: [cancelledBooking],
+        next_cursor: { before_start: cancelledBooking.start_time, before_id: cancelledBooking.id },
+      },
+      summary: { completed: 1, completed_minutes: 45, cancelled: 1 },
+    });
+
+    renderPage();
+
+    const cancelledGroup = await screen.findByTestId('agenda-cancelled');
+    expect(within(cancelledGroup).getByText('npub1car…carla')).toBeInTheDocument();
+    expect(within(cancelledGroup).getByRole('button', { name: /load more/i })).toBeInTheDocument();
+    // Cancelled rows don't leak into Past.
+    expect(within(screen.getByTestId('agenda-past')).queryByText('npub1car…carla')).not.toBeInTheDocument();
+  });
+
+  it('hides the Cancelled group when there are no cancelled consultations', async () => {
+    renderPage();
+
+    await screen.findByTestId('agenda-past');
+    expect(screen.queryByTestId('agenda-cancelled')).not.toBeInTheDocument();
+  });
+
   it('shows an error and no stale data when the bookings fetch fails', async () => {
     serve({ active: [], failActive: true });
 
@@ -300,5 +360,15 @@ describe('Consultations (Bookings) page', () => {
 
     expect(await screen.findByText(/could not load your consultations/i)).toBeInTheDocument();
     expect(screen.queryByTestId('upnext-card')).not.toBeInTheDocument();
+  });
+
+  it('shows a getting-started empty state with no bookings, and Find a lawyer goes to the dashboard', async () => {
+    serve({ active: [] });
+
+    renderPage();
+
+    const empty = await screen.findByTestId('consultations-empty');
+    await userEvent.click(within(empty).getByRole('button', { name: /find a lawyer/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/home');
   });
 });

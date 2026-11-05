@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material";
 
 import AppTopBar from "../../components/Client/AppTopBar";
 import api from "../../components/Utils/apiClient";
+import { lightTheme } from "../../theme";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -64,9 +66,11 @@ function mockNotifications(rows: unknown[]) {
 
 async function openBellAndTapTheRow() {
   render(
-    <MemoryRouter>
-      <AppTopBar activeTab="home" />
-    </MemoryRouter>,
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <AppTopBar activeTab="home" />
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 
   fireEvent.click(await screen.findByLabelText("Notifications"));
@@ -114,9 +118,11 @@ describe("client pro-bono approval notification", () => {
     mockNotifications([approvedNotification({ lawyer_npub: "npub1atty", lawyer_id: 3 })]);
 
     render(
-      <MemoryRouter>
-        <AppTopBar activeTab="home" />
-      </MemoryRouter>,
+      <ThemeProvider theme={lightTheme}>
+        <MemoryRouter>
+          <AppTopBar activeTab="home" />
+        </MemoryRouter>
+      </ThemeProvider>,
     );
     fireEvent.click(await screen.findByLabelText("Notifications"));
 

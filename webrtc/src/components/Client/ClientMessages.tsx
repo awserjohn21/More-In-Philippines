@@ -44,6 +44,7 @@ import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
 import { useTokenState } from "../States/AuthStates";
 import { triggerUnreadRefresh, useConversationListChanged } from "../../hooks/useUnreadMessages";
+import { usePageTitle } from "../Chat/unreadTitle";
 
 const CONVERSATIONS_POLL_MS = 15_000;
 
@@ -114,6 +115,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
  * only lawyers. Conversations are filtered server-side.
  */
 export default function ClientMessages() {
+  usePageTitle("Messages");
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   // Below lg, a 320px list plus a 380px docked panel leaves the chat too narrow to read, so the
