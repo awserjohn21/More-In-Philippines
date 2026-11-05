@@ -82,7 +82,11 @@ export function EvidenceViewer({
               sx={{
                 display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "stretch", sm: "center" },
                 gap: { xs: 0.5, sm: 1.75 }, p: 1.25, minHeight: 44, textAlign: "left", borderRadius: "12px",
-                border: "2px solid", borderColor: selected ? "secondary.main" : "divider",
+                // The light theme's secondary is a saturated purple that fights the warm page, so
+                // light mode uses the muted grey-blue text colour; dark mode keeps the gold.
+                border: "2px solid",
+                borderColor: (t) =>
+                  !selected ? t.palette.divider : t.palette.mode === "dark" ? t.palette.secondary.main : t.palette.text.secondary,
                 bgcolor: selected ? "action.selected" : "background.paper",
               }}
             >

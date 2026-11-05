@@ -361,6 +361,21 @@ describe('PendingLawyersList review queue', () => {
     expect((await screen.findAllByText('Unnamed legacy record')).length).toBeGreaterThan(0);
   });
 
+  it('names the lawyer on the ⋯ menu and offers only Copy npub and Delete', async () => {
+    renderList();
+    await screen.findByText('Reviewee 6');
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
+
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Reviewee 6')).toBeInTheDocument();
+    expect(within(menu).getAllByRole('menuitem').map((el) => el.textContent)).toEqual([
+      'Copy npub',
+      'Delete application…Removes the account and its files',
+    ]);
+    expect(within(menu).queryByText('Open in a new tab')).not.toBeInTheDocument();
+  });
+
   it('keeps Delete in the ⋯ menu and asks before deleting', async () => {
     const data = localData();
     renderList(data);
@@ -448,6 +463,8 @@ describe('PendingLawyersList review queue', () => {
       const sheet = await screen.findByRole('dialog', { name: 'Reviewee 6' });
       expect(within(sheet).getByRole('button', { name: 'Delete application…' })).toBeInTheDocument();
       expect(within(sheet).getByRole('button', { name: 'Copy npub' })).toBeInTheDocument();
+      expect(within(sheet).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+      expect(within(sheet).queryByText('Open in a new tab')).not.toBeInTheDocument();
     });
   });
 });
