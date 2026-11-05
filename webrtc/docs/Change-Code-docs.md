@@ -207,8 +207,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `124` | dev2 | `124_room_host_last_seen.sql` — `rooms.host_last_seen_at` (timestamptz, nullable): the lawyer app's last presence heartbeat; the client Dashboard shows "Join conference" while it is within 150 seconds. Additive only. |
 | `125` | (another branch) | Taken, per the owner on 2026-11-05; not yet recorded here by its branch. |
 | `126` | dev2 | `126_room_guest_links.sql` — `users_role_check` gains `guest` (full list rewritten); new `room_guest_links` (token hash, room, expiry, bound guest, last-seen ping, closed reason): a lawyer's one-person link into their video room. Additive only. |
+| `127` | dev5 | `127_host_branding_icon.sql` — `host_branding.logo_kind` (`image`/`icon`, NOT NULL, default `image`), `icon_bg_light`, `icon_bg_dark` (palette token or NULL): a Host's recolourable organisation icon and which brand colour it sits on in light and dark mode. Additive only. |
 
-Next free number: **127**.
+Next free number: **128**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

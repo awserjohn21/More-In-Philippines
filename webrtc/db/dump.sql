@@ -6668,3 +6668,39 @@ CREATE INDEX IF NOT EXISTS idx_room_guest_links_room_open
     ON public.room_guest_links (room_id) WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_room_guest_links_guest_user
     ON public.room_guest_links (guest_user_id) WHERE guest_user_id IS NOT NULL;
+
+-- Mirror of db/migrations/127_host_branding_icon.sql. Recolourable organisation icon: logo kind
+-- (image or icon) and the brand-colour token it sits on in light and dark mode.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS logo_kind TEXT NOT NULL DEFAULT 'image';
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_light TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_dark TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_logo_kind_check CHECK (logo_kind IN ('image', 'icon'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_bg_light_check CHECK (
+            icon_bg_light IS NULL
+            OR icon_bg_light IN ('accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_bg_dark_check CHECK (
+            icon_bg_dark IS NULL
+            OR icon_bg_dark IN ('accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;

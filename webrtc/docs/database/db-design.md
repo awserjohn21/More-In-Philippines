@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-05, after `db/migrations/126_room_guest_links.sql`.
+2026-11-05, after `db/migrations/127_host_branding_icon.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -463,6 +463,9 @@ icon/logo), editable by the Host from the dashboard.
 | privacy_org_address | text | | |
 | privacy_contact_name | text | | |
 | privacy_contact_email | text | | |
+| logo_kind | text | NOT NULL | 'image' |
+| icon_bg_light | text | | |
+| icon_bg_dark | text | | |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -475,6 +478,9 @@ icon/logo), editable by the Host from the dashboard.
   char_length <= 2800000)
 - CHECK: privacy_org_name, privacy_org_address, privacy_contact_name, privacy_contact_email each NULL or
   1–120 / 1–400 / 1–120 / 1–254 characters (migration 121; shown on the public Privacy Notice)
+- CHECK: logo_kind IN ('image', 'icon') (migration 127)
+- CHECK: icon_bg_light, icon_bg_dark each NULL or one of 'accent', 'sidebar', 'highlight', 'black',
+  'white' (migration 127)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -488,6 +494,11 @@ icon/logo), editable by the Host from the dashboard.
 > `icon_key` is one of an allow-listed set of bundled icons, never a path or URL; `logo_data_url` is
 > an optional uploaded `data:image/...;base64,...` string (same storage pattern as badges and
 > `profile_pic_url`) and takes precedence over `icon_key` when present.
+>
+> `logo_kind` says how to draw `logo_data_url`: `image` shows it as uploaded, `icon` treats it as a
+> white, transparent-background PNG that is recoloured on a brand-colour tile. `icon_bg_light` and
+> `icon_bg_dark` pick that tile's colour per theme as a palette token, not a hex value, so the icon
+> follows later palette edits; NULL means `accent`. They are ignored while `logo_kind` is `image`.
 >
 > `welcome_line`, `banner_headline` and `banner_image_data_url` are the landing-page greeting and
 > hero banner. NULL means none is shown. The banner image is capped at about 2 MB decoded
