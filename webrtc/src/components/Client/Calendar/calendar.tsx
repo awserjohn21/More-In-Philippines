@@ -71,6 +71,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import SendIcon from "@mui/icons-material/Send";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import type { PaymentStep } from "./PaymentModal";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -105,6 +106,7 @@ interface OnchainPaymentSuccessData {
 
 
 export default function Calendar() {
+  usePageTitle("Lawyer Schedule");
   const { state, pathname } = useLocation();
   const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
   const { lawyerId } = useParams<{ lawyerId: string }>();

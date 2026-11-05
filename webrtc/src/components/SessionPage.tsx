@@ -32,6 +32,8 @@ import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import CallTimer from "./Video/CallTimer";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
+import { useLawyerPresenceHeartbeat } from "./Admin/useLawyerPresenceHeartbeat";
+import { useGuestRenew } from "./Guest/useGuestRenew";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
 import PresentedDocument from "./Video/PresentedDocument";
 import { bodyDocName } from "./Video/docNames";
@@ -68,6 +70,11 @@ function SessionPage() {
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
+  // In the room the knock panel already shows who waits, so the result is unused; the ping
+  // keeps the lawyer online for their own client cards.
+  useLawyerPresenceHeartbeat(role === "admin");
+  const onGuestLinkClosed = useCallback(() => navigate("/join", { replace: true, state: { closed: true } }), [navigate]);
+  useGuestRenew(room, onGuestLinkClosed);
   const authContext = useTokenState((state) => state.authContext);
   const npub = useTokenState((state) => state.npub);
   const setAuthContext = useTokenState((state) => state.setAuthContext);

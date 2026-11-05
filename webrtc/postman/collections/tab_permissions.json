@@ -1097,7 +1097,7 @@
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const keys = pm.response.json().tab_keys;",
-              "    pm.test(\"Host-only tabs are included\", function () { [\"accounts\",\"tab_permissions\",\"branding\",\"github_config\",\"lawyers\"].forEach(k => pm.expect(keys).to.include(k)); });",
+              "    pm.test(\"Host-only tabs are included\", function () { [\"accounts\",\"tab_permissions\",\"branding\",\"lawyers\"].forEach(k => pm.expect(keys).to.include(k)); });",
               "})();"
             ]
           }

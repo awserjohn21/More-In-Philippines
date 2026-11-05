@@ -34,6 +34,9 @@ COMMAND_WORDS = {"npm", "cargo", "rustup", "python3", "bash"}
 DRIFT_TEST = "python3 -B webrtc/scripts/gitworkshop/test_ci_workflows.py"
 # Repairs a corrupt restored cache and never fails, so it is not a check.
 REPAIR_SCRIPT = "discard-corrupt-target.sh"
+# A step only GitHub's changes job can switch on. ngit-ci has no changes job and always runs
+# the full Jest, which already includes this step's test, so mirroring it would run it twice.
+GITHUB_SCOPED_STEP = "needs.changes.outputs.version_only == 'true'"
 
 
 def load(path):
@@ -79,6 +82,8 @@ def commands(workflow, job):
     default_wd = spec.get("defaults", {}).get("run", {}).get("working-directory")
     out = []
     for step in spec.get("steps", []):
+        if step.get("if") == GITHUB_SCOPED_STEP:
+            continue
         for line in logical_lines(step.get("run", "")):
             line = normalize(line)
             if is_check(line):
@@ -119,12 +124,12 @@ class BothWorkflowsRunTheSameChecks(unittest.TestCase):
                 self.assertTrue(gh or job == "build-backend", f"no checks found in GitHub's {job}")
                 self.assertEqual(commands(self.ng, job), gh)
 
-    def test_the_same_25_collections_as_on_disk(self):
+    def test_the_same_24_collections_as_on_disk(self):
         on_disk = sorted(p.name for p in (WEBRTC / "postman/collections").glob("*.json"))
         made_up = sorted(p.name for p in (WEBRTC / "ci/ngit/postman/collections").glob("*.json"))
         gh = self.gh["jobs"]["integration-tests"]["strategy"]["matrix"]["collection"]
         ng = self.ng["jobs"]["integration-tests"]["strategy"]["matrix"]["collection"]
-        self.assertEqual(len(gh), 25)
+        self.assertEqual(len(gh), 24)
         self.assertEqual(ng, gh)
         self.assertEqual(sorted(gh), on_disk)
         self.assertEqual(made_up, on_disk)

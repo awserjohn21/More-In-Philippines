@@ -29,6 +29,7 @@ export const NOTIFICATION_TYPES = [
   'referral_accepted',
   'referral_declined',
   'payment_received',
+  'room_knock',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -51,6 +52,8 @@ export interface NotificationBodyPayload {
   amount_sats?: number;
   /** onchain_success only. */
   txid?: string;
+  /** room_knock: the waiting client's display name. */
+  client_name?: string;
   /** booking_reminder / booking_rescheduled: the booking's (new) start. */
   start_time?: string;
   /** lost_key_reported: the lawyer's name (verified name, else display name, else npub), role and report time. */

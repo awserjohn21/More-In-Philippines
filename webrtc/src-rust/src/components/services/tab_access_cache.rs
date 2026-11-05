@@ -143,7 +143,6 @@ mod tests {
         let ineligible_pairs = [
             ("paralegal", "accounts"),
             ("paralegal", "tab_permissions"),
-            ("paralegal", "github_config"),
             ("paralegal", "branding"),
         ];
         for (role, tab) in ineligible_pairs {

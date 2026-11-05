@@ -918,7 +918,8 @@ CREATE TABLE public.rooms (
     room_name character varying(255) NOT NULL,
     user_count integer NOT NULL,
     active boolean DEFAULT false NOT NULL,
-    session_epoch integer DEFAULT 1 NOT NULL
+    session_epoch integer DEFAULT 1 NOT NULL,
+    host_last_seen_at timestamp with time zone
 );
 
 
@@ -3223,14 +3224,6 @@ ALTER TABLE ONLY public.tickets
 
 
 --
--- Name: pro_bono_monthly_usage unique_user_month; Type: CONSTRAINT; Schema: public; Owner: test_user
---
-
-ALTER TABLE ONLY public.pro_bono_monthly_usage
-    ADD CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year);
-
-
---
 -- Name: user_invites user_invites_pkey; Type: CONSTRAINT; Schema: public; Owner: test_user
 --
 
@@ -4232,13 +4225,14 @@ ON CONFLICT (room_id) DO NOTHING;
 -- wait on the hourly lifecycle sweeper. `sha256`/`size_bytes` match the
 -- collection's fixed upload body byte-for-byte -- changing either here
 -- without updating blossom.json's pre-signed `x`-tag tokens breaks the x-tag
--- check on every request.
+-- check on every request. The peer is an approved lawyer because an upload resolves its
+-- recipient through the chat pair rule, which refuses client-to-client.
 -- ============================================================
 
 INSERT INTO public.users (npub, is_lawyer, approval_status)
 VALUES
   ('npub1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm', false, 'approved'), -- uploader
-  ('npub18dqcxc4sj6leqs0jzue2pan7qzdny4suep3a5zkautvw088sdq9qgmq2sr', false, 'approved')  -- peer
+  ('npub18dqcxc4sj6leqs0jzue2pan7qzdny4suep3a5zkautvw088sdq9qgmq2sr', true,  'approved')  -- peer: a lawyer, since a client may only send to one
 ON CONFLICT (npub) DO NOTHING;
 
 INSERT INTO public.conversations (user_a_id, user_b_id)
@@ -6581,7 +6575,7 @@ INSERT INTO public.federation_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/121_host_branding_privacy_contact.sql. Host-set operator details for the
--- public Privacy Notice (org name, address, contact name and email).
+-- public Privacy Notice (organisation name, address, privacy contact name and email).
 -- ---------------------------------------------------------------------------
 ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS privacy_org_name TEXT;
 ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS privacy_org_address TEXT;
@@ -6644,3 +6638,33 @@ VALUES (990101, 24, 'made-up-6@example.com', 'lnbcfixture990101', 'fixture-payme
         1000, 0, 1000, 1000, true, true, '2026-07-01T00:00:00Z', '2026-07-01T00:01:00Z',
         '2026-07-01T00:02:00Z', 116)
 ON CONFLICT (id) DO NOTHING;
+
+-- Mirror of db/migrations/126_room_guest_links.sql. Guest links into a lawyer's video room;
+-- adds the guest role to users_role_check (full list) and room_guest_links.
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE public.users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('client', 'lawyer', 'paralegal', 'tech', 'host', 'guest'));
+
+CREATE TABLE IF NOT EXISTS public.room_guest_links (
+    id bigserial PRIMARY KEY,
+    room_id integer NOT NULL REFERENCES public.rooms(room_id) ON DELETE CASCADE,
+    token_hash character(64) NOT NULL UNIQUE,
+    created_by integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
+    expires_at timestamp with time zone NOT NULL,
+    guest_user_id integer REFERENCES public.users(id) ON DELETE SET NULL,
+    guest_npub text,
+    used_at timestamp with time zone,
+    last_seen_at timestamp with time zone,
+    closed_at timestamp with time zone,
+    closed_reason character varying(20),
+    CONSTRAINT room_guest_links_closed_reason_check
+        CHECK (closed_reason IS NULL OR closed_reason IN ('revoked', 'session_ended', 'left')),
+    CONSTRAINT room_guest_links_expiry_check CHECK (expires_at > created_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_guest_links_room_open
+    ON public.room_guest_links (room_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_room_guest_links_guest_user
+    ON public.room_guest_links (guest_user_id) WHERE guest_user_id IS NOT NULL;

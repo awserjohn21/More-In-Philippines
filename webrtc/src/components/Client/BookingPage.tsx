@@ -47,6 +47,7 @@ import { AttachmentBubble } from '../Chat/AttachmentBubble';
 import MiniCalendar from './Calendar/MiniCalendar';
 import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
+import { usePageTitle } from '../Chat/unreadTitle';
 import {
   getAllSlotsForDate,
   getAvailabilityIndicator,
@@ -131,6 +132,7 @@ const CONVERSATION_RESOLVE_TOAST_AFTER_ATTEMPTS = 3;
  * `state: { lawyer, openChat: true }` (the Dashboard's "Inquiry" button).
  */
 export default function BookingPage() {
+  usePageTitle("Book a Lawyer");
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useAppNavigate();

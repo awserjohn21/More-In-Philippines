@@ -152,7 +152,7 @@ fn mint(secret: &str, user_id: i32, ttl: u64, now: u64) -> (String, String) {
 /// relay that isn't there must never be the thing that fails a call.
 ///
 /// Unconfigured is the normal state for local development and CI, which have no relay and need
-/// none. The same self-disabling posture the GitHub issue outbox worker uses.
+/// none.
 ///
 /// Bearer auth, no role guard: every role that can be in a room is a legitimate caller.
 pub async fn get_turn_credentials(claims: Claims) -> Result<HttpResponse, ApiError> {

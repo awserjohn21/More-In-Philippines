@@ -1,4 +1,5 @@
-// The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room,
+// The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room
+// (with a Guest link button to bring one person in without an account),
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
 // and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
@@ -15,8 +16,9 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, ButtonBase, Skeleton, Alert, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, ButtonBase, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
 } from "@mui/material"
+import CloseIcon from "@mui/icons-material/Close"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
@@ -47,6 +49,9 @@ import type { RoomRow } from "../Utils/RoomUtils"
 import type { BookingResponse } from "./Calendar/LawyerCalendar"
 import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
+import { usePageTitle } from "../Chat/unreadTitle";
+import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
+import GuestLinkDialog from "./GuestLinkDialog";
 
 // Five cards fit a phone screen; more turns the list into a long scroll.
 const EMBED_PAGE_SIZE = 5
@@ -87,6 +92,7 @@ function greeting(hour: number): string {
 // bookings failed.
 /** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
+    usePageTitle("Dashboard");
     const navigate = useAppNavigate()
     const sheet = useEmbedSheet()
     const embedded = useIsEmbedded()
@@ -117,6 +123,11 @@ const AdminMain = () => {
     const [filter, setFilter] = useState<RequestFilter>("all")
     const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
     const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
+    const { waiting } = useLawyerPresenceHeartbeat(isLawyer === true)
+    // Keyed on who is waiting, so a dismissed notice comes back when someone else knocks.
+    const waitingKey = waiting.join("|")
+    const [dismissedWaitingKey, setDismissedWaitingKey] = useState("")
+    const [guestLinkOpen, setGuestLinkOpen] = useState(false)
 
     useEffect(() => {
         const tick = setInterval(() => setNow(new Date()), 30000)
@@ -383,6 +394,14 @@ const AdminMain = () => {
                         {occupied ? "Join session" : "Open room"}
                     </Button>
                 )}
+                <Button
+                    variant="text"
+                    onClick={() => setGuestLinkOpen(true)}
+                    sx={{ minHeight: 44, textTransform: "none" }}
+                >
+                    Guest link
+                </Button>
+                <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
             </Box>
         )
     }
@@ -830,6 +849,24 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
+            <Snackbar
+                open={waiting.length > 0 && waitingKey !== dismissedWaitingKey}
+                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+            >
+                <Alert
+                    severity="info"
+                    action={
+                        <>
+                            <Button color="inherit" size="small" onClick={joinSession}>Join room</Button>
+                            <IconButton size="small" color="inherit" aria-label="Dismiss" onClick={() => setDismissedWaitingKey(waitingKey)}><CloseIcon fontSize="small" /></IconButton>
+                        </>
+                    }
+                >
+                    {waiting.length === 1
+                        ? `${waiting[0]} is waiting in your room`
+                        : `${waiting.length} clients are waiting in your room`}
+                </Alert>
+            </Snackbar>
             {sheet.element}
         </Box>
     )

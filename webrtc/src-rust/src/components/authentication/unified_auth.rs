@@ -10,19 +10,22 @@
 //!
 //! Two deliberate departures from the legacy client/lawyer paths:
 //!
-//! * **No auto-create.** `get_or_create_user` inserts any unknown npub as an approved client,
-//!   which is right for a dedicated client endpoint but wrong for a shared one -- pasting a
-//!   random key would silently mint an account. Unknown npubs get `USER_NOT_FOUND` and the
-//!   frontend hands off to signup carrying the key the user already holds.
+//! * **No silent auto-create.** `get_or_create_user` inserts any unknown npub as an approved
+//!   client, which is right for a dedicated client endpoint but wrong for a shared one -- pasting
+//!   a mistyped key would silently mint an account. Unknown npubs get `USER_NOT_FOUND`; the
+//!   login page then names the key and the user either registers it as a client (a second
+//!   request with `register_if_new`) or goes to signup. Only that explicit second request creates
+//!   an account, so a key from another Nostr app can join without a separate signup.
 //! * **No `needs_verification`.** That branch only ever fired for a flag-less npub hitting the
 //!   lawyer endpoint. `register_user` sets `role = 'lawyer'` at signup, so a real lawyer application
 //!   resolves to `lawyer` on its own; an unrecognised npub is a client, and the client->lawyer
 //!   upgrade path is `POST /api/user_promote`. The branch stays in the `/verify_lawyer` wrapper.
 
 use actix_web::{web, HttpResponse};
+use nostr::prelude::*;
 
 use crate::components::authentication::global_auth::{
-    add_native_refresh_token, build_refresh_cookie, create_jwt, extract_jti,
+    add_native_refresh_token, build_refresh_cookie, create_jwt, extract_jti, get_or_create_user,
     refresh_cookie_name_for_role, set_refresh_cookie, store_refresh_session, verify_challenge,
 };
 use crate::components::enums::auth::TokenType;
@@ -342,6 +345,16 @@ async fn log_login_failure(pool: &sqlx::PgPool, user: &LoginUserRow, role: &str,
 ///
 /// Response keys are always present, `null` where inapplicable, so the frontend branches on
 /// `(status, role)` and never has to feature-detect a missing field across the legacy shapes.
+/// The lowercase bech32 npub for a key written as hex, uppercase or `nostr:` text. `verify_challenge`
+/// accepts all of those, but `users.npub` is matched by string, so registering the raw text would
+/// give one key a second account next to its canonical npub.
+fn canonical_npub(raw: &str) -> String {
+    PublicKey::parse(raw)
+        .ok()
+        .and_then(|key| key.to_bech32().ok())
+        .unwrap_or_else(|| raw.to_string())
+}
+
 pub async fn verify_unified_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -349,14 +362,18 @@ pub async fn verify_unified_login(
 ) -> Result<HttpResponse, ApiError> {
     verify_challenge(&store, &form).await?;
 
-    let Some(user) = fetch_login_user(pool.get_ref(), &form.npub).await? else {
+    let npub = canonical_npub(&form.npub);
+    let mut found = fetch_login_user(pool.get_ref(), &npub).await?;
+    if found.is_none() && form.register_if_new {
+        // Also refuses a retired key, so a key that moved to a new account cannot start over here.
+        get_or_create_user(pool.get_ref(), &npub).await?;
+        found = fetch_login_user(pool.get_ref(), &npub).await?;
+    }
+
+    let Some(user) = found else {
         // A key that moved to a new account has no row any more but must stay refused.
-        crate::components::services::lost_key::ensure_key_not_retired(
-            pool.get_ref(),
-            &form.npub,
-            true,
-        )
-        .await?;
+        crate::components::services::lost_key::ensure_key_not_retired(pool.get_ref(), &npub, true)
+            .await?;
         return Err(ApiError::user_not_found(
             "This key isn't registered on MoreInLaw",
         ));
@@ -414,6 +431,20 @@ pub async fn verify_unified_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_npub_folds_hex_and_uppercase_to_the_lowercase_npub() {
+        let keys = nostr::Keys::generate();
+        let npub = keys.public_key().to_bech32().unwrap();
+        assert_eq!(canonical_npub(&keys.public_key().to_hex()), npub);
+        assert_eq!(canonical_npub(&npub.to_uppercase()), npub);
+        assert_eq!(canonical_npub(&npub), npub);
+    }
+
+    #[test]
+    fn canonical_npub_leaves_an_unparseable_value_alone() {
+        assert_eq!(canonical_npub("not a key"), "not a key");
+    }
 
     fn row(role: &str) -> LoginUserRow {
         LoginUserRow {

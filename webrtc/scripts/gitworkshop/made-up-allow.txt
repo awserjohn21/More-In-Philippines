@@ -89,3 +89,8 @@ npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3
 nsec1ez94rdd2lugzq9gktfvdt262lndguts5kckf54zw5rtak9363r5qkexduj
 npub1j7shqe3r77rztj042khljustd9gh9nl5nufatrqnyylw9074n2gs6jvudd
 nsec1k96ecx90f0v5x4y65zvh7n6ltyhtct9zpw4a85uvf3uppn0rmxzs0z8eud
+
+# Test fixture accounts in dump.sql (users and the rows that refer to them) and in
+# booking_payments.json's request scripts. Confirmed test keys, not people (2026-11-05).
+npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je
+npub1t59gxym9xq5zert3czs6ay62u4arh2yr34l7vmapy2mw2rmqjpsq5nte4w

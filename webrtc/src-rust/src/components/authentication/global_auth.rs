@@ -472,6 +472,15 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         );
     }
 
+    // Offline at once; another open device's next heartbeat brings the lawyer back within 60s.
+    if let Err(e) = sqlx::query("UPDATE rooms SET host_last_seen_at = NULL WHERE room_id = $1")
+        .bind(claims.user_id)
+        .execute(pool.get_ref())
+        .await
+    {
+        error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to clear presence during logout");
+    }
+
     let refresh_cookie_name = refresh_cookie_name_for_role(&claims.role);
 
     let mut session_jtis = Vec::new();
@@ -556,6 +565,21 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
                 ) {
                     Ok(token_data) => {
                         debug!(user_id = token_data.claims.user_id, role = %token_data.claims.role, token_type = %token_data.claims.token_type, "[AUTH] bearer token validated");
+                        // Default-deny for guest-link sessions: every route that only checks for a
+                        // bearer token would otherwise serve a guest. See services::guest_link.
+                        if token_data.claims.role == "guest"
+                            && !crate::components::services::guest_link::guest_path_allowed(
+                                req.path(),
+                            )
+                        {
+                            warn!(
+                                path = req.path(),
+                                "[AUTH] guest session refused outside the room"
+                            );
+                            return Err(ApiError::Forbidden(
+                                "Guests can only use the meeting room.".into(),
+                            ));
+                        }
                         return Ok(token_data.claims);
                     }
                     Err(e) => {
@@ -1689,6 +1713,7 @@ mod npub_binding_tests {
                 pubkey: ev.pubkey.to_string(),
             },
             client: Default::default(),
+            register_if_new: false,
         };
         (store, form)
     }

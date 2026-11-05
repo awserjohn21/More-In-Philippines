@@ -21,7 +21,8 @@ name: API Integration Tests
 #                       verify scripts, ESLint and Jest.
 #
 # On a pull request, a first job (changes) skips the ones the PR can't affect: a website-only PR
-# runs frontend alone, a backend-only PR skips frontend, a docs-only PR runs none of them. Pushes
+# runs frontend alone, a backend-only PR skips frontend, a docs-only PR runs none of them, and a PR
+# that only raises webrtc/public/app/version.json runs just its contract test in frontend. Pushes
 # to main always run all five.
 #
 # A sixth job, deploy, runs only when a pull request is merged into main, once the five above
@@ -95,6 +96,7 @@ jobs:
     outputs:
       backend: ${{ steps.classify.outputs.backend }}
       frontend: ${{ steps.classify.outputs.frontend }}
+      version_only: ${{ steps.classify.outputs.version_only }}
     steps:
       # Depth 2: the test merge and its parents, enough to diff it against main.
       - name: Checkout repository
@@ -117,12 +119,16 @@ jobs:
           BACKEND = ("webrtc/src-rust/", "db/", "webrtc/db/", "webrtc/postman/",
                      "webrtc/Dockerfile.backend", "webrtc/docker-compose.yaml", "webrtc/scripts/")
           DOCS = ("webrtc/docs/", "docs/")
+          # Raising the Android app's version touches only this file; its contract test is the
+          # one check that can catch a bad release note before every phone shows it.
+          VERSION_JSON = "webrtc/public/app/version.json"
           JOB = {"website": "frontend", "backend": "backend"}
           PATH_LIKE = re.compile(r"[\w.@-]*(?:/[\w.@-]+)+")
 
-          def decide(backend, frontend, why):
+          def decide(backend, frontend, why, version_only=False):
               with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                  f.write(f"backend={str(backend).lower()}\nfrontend={str(frontend).lower()}\n")
+                  f.write(f"backend={str(backend).lower()}\nfrontend={str(frontend).lower()}\n"
+                          f"version_only={str(version_only).lower()}\n")
               ran = [name for name, on in (("backend jobs", backend), ("frontend", frontend)) if on]
               print(f"::notice title=CI scope::{why} Running: {', '.join(ran) or 'nothing heavy'}.")
               sys.exit(0)
@@ -194,7 +200,11 @@ jobs:
               if len(git("rev-list", "--parents", "-n", "1", REF).split()) != 3:
                   decide(True, True, "This checkout isn't GitHub's test merge, so everything runs.")
               diff = git("diff", "--name-only", "--no-renames", "-z", f"{REF}^1", REF)
-              run, counts, notes = scope([p for p in diff.decode().split("\0") if p])
+              changed = [p for p in diff.decode().split("\0") if p]
+              if changed == [VERSION_JSON]:
+                  decide(False, True, "Only version.json changed, so frontend runs its contract test alone.",
+                         version_only=True)
+              run, counts, notes = scope(changed)
           except Exception as e:  # never let a problem here skip a check
               print(f"::warning title=CI scope::{type(e).__name__}: {e}")
               decide(True, True, "Couldn't work out what changed, so everything runs.")
@@ -274,8 +284,8 @@ jobs:
           - booking_payments.json
           - chat.json
           - db_api.json
+          - guest_links.json
           - host_branding.json
-          - host_github_config.json
           - host_group_roster.json
           - invites.json
           - lawyer_verification.json
@@ -289,7 +299,6 @@ jobs:
           - screening_submissions.json
           - superadmin_lawyer.json
           - tab_permissions.json
-          - tickets.json
 
     steps:
       - name: Checkout repository
@@ -326,14 +335,7 @@ jobs:
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
-          # tickets.json fires a handful of requests at the real, unmodified /api/tickets
-          # rate limiter (1 req/sec refill past its burst of 20) -- pace requests to match
-          # so the suite exercises production's actual limiter instead of tripping it
-          # via Newman's speed. Comfortably under the burst since the ticket board was
-          # removed (issue #272 / AD-100), but the pacing costs only a few seconds and
-          # removing it is the kind of change that turns into a flaky-CI bug report six
-          # months later. See postman/run-all.sh for the local-run equivalent.
-          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          NEWMAN_DELAY_MS: '1'
           # Unique per matrix leg per run -- self-hosted runners can run several legs
           # concurrently on the same Docker daemon, so without this every leg's
           # containers/networks/volumes would share the same default project name and
@@ -581,21 +583,26 @@ jobs:
       # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as code-quality: both can
       # start at once on different runners sharing ~/.cargo.
       - name: Ensure cargo/rustup are on PATH
+        if: needs.changes.outputs.version_only != 'true'
         run: |
           echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
           echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
           echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
 
       - name: Install rustup itself into the isolated CARGO_HOME
+        if: needs.changes.outputs.version_only != 'true'
         run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Add wasm32 target
+        if: needs.changes.outputs.version_only != 'true'
         run: rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack
+        if: needs.changes.outputs.version_only != 'true'
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Cache cargo registry + target
+        if: needs.changes.outputs.version_only != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: webrtc/mls-wasm
@@ -612,6 +619,7 @@ jobs:
         run: npm ci
 
       - name: Build (same command as the deploy)
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run build
 
@@ -621,6 +629,7 @@ jobs:
       #
       # Hard gate: a full MLS round-trip must decrypt correctly inside the wasm ("Hi Bob!").
       - name: Verify MLS round-trip in wasm
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run verify:mls
 
@@ -628,6 +637,7 @@ jobs:
       # flow over an in-memory fake relay (key package -> group -> welcome ->
       # message -> decrypt).
       - name: Verify MLS relay transport (M3)
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run verify:mls-relay
 
@@ -636,6 +646,7 @@ jobs:
       # on the rumor's real created_at (never the NIP-59-randomized outer wrap
       # timestamp) with real gift-wrap crypto, not mocks.
       - name: Verify stale-welcome rejection
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run verify:mls-stale-welcome
 
@@ -644,11 +655,13 @@ jobs:
       # must still decrypt a message sent afterwards by a peer who was never
       # reloaded -- the real-world case, not just metadata surviving.
       - name: Verify snapshot reload round-trip
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run verify:mls-reload
 
       # Errors fail the job; warnings don't.
       - name: Lint
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm run lint
 
@@ -656,8 +669,14 @@ jobs:
       # legs at the same time, and the heavier UI suites (lawyers.near-you) have timed out when
       # the machine is saturated.
       - name: Jest
+        if: needs.changes.outputs.version_only != 'true'
         working-directory: webrtc
         run: npm test -- --ci --maxWorkers=2
+
+      - name: version.json contract test
+        if: needs.changes.outputs.version_only == 'true'
+        working-directory: webrtc
+        run: npm test -- --ci --testPathPattern=versionJsonContract
 
   # Deploy ships only what was merged from a pull request. GitHub starts this workflow the same
   # way for a merge and for a commit pushed straight to main (a file edited on GitHub's website,

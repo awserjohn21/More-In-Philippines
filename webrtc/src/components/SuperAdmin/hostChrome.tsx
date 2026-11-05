@@ -94,15 +94,20 @@ export function SectionRule({ label, right }: { label: string; right?: React.Rea
 }
 
 /** One square button in a pager strip: `‹`, a page number, or `›`. */
+/** "large" is the client Dashboard's grid pager; the Host Dashboard lists keep the compact one. */
+type PagerSize = "regular" | "large";
+
 export function PagerButton({
-  label, ariaLabel, active = false, disabled = false, onClick,
+  label, ariaLabel, active = false, disabled = false, onClick, size = "regular",
 }: {
   label: string;
   ariaLabel: string;
   active?: boolean;
   disabled?: boolean;
   onClick: () => void;
+  size?: PagerSize;
 }) {
+  const large = size === "large";
   return (
     <IconButton
       aria-label={ariaLabel}
@@ -113,8 +118,8 @@ export function PagerButton({
       sx={{
         // 28px is the reference's desktop size; a finger needs 44. Growing the button
         // rather than adding padding keeps the strip's spacing intact at both sizes.
-        width: { xs: 44, sm: 28 }, height: { xs: 44, sm: 28 },
-        borderRadius: "8px", fontSize: "0.7rem",
+        width: { xs: 44, sm: large ? 34 : 28 }, height: { xs: 44, sm: large ? 34 : 28 },
+        borderRadius: large ? "10px" : "8px", fontSize: large ? "0.85rem" : "0.7rem",
         border: "1px solid",
         borderColor: active ? "primary.main" : "divider",
         bgcolor: active ? "primary.main" : "background.paper",
@@ -143,22 +148,25 @@ function pagesWithGaps(page: number, pageCount: number): number[] {
  * swaps the full row of numbers for `pagesWithGaps`.
  */
 export function Pager({
-  page, pageCount, onChange, ellipsis = false,
+  page, pageCount, onChange, ellipsis = false, size = "regular",
 }: {
   page: number;
   pageCount: number;
   onChange: (page: number) => void;
   ellipsis?: boolean;
+  size?: PagerSize;
 }) {
   if (pageCount <= 1) return null;
+  const large = size === "large";
   const pages = ellipsis ? pagesWithGaps(page, pageCount) : Array.from({ length: pageCount }, (_, i) => i);
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: large ? 1 : 0.5 }}>
       <PagerButton
         label="‹"
         ariaLabel="Previous page"
         disabled={page === 0}
         onClick={() => onChange(Math.max(0, page - 1))}
+        size={size}
       />
       {pages.map((p, i) => (
         <Fragment key={p}>
@@ -167,7 +175,7 @@ export function Pager({
               component="span"
               aria-hidden
               data-pager-item=""
-              sx={{ minWidth: 20, textAlign: "center", fontSize: "0.7rem", color: "text.secondary" }}
+              sx={{ minWidth: large ? 28 : 20, textAlign: "center", fontSize: large ? "0.85rem" : "0.7rem", color: "text.secondary" }}
             >
               …
             </Box>
@@ -177,6 +185,7 @@ export function Pager({
             ariaLabel={`Page ${p + 1}`}
             active={p === page}
             onClick={() => onChange(p)}
+            size={size}
           />
         </Fragment>
       ))}
@@ -185,6 +194,7 @@ export function Pager({
         ariaLabel="Next page"
         disabled={page >= pageCount - 1}
         onClick={() => onChange(Math.min(pageCount - 1, page + 1))}
+        size={size}
       />
     </Box>
   );

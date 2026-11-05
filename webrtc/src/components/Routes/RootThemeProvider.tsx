@@ -32,14 +32,15 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
     void loadBranding();
   }, [loadBranding]);
 
-  // The browser tab and bookmark name, with the unread count in front while there is one. The
-  // built-in name equals `index.html`'s title, so an instance with no branding and nothing
-  // unread keeps exactly that.
+  // The browser tab and bookmark name, with the page's name and the unread count in front while
+  // there are any. The built-in name equals `index.html`'s title, so an instance with no
+  // branding, no page name and nothing unread keeps exactly that.
   const productName = useProductName();
   const unread = useUnreadTitleCount((s) => s.unread);
+  const label = useUnreadTitleCount((s) => s.label);
   useEffect(() => {
-    document.title = pageTitle(productName, unread);
-  }, [productName, unread]);
+    document.title = pageTitle(productName, unread, label);
+  }, [productName, unread, label]);
 
   // Memoised: `createTheme` on every render hands ThemeProvider a new object each time and
   // re-renders the entire app below it.

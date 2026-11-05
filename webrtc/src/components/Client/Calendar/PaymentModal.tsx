@@ -327,15 +327,11 @@ export default function PaymentModal({
 
         if (result.valid && result.code_id) {
             setValidatedCodeId(result.code_id);
-            await bookSlotWithMonthlyProBono(result.code_id);
+            await bookSlotWithMonthlyProBono(trimmedCode);
         } else {
             let message = result.message;
-            if (result.restrictions) {
-            if (result.restrictions.already_used_this_month) {
-                message += "\n\n💡 Tip: You can book again next month!";
-            } else if (!result.restrictions.can_use_now) {
+            if (result.restrictions && !result.restrictions.can_use_now) {
                 message += `\n\n💡 This code is for ${result.restrictions.code_valid_for_month}. Current month is ${result.restrictions.current_month}.`;
-            }
             }
             setErrorMessage(message);
         }
@@ -346,7 +342,7 @@ export default function PaymentModal({
         }
     };
 
-    const bookSlotWithMonthlyProBono = async (codeId: number) => {
+    const bookSlotWithMonthlyProBono = async (code: string) => {
         try {
         const bookingId = await bookSlot();
         confirmedRef.current = true;
@@ -356,7 +352,7 @@ export default function PaymentModal({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-            code_id: codeId,
+            code,
             user_id: userId,
             booking_id: bookingId,
             }),
@@ -378,8 +374,8 @@ export default function PaymentModal({
 
     /**
      * Redeem a code the client never typed. Fires once, on mount, when `autoProBonoCode` is
-     * set — the ref guard matters because redeeming burns the client's single monthly
-     * entitlement, so a re-fired effect would spend a second code.
+     * set — the ref guard matters because redeeming spends the code, so a re-fired effect
+     * would spend a second one.
      *
      * On failure it drops to `probono-entry` with the code filled in: `validate` reports every
      * rejection as a 200 with `valid: false`, and the reason has to be visible rather than
@@ -853,7 +849,7 @@ export default function PaymentModal({
             <>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 Enter your pro bono code (XXXX-XXXX-XXXX-XXXX). Valid for the current month,
-                one booking per month across all lawyers.
+                for one booking with this lawyer.
                 </Typography>
                 <TextField
                 fullWidth

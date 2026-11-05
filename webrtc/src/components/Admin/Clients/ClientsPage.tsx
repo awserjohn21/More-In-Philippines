@@ -29,6 +29,7 @@ import { PhonePager } from "../../SuperAdmin/hostChrome";
 import { showAlert } from "../../Utils/AlertContext";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
+import { usePageTitle } from "../../Chat/unreadTitle";
 import {
   allDatesPassed,
   datePassed,
@@ -382,6 +383,7 @@ function ClientFile({
 // Shows the lawyer's clients ten at a time with the To verify and Booked filters, and opens a
 // client's file when one is picked (on a phone, on its own screen with "All clients" to go back).
 export default function ClientsPage() {
+  usePageTitle("Clients");
   const theme = useTheme();
   const embedded = useIsEmbedded();
   // A phone gets fewer per page so the list never becomes a long scroll.

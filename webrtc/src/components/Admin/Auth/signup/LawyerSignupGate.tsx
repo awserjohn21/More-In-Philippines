@@ -2,9 +2,11 @@ import React from "react";
 import { Box, Typography } from "@mui/material";
 import { WEB_LAWYER_SIGNUP_ENABLED } from "../../../../config/api";
 import { useProductName } from "../../../States/BrandingState";
+import { usePageTitle } from "../../../Chat/unreadTitle";
 
 /** Renders the web lawyer signup, or a notice pointing to the app when WEB_LAWYER_SIGNUP is off. */
 const LawyerSignupGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  usePageTitle("Lawyer sign-up");
   const productName = useProductName();
   if (WEB_LAWYER_SIGNUP_ENABLED) return <>{children}</>;
   return (

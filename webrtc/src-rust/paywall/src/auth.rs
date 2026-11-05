@@ -38,10 +38,15 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, AppError> {
     }
 
     let token = auth_header[7..].trim();
-    decode_access_token(token).map_err(|e| {
+    let claims = decode_access_token(token).map_err(|e| {
         warn!(error = ?e, "[AUTH] paywall bearer token validation failed");
         AppError::Unauthorized("invalid or expired token".into())
-    })
+    })?;
+    // A guest-link session exists only for one video room; nothing here is for it.
+    if claims.role == "guest" {
+        return Err(AppError::Unauthorized("guests cannot use payments".into()));
+    }
+    Ok(claims)
 }
 
 /// JWT Claims structure representing the token payload.

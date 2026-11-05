@@ -33,6 +33,7 @@ import { directoryLawyerName } from "../../Utils/npubDisplay";
 import { showAlert } from "../../Utils/AlertContext";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
 import { Pager, PhonePager } from "../../SuperAdmin/hostChrome";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 const PAGE_SIZE = 9;
 /** Search waits this long after the last keystroke, so typing a name is one request, not one per letter. */
@@ -233,6 +234,7 @@ const actionButtonSx = { minHeight: 44, px: 0.75, textTransform: "none", fontSiz
 // Sending a referral and answering one both show a success or an error message; accepting moves
 // the matter into the accepting lawyer's caseload and tells the referring lawyer by message.
 export default function CounselPage() {
+  usePageTitle("Counsel");
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const { areas: allAreas } = usePracticeAreas();

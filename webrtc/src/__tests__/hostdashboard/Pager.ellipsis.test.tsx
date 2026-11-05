@@ -29,6 +29,12 @@ describe('Pager', () => {
     expect(strip()).toEqual(['‹', '1', '…', '4', '5', '6', '…', '10', '›']);
   });
 
+  it('draws the same strip at the large size', () => {
+    render(<Pager page={4} pageCount={10} onChange={() => {}} ellipsis size="large" />);
+    expect(strip()).toEqual(['‹', '1', '…', '4', '5', '6', '…', '10', '›']);
+    expect(screen.getByRole('button', { name: 'Page 5' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('needs no gap when every page fits', () => {
     render(<Pager page={2} pageCount={5} onChange={() => {}} ellipsis />);
     expect(strip()).toEqual(['‹', '1', '2', '3', '4', '5', '›']);

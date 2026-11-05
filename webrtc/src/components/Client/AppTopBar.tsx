@@ -1,3 +1,7 @@
+// The bar across the top of every client page, with the Dashboard, My Consultations and
+// Messages tabs. When it misbehaves, the highlighted tab lags behind a click or sits on the
+// wrong page. This runs when the user switches tabs, opens alerts or the account menu; they
+// would report the highlight not moving, text flickering, or a missing unread badge.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -18,11 +22,10 @@ import {
   ListItemText,
   ListItemIcon,
   Divider,
-  Menu,
-  MenuItem,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
+import { lighten } from '@mui/material/styles';
 import MenuIcon from '@mui/icons-material/Menu';
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
@@ -32,6 +35,7 @@ import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
+import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
@@ -56,6 +60,7 @@ import {
 } from '../Utils/notificationsApi';
 import NotificationBody from './NotificationBody';
 import BrandGlyph from '../Misc/BrandGlyph';
+import AccountMenu, { AccountIdentity, logoutColor, logoutHint } from '../Misc/AccountMenu';
 import { useProductName } from '../States/BrandingState';
 import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
@@ -72,6 +77,14 @@ const TAB_ITEMS: { tab: ClientTab; label: string; icon: React.ReactNode }[] = [
   { tab: 'consultations', label: 'My Consultations', icon: <EventAvailableOutlinedIcon sx={{ fontSize: 20 }} /> },
   { tab: 'messages', label: 'Messages', icon: <ChatBubbleOutlineIcon sx={{ fontSize: 20 }} /> },
 ];
+
+// Shared with the lawyer bar (`Admin/LawyerTopBar.tsx`), so one tweak restyles both.
+export const TAB_PILL_HEIGHT = 56;
+export const TAB_PILL_RADIUS = 12;
+export const TAB_PILL_LIGHTEN = 0.25;
+// One curve for the highlight slide and the label colour, so a label turns dark as the
+// highlight arrives under it rather than before.
+export const TAB_EASE = '260ms cubic-bezier(0.4,0,0.2,1)';
 
 /**
  * Persistent top bar shared by every logged-in Client View screen (Dashboard,
@@ -92,10 +105,13 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)', { noSsr: true });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const accountNpub = useTokenState((s) => s.npub);
+  const logoutNote = logoutHint();
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
@@ -107,16 +123,24 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // Sliding active-tab indicator — measures the active button's real position/
   // width (tabs vary in width, e.g. "My Consultations" vs "Profile", so a
   // fixed-fraction slide wouldn't line up) and animates a pill behind the
-  // tabs to it via a plain CSS transition. This only visibly slides because
-  // AppTopBar now persists across navigation (Routes.tsx's ClientLayout) —
-  // recomputed on every activeTab change and on resize.
+  // tabs to it. This only visibly slides because AppTopBar persists across
+  // navigation (Routes.tsx's ClientLayout).
+  //
+  // The pill follows `shownTab`, set on the click, not `activeTab`, which comes from the URL:
+  // the router applies a navigation as a low-priority update, so the pill waited for the whole
+  // Dashboard to render before it started moving. It slides by transform, which the browser can
+  // run off the main thread, so it keeps moving while the new page renders; animating `left`
+  // froze it whenever React was busy. Labels follow `shownTab` too: keyed to the URL, a label
+  // turned dark on the dark bar before the pill had slid under it.
   const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
+  const [shownTab, setShownTab] = useState<ClientTab>(activeTab);
+  useEffect(() => setShownTab(activeTab), [activeTab]);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
 
   useLayoutEffect(() => {
     const measure = () => {
-      const el = tabRefs.current[activeTab];
+      const el = tabRefs.current[shownTab];
       if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
     };
     measure();
@@ -126,7 +150,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', measure);
     };
-  }, [activeTab]);
+  }, [shownTab]);
 
   useEffect(() => {
     let mounted = true;
@@ -262,6 +286,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
 
   const goToTab = (tab: ClientTab) => {
     if (tab === 'messages') clearUnread();
+    setShownTab(tab);
     navigate(TAB_ROUTES[tab]);
     setDrawerOpen(false);
   };
@@ -287,7 +312,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           </Box>
 
           {!isMobile && (
-            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
               {/* Sliding active-tab pill — a real element behind the tab
                   buttons rather than each button toggling its own bgcolor,
                   so switching tabs animates a smooth slide instead of an
@@ -295,43 +320,54 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   flash at (0,0) before the first layout pass. */}
               {indicator && (
                 <Box
+                  data-testid="tab-indicator"
+                  style={{
+                    transform: `translateX(${indicator.left}px)`,
+                    width: indicator.width,
+                    transition: reduceMotion ? 'none' : `transform ${TAB_EASE}, width ${TAB_EASE}`,
+                  }}
                   sx={{
                     position: 'absolute',
-                    bottom: 0,
-                    left: indicator.left,
-                    width: indicator.width,
-                    height: '100%',
-                    bgcolor: 'background.default',
-                    borderRadius: '14px 14px 0 0',
-                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                    top: '50%',
+                    left: 0,
+                    height: TAB_PILL_HEIGHT,
+                    mt: `-${TAB_PILL_HEIGHT / 2}px`,
+                    // Built from `onDark`, not `background.default`: in dark mode the page colour is
+                    // almost the bar's own, so a floating pill in it would vanish.
+                    bgcolor: lighten(theme.palette.brand.onDark, TAB_PILL_LIGHTEN),
+                    borderRadius: `${TAB_PILL_RADIUS}px`,
                     zIndex: 0,
                   }}
                 />
               )}
               {TAB_ITEMS.map(({ tab, label, icon }) => {
-                const isActive = activeTab === tab;
+                const isActive = shownTab === tab;
                 return (
                   <Button
                     key={tab}
                     data-tour={`client-tab-${tab}`}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => goToTab(tab)}
+                    style={{ transition: reduceMotion ? 'none' : `color ${TAB_EASE}` }}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
                       flexDirection: 'column',
+                      justifyContent: 'center',
                       gap: 0.5,
                       minWidth: 0,
+                      height: TAB_PILL_HEIGHT,
                       px: 1.5,
-                      py: 1.4,
-                      borderRadius: '14px 14px 0 0',
+                      py: 0,
+                      borderRadius: `${TAB_PILL_RADIUS}px`,
                       fontSize: '0.72rem',
                       letterSpacing: '0.05em',
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
-                      color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
+                      color: isActive ? 'brand.sidebar' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: isActive ? 'text.primary' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: isActive ? 'brand.sidebar' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&.Mui-focusVisible': { outline: '2px solid', outlineOffset: '2px', outlineColor: theme.palette.brand.onDark },
                     }}
                   >
                     {tab === 'messages' && unreadMessages > 0 ? (
@@ -380,7 +416,23 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {!isMobile && (
             <Button
               onClick={(e) => setAvatarAnchor(e.currentTarget)}
-              sx={{ ml: 1, textTransform: 'none', color: 'brand.onDark' }}
+              aria-haspopup="menu"
+              aria-controls={avatarAnchor ? 'client-account-menu' : undefined}
+              aria-expanded={Boolean(avatarAnchor)}
+              sx={{
+                ml: 1,
+                textTransform: 'none',
+                color: 'brand.onDark',
+                bgcolor: avatarAnchor ? 'rgba(255,255,255,0.12)' : undefined,
+              }}
+              endIcon={
+                <KeyboardArrowDownRoundedIcon
+                  sx={{
+                    transform: avatarAnchor ? 'rotate(180deg)' : 'none',
+                    transition: reduceMotion ? 'none' : 'transform 160ms',
+                  }}
+                />
+              }
               startIcon={
                 <Avatar
                   data-testid="user-avatar"
@@ -394,20 +446,16 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             </Button>
           )}
 
-          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
-              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
-              Profile
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/privacy'); }}>
-              <ListItemIcon><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
-              Privacy Notice
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
-              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
-              Logout
-            </MenuItem>
-          </Menu>
+          <AccountMenu
+            id="client-account-menu"
+            anchorEl={avatarAnchor}
+            onClose={() => setAvatarAnchor(null)}
+            name={displayName || 'User'}
+            roleLabel="Client"
+            npub={accountNpub}
+            profilePath="/profile"
+            onLogout={handleLogout}
+          />
         </Toolbar>
       </AppBar>
 
@@ -481,9 +529,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               </Typography>
             </Box>
           </ListItem>
-          <ListItem>
-            <ListItemText primary={`Hi, ${displayName}`} />
-          </ListItem>
+          <AccountIdentity name={displayName || 'User'} roleLabel="Client" npub={accountNpub} />
           <Divider />
           {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton
@@ -511,9 +557,23 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PersonOutlineIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary="Profile" />
           </ListItemButton>
-          <ListItemButton onClick={handleLogout}>
+          <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/privacy'); }}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Privacy Notice" />
+          </ListItemButton>
+          <Divider />
+          <ListItemButton
+            aria-label="Logout"
+            aria-describedby={logoutNote ? 'client-drawer-logout-hint' : undefined}
+            onClick={handleLogout}
+            sx={{ color: logoutColor }}
+          >
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><LogoutIcon fontSize="small" /></ListItemIcon>
-            <ListItemText primary="Logout" />
+            <ListItemText
+              primary="Logout"
+              secondary={logoutNote}
+              slotProps={{ secondary: { id: 'client-drawer-logout-hint' } }}
+            />
           </ListItemButton>
         </List>
       </Drawer>

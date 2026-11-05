@@ -46,6 +46,7 @@ import {
   type ScheduleKind,
 } from './scheduleWeek';
 import { useEmbedSheet } from '../../Routes/EmbedSheet';
+import { usePageTitle } from '../../Chat/unreadTitle';
 
 type ScheduleView = 'day' | 'week' | 'month';
 const VIEW_LABEL: Record<ScheduleView, string> = { day: 'Day', week: 'Week', month: 'Month' };
@@ -115,6 +116,7 @@ function markBookingPublished(id: number): void {
 
 /** Admin calendar: unavailable slots from API + Nostr, add/delete slots via FullCalendar select. */
 const LawyerCalendar: React.FC = () => {
+  usePageTitle("Schedule");
   // Kept apart so the page can draw as soon as our server answers: the relays are slow, and
   // every write below only ever touches the lawyer's own API rows.
   const [apiEvents, setApiEvents] = useState<CalendarEvent[]>([]);
