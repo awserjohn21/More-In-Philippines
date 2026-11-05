@@ -76,6 +76,12 @@ fn tip_height(client: &Client) -> Result<i64, String> {
         .map_err(|e| format!("could not read the chain height: {e}"))
 }
 
+/// The current chain height, for a new request's `created_height`: anything mined at or below
+/// it is an older payment to the same address and must never match.
+pub fn current_height(settings: &ElectrumSettings) -> Result<i64, String> {
+    tip_height(&connect(settings)?)
+}
+
 /// Fetches the chain height, the history of each watched script, and every transaction that
 /// could pay a request. `watch` pairs each script with the oldest `created_height` among its
 /// open requests, so older payments to a static address are never downloaded.

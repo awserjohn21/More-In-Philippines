@@ -21,8 +21,6 @@ use std::str::FromStr;
 use std::time::Duration;
 
 /// Outputs below this can't be relayed, so no amount is ever set under it.
-// Used by pick_amount, which PR 2's /generate-onchain-payment calls. Remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const DUST_LIMIT_SATS: i64 = 546;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +30,10 @@ pub struct OnchainSettings {
     pub poll_seconds: u64,
     /// The most a booking's amount may sit below the fee (see `pick_amount`).
     pub max_amount_offset_sats: i64,
+    /// How long after expiry an amount stays reserved for its address, so a late payment for an
+    /// expired request can't be taken as payment for a newer booking to the same lawyer. Short,
+    /// because every reserved amount pushes the next booking's amount one sat further under the fee.
+    pub expired_amount_hold_hours: i64,
 }
 
 impl OnchainSettings {
@@ -46,13 +48,98 @@ impl OnchainSettings {
 /// sats) whose amount no open request to the same address is using. Below the fee rather than
 /// above it, so a client never pays more than the lawyer's rate. None if every allowed amount
 /// is taken, or the fee is too small to go under it without dropping below the dust limit.
-// Called by PR 2's /generate-onchain-payment. Remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn pick_amount(fee_sats: i64, max_offset_sats: i64, taken: &HashSet<i64>) -> Option<i64> {
     let max_offset = max_offset_sats.min(fee_sats - DUST_LIMIT_SATS - 1);
     (1..=max_offset)
         .map(|offset| fee_sats - offset)
         .find(|amount| !taken.contains(amount))
+}
+
+// ==================== Creating requests ====================
+
+#[derive(Debug)]
+pub enum CreateRequestError {
+    /// Every allowed amount under the fee is in use, or the fee is too small to go under.
+    NoAmountAvailable,
+    Db(sqlx::Error),
+}
+
+/// A new static-address request, as /generate-onchain-payment returns it.
+#[derive(Debug)]
+pub struct CreatedRequest {
+    pub id: i32,
+    pub amount_sats: i64,
+}
+
+pub struct NewRequest<'a> {
+    pub lawyer_id: i32,
+    pub client_id: i64,
+    pub slot_id: Option<i64>,
+    pub address: &'a str,
+    pub fee_sats: i64,
+    pub created_height: i64,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Inserts an 'awaiting' request with an amount no open (or recently expired) request to the
+/// same address uses. Two clients booking the same lawyer at once can both pick the same
+/// amount; the unique index lets only one insert win, and the other retries with a fresh pick.
+pub async fn create_request(
+    db: &Pool<Postgres>,
+    req: NewRequest<'_>,
+    max_offset_sats: i64,
+    expired_hold_hours: i32,
+) -> Result<CreatedRequest, CreateRequestError> {
+    for _ in 0..5 {
+        let taken: HashSet<i64> = sqlx::query_scalar::<_, i64>(
+            "SELECT expected_amount_sats FROM btcpay_onchain_payments
+              WHERE address = $1 AND expected_amount_sats IS NOT NULL
+                AND (watch_status IN ('awaiting', 'seen')
+                     OR (watch_status = 'expired'
+                         AND expires_at > now() - make_interval(hours => $2)))",
+        )
+        .bind(req.address)
+        .bind(expired_hold_hours)
+        .fetch_all(db)
+        .await
+        .map_err(CreateRequestError::Db)?
+        .into_iter()
+        .collect();
+
+        let amount = pick_amount(req.fee_sats, max_offset_sats, &taken)
+            .ok_or(CreateRequestError::NoAmountAvailable)?;
+
+        // forwarded = TRUE: the client pays the lawyer directly, so the custodial forwarder
+        // must never pick this row up (migration 125 enforces it too).
+        let inserted = sqlx::query_scalar::<_, i32>(
+            "INSERT INTO btcpay_onchain_payments
+                (lawyer_id, client_id, address, expected_amount_sats, created_height, slot_id,
+                 watch_status, paid, forwarded, created_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'awaiting', FALSE, TRUE, CURRENT_TIMESTAMP, $7)
+             RETURNING id",
+        )
+        .bind(req.lawyer_id)
+        .bind(req.client_id)
+        .bind(req.address)
+        .bind(amount)
+        .bind(req.created_height as i32)
+        .bind(req.slot_id)
+        .bind(req.expires_at)
+        .fetch_one(db)
+        .await;
+
+        match inserted {
+            Ok(id) => {
+                return Ok(CreatedRequest {
+                    id,
+                    amount_sats: amount,
+                })
+            }
+            Err(e) if is_unique_violation(&e) => continue,
+            Err(e) => return Err(CreateRequestError::Db(e)),
+        }
+    }
+    Err(CreateRequestError::NoAmountAvailable)
 }
 
 // ==================== Planning (pure) ====================
@@ -200,6 +287,7 @@ pub async fn onchain_watcher(db: Pool<Postgres>, settings: OnchainSettings) {
 
 async fn run_once(db: &Pool<Postgres>, settings: &OnchainSettings) -> Result<(), String> {
     expire_stale(db).await?;
+    confirm_bookings(db).await?;
 
     let requests = load_open_requests(db, settings.network()).await?;
     if requests.is_empty() {
@@ -241,6 +329,29 @@ async fn expire_stale(db: &Pool<Postgres>) -> Result<(), String> {
     .execute(db)
     .await
     .map_err(|e| format!("could not expire stale requests: {e}"))?;
+    Ok(())
+}
+
+/// Marks bookings paid with a confirmed static-address payment as confirmed. A booking made
+/// while its payment was only seen lands attorney_confirmed = false; this upgrades it once the
+/// payment confirms. Run every pass rather than once at confirmation, because the client may
+/// only book after the payment has already confirmed, or while the two race. Only ever turns
+/// confirmation on, and only for 'onchain_static' bookings that are still booked.
+async fn confirm_bookings(db: &Pool<Postgres>) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE lawyer_time_slots s
+            SET attorney_confirmed = TRUE, updated_at = now()
+           FROM slot_payments sp
+           JOIN btcpay_onchain_payments p ON p.id = sp.onchain_payment_id
+          WHERE sp.slot_id = s.id
+            AND sp.payment_tier = 'onchain_static'
+            AND p.watch_status = 'confirmed'
+            AND s.status = 'booked'
+            AND s.attorney_confirmed = FALSE",
+    )
+    .execute(db)
+    .await
+    .map_err(|e| format!("could not confirm paid bookings: {e}"))?;
     Ok(())
 }
 
@@ -305,17 +416,22 @@ async fn apply(db: &Pool<Postgres>, action: &Action) -> Result<(), sqlx::Error> 
                     SET watch_status = 'seen', txid = $2, vout = $3,
                         amount_received_sats = $4, lawyer_amount_sats = $4,
                         platform_fee_sats = 0, confirmations = $5
-                  WHERE id = $1 AND watch_status = 'awaiting'",
+                  WHERE id = $1 AND watch_status = 'awaiting'
+              RETURNING slot_id, client_id",
             )
             .bind(id)
             .bind(txid.to_string())
             .bind(*vout as i32)
             .bind(amount_sats)
             .bind(*confirmations as i32)
-            .execute(db)
+            .fetch_optional(db)
             .await;
             match result {
-                Ok(_) => Ok(()),
+                Ok(Some(row)) => {
+                    extend_hold(db, row.get("slot_id"), row.get("client_id")).await;
+                    Ok(())
+                }
+                Ok(None) => Ok(()),
                 // Another request already holds this output: leave this one awaiting.
                 Err(e) if is_unique_violation(&e) => {
                     eprintln!("[onchain watcher] {txid}:{vout} already funds another request");
@@ -366,6 +482,29 @@ async fn apply(db: &Pool<Postgres>, action: &Action) -> Result<(), sqlx::Error> 
             eprintln!("[onchain watcher] request {id}: its payment left the chain, awaiting again");
             Ok(())
         }
+    }
+}
+
+/// Once a payment is seen, keep the client's slot held until the consultation itself, so it
+/// can't lapse while the payment confirms or before the client gets back to the booking page.
+/// Only touches the paying client's own pending hold; a hold already turned into a booking, or
+/// released, is left alone. Log-and-continue: the payment is recorded either way.
+async fn extend_hold(db: &Pool<Postgres>, slot_id: Option<i64>, client_id: Option<i64>) {
+    let (Some(slot_id), Some(client_id)) = (slot_id, client_id) else {
+        return;
+    };
+    if let Err(e) = sqlx::query(
+        "UPDATE lawyer_time_slots
+            SET reserved_until = GREATEST(COALESCE(reserved_until, now()), start_time),
+                updated_at = now()
+          WHERE id = $1 AND client_id = $2 AND status = 'pending'",
+    )
+    .bind(slot_id)
+    .bind(client_id)
+    .execute(db)
+    .await
+    {
+        eprintln!("[onchain watcher] could not extend the hold on slot {slot_id}: {e}");
     }
 }
 

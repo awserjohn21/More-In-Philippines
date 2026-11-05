@@ -4,12 +4,320 @@ use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
 
+use crate::config::Config;
 use crate::database::Database;
 use crate::encrypt;
 use crate::services::btcpay::{
     create_btcpay_onchain_payment, get_btcpay_onchain_payment, update_btcpay_onchain_received,
     BtcPayClient, BtcPayOnchainPayment,
 };
+use crate::services::electrum;
+use crate::services::onchain_watcher::{self, CreateRequestError, NewRequest, OnchainSettings};
+
+/// How long a static-address request stays payable. Matches the on-chain slot hold
+/// reserve_slot takes, so the request and the hold lapse together.
+const STATIC_REQUEST_HOURS: i64 = 24;
+
+/// Sats as a BIP21 BTC amount, exactly ("49999" -> "0.00049999"). Integer arithmetic, so a
+/// wallet scanning the QR is asked for precisely the unique amount the watcher matches on.
+fn btc_amount(sats: i64) -> String {
+    format!("{}.{:08}", sats / 100_000_000, sats % 100_000_000)
+}
+
+fn bip21(address: &str, amount_sats: i64) -> String {
+    format!("bitcoin:{}?amount={}", address, btc_amount(amount_sats))
+}
+
+fn qr_svg(uri: &str) -> String {
+    QrCode::new(uri.as_bytes())
+        .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+        .unwrap_or_default()
+}
+
+fn static_error(status: actix_web::http::StatusCode, code: &str, error: &str) -> HttpResponse {
+    HttpResponse::build(status).json(json!({"error": error, "code": code, "details": {}}))
+}
+
+/// /generate-onchain-payment in static mode: a request to pay the lawyer's static profile
+/// address a unique amount just under their fee. The watcher confirms it; nothing here talks
+/// to BTCPay. Repeating the call for the same held slot returns the same open request rather
+/// than a second one, so a double-click or a retry can't leave two amounts in play.
+async fn generate_static_payment(
+    db: &Database,
+    onchain: &OnchainSettings,
+    client_id: i64,
+    lawyer_id: i64,
+    slot_id: Option<i64>,
+) -> HttpResponse {
+    use actix_web::http::StatusCode;
+
+    let row = match sqlx::query(
+        "SELECT lp.consultation_fee_sats, lpm.onchain_address FROM users u \
+         LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id \
+         LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id \
+         WHERE u.id = $1 AND u.role = 'lawyer'",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => return static_error(StatusCode::NOT_FOUND, "NOT_FOUND", "Lawyer not found"),
+        Err(e) => {
+            eprintln!("DB error loading lawyer for static on-chain payment: {}", e);
+            return static_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DB_ERROR",
+                "Database error",
+            );
+        }
+    };
+
+    let fee_sats = i64::from(
+        row.try_get::<i32, _>("consultation_fee_sats")
+            .unwrap_or(1000),
+    );
+    let address: Option<String> = row
+        .try_get::<Option<String>, _>("onchain_address")
+        .ok()
+        .flatten()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
+    let Some(address) = address else {
+        return static_error(
+            StatusCode::BAD_REQUEST,
+            "ONCHAIN_ADDRESS_NOT_CONFIGURED",
+            "This lawyer hasn't added a Bitcoin address for on-chain payments yet.",
+        );
+    };
+    if electrum::parse_address(&address, onchain.network()).is_err() {
+        eprintln!(
+            "Lawyer {} has an on-chain address that isn't valid for {}: {}",
+            lawyer_id,
+            onchain.network(),
+            address
+        );
+        return static_error(
+            StatusCode::BAD_REQUEST,
+            "ONCHAIN_ADDRESS_INVALID",
+            "This lawyer's Bitcoin address can't receive payments on this network.",
+        );
+    }
+
+    if let Some(slot_id) = slot_id {
+        // The hold must be this client's own live hold with this lawyer, or the watcher would
+        // extend someone else's slot when the payment arrives.
+        let held = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM lawyer_time_slots \
+             WHERE id = $1 AND lawyer_id = $2 AND client_id = $3 AND status = 'pending'",
+        )
+        .bind(slot_id)
+        .bind(lawyer_id)
+        .bind(client_id)
+        .fetch_optional(&db.pool)
+        .await;
+        match held {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return static_error(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_SLOT",
+                    "That time slot isn't held for you. Please choose the slot again.",
+                )
+            }
+            Err(e) => {
+                eprintln!("DB error checking slot hold: {}", e);
+                return static_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "DB_ERROR",
+                    "Database error",
+                );
+            }
+        }
+
+        let existing = sqlx::query(
+            "SELECT id, expected_amount_sats, expires_at FROM btcpay_onchain_payments \
+             WHERE client_id = $1 AND lawyer_id = $2 AND slot_id = $3 \
+               AND watch_status IN ('awaiting', 'seen') AND expires_at > now() \
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(client_id)
+        .bind(lawyer_id as i32)
+        .bind(slot_id)
+        .fetch_optional(&db.pool)
+        .await;
+        match existing {
+            Ok(Some(r)) => {
+                return static_payment_response(
+                    r.get("id"),
+                    &address,
+                    r.get("expected_amount_sats"),
+                    fee_sats,
+                    r.get("expires_at"),
+                )
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("DB error looking up an open static request: {}", e);
+                return static_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "DB_ERROR",
+                    "Database error",
+                );
+            }
+        }
+    }
+
+    let electrum_settings = onchain.electrum.clone();
+    let created_height =
+        match web::block(move || electrum::current_height(&electrum_settings)).await {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                eprintln!("Electrum unavailable for a new static request: {}", e);
+                return static_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ONCHAIN_UNAVAILABLE",
+                    "On-chain payments are temporarily unavailable. Please try again shortly.",
+                );
+            }
+            Err(e) => {
+                eprintln!("Electrum task failed: {}", e);
+                return static_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ONCHAIN_UNAVAILABLE",
+                    "On-chain payments are temporarily unavailable. Please try again shortly.",
+                );
+            }
+        };
+
+    let expires_at = chrono::Utc::now() + chrono::Duration::hours(STATIC_REQUEST_HOURS);
+    let created = onchain_watcher::create_request(
+        &db.pool,
+        NewRequest {
+            lawyer_id: lawyer_id as i32,
+            client_id,
+            slot_id,
+            address: &address,
+            fee_sats,
+            created_height,
+            expires_at,
+        },
+        onchain.max_amount_offset_sats,
+        onchain.expired_amount_hold_hours as i32,
+    )
+    .await;
+
+    match created {
+        Ok(c) => static_payment_response(c.id, &address, c.amount_sats, fee_sats, expires_at),
+        Err(CreateRequestError::NoAmountAvailable) => static_error(
+            StatusCode::BAD_REQUEST,
+            "ONCHAIN_AMOUNT_UNAVAILABLE",
+            "On-chain payment isn't available for this lawyer right now (their fee is too small \
+             for an on-chain payment, or too many payments to them are open). Please try \
+             Lightning instead.",
+        ),
+        Err(CreateRequestError::Db(e)) => {
+            eprintln!("Failed to store static on-chain request: {}", e);
+            static_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DB_ERROR",
+                "Failed to store payment",
+            )
+        }
+    }
+}
+
+fn static_payment_response(
+    id: i32,
+    address: &str,
+    amount_sats: i64,
+    fee_sats: i64,
+    expires_at: chrono::DateTime<chrono::Utc>,
+) -> HttpResponse {
+    let uri = bip21(address, amount_sats);
+    HttpResponse::Ok().json(json!({
+        "id": id,
+        "mode": "static",
+        "address": address,
+        "amount_sats": amount_sats,
+        "amount_btc": btc_amount(amount_sats),
+        // The lawyer's full fee, so the screen can show why the amount is a few sats under it.
+        "fee_sats": fee_sats,
+        "bip21": uri,
+        "qr_svg": qr_svg(&uri),
+        // Kept for older frontends that read it; static mode has no hosted checkout.
+        "checkout_url": "",
+        "message": "Send exactly this amount to the address shown.",
+        "expires_at": expires_at,
+    }))
+}
+
+/// /check-onchain-payment for a static-address row, from the database only: the watcher
+/// keeps the row current, so polling never reaches Electrum.
+async fn check_static_payment(db: &Database, payment: &BtcPayOnchainPayment) -> HttpResponse {
+    let extra = sqlx::query(
+        "SELECT p.expected_amount_sats, p.confirmations, lp.consultation_fee_sats \
+         FROM btcpay_onchain_payments p \
+         LEFT JOIN lawyer_profiles lp ON lp.user_id = p.lawyer_id WHERE p.id = $1",
+    )
+    .bind(payment.id)
+    .fetch_one(&db.pool)
+    .await;
+    let (amount_sats, confirmations, fee_sats): (i64, i32, Option<i64>) = match extra {
+        Ok(r) => (
+            r.try_get::<Option<i64>, _>("expected_amount_sats")
+                .ok()
+                .flatten()
+                .unwrap_or(0),
+            r.try_get("confirmations").unwrap_or(0),
+            r.try_get::<Option<i32>, _>("consultation_fee_sats")
+                .ok()
+                .flatten()
+                .map(i64::from),
+        ),
+        Err(e) => {
+            eprintln!("DB error reading static request: {}", e);
+            return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
+        }
+    };
+
+    let watch = payment.watch_status.as_deref().unwrap_or("awaiting");
+    let now = chrono::Utc::now();
+    // A cancelled request (the client backed out before paying) reads as expired to the modal.
+    let expired = matches!(watch, "expired" | "cancelled")
+        || (watch == "awaiting" && now > payment.expires_at);
+    let (status, message) = match watch {
+        "confirmed" => ("paid", "Payment confirmed!"),
+        "seen" => ("confirming", "Transaction detected, confirming..."),
+        _ if expired => ("expired", "Payment expired"),
+        _ => ("waiting", "Waiting for your payment..."),
+    };
+    let uri = bip21(&payment.address, amount_sats);
+
+    HttpResponse::Ok().json(json!({
+        "payment_id": payment.id,
+        "mode": "static",
+        "address": payment.address,
+        "amount_sats": amount_sats,
+        "amount_btc": btc_amount(amount_sats),
+        "fee_sats": fee_sats,
+        "bip21": uri,
+        // Only needed while the client still has to pay, e.g. after a reload.
+        "qr_svg": if status == "waiting" { qr_svg(&uri) } else { String::new() },
+        "amount_received_sats": payment.amount_received_sats,
+        "platform_fee_sats": 0,
+        "lawyer_amount_sats": payment.amount_received_sats,
+        "paid": watch == "confirmed",
+        "txid": payment.txid,
+        "confirmations": confirmations,
+        "status": status,
+        "message": message,
+        "expires_at": payment.expires_at,
+        "expired": expired,
+        "forward_error": null,
+        "forward_txid": null,
+    }))
+}
 
 /// Build a BTCPay client for a lawyer's OWN store from their stored credentials.
 ///
@@ -104,6 +412,7 @@ pub(crate) async fn lawyer_btcpay_client(
 pub async fn generate_onchain_payment(
     req: HttpRequest,
     db: web::Data<Database>,
+    config: web::Data<Config>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
     // PAYMENT_GATE
@@ -121,6 +430,19 @@ pub async fn generate_onchain_payment(
         Some(id) if id > 0 => id,
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
     };
+
+    // ONCHAIN_PAYMENT_MODE=static: pay the lawyer's static profile address instead of
+    // creating an invoice on their BTCPay store. onchain_static is only ever true with the
+    // watcher configured, so `onchain` is always Some here.
+    if config.onchain_static {
+        if let Some(onchain) = &config.onchain {
+            let slot_id = query
+                .get("slot_id")
+                .and_then(|v| v.as_i64())
+                .filter(|id| *id > 0);
+            return generate_static_payment(&db, onchain, client_id, lawyer_id, slot_id).await;
+        }
+    }
 
     // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
     // gated on onchain_address (dormant) — it's the lawyer's BTCPay store config, checked
@@ -250,6 +572,12 @@ pub async fn check_onchain_payment(
             "error": "You are not the owner of this payment.",
             "code": "NOT_OWNER"
         }));
+    }
+
+    // Static-address rows are answered from the database whatever the current mode, so a
+    // payment started before a switch back to btcpay still completes.
+    if payment.watch_status.is_some() {
+        return check_static_payment(&db, &payment).await;
     }
 
     let now = chrono::Utc::now();
@@ -440,11 +768,12 @@ pub async fn get_user_onchain_payments(
 
     let payments = sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
-        SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
+        SELECT id, lawyer_id, client_id,
+               COALESCE(btcpay_invoice_id, '') AS btcpay_invoice_id, address, txid,
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
-               created_at, paid_at, forwarded_at, expires_at
+               created_at, paid_at, forwarded_at, expires_at, watch_status
         FROM btcpay_onchain_payments
         WHERE lawyer_id = $1 AND client_id = $2
         ORDER BY created_at DESC
@@ -464,7 +793,16 @@ pub async fn get_user_onchain_payments(
                 .into_iter()
                 .map(|p| {
                     let expired = now > p.expires_at;
-                    let status = if p.forwarded {
+                    // Static rows are always forwarded = TRUE (nothing to forward), so their
+                    // status comes from the watcher's state instead.
+                    let status = if let Some(watch) = p.watch_status.as_deref() {
+                        match watch {
+                            "confirmed" => "paid",
+                            "seen" => "confirming",
+                            "awaiting" if !expired => "waiting",
+                            _ => "expired",
+                        }
+                    } else if p.forwarded {
                         "forwarded"
                     } else if p.paid && !expired {
                         "paid"
@@ -582,7 +920,10 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
         SELECT p.*, u.npub AS lawyer_npub
         FROM (
             SELECT 'onchain' AS rail, id, lawyer_id,
-                   amount_received_sats AS amount_sats, paid, created_at, paid_at
+                   -- An unpaid row has no amount received yet: a static request shows the
+                   -- amount it asked for, and anything else 0 rather than failing the read.
+                   COALESCE(amount_received_sats, expected_amount_sats, 0) AS amount_sats,
+                   paid, created_at, paid_at
             FROM btcpay_onchain_payments
             WHERE client_id = $1
             UNION ALL
@@ -625,5 +966,26 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
             HttpResponse::InternalServerError()
                 .json(json!({"error": "Failed to fetch payment history"}))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn btc_amounts_are_exact() {
+        assert_eq!(btc_amount(49_999), "0.00049999");
+        assert_eq!(btc_amount(1), "0.00000001");
+        assert_eq!(btc_amount(100_000_000), "1.00000000");
+        assert_eq!(btc_amount(123_456_789), "1.23456789");
+    }
+
+    #[test]
+    fn bip21_carries_the_exact_amount() {
+        assert_eq!(
+            bip21("bcrt1qexample", 49_999),
+            "bitcoin:bcrt1qexample?amount=0.00049999"
+        );
     }
 }

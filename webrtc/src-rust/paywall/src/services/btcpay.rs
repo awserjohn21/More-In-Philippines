@@ -794,6 +794,8 @@ pub struct BtcPayOnchainPayment {
     pub id: i32,
     pub lawyer_id: i32,
     pub client_id: Option<i64>,
+    /// Empty for static-address rows (migration 125 made the column nullable): every query
+    /// reading into this struct selects it as COALESCE(btcpay_invoice_id, '').
     pub btcpay_invoice_id: String,
     pub address: String,
     pub txid: Option<String>,
@@ -810,6 +812,10 @@ pub struct BtcPayOnchainPayment {
     pub paid_at: Option<chrono::DateTime<chrono::Utc>>,
     pub forwarded_at: Option<chrono::DateTime<chrono::Utc>>,
     pub expires_at: chrono::DateTime<chrono::Utc>,
+    /// Set only on static-address rows ('awaiting' | 'seen' | 'confirmed' | 'expired'); NULL
+    /// on BTCPay rows. Defaulted so queries that don't select it still read into this struct.
+    #[sqlx(default)]
+    pub watch_status: Option<String>,
 }
 
 // ==================== Database Operations ====================
@@ -888,11 +894,12 @@ pub async fn get_btcpay_onchain_payment(
 ) -> Result<Option<BtcPayOnchainPayment>, sqlx::Error> {
     sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
-        SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
+        SELECT id, lawyer_id, client_id,
+               COALESCE(btcpay_invoice_id, '') AS btcpay_invoice_id, address, txid,
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
-               created_at, paid_at, forwarded_at, expires_at
+               created_at, paid_at, forwarded_at, expires_at, watch_status
         FROM btcpay_onchain_payments
         WHERE id = $1
         "#,

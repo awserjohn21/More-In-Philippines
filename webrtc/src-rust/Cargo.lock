@@ -5740,6 +5740,7 @@ dependencies = [
  "aws-sdk-s3",
  "bardecoder",
  "base64 0.21.7",
+ "bitcoin 0.32.102",
  "chrono",
  "dotenv",
  "futures",

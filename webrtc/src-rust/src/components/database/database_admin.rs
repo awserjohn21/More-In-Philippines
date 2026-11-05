@@ -183,15 +183,12 @@ pub async fn update_payment_settings(
         }
     }
 
-    // Light sanity check — Bitcoin addresses are ~26–62 chars (mirrors the
-    // >= 26 lower bound send_onchain enforces before broadcasting).
-    // NOTE: onchain_address is DORMANT (on-chain now uses the lawyer's BTCPay store,
-    // see below). Kept only so legacy values aren't wiped mid-transition; COALESCE'd
-    // in the UPDATE so omitting it preserves any existing value.
+    // The static address clients pay when the paywall runs ONCHAIN_PAYMENT_MODE=static.
+    // COALESCE'd in the UPDATE so omitting it preserves any existing value.
     if let Some(a) = &onchain_address {
-        if a.len() < 26 || a.len() > 90 {
+        if let Err(reason) = validate_onchain_address(a) {
             return HttpResponse::BadRequest().json(serde_json::json!({
-                "error": "That doesn't look like a valid Bitcoin address.",
+                "error": reason,
                 "code": "INVALID_ONCHAIN_ADDRESS",
                 "details": {}
             }));
@@ -744,4 +741,71 @@ pub async fn reject_request(
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })))
+}
+
+/// Checks a lawyer's on-chain address against ONCHAIN_NETWORK, the same setting the paywall
+/// reads. See `check_onchain_address`.
+fn validate_onchain_address(address: &str) -> Result<(), &'static str> {
+    check_onchain_address(address, std::env::var("ONCHAIN_NETWORK").ok().as_deref())
+}
+
+/// With a network set, the address must parse as a Bitcoin address for that network, so an
+/// address that could never receive a client's payment is refused when it's saved rather than
+/// when a client tries to pay. With none, on-chain payments to static addresses aren't in use,
+/// and only the old length check applies.
+fn check_onchain_address(address: &str, network: Option<&str>) -> Result<(), &'static str> {
+    use std::str::FromStr;
+
+    let network = match network.map(|v| v.trim().to_lowercase()).as_deref() {
+        None | Some("") => {
+            return if (26..=90).contains(&address.len()) {
+                Ok(())
+            } else {
+                Err("That doesn't look like a valid Bitcoin address.")
+            };
+        }
+        Some("bitcoin") | Some("mainnet") => bitcoin::Network::Bitcoin,
+        Some("testnet") => bitcoin::Network::Testnet,
+        Some("signet") => bitcoin::Network::Signet,
+        Some("regtest") => bitcoin::Network::Regtest,
+        // A typo in the setting shouldn't block every lawyer from saving; the paywall refuses
+        // to start with it when payments are on.
+        Some(_) => return Ok(()),
+    };
+    bitcoin::Address::from_str(address)
+        .map_err(|_| "That isn't a valid Bitcoin address.")?
+        .require_network(network)
+        .map_err(|_| "That Bitcoin address is for a different network than this server uses.")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod onchain_address_tests {
+    use super::check_onchain_address;
+
+    const REGTEST: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+    const MAINNET: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+
+    #[test]
+    fn without_a_network_only_the_length_is_checked() {
+        for network in [None, Some(""), Some("  ")] {
+            assert!(check_onchain_address(MAINNET, network).is_ok());
+            assert!(check_onchain_address(&"x".repeat(30), network).is_ok());
+            assert!(check_onchain_address("short", network).is_err());
+        }
+    }
+
+    #[test]
+    fn with_a_network_the_address_must_belong_to_it() {
+        assert!(check_onchain_address(REGTEST, Some("regtest")).is_ok());
+        assert!(check_onchain_address(MAINNET, Some("regtest")).is_err());
+        assert!(check_onchain_address(&"x".repeat(30), Some("regtest")).is_err());
+        assert!(check_onchain_address(MAINNET, Some("Bitcoin")).is_ok());
+        assert!(check_onchain_address(REGTEST, Some("mainnet")).is_err());
+    }
+
+    #[test]
+    fn an_unknown_network_does_not_block_saving() {
+        assert!(check_onchain_address("anything", Some("dogecoin")).is_ok());
+    }
 }
