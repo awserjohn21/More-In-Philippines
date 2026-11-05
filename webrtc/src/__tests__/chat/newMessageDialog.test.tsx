@@ -1,12 +1,15 @@
 /**
- * The client's "New message → Choose a lawyer" picker: who it shows, how it searches, that the
- * rows are real buttons, and that a failure is said out loud instead of passing for an empty list.
+ * The "New message → Choose a lawyer" picker on the client's and the lawyer's Messages pages: who
+ * it shows, how it searches, that the rows are real buttons, and that a failure is said out loud
+ * instead of passing for an empty list.
  */
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import NewMessageDialog from "../../components/Client/NewMessageDialog";
 import ClientMessages from "../../components/Client/ClientMessages";
+import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
+import { useTokenState } from "../../components/States/AuthStates";
 import { shortNpub } from "../../components/Utils/npubDisplay";
 
 const ALICE = "npub1alicexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
@@ -20,6 +23,7 @@ type LawyerRow = {
 	has_badge: boolean;
 	nostr_display_name: string | null;
 	verified_name: string | null;
+	years_of_practice: number | null;
 };
 
 const lawyer = (id: number, npub: string, over: Partial<LawyerRow> = {}): LawyerRow => ({
@@ -29,6 +33,7 @@ const lawyer = (id: number, npub: string, over: Partial<LawyerRow> = {}): Lawyer
 	has_badge: false,
 	nostr_display_name: null,
 	verified_name: null,
+	years_of_practice: null,
 	...over,
 });
 
@@ -143,19 +148,149 @@ describe("NewMessageDialog", () => {
 		expect(screen.getByText(/no lawyers match "zzz"/i)).toBeInTheDocument();
 	});
 
-	it("opens the chat from a click or from the keyboard", async () => {
+	it("opens the chat from Start chat, by click or keyboard", async () => {
 		const user = userEvent.setup();
 		serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
 		const { onPick } = renderDialog();
 
-		const row = await screen.findByRole("button", { name: /bong cruz/i });
-		await user.click(row);
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		await user.click(screen.getByRole("button", { name: /start chat/i }));
 		expect(onPick).toHaveBeenLastCalledWith(BONG);
 
 		onPick.mockClear();
-		row.focus();
+		screen.getByRole("button", { name: /start chat/i }).focus();
 		await user.keyboard("{Enter}");
 		expect(onPick).toHaveBeenLastCalledWith(BONG);
+	});
+
+	it("picking a lawyer shows their profile, and Start chat opens the chat", async () => {
+		const user = userEvent.setup();
+		serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
+		const { onPick } = renderDialog();
+
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		expect(onPick).not.toHaveBeenCalled();
+		expect(screen.getByRole("heading", { level: 3, name: "Bong Cruz" })).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /start chat/i }));
+		expect(onPick).toHaveBeenCalledWith(BONG);
+	});
+
+	it("before anyone is picked, asks you to pick a lawyer", async () => {
+		serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
+		renderDialog();
+
+		await screen.findByRole("button", { name: /bong cruz/i });
+		expect(screen.getByText(/pick a lawyer to see their profile/i)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /start chat/i })).not.toBeInTheDocument();
+	});
+
+	it("shows years in practice, city and bio from the lawyer's profile", async () => {
+		const user = userEvent.setup();
+		serveLawyers([lawyer(1, ALICE, { nostr_display_name: "Alice Reyes", years_of_practice: 12 })]);
+		mockFetchMany.mockResolvedValue(
+			new Map([
+				[
+					`hex-${ALICE}`,
+					{
+						about: "Labor cases in Cebu.",
+						label: { municipality: "Cebu City", region: "Central Visayas" },
+					},
+				],
+			]),
+		);
+		renderDialog();
+
+		await user.click(await screen.findByRole("button", { name: /alice reyes/i }));
+		expect(await screen.findByText("12 years")).toBeInTheDocument();
+		expect(screen.getByText("Cebu City, Central Visayas")).toBeInTheDocument();
+		expect(screen.getByText("Labor cases in Cebu.")).toBeInTheDocument();
+	});
+
+	it("hides profile details the lawyer never filled in", async () => {
+		const user = userEvent.setup();
+		serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
+		renderDialog();
+
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		expect(screen.queryByText(/years in practice/i)).not.toBeInTheDocument();
+		expect(screen.getByText(/hasn't added profile details yet/i)).toBeInTheDocument();
+	});
+
+	it("shows one certified mark, only on badged lawyers", async () => {
+		serveLawyers([
+			lawyer(1, ALICE, { nostr_display_name: "Alice Reyes", has_badge: true }),
+			lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+		]);
+		renderDialog();
+
+		const alice = await screen.findByRole("button", { name: /alice reyes/i });
+		const bong = screen.getByRole("button", { name: /bong cruz/i });
+		expect(within(alice).getAllByAltText(/certified by/i)).toHaveLength(1);
+		expect(within(bong).queryByAltText(/certified by/i)).not.toBeInTheDocument();
+	});
+
+	it("Start chat waits while a chat is opening", async () => {
+		const user = userEvent.setup();
+		serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
+		const onPick = jest.fn();
+		const props = { open: true, onClose: jest.fn(), onPick, startError: null };
+		const { rerender } = render(<NewMessageDialog {...props} startingNpub={null} />);
+
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		rerender(<NewMessageDialog {...props} startingNpub={BONG} />);
+
+		expect(screen.getByRole("button", { name: /start chat/i })).toBeDisabled();
+		expect(screen.getByRole("progressbar")).toBeInTheDocument();
+	});
+
+	it("a search that hides the chosen lawyer clears the preview", async () => {
+		const user = userEvent.setup();
+		serveLawyers([
+			lawyer(1, ALICE, { nostr_display_name: "Alice Reyes" }),
+			lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+		]);
+		renderDialog();
+
+		await user.click(await screen.findByRole("button", { name: /alice reyes/i }));
+		expect(screen.getByRole("heading", { level: 3, name: "Alice Reyes" })).toBeInTheDocument();
+
+		await user.type(screen.getByPlaceholderText(/search by name or practice area/i), "bong");
+		expect(screen.queryByRole("heading", { level: 3, name: "Alice Reyes" })).not.toBeInTheDocument();
+		expect(screen.getByText(/pick a lawyer to see their profile/i)).toBeInTheDocument();
+	});
+
+	describe("on a phone", () => {
+		const realMatchMedia = window.matchMedia;
+		beforeEach(() => {
+			window.matchMedia = ((query: string) => ({
+				matches: true,
+				media: query,
+				onchange: null,
+				addListener: jest.fn(),
+				removeListener: jest.fn(),
+				addEventListener: jest.fn(),
+				removeEventListener: jest.fn(),
+				dispatchEvent: jest.fn(),
+			})) as unknown as typeof window.matchMedia;
+		});
+		afterEach(() => {
+			window.matchMedia = realMatchMedia;
+		});
+
+		it("picking a lawyer opens their profile with a way back", async () => {
+			const user = userEvent.setup();
+			serveLawyers([lawyer(2, BONG, { nostr_display_name: "Bong Cruz" })]);
+			renderDialog();
+
+			await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+			expect(screen.queryByPlaceholderText(/search by name or practice area/i)).not.toBeInTheDocument();
+			expect(screen.getByRole("heading", { level: 3, name: "Bong Cruz" })).toBeInTheDocument();
+
+			await user.click(screen.getByRole("button", { name: /back to lawyers/i }));
+			expect(screen.getByPlaceholderText(/search by name or practice area/i)).toBeInTheDocument();
+			expect(screen.queryByRole("heading", { level: 3, name: "Bong Cruz" })).not.toBeInTheDocument();
+		});
 	});
 
 	it("says the list failed to load, and retries, instead of claiming nobody is available", async () => {
@@ -194,6 +329,16 @@ describe("NewMessageDialog", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("You can't message this lawyer.");
 	});
 
+	it("leaves the signed-in person out of the lawyer list", async () => {
+		serveLawyers([
+			lawyer(1, ALICE, { nostr_display_name: "Alice Reyes" }),
+			lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+		]);
+		renderDialog({ excludeNpub: ALICE });
+		await screen.findByRole("button", { name: /bong cruz/i });
+		expect(screen.queryByRole("button", { name: /alice reyes/i })).not.toBeInTheDocument();
+	});
+
 	it("closes from the close button", async () => {
 		const user = userEvent.setup();
 		serveLawyers([]);
@@ -220,8 +365,108 @@ describe("ClientMessages — starting a chat from the picker", () => {
 
 		await user.click(await screen.findByRole("button", { name: /^new$/i }));
 		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		await user.click(await screen.findByRole("button", { name: /start chat/i }));
 
 		const dialog = screen.getByRole("dialog");
 		expect(await within(dialog).findByText("You can't message this lawyer.")).toBeInTheDocument();
+	});
+});
+
+describe("LawyerMessages — messaging a colleague", () => {
+	type Row = { conversation_id: number; peer_user_id: number; peer_npub: string; peer_is_lawyer?: boolean };
+	const row = (id: number, npub: string, peerIsLawyer: boolean): Row => ({
+		conversation_id: id,
+		peer_user_id: id,
+		peer_npub: npub,
+		peer_is_lawyer: peerIsLawyer,
+	});
+
+	const serve = (conversations: Row[], onResolve?: (npub: string) => void) =>
+		mockApiGet.mockImplementation(async (url: string) => {
+			if (url === "/api/chat/conversations") return { data: { conversations } };
+			if (url === "/db_api/lawyers") {
+				return {
+					data: [
+						lawyer(1, ALICE, { nostr_display_name: "Alice Reyes" }),
+						lawyer(2, BONG, { nostr_display_name: "Bong Cruz" }),
+					],
+				};
+			}
+			if (url.startsWith("/api/chat/conversations/with/")) {
+				onResolve?.(url.split("/").pop() as string);
+				return { data: { conversation_id: 9 } };
+			}
+			return { data: {} };
+		});
+
+	const renderPage = () =>
+		render(
+			<MemoryRouter initialEntries={["/lawyer/chat"]}>
+				<LawyerMessages />
+			</MemoryRouter>,
+		);
+
+	// The lawyer page's own short form, not npubDisplay's.
+	const listName = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
+
+	beforeEach(() => useTokenState.setState({ npub: ALICE }));
+	afterEach(() => useTokenState.setState({ npub: null }));
+
+	it("a lawyer starts a chat with a colleague from New, never with themselves", async () => {
+		const user = userEvent.setup();
+		const resolved: string[] = [];
+		serve([], (npub) => resolved.push(npub));
+		renderPage();
+
+		await user.click(await screen.findByRole("button", { name: /^new$/i }));
+		const dialog = screen.getByRole("dialog");
+		expect(within(dialog).queryByRole("button", { name: /alice reyes/i })).not.toBeInTheDocument();
+		await user.click(await within(dialog).findByRole("button", { name: /bong cruz/i }));
+		await user.click(await within(dialog).findByRole("button", { name: /start chat/i }));
+
+		expect(resolved).toEqual([BONG]);
+		await waitForElementToBeRemoved(() => screen.queryByRole("dialog"));
+	});
+
+	it("shows the server's reason when the chat can't be opened", async () => {
+		const user = userEvent.setup();
+		serve([]);
+		const base = mockApiGet.getMockImplementation() as (url: string) => Promise<unknown>;
+		mockApiGet.mockImplementation(async (url: string) => {
+			if (url.startsWith("/api/chat/conversations/with/")) throw new Error("403");
+			return base(url);
+		});
+		renderPage();
+
+		await user.click(await screen.findByRole("button", { name: /^new$/i }));
+		await user.click(await screen.findByRole("button", { name: /bong cruz/i }));
+		await user.click(await screen.findByRole("button", { name: /start chat/i }));
+
+		const dialog = screen.getByRole("dialog");
+		expect(await within(dialog).findByText("You can't message this lawyer.")).toBeInTheDocument();
+	});
+
+	it("shows Invoice, Contract and Refund only when the other person is a client", async () => {
+		const user = userEvent.setup();
+		const CLIENT = "npub1clientxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+		serve([row(1, BONG, true), row(2, CLIENT, false)]);
+		renderPage();
+
+		await user.click(await screen.findByText(listName(BONG)));
+		expect(await screen.findByPlaceholderText("Reply to colleague…")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /refund/i })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /invoice/i })).not.toBeInTheDocument();
+
+		await user.click(screen.getByText(listName(CLIENT)));
+		expect(await screen.findByPlaceholderText("Reply to client…")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /refund/i })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /invoice/i })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /contract/i })).toBeInTheDocument();
+	});
+
+	it("an empty list says how to start a conversation", async () => {
+		serve([]);
+		renderPage();
+		expect(await screen.findByText(/message a colleague with new/i)).toBeInTheDocument();
 	});
 });

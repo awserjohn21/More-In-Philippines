@@ -4,9 +4,10 @@
 //! the other half of every conversation, so a lawyer-only guard would lock out every
 //! client caller (`Client/Calendar/calendar.tsx` posts to `/api/chat/send` when booking).
 //!
-//! The rule is one predicate, [`chat_party_of`], applied to **both** ends of a
-//! conversation: the caller (via [`chat_access_allowed`]) and the peer (via
-//! [`resolve_chat_peer`]). Any two eligible accounts may chat, whatever their roles.
+//! Two rules. [`chat_party_of`] says who may chat at all, applied to **both** ends: the
+//! caller (via [`chat_access_allowed`]) and the peer (via [`resolve_chat_peer`]).
+//! [`chat_pair_allowed`] says which pairs may: lawyer with lawyer or client, never client with
+//! client. A client refused by a client sees the same message as any other refusal.
 
 use actix_web::{http::StatusCode, web, HttpMessage};
 use sqlx::PgPool;
@@ -55,6 +56,11 @@ pub fn chat_party_of(
     }
 }
 
+/// Lawyers may chat with lawyers and clients; clients only with lawyers.
+pub fn chat_pair_allowed(a: ChatParty, b: ChatParty) -> bool {
+    a == ChatParty::Lawyer || b == ChatParty::Lawyer
+}
+
 /// [`chat_party_of`] for a user id. A missing row is `None`: a deleted account may not chat.
 pub async fn chat_party(pool: &PgPool, user_id: i32) -> Result<Option<ChatParty>, sqlx::Error> {
     let row = sqlx::query!(
@@ -97,11 +103,11 @@ pub async fn chat_access_allowed(pool: &PgPool, claims: &Claims) -> Result<bool,
 }
 
 /// Resolves the *peer* of a conversation the caller is opening or messaging, and enforces
-/// the same rule on them. Every path that can create a conversation goes through this.
+/// both rules on the pair. Every path that can create a conversation goes through this.
 ///
-/// An unknown npub and an ineligible one get the same 403 on purpose: answering 404 for one
-/// and 200 for the other would let anyone probe which npubs have accounts. The real reason
-/// is logged server-side only.
+/// An unknown npub, an ineligible one and a refused pair get the same 403 on purpose:
+/// answering differently would let anyone probe which npubs have accounts, or which are
+/// clients. The real reason is logged server-side only.
 pub async fn resolve_chat_peer(
     pool: &PgPool,
     caller_id: i32,
@@ -134,15 +140,13 @@ pub async fn resolve_chat_peer(
             "Cannot open a conversation with yourself.".to_string(),
         ));
     }
-    if chat_party_of(
+    let Some(peer_party) = chat_party_of(
         peer.active,
         peer.is_lawyer,
         &peer.approval_status,
         peer.is_super_admin,
         peer.is_paralegal,
-    )
-    .is_none()
-    {
+    ) else {
         warn!(
             caller_id,
             peer_id = peer.id,
@@ -150,6 +154,20 @@ pub async fn resolve_chat_peer(
             is_lawyer = peer.is_lawyer,
             approval_status = %peer.approval_status,
             "[chat] peer denied: account is not eligible for chat"
+        );
+        return Err(denied());
+    };
+    let caller_party = chat_party(pool, caller_id).await.map_err(|e| {
+        error!(error = ?e, caller_id, "[chat] caller lookup failed");
+        ApiError::Db(e)
+    })?;
+    if !caller_party.is_some_and(|c| chat_pair_allowed(c, peer_party)) {
+        warn!(
+            caller_id,
+            peer_id = peer.id,
+            ?caller_party,
+            ?peer_party,
+            "[chat] peer denied: this pair may not chat"
         );
         return Err(denied());
     }
@@ -227,7 +245,16 @@ pub async fn require_chat_participant(
 
 #[cfg(test)]
 mod tests {
-    use super::{chat_party_of, ChatParty};
+    use super::{chat_pair_allowed, chat_party_of, ChatParty};
+
+    #[test]
+    fn lawyers_may_chat_with_anyone_but_clients_only_with_lawyers() {
+        use ChatParty::{Client, Lawyer};
+        assert!(chat_pair_allowed(Lawyer, Lawyer));
+        assert!(chat_pair_allowed(Lawyer, Client));
+        assert!(chat_pair_allowed(Client, Lawyer));
+        assert!(!chat_pair_allowed(Client, Client));
+    }
 
     #[test]
     fn clients_and_approved_lawyers_may_chat() {

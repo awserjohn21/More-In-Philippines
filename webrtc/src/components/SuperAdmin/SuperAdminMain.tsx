@@ -32,6 +32,8 @@ import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import BrandingPanel from "./Branding/BrandingPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 import { HostPageHeader } from "./hostChrome";
+import { hostPageTitle } from "./hostPageTitle";
+import { usePageTitle } from "../Chat/unreadTitle";
 
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
@@ -138,6 +140,9 @@ function SuperAdminMain() {
   const visibleTabKeys = TAB_ORDER.filter((key) => tabKeys.includes(key));
   const routeTabKey = matchTabKey(location.pathname);
   const isGranted = routeTabKey ? tabKeys.includes(routeTabKey) : false;
+  // Only once the matrix is known: before that every tab looks ungranted, and "Tab not available"
+  // would flash in the title of a tab the account can open.
+  usePageTitle(status === "ready" ? hostPageTitle(location.pathname, isGranted) : null);
   const firstPermittedTabKey = visibleTabKeys[0];
 
   const handleNav = (path: string) => {
@@ -218,7 +223,6 @@ function SuperAdminMain() {
                   py: { xs: 1.4, md: 1.25 },
                   minHeight: { xs: 44, md: 0 },
                   bgcolor: isActive ? alpha(IVORY, 0.13) : "transparent",
-                  boxShadow: isActive ? `inset 3px 0 0 ${theme.palette.primary.main}` : "none",
                   "& .MuiSvgIcon-root": { fontSize: 17 },
                   "&:hover": { bgcolor: alpha(IVORY, isActive ? 0.16 : 0.07) },
                 }}

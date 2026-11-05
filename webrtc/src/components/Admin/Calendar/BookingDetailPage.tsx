@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
 import { useAppNavigate } from "../../../hooks/useAppNavigate";
+import { usePageTitle } from "../../Chat/unreadTitle";
 import {
   Box,
   Button,
@@ -56,6 +57,7 @@ export default function BookingDetailPage() {
   const [proofError, setProofError] = useState<string | null>(null);
   const [lawyerId, setLawyerId] = useState<number | null>(null);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  usePageTitle(booking ? `Booking #${booking.id}` : "Booking");
 
   // The reschedule picker needs the lawyer's own id for their availability.
   useEffect(() => {

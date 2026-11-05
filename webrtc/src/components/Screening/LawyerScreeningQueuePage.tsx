@@ -50,6 +50,7 @@ import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
 import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
+import { usePageTitle } from "../Chat/unreadTitle";
 
 type QueueFilter = ScreeningStatus | "all";
 
@@ -159,6 +160,7 @@ export default function LawyerScreeningQueuePage() {
     const requested = searchParams.get("filter");
     return STATUS_FILTERS.some((f) => f.value === requested) ? (requested as QueueFilter) : "pending";
   });
+  usePageTitle(`Eligibility Review - ${STATUS_FILTERS.find((f) => f.value === activeFilter)?.label ?? "Pending"}`);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
   const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});

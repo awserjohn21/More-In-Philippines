@@ -1,0 +1,106 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            c.id AS \"conversation_id!\",\n            (CASE WHEN c.user_a_id = $1 THEN c.user_b_id ELSE c.user_a_id END) AS \"peer_user_id!\",\n            u.npub AS \"peer_npub!\",\n            u.profile_pic_url AS \"peer_profile_pic?\",\n            u.deactivated_at IS NULL AS \"peer_active!\",\n            u.role = 'lawyer' AS \"peer_is_lawyer_role!\",\n            aa.approval_status AS \"peer_approval_status!\",\n            u.role = 'host' AS \"peer_is_super_admin!\",\n            u.role IN ('paralegal', 'tech') AS \"peer_is_paralegal!\",\n            c.last_message_at AS \"last_message_at?\",\n            last.sender_user_id AS \"last_sender_user_id?\",\n            last.content_ciphertext AS \"last_ciphertext?\",\n            last.content_nonce AS \"last_nonce?\",\n            last.enc_version AS \"last_enc_version?\",\n            (SELECT COUNT(*) FROM chat_messages m\n                WHERE m.conversation_id = c.id\n                  AND m.recipient_user_id = $1\n                  AND m.read_at IS NULL) AS \"unread_count!\"\n        FROM conversations c\n        JOIN users u\n            ON u.id = (CASE WHEN c.user_a_id = $1 THEN c.user_b_id ELSE c.user_a_id END)\n        JOIN account_approval aa ON aa.user_id = u.id\n        LEFT JOIN LATERAL (\n            SELECT sender_user_id, content_ciphertext, content_nonce, enc_version\n            FROM chat_messages m2\n            WHERE m2.conversation_id = c.id\n            ORDER BY m2.created_at DESC, m2.id DESC\n            LIMIT 1\n        ) last ON TRUE\n        WHERE c.user_a_id = $1 OR c.user_b_id = $1\n        ORDER BY c.last_message_at DESC NULLS LAST\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "conversation_id!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "peer_user_id!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "peer_npub!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "peer_profile_pic?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "peer_active!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "peer_is_lawyer_role!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "peer_approval_status!",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 7,
+        "name": "peer_is_super_admin!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 8,
+        "name": "peer_is_paralegal!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "last_message_at?",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "last_sender_user_id?",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 11,
+        "name": "last_ciphertext?",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 12,
+        "name": "last_nonce?",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 13,
+        "name": "last_enc_version?",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 14,
+        "name": "unread_count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      true,
+      null,
+      null,
+      true,
+      null,
+      null,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "c1fbeba98a97bfe5107de8fdb850e23f5205486535951924059987df3f2badd7"
+}
