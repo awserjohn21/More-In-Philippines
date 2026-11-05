@@ -472,6 +472,15 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         );
     }
 
+    // Offline at once; another open device's next heartbeat brings the lawyer back within 60s.
+    if let Err(e) = sqlx::query("UPDATE rooms SET host_last_seen_at = NULL WHERE room_id = $1")
+        .bind(claims.user_id)
+        .execute(pool.get_ref())
+        .await
+    {
+        error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to clear presence during logout");
+    }
+
     let refresh_cookie_name = refresh_cookie_name_for_role(&claims.role);
 
     let mut session_jtis = Vec::new();

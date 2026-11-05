@@ -66,6 +66,7 @@ use crate::components::api::notifications::{
     get_unread_count, list_notifications, mark_notification_read,
 };
 use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
+use crate::components::api::presence::lawyer_heartbeat;
 use crate::components::api::rooms::get_room_access;
 use crate::components::api::session_events::record_session_event;
 // `superadmin_screening`'s imports are deliberately absent: `dedf7e6` removed the firm-wide
@@ -1043,6 +1044,14 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_approved_lawyer_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_matters)),
+                    )
+                    // The lawyer app's presence ping. Approval guard, not just a lawyer role: a
+                    // pending or rejected lawyer must never show as online.
+                    .service(
+                        web::resource("/presence/heartbeat")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(lawyer_heartbeat)),
                     )
                     // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
                     // privileged lawyer action — referring a client's matter, and answering

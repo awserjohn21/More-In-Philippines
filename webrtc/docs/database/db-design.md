@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-10-30, after `db/migrations/120_org_federation.sql`.
+2026-11-04, after `db/migrations/124_room_host_last_seen.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1319,6 +1319,10 @@ tracking.
 - pro_bono_monthly_usage: FOREIGN KEY (code_id) → pro_bono_codes(id) ON DELETE CASCADE
 - pro_bono_monthly_usage: FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
+> Note: `pro_bono_monthly_usage` is the record of each redemption. It has no unique key on
+> (user_id, booking_month, booking_year): a client may redeem several codes in a month. The limit is
+> on the lawyer's side, at most 10 unused codes at once (checked by the paywall handler).
+
 > Note: codes are no longer stored. A code is derived with an HMAC (`PROBONO_CODE_HMAC_KEY`) from
 > values kept on the row, and recomputed for display. Redemption looks up `code_hash`, the SHA-256
 > of the normalised code. `code_kind` says which values it was derived from:
@@ -1405,6 +1409,7 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 | user_count | integer | NOT NULL | |
 | active | boolean | NOT NULL | false |
 | session_epoch | integer | NOT NULL | 1 |
+| host_last_seen_at | timestamptz | | |
 
 - PRIMARY KEY (room_id)
 - FOREIGN KEY (room_id) → users(id) ON DELETE CASCADE
@@ -1412,7 +1417,8 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 > Note: `room_id` **is** the owning lawyer's `users.id` — that shared key is why the primary key
 > doubles as a foreign key, and it's what enforces one room per lawyer. `session_epoch` is
 > bumped to invalidate the previous session's admissions and Y.js document scope when a room is
-> reused for a new consultation.
+> reused for a new consultation. `host_last_seen_at` is the lawyer app's last presence heartbeat
+> (`POST /api/presence/heartbeat`); "online" is a ping within 150 seconds, and logout clears it.
 
 ## **`room_admissions`** — time-boxed admission of a participant to a room.
 

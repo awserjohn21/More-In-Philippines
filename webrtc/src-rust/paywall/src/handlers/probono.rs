@@ -7,10 +7,9 @@ use sqlx::Row;
 use crate::config::Config;
 use crate::database::Database;
 use crate::models::*;
-use crate::services::probono as probono_service;
 use crate::services::probono::lawyer_has_active_badge;
 use crate::services::probono_code as codes;
-use crate::utils::{get_month_name, is_code_valid_for_current_period};
+use crate::utils::{get_month_name, is_active_period, is_code_valid_for_current_period};
 
 /// Parses the JSON body after the auth check: as an extractor it ran first, so a request with
 /// no token and a bad body got 400 instead of 401.
@@ -22,6 +21,8 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, HttpResp
         }))
     })
 }
+
+pub const MAX_ACTIVE_PROBONO_CODES: i64 = 10;
 
 #[post("/generate-monthly-probono-code")]
 pub async fn generate_monthly_probono_code(
@@ -122,6 +123,45 @@ pub async fn generate_monthly_probono_code(
                 annual_limit, req.valid_year
             ),
             "code": "PROBONO_LIMIT_REACHED"
+        }));
+    }
+
+    // Reserved codes are left out: screening approval reserves one for a named client, and
+    // counting those would stop a lawyer holding 10 codes from approving requests.
+    let active_rows = sqlx::query(
+        "SELECT valid_month, valid_year FROM pro_bono_codes
+         WHERE lawyer_id = $1 AND is_used = FALSE AND reserved_client_id IS NULL",
+    )
+    .bind(req.lawyer_id)
+    .fetch_all(&db.pool)
+    .await;
+    let active_count = match active_rows {
+        Ok(rows) => {
+            let now = chrono::Utc::now();
+            let (now_month, now_year) = (now.month() as i32, now.year());
+            rows.iter()
+                .filter(|r| {
+                    is_active_period(
+                        r.get("valid_month"),
+                        r.get("valid_year"),
+                        now_month,
+                        now_year,
+                    )
+                })
+                .count() as i64
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to count active pro bono codes: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    };
+    if active_count >= MAX_ACTIVE_PROBONO_CODES {
+        return HttpResponse::Conflict().json(json!({
+            "error": format!(
+                "You already have {} unused pro bono codes. Give one out or wait until one is used or expires.",
+                MAX_ACTIVE_PROBONO_CODES
+            ),
+            "code": "PROBONO_ACTIVE_LIMIT_REACHED"
         }));
     }
 
@@ -512,43 +552,12 @@ pub async fn validate_monthly_probono_code(
                 });
             }
 
-            match probono_service::has_user_used_probono_this_month(&db.pool, user_id).await {
-                Ok(Some((_, lawyer_name))) => {
-                    let current_period =
-                        format!("{} {}", get_month_name(current_month), current_year);
-
-                    HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
-                        valid: false,
-                        message: format!(
-                            "You have already used a pro bono code in {}. You can only book ONE pro bono consultation per month. You already booked with {}. Next booking available next month.",
-                            current_period, lawyer_name
-                        ),
-                        code_id: None,
-                        restrictions: Some(ProBonoRestrictions {
-                            already_used_this_month: true,
-                            code_valid_for_month: current_period.clone(),
-                            current_month: current_period,
-                            can_use_now: false,
-                            used_with_lawyer: Some(lawyer_name),
-                        }),
-                    })
-                }
-                Ok(None) => HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
-                    valid: true,
-                    message: "Valid monthly pro bono code".to_string(),
-                    code_id: Some(code_id),
-                    restrictions: None,
-                }),
-                Err(e) => {
-                    eprintln!("❌ Error checking monthly usage: {:?}", e);
-                    HttpResponse::InternalServerError().json(ValidateMonthlyProBonoResponse {
-                        valid: false,
-                        message: "Error validating code".to_string(),
-                        code_id: None,
-                        restrictions: None,
-                    })
-                }
-            }
+            HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
+                valid: true,
+                message: "Valid monthly pro bono code".to_string(),
+                code_id: Some(code_id),
+                restrictions: None,
+            })
         }
         Ok(None) => HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
             valid: false,
@@ -587,32 +596,45 @@ pub async fn use_monthly_probono_code(
     // let anyone burn someone else's valid code or fabricate a usage record.
     let user_id = claims.user_id;
 
-    let code_id = req
-        .get("code_id")
-        .and_then(|v| v.as_i64())
-        .map(|v| v as i32);
+    // Looked up by the code itself, never a bare id: ids are sequential, so with no per-client
+    // monthly limit anyone could count through them and burn other lawyers' unused codes.
     let booking_id = req.get("booking_id").and_then(|v| v.as_i64());
-
-    let code_id = match code_id {
-        Some(c) => c,
-        None => {
+    let normalised = match req
+        .get("code")
+        .and_then(|v| v.as_str())
+        .map(codes::normalise)
+    {
+        Some(c) if codes::is_redeemable_format(&c) => c,
+        _ => {
             return HttpResponse::BadRequest().json(json!({
-                "error": "code_id required"
+                "error": "A valid code is required",
+                "code": "INVALID_CODE"
             }))
         }
     };
 
-    let code_info =
-        sqlx::query("SELECT lawyer_id, reserved_client_id FROM pro_bono_codes WHERE id = $1")
-            .bind(code_id)
-            .fetch_optional(&db.pool)
-            .await;
+    let code_info = sqlx::query(
+        "SELECT id, lawyer_id, reserved_client_id, valid_month, valid_year
+         FROM pro_bono_codes WHERE code_hash = $1",
+    )
+    .bind(codes::hash_normalised(&normalised))
+    .fetch_optional(&db.pool)
+    .await;
 
-    let (lawyer_id, reserved_client_id) = match code_info {
-        Ok(Some(row)) => (
-            row.get::<i32, _>("lawyer_id"),
-            row.get::<Option<i32>, _>("reserved_client_id"),
-        ),
+    let (code_id, lawyer_id, reserved_client_id) = match code_info {
+        Ok(Some(row)) => {
+            if !is_code_valid_for_current_period(row.get("valid_month"), row.get("valid_year")) {
+                return HttpResponse::BadRequest().json(json!({
+                    "error": "This code is not valid in the current month.",
+                    "code": "CODE_NOT_CURRENT"
+                }));
+            }
+            (
+                row.get::<i32, _>("id"),
+                row.get::<i32, _>("lawyer_id"),
+                row.get::<Option<i32>, _>("reserved_client_id"),
+            )
+        }
         _ => {
             return HttpResponse::BadRequest().json(json!({
                 "error": "Code not found"

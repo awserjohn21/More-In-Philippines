@@ -932,7 +932,8 @@ CREATE TABLE public.rooms (
     room_name character varying(255) NOT NULL,
     user_count integer NOT NULL,
     active boolean DEFAULT false NOT NULL,
-    session_epoch integer DEFAULT 1 NOT NULL
+    session_epoch integer DEFAULT 1 NOT NULL,
+    host_last_seen_at timestamp with time zone
 );
 
 
@@ -2054,14 +2055,6 @@ ALTER TABLE ONLY public.support_tickets
 
 ALTER TABLE ONLY public.tickets
     ADD CONSTRAINT tickets_pkey PRIMARY KEY (id);
-
-
---
--- Name: pro_bono_monthly_usage unique_user_month; Type: CONSTRAINT; Schema: public; Owner: test_user
---
-
-ALTER TABLE ONLY public.pro_bono_monthly_usage
-    ADD CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year);
 
 
 --

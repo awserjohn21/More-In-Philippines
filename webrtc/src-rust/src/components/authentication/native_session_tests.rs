@@ -359,3 +359,95 @@ async fn a_malformed_refresh_body_is_a_400_not_a_missing_auth_context() {
     let body: serde_json::Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "INVALID_REFRESH_BODY");
 }
+
+/// A signed login for `spelling` of the key (npub, hex or uppercase); the challenge is stored
+/// under that same text because the server looks it up by what the client sent.
+async fn unified_login(
+    fx: &Fixture,
+    spelling: &str,
+    register_if_new: bool,
+) -> (StatusCode, serde_json::Value) {
+    let store = web::Data::new(ChallengeStore::new());
+    store
+        .challenges
+        .lock()
+        .unwrap()
+        .insert(spelling.to_string(), CHALLENGE.to_string());
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(fx.pool.clone()))
+            .app_data(store)
+            .route(
+                "/login/verify_unified",
+                web::post().to(verify_unified_login),
+            ),
+    )
+    .await;
+
+    let mut body = signed_login_body(&fx.keys, spelling, None);
+    body["register_if_new"] = serde_json::json!(register_if_new);
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/verify_unified")
+            .set_json(body)
+            .to_request(),
+    )
+    .await;
+    (resp.status(), test::read_body_json(resp).await)
+}
+
+async fn account_rows(fx: &Fixture) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(npub) = $1")
+        .bind(&fx.npub)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap()
+}
+
+#[actix_web::test]
+#[ignore]
+async fn an_unknown_key_without_the_flag_is_refused_and_not_registered() {
+    let fx = Fixture::without_user().await;
+
+    let (status, body) = unified_login(&fx, &fx.npub, false).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "USER_NOT_FOUND");
+    assert_eq!(account_rows(&fx).await, 0);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn register_if_new_creates_an_approved_client_once() {
+    let fx = Fixture::without_user().await;
+
+    let (status, body) = unified_login(&fx, &fx.npub, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["role"], "client");
+    assert_eq!(body["approval_status"], "approved");
+    assert_eq!(account_rows(&fx).await, 1);
+
+    let (status, _) = unified_login(&fx, &fx.npub, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(account_rows(&fx).await, 1);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn a_hex_or_uppercase_spelling_logs_into_the_same_account() {
+    let fx = Fixture::new().await;
+
+    for spelling in [fx.keys.public_key().to_hex(), fx.npub.to_uppercase()] {
+        let (status, body) = unified_login(&fx, &spelling, true).await;
+        assert_eq!(status, StatusCode::OK, "{spelling}");
+        assert_eq!(body["npub"], fx.npub);
+    }
+    assert_eq!(account_rows(&fx).await, 1);
+    let hex_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE npub = $1")
+        .bind(fx.keys.public_key().to_hex())
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(hex_rows, 0);
+}
