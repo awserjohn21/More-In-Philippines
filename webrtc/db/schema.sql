@@ -5331,3 +5331,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_btcpay_onchain_payments_txid_vout
 CREATE UNIQUE INDEX IF NOT EXISTS ux_btcpay_onchain_payments_open_address_amount
     ON public.btcpay_onchain_payments (address, expected_amount_sats)
     WHERE watch_status IN ('awaiting', 'seen');
+
+-- ============================================================
+-- Postman/Newman fixtures for postman/collections/booking_payments.json: static-address on-chain
+-- payments (migration 125) from the booking-client fixture (id 27) to the fixture lawyer 24, one in
+-- each state add_booked_slot treats differently. forwarded = TRUE as every watched row must be.
+--   9101  awaiting   never paid                    -> refused (400)
+--   9102  seen       in the mempool, unconfirmed   -> books, waits for confirmation
+--   9103  confirmed  confirmed by the watcher      -> books auto-confirmed
+-- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/127_onchain_cancelled_status.sql. 'cancelled' joins
+-- btcpay_onchain_payments.watch_status, so a released hold frees its amount at once.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_watch_status_check;
+
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_watch_status_check
+        CHECK (watch_status IN ('awaiting', 'seen', 'confirmed', 'expired', 'cancelled'));

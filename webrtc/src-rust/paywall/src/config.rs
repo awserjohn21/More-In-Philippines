@@ -51,6 +51,12 @@ pub struct Config {
     // On-chain payments to lawyers' static addresses, confirmed through the platform's private
     // Electrum server. None = not configured: the watcher doesn't start and nothing else changes.
     pub onchain: Option<OnchainSettings>,
+
+    // ONCHAIN_PAYMENT_MODE=static: /generate-onchain-payment pays the lawyer's static profile
+    // address (confirmed by the watcher above) instead of creating an invoice on their BTCPay
+    // store. False (the default, "btcpay") keeps today's behaviour, so deploying this changes
+    // nothing until a server opts in. Only ever true when `onchain` is Some.
+    pub onchain_static: bool,
 }
 
 impl Config {
@@ -61,6 +67,11 @@ impl Config {
 
         let payment = payment_settings(|name| env::var(name).ok(), payments_enabled())?;
         let onchain = onchain_settings(|name| env::var(name).ok(), payments_enabled())?;
+        let onchain_static = onchain_static_mode(
+            |name| env::var(name).ok(),
+            onchain.is_some(),
+            payments_enabled(),
+        )?;
 
         // Platform fee is being phased out: the fee is now forced to 0 in the payment
         // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
@@ -90,6 +101,7 @@ impl Config {
             nostr_zapper_keys: Keys::generate(),
             probono_code_key,
             onchain,
+            onchain_static,
         })
     }
 
@@ -120,6 +132,14 @@ impl Config {
             ),
             None => println!("⛓️  On-chain watcher: off (ELECTRUM_URL / ONCHAIN_NETWORK not set)"),
         }
+        println!(
+            "⛓️  On-chain payments: {}",
+            if self.onchain_static {
+                "static profile address"
+            } else {
+                "lawyer's BTCPay store"
+            }
+        );
         println!();
     }
 }
@@ -251,6 +271,7 @@ fn onchain_settings(
             required_confirmations: number("ONCHAIN_REQUIRED_CONFIRMATIONS", 1, 1)?,
             poll_seconds: number("ONCHAIN_POLL_SECONDS", 20, 5)? as u64,
             max_amount_offset_sats: number("ONCHAIN_MAX_AMOUNT_OFFSET_SATS", 999, 1)?,
+            expired_amount_hold_hours: number("ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS", 48, 1)?,
         })
     })();
 
@@ -261,6 +282,38 @@ fn onchain_settings(
             eprintln!("[config] on-chain payments left off: {e}");
             Ok(None)
         }
+    }
+}
+
+/// ONCHAIN_PAYMENT_MODE: unset or "btcpay" keeps on-chain payments on the lawyer's BTCPay
+/// store; "static" switches them to the lawyer's static profile address. Static needs the
+/// Electrum settings, since without the watcher nothing would ever confirm a payment. A bad
+/// value or static without Electrum stops startup with payments on, and is logged and ignored
+/// (back to btcpay) with payments off, the same rule as onchain_settings.
+fn onchain_static_mode(
+    get: impl Fn(&str) -> Option<String>,
+    onchain_configured: bool,
+    payments_on: bool,
+) -> Result<bool, String> {
+    let mode = get("ONCHAIN_PAYMENT_MODE")
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty());
+    let result = match mode.as_deref() {
+        None | Some("btcpay") => Ok(false),
+        Some("static") if onchain_configured => Ok(true),
+        Some("static") => Err(
+            "ONCHAIN_PAYMENT_MODE=static needs ELECTRUM_URL and ONCHAIN_NETWORK set".to_string(),
+        ),
+        Some(other) => Err(format!(
+            "ONCHAIN_PAYMENT_MODE must be btcpay or static, got {other}"
+        )),
+    };
+    match result {
+        Err(e) if !payments_on => {
+            eprintln!("[config] on-chain payments stay on BTCPay: {e}");
+            Ok(false)
+        }
+        other => other,
     }
 }
 
@@ -348,6 +401,7 @@ mod tests {
         assert_eq!(s.required_confirmations, 1);
         assert_eq!(s.poll_seconds, 20);
         assert_eq!(s.max_amount_offset_sats, 999);
+        assert_eq!(s.expired_amount_hold_hours, 48);
     }
 
     #[test]
@@ -359,6 +413,7 @@ mod tests {
             ("ONCHAIN_REQUIRED_CONFIRMATIONS", "3"),
             ("ONCHAIN_POLL_SECONDS", "30"),
             ("ONCHAIN_MAX_AMOUNT_OFFSET_SATS", "500"),
+            ("ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS", "12"),
         ];
         let s = onchain_settings(env_of(pairs), true).unwrap().unwrap();
         assert_eq!(s.electrum.network, Network::Bitcoin);
@@ -366,6 +421,7 @@ mod tests {
         assert_eq!(s.required_confirmations, 3);
         assert_eq!(s.poll_seconds, 30);
         assert_eq!(s.max_amount_offset_sats, 500);
+        assert_eq!(s.expired_amount_hold_hours, 12);
     }
 
     #[test]
@@ -412,5 +468,30 @@ mod tests {
     fn onchain_blank_values_count_as_missing() {
         let pairs: &'static [(&str, &str)] = &[("ELECTRUM_URL", "  "), ("ONCHAIN_NETWORK", "")];
         assert_eq!(onchain_settings(env_of(pairs), true).unwrap(), None);
+    }
+
+    // ---------- onchain_static_mode ----------
+
+    #[test]
+    fn mode_defaults_to_btcpay() {
+        assert!(!onchain_static_mode(env_of(&[]), true, true).unwrap());
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "btcpay")];
+        assert!(!onchain_static_mode(env_of(pairs), true, true).unwrap());
+    }
+
+    #[test]
+    fn static_mode_needs_the_watcher() {
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", " Static ")];
+        assert!(onchain_static_mode(env_of(pairs), true, true).unwrap());
+        assert!(onchain_static_mode(env_of(pairs), false, true).is_err());
+        // Payments off: logged, and on-chain stays on BTCPay instead of failing startup.
+        assert!(!onchain_static_mode(env_of(pairs), false, false).unwrap());
+    }
+
+    #[test]
+    fn an_unknown_mode_is_refused_with_payments_on() {
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "lightning")];
+        assert!(onchain_static_mode(env_of(pairs), true, true).is_err());
+        assert!(!onchain_static_mode(env_of(pairs), true, false).unwrap());
     }
 }

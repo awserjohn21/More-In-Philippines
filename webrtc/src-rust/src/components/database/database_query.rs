@@ -535,16 +535,33 @@ pub async fn release_slot(
     let claims = check_auth_bearer(&req)?;
     let client_id = f64::from(claims.user_id) as i64;
 
-    sqlx::query!(
-        "UPDATE public.lawyer_time_slots
-        SET status = 'cancelled', updated_at = now()
-        WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
-            AND client_id=$4 AND status='pending'",
-        slot.lawyer_id as i64,
-        slot.start_time,
-        slot.end_time,
-        client_id
+    // A hold whose static-address payment has already been seen stays held: the client has
+    // paid, so backing out of the modal (or a stray release) must not hand their slot to
+    // someone else. The booking completes when they return; the hold lasts until the slot.
+    // A released hold's unpaid static-address request is cancelled in the same statement, so
+    // its unique amount is free for the lawyer's next booking at once instead of staying
+    // reserved until it expires. A payment sent after this is not matched to the booking.
+    sqlx::query(
+        "WITH released AS (
+            UPDATE public.lawyer_time_slots
+            SET status = 'cancelled', updated_at = now()
+            WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+                AND client_id=$4 AND status='pending'
+                AND NOT EXISTS (
+                    SELECT 1 FROM public.btcpay_onchain_payments p
+                     WHERE p.slot_id = lawyer_time_slots.id
+                       AND p.watch_status IN ('seen', 'confirmed'))
+            RETURNING id
+        )
+        UPDATE public.btcpay_onchain_payments p
+           SET watch_status = 'cancelled'
+          FROM released r
+         WHERE p.slot_id = r.id AND p.watch_status = 'awaiting'",
     )
+    .bind(slot.lawyer_id as i64)
+    .bind(slot.start_time)
+    .bind(slot.end_time)
+    .bind(client_id)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -968,11 +985,22 @@ pub async fn add_booked_slot(
     // Same validation contract as invoice_id above, against the separate on-chain table
     // (on-chain payments were never linked to `invoices`). Never trust amounts from the
     // body -- the row itself is the source of truth, this just proves ownership.
+    //
+    // A static-address payment (watch_status set, migration 125) must also have been seen by
+    // the paywall's watcher: ownership alone would let a client book with a request they
+    // never paid. It books as 'onchain_static', confirmed only once the payment is; the
+    // watcher confirms a booking made while the payment was merely seen when it confirms.
+    // BTCPay rows (watch_status NULL) keep the ownership-only contract they always had.
+    let mut onchain_tier: Option<String> = None;
+    let mut onchain_confirmed = false;
     if let Some(onchain_payment_id) = slot.onchain_payment_id {
-        let payment = sqlx::query!(
-            "SELECT lawyer_id, client_id FROM btcpay_onchain_payments WHERE id = $1",
-            onchain_payment_id
+        let (payment_lawyer_id, payment_client_id, watch_status) = sqlx::query_as::<
+            _,
+            (i32, Option<i64>, Option<String>),
+        >(
+            "SELECT lawyer_id, client_id, watch_status FROM btcpay_onchain_payments WHERE id = $1",
         )
+        .bind(onchain_payment_id)
         .fetch_optional(pool.get_ref())
         .await
         .map_err(|e| {
@@ -981,17 +1009,30 @@ pub async fn add_booked_slot(
         })?
         .ok_or_else(|| ApiError::NotFound("On-chain payment not found".into()))?;
 
-        if payment.lawyer_id != slot.lawyer_id {
+        if payment_lawyer_id != slot.lawyer_id {
             return Err(ApiError::Forbidden(
                 "On-chain payment does not belong to this lawyer".into(),
             ));
         }
-        if payment.client_id != Some(client_id) {
+        if payment_client_id != Some(client_id) {
             return Err(ApiError::Forbidden(
                 "On-chain payment does not belong to this caller".into(),
             ));
         }
+        if let Some(watch_status) = watch_status.as_deref() {
+            match watch_status {
+                "seen" => {}
+                "confirmed" => onchain_confirmed = true,
+                _ => {
+                    return Err(ApiError::BadRequest(
+                        "On-chain payment has not been received yet".into(),
+                    ))
+                }
+            }
+            onchain_tier = Some("onchain_static".to_string());
+        }
     }
+    let payment_tier = payment_tier.or(onchain_tier);
 
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
@@ -1009,6 +1050,9 @@ pub async fn add_booked_slot(
                 | Some("lawyer_btcpay_lightning_fallback")
                 | Some("lawyer_onchain_fallback")
         );
+    // A static-address payment is auto-verified by the watcher once confirmed. Kept out of the
+    // tier allowlist above because the same tier also covers a payment that is only seen.
+    let auto_confirmed = auto_confirmed || (onchain_confirmed && slot.payment_proof_key.is_none());
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
