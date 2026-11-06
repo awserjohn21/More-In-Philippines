@@ -9,7 +9,8 @@
 #
 # It runs deploy-test.sh as auto-deploy-test.sh does, under the same lock, so a
 # press never deploys over the timer's deploy. deploy-test.sh still refuses a
-# commit that is not on main or whose CI is not green. Deploying the head of
+# commit that is not on main, and one whose CI is not green unless the
+# maintainer ticked "Deploy even if CI isn't green". Deploying the head of
 # main also records it as handled, so the timer does not deploy it again; an
 # older commit stays until the next new commit on main replaces it.
 #
@@ -50,9 +51,15 @@ sha=$(jq -r '.sha // ""' <<<"$body")
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "ignored ${req##*/}: its commit id is not 40 hex characters"
 # The name goes into the journal, which the monitor reads back line by line.
 name=$(jq -r '.name // ""' <<<"$body" | tr -cd '[:alnum:] ._@-' | cut -c1-40)
+skip_ci=()
+skipped=""
+if jq -e '.skip_ci == true' >/dev/null 2>&1 <<<"$body"; then
+  skip_ci=(--skip-ci)
+  skipped=", CI check skipped"
+fi
 
 # Said before the lock, so a press refused below still shows on the page with its commit.
-say "deploying $sha by hand for ${name:-someone}"
+say "deploying $sha by hand for ${name:-someone}$skipped"
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
 # The timer holds the lock for seconds when nothing is new, and for a whole
@@ -61,12 +68,12 @@ flock -w "$LOCK_WAIT" 9 || die "another deploy is running; press Deploy again wh
 
 status=0
 GITWORKSHOP_CACHE="${GITWORKSHOP_CACHE:-$STATE/mirror}" DEPLOY_AS_SELF=1 \
-  "$DEPLOY_CMD" --repo "$repo" --no-chunks "$sha" || status=$?
+  "$DEPLOY_CMD" --repo "$repo" --no-chunks "${skip_ci[@]}" "$sha" || status=$?
 case $status in
   0) head=$(git ls-remote "$(git_url_of "$repo")" refs/heads/main 2>/dev/null | cut -f1) || true
      [[ "$head" != "$sha" ]] || echo "$sha" >"$STATE/deployed"
      say "deployed $sha" ;;
-  3) die "$sha has no green CI result from a maintainer-directed run; nothing was deployed" ;;
+  3) die "$sha has no green CI result from a maintainer-directed run; nothing was deployed (tick \"Deploy even if CI isn't green\" to deploy it anyway)" ;;
   4) die "deploying $sha failed before the server was touched; press Deploy again to retry" ;;
   *) die "deploying $sha ended with $status; the test server may be part-way" ;;
 esac

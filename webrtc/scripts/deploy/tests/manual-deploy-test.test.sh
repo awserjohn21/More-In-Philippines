@@ -116,6 +116,19 @@ t_a_name_cannot_add_a_journal_line() {
   [[ $(grep -c "^==> deployed" "$T/out") -eq 1 ]] || fail "out: $(cat "$T/out")"
 }
 
+t_skip_ci_true_passes_the_flag() {
+  printf '{"action":"deploy-test","sha":"%s","name":"dev3","skip_ci":true}' "$FIRST" >"$T/spool/deploy/e1.json"
+  deploy || fail "exit $?: $(cat "$T/out")" || return 1
+  [[ "$(calls)" == "deploy --repo $T/gw.git --no-chunks --skip-ci $FIRST | as_self=1" ]] || fail "calls: $(calls)" || return 1
+  grep -q "^==> deploying $FIRST by hand for dev3, CI check skipped$" "$T/out" || fail "out: $(cat "$T/out")"
+}
+
+t_anything_but_true_keeps_the_ci_check() {
+  printf '{"action":"deploy-test","sha":"%s","name":"dev3","skip_ci":"yes"}' "$FIRST" >"$T/spool/deploy/e1.json"
+  deploy || return 1
+  [[ "$(calls)" != *--skip-ci* ]] || fail "calls: $(calls)"
+}
+
 t_nothing_to_do_is_quiet_success() {
   deploy || fail "exit $?" || return 1
   [[ -z "$(calls)" ]] || fail "calls: $(calls)"

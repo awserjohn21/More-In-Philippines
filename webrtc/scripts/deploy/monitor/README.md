@@ -97,9 +97,13 @@ writable way out is the buttons' request folder, below.
   signer maintains.
 - **Deploy to test**, on `main` and on every commit in the version history:
   builds that commit and rolls it out as the auto deploy does. An older commit
-  takes the test server back until the next new commit on `main`.
+  takes the test server back until the next new commit on `main`. It refuses
+  a commit without green CI unless "Deploy even if CI isn't green" is ticked
+  (`deploy-test.sh --skip-ci`); the history then says "CI check skipped". The
+  auto deploy never skips it.
 - **Deploy to production** only shows the `deploy-production.sh` command for
   the commit the test server runs, to run from a maintainer's own computer.
+  It checks no CI: it needs only the images the test server's deploy built.
   The mini PC holds no production key (AD.1 in
   `webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md`).
 

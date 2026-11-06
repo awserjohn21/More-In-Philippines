@@ -177,9 +177,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.refused("cancel-all", {}).code, "not_maintainer")
 
     def test_an_online_maintainer_deploys_a_known_commit_to_test(self):
-        self.assertEqual(self.call("deploy-test", {"sha": SHA}), {"sha": SHA})
+        self.assertEqual(self.call("deploy-test", {"sha": SHA}), {"sha": SHA, "skip_ci": False})
         [req] = self.requests("deploy")
         self.assertEqual((req["action"], req["sha"]), ("deploy-test", SHA))
+
+    def test_deploy_carries_the_skip_ci_choice(self):
+        self.call("deploy-test", {"sha": SHA, "skip_ci": True})
+        self.assertIs(self.requests("deploy")[0]["skip_ci"], True)
+
+    def test_deploy_keeps_the_ci_check_by_default(self):
+        self.call("deploy-test", {"sha": SHA})
+        self.assertIs(self.requests("deploy")[0]["skip_ci"], False)
+
+    def test_skip_ci_must_be_true_or_false(self):
+        self.assertEqual(self.refused("deploy-test", {"sha": SHA, "skip_ci": "yes"}).code, "bad_request")
 
     def test_deploy_refuses_a_non_maintainer_a_bad_or_unknown_commit(self):
         self.world.maint["MoreInLaw-Online"] = {STRANGER}

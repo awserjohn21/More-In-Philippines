@@ -160,9 +160,12 @@ class Actions:
         sha = payload.get("sha")
         if not isinstance(sha, str) or not SHA.match(sha):
             raise Refused(400, "bad_request", "A commit id is 40 hex characters.")
+        skip_ci = payload.get("skip_ci", False)
+        if not isinstance(skip_ci, bool):
+            raise Refused(400, "bad_request", "skip_ci is true or false.")
         if not self._maintains(event["pubkey"], self.online_repo):
             raise Refused(403, "not_maintainer", f"Only a maintainer of {self.online_repo} can deploy.")
         if not self.world.has_commit(sha):
             raise Refused(409, "unknown_commit", "That commit is not in the repository.")
-        self._write("deploy", event, {"action": "deploy-test", "sha": sha})
-        return {"sha": sha}
+        self._write("deploy", event, {"action": "deploy-test", "sha": sha, "skip_ci": skip_ci})
+        return {"sha": sha, "skip_ci": skip_ci}
