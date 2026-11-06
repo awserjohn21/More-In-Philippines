@@ -151,4 +151,52 @@ describe('Auth route guards', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with another account' }));
     expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
+
+  describe('a signed-in visitor sent to /login with a redirect', () => {
+    function mountLogin(url: string) {
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route
+              path="/login"
+              element={
+                <GuestOnlyRoute roleFallbacks={{ client: '/home', lawyer: '/admin/dashboard' }} fallbackPath="/">
+                  <div>Guest login</div>
+                </GuestOnlyRoute>
+              }
+            />
+            <Route path="*" element={<LocationDisplay />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    }
+
+    it('goes back to the page that asked, keeping the app prefix', async () => {
+      mockedApi.get.mockResolvedValue({ data: { role: 'client' } });
+      mountLogin('/login?redirect=%2Fapp%2Flawyers%2F7%2Fbookings&role=client');
+
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/app/lawyers/7/bookings'));
+    });
+
+    it('ignores a redirect that leaves the site', async () => {
+      mockedApi.get.mockResolvedValue({ data: { role: 'client' } });
+      mountLogin('/login?redirect=%2F%2Fevil.example%2Fx&role=client');
+
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/home'));
+    });
+
+    it('ignores a redirect meant for another role', async () => {
+      mockedApi.get.mockResolvedValue({ data: { role: 'lawyer', approval_status: 'approved' } });
+      mountLogin('/login?redirect=%2Fapp%2Flawyers%2F7%2Fbookings&role=client');
+
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/dashboard'));
+    });
+
+    it('still sends an unapproved lawyer to their profile', async () => {
+      mockedApi.get.mockResolvedValue({ data: { role: 'lawyer', approval_status: 'pending' } });
+      mountLogin('/login?redirect=%2Fadmin%2Fdashboard&role=lawyer');
+
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/profile'));
+    });
+  });
 });
