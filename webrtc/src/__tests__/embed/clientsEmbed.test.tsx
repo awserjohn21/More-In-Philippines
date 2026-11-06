@@ -57,23 +57,21 @@ beforeEach(() => {
 const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><ClientsPage /></MemoryRouter>);
 
 describe("Clients tab in the embed", () => {
-  it("shows a card per client with consult count and the latest status", async () => {
+  it("shows a row per client with the latest status and consult count", async () => {
     renderAt("/app/admin/clients");
     const maria = (await screen.findByText("Maria Santos")).closest('[data-testid="client-card"]') as HTMLElement;
-    expect(within(maria).getByText("Consults")).toBeInTheDocument();
-    expect(within(maria).getByText("3")).toBeInTheDocument();
-    expect(within(maria).getByText("Details")).toBeInTheDocument();
-    expect(within(maria).getByText("Pending verification")).toBeInTheDocument();
+    expect(maria).toHaveTextContent("Pending verification · 3 consults");
     const juan = screen.getByText("Juan Dela Cruz").closest('[data-testid="client-card"]') as HTMLElement;
     expect(within(juan).getByText("Scheduled")).toBeInTheDocument();
     const paulo = screen.getByText("Paulo Garcia").closest('[data-testid="client-card"]') as HTMLElement;
     expect(within(paulo).getByText("Completed")).toBeInTheDocument();
   });
 
-  it("leaves the page heading to the embedding app", async () => {
+  it("titles the page as the phone app does, without the website heading", async () => {
     renderAt("/app/admin/clients");
     await screen.findAllByTestId("client-card");
     expect(screen.queryByText("Active matters")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Clients" })).toBeInTheDocument();
   });
 
   it("filters the cards by the search box", async () => {

@@ -98,6 +98,15 @@ const renderPage = () =>
     </ThemeProvider>,
   );
 
+const renderInApp = () =>
+  render(
+    <ThemeProvider theme={buildTheme("dark")}>
+      <MemoryRouter initialEntries={["/app/admin/calendar"]}>
+        <LawyerCalendar />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+
 const selectedPanel = () => screen.getByRole("region", { name: "Selected" });
 
 describe("Schedule tab: week planner", () => {
@@ -180,6 +189,14 @@ describe("Schedule tab: week planner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Week" }));
     fireEvent.click(screen.getByRole("button", { name: "Next week" }));
     expect(screen.getByRole("heading", { name: weekTitle(addDays(thisWeek, 7)) })).toBeInTheDocument();
+  });
+
+  it("inside the app, says the week's counts in one line instead of tiles", async () => {
+    setPhone(true);
+    renderInApp();
+    await screen.findByRole("button", { name: /Ramon Bautista, To verify/ });
+    expect(screen.queryByRole("group", { name: "This week" })).toBeNull();
+    expect(screen.getByTestId("count-line")).toHaveTextContent(/1 booked · 1 to verify · .+ blocked/);
   });
 
   it("opens on one day on a phone, and the date cards change the day", async () => {

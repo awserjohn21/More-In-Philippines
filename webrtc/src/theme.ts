@@ -74,12 +74,12 @@ declare module '@mui/material/styles' {
  */
 export function buildTheme(mode: ThemeMode, embed = false): Theme {
   const isDark = mode === 'dark';
-  // Inside the app, only the outer box draws a line; an outlined control inside it would be a second.
-  const tonal = (fill: string, hover: string) => ({
-    borderColor: 'transparent',
-    backgroundColor: fill,
-    '&.Mui-disabled': { borderColor: 'transparent' },
-    '@media (hover: hover)': { '&:hover': { borderColor: 'transparent', backgroundColor: hover } },
+  // Inside the app, an outline button is the phone app's own: clear, with a half-strength line in
+  // its colour. A tinted fill (2026-10-30) made it a second kind of button the phone app lacks.
+  const outline = (tone: string) => ({
+    backgroundColor: 'transparent',
+    borderColor: alpha(tone, 0.5),
+    '@media (hover: hover)': { '&:hover': { backgroundColor: alpha(tone, 0.06), borderColor: alpha(tone, 0.7) } },
   });
 
   // Shadow scale: near-flat. Borders define surfaces; shadows only for
@@ -268,25 +268,27 @@ export function buildTheme(mode: ThemeMode, embed = false): Theme {
               }),
             ...(embed &&
               ownerState.variant === 'outlined' &&
-              tonal(alpha(theme.palette.text.primary, 0.08), alpha(theme.palette.text.primary, 0.14))),
+              outline(
+                ownerState.color && ownerState.color !== 'inherit'
+                  ? theme.palette[ownerState.color].main
+                  : theme.palette.primary.main,
+              )),
           }),
         },
       },
       MuiCard: {
         styleOverrides: {
-          root: {
-            boxShadow: 'none',
-            border: cardBorder,
-          },
+          // The phone app's item card: no line round it, its corners.
+          root: embed ? { boxShadow: 'none', border: 0, borderRadius: 18 } : { boxShadow: 'none', border: cardBorder },
         },
       },
       MuiPaper: {
         styleOverrides: {
           root: ({ theme }) => ({
             backgroundImage: 'none',
-            ...(isDark && { border: `1px solid ${theme.palette.divider}` }),
-            // An accent stripe is drawn as a border too, and must survive inside a dialog or the sheet.
-            ...(embed && { '& .MuiPaper-root:not(.accent-edge)': { border: 0 } }),
+            ...(isDark && !embed && { border: `1px solid ${theme.palette.divider}` }),
+            // The phone app separates with space and hairline rows, never a box's outline.
+            ...(embed && { border: 0 }),
           }),
         },
       },
@@ -298,7 +300,14 @@ export function buildTheme(mode: ThemeMode, embed = false): Theme {
               : theme.palette.text.primary;
             return {
               borderRadius: 4,
-              ...(embed && ownerState.variant === 'outlined' && tonal(alpha(tone, 0.16), alpha(tone, 0.24))),
+              // The phone app's pill: a hairline, no fill, the meaning carried by the text colour.
+              ...(embed && {
+                height: 28,
+                borderRadius: 999,
+                backgroundColor: 'transparent',
+                border: `1px solid ${theme.palette.divider}`,
+                color: ownerState.color && ownerState.color !== 'default' ? tone : theme.palette.text.secondary,
+              }),
             };
           },
         },
@@ -312,9 +321,8 @@ export function buildTheme(mode: ThemeMode, embed = false): Theme {
       },
       MuiAlert: {
         styleOverrides: {
-          root: {
-            borderRadius: 6,
-          },
+          // Inside the app an alert is the phone app's problem panel: tinted, no line, round.
+          root: embed ? { borderRadius: 18, border: 0, padding: '8px 16px' } : { borderRadius: 6 },
           // MUI's own "standard" variant derives its bg/text colour by darkening/
           // lightening `palette[severity].light` (see @mui/material/Alert/Alert.js).
           // Our `.light` tokens are intentionally low-alpha rgba strings for tinted
@@ -329,7 +337,7 @@ export function buildTheme(mode: ThemeMode, embed = false): Theme {
               : undefined;
             if (!palette) return {};
             return {
-              backgroundColor: alpha(palette.main, isDark ? 0.18 : 0.12),
+              backgroundColor: alpha(palette.main, embed ? 0.1 : isDark ? 0.18 : 0.12),
               color: isDark ? palette.main : palette.dark,
               '& .MuiAlert-icon': { color: palette.main },
             };
@@ -365,7 +373,8 @@ export function buildTheme(mode: ThemeMode, embed = false): Theme {
         styleOverrides: {
           paper: ({ theme }) => ({
             boxShadow: dialogShadow,
-            ...(isDark && { borderRadius: 8, border: `1px solid ${theme.palette.divider}` }),
+            ...(isDark && !embed && { borderRadius: 8, border: `1px solid ${theme.palette.divider}` }),
+            ...(embed && { borderRadius: 18 }),
           }),
         },
       },

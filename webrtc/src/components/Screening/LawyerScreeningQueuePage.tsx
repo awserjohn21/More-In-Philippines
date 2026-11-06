@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
+import { embedEmptySx, embedFilterSx, embedTitleSx } from "../Routes/embedPatterns";
 import {
   Alert,
   Box,
@@ -638,8 +639,10 @@ export default function LawyerScreeningQueuePage() {
         </>
       )}
 
+      {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Screening</Typography>}
+
       <Box
-        sx={{
+        sx={embedded ? { mb: 2 } : {
           p: 2,
           mb: 2,
           border: 1,
@@ -653,7 +656,8 @@ export default function LawyerScreeningQueuePage() {
           direction={{ xs: "column", md: "row" }}
           spacing={1.5}
           useFlexGap
-          sx={{ flexWrap: "wrap", alignItems: { md: "center" } }}
+          // A wrapping column takes the pill row's full length as its width, wider than a phone.
+          sx={{ flexWrap: embedded ? "nowrap" : "wrap", alignItems: { md: "center" }, minWidth: 0 }}
         >
           <TextField
             size="small"
@@ -664,20 +668,37 @@ export default function LawyerScreeningQueuePage() {
             onChange={(event) => setSearchQuery(event.target.value)}
             sx={{ flex: { md: 1 }, minWidth: { xs: "100%", md: 300 }, maxWidth: { md: 480 } }}
           />
-          <Button
-            variant="outlined"
-            color="inherit"
-            onClick={() => setSearchQuery("")}
-            disabled={!searchQuery.trim()}
-            sx={{ whiteSpace: "nowrap" }}
-          >
-            Clear
-          </Button>
+          {/* In the app a search field clears itself, as on the phone; no separate button. */}
+          {!embedded && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => setSearchQuery("")}
+              disabled={!searchQuery.trim()}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Clear
+            </Button>
+          )}
 
           {/* Divider between search and filter group on desktop */}
           <Box sx={{ display: { xs: "none", md: "block" }, width: "1px", height: 32, bgcolor: "divider", mx: 0.5 }} />
 
-          {STATUS_FILTERS.map((filter) => {
+          {embedded && (
+            <Box role="group" aria-label="Status" sx={{ display: "flex", gap: 1, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
+              {STATUS_FILTERS.map((filter) => (
+                <Button
+                  key={filter.value}
+                  aria-pressed={activeFilter === filter.value}
+                  onClick={() => setActiveFilter(filter.value)}
+                  sx={embedFilterSx(activeFilter === filter.value)}
+                >
+                  {filter.label} {counts[filter.value]}
+                </Button>
+              ))}
+            </Box>
+          )}
+          {!embedded && STATUS_FILTERS.map((filter) => {
             const isActive = activeFilter === filter.value;
             const buttonColor = getFilterButtonColor(filter.value);
 
@@ -782,7 +803,7 @@ export default function LawyerScreeningQueuePage() {
                         </Typography>
                       </Stack>
 
-                      <Divider />
+                      {!embedded && <Divider />}
 
                       {isLegacy ? (
                         <Typography variant="body2" color="text.secondary">
@@ -832,12 +853,12 @@ export default function LawyerScreeningQueuePage() {
                         View application
                       </Link>
 
-                      <Stack spacing={0.75}>
+                      <Stack spacing={0.75} direction={embedded ? "row" : "column"} sx={embedded ? { "& > *": { flex: 1, minHeight: 48 } } : undefined}>
                         {item.status === "pending" ? (
                           <>
                             <Button
                               size="small"
-                              color="success"
+                              color={embedded ? "primary" : "success"}
                               variant="contained"
                               onClick={() => decide(item, "approved", noteValue)}
                               disabled={isProcessing || isOpening}
@@ -849,7 +870,7 @@ export default function LawyerScreeningQueuePage() {
                             <Button
                               size="small"
                               color="error"
-                              variant="contained"
+                              variant={embedded ? "outlined" : "contained"}
                               onClick={() => decide(item, "rejected", noteValue)}
                               disabled={isProcessing || isOpening}
                               aria-label={`Deny request #${item.id}`}
@@ -930,7 +951,10 @@ export default function LawyerScreeningQueuePage() {
         />
       )}
 
-      {!loading && filteredItems.length === 0 && (
+      {!loading && filteredItems.length === 0 && embedded && (
+        <Typography sx={embedEmptySx}>No requests found for this filter.</Typography>
+      )}
+      {!loading && filteredItems.length === 0 && !embedded && (
         <Alert severity="info" sx={{ mt: 2 }}>
           No requests found for this filter.
         </Alert>

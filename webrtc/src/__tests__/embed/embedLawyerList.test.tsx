@@ -139,6 +139,7 @@ describe("EmbedLawyerList", () => {
 
   it("says the list is sorted near you once location is known", () => {
     setup({ nearYou: true });
-    expect(screen.getByText("Near you")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: /available · near you$/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Lawyers" })).toBeInTheDocument();
   });
 });

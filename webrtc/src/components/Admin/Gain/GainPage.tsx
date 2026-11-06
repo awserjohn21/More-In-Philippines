@@ -13,7 +13,9 @@ import { PAYWALL_SERVER_URL } from '../../../config/api';
 import { CollapsibleSection } from '../../Utils/LawyerPrimitives';
 import MonthlyProBonoCodeManager from '../../ProfileSettings/components/ProBonoCodeManager';
 import { useIsEmbedded } from '../../../hooks/useAppNavigate';
+import { embedRowsSx, embedSectionSx, embedTitleSx } from '../../Routes/embedPatterns';
 import { usePageTitle } from '../../Chat/unreadTitle';
+import { EmbedRowSkeletons } from '../../Routes/EmbedSkeletons';
 
 interface OnchainPayment {
   payment_id: number;
@@ -106,6 +108,7 @@ export default function GainPage() {
     <Box sx={{ minHeight: embedded ? 'auto' : '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
         <Container maxWidth={false} sx={{ maxWidth: 1100, py: embedded ? 2 : { xs: 3, md: 4 }, px: embedded ? 2 : undefined }}>
+          {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 1 }]}>Gain</Typography>}
           {!embedded && <>
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.18em' }}>
             Payout &amp; Pro Bono
@@ -117,9 +120,13 @@ export default function GainPage() {
 
           {/* Pro-bono quota + generator — real, reused from Profile settings */}
           <Box sx={{ mb: 4 }}>
-            <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-              Pro Bono
-            </Typography>
+            {embedded ? (
+              <Typography component="h2" sx={[embedSectionSx, { mb: 1 }]}>Pro Bono</Typography>
+            ) : (
+              <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+                Pro Bono
+              </Typography>
+            )}
             {lawyerId !== null ? (
               <MonthlyProBonoCodeManager lawyerId={lawyerId} />
             ) : (
@@ -131,21 +138,18 @@ export default function GainPage() {
           {/* Discreet payment log — collapsed by default, no aggregate/total
               ever rendered, per the brief's non-negotiable rule. */}
           {embedded ? (
-            <Box component="section" role="region" aria-label="Payment Log" sx={{ display: 'grid', gap: 1.25 }}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '1.4rem', fontWeight: 600 }}>Payment Log</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.1em' }}>Latest 5</Typography>
-              </Box>
+            <Box component="section" role="region" aria-label="Payment Log" sx={{ display: 'grid', gap: 1 }}>
+              <Typography component="h2" sx={[embedSectionSx, { mt: 0 }]}>Payment Log · latest 5</Typography>
               {paymentsLoading ? (
-                <Skeleton variant="rounded" height={92} />
+                <EmbedRowSkeletons count={2} />
               ) : paymentsError ? (
                 <Alert severity="error">{paymentsError}</Alert>
               ) : payments.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No payments yet.</Typography>
               ) : (
-                <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '8px', px: 1.75 }}>
-                  {payments.map((p, i) => (
-                    <Box key={p.payment_id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.5, borderTop: i ? '1px solid' : 0, borderColor: 'divider' }}>
+                <Box sx={embedRowsSx}>
+                  {payments.map((p) => (
+                    <Box key={p.payment_id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minHeight: 56, py: 1 }}>
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography sx={{ fontSize: 13, fontWeight: 600, color: STATUS_TONE[p.status], textTransform: 'capitalize' }}>{p.status}</Typography>
                         <Typography noWrap sx={{ fontFamily: '"DM Mono", monospace', fontSize: 12, color: 'text.secondary' }}>
