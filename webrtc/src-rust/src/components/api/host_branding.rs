@@ -5,12 +5,14 @@
 //! does not force a `.sqlx/` regeneration on every branch that builds this.
 
 use actix_web::{web, HttpRequest, HttpResponse};
+use serde::Deserialize;
 use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::brand_icon::{display_logo, BrandColors, ThemeMode};
 use crate::components::structs::host_branding::{
     check_icon_png, decode_data_url, validate_banner_headline, validate_banner_image,
     validate_color, validate_icon_bg, validate_icon_key, validate_logo_data_url,
@@ -93,20 +95,68 @@ fn bad_field(code: &'static str, message: String) -> ApiError {
     }
 }
 
+/// `logo_kind, logo_data_url, accent, sidebar, highlight, icon_bg_light, icon_bg_dark`.
+type LogoRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// What the logo URL returns: the stored image, or an icon already drawn on its tile.
+fn served_logo(row: &LogoRow, mode: ThemeMode) -> Option<(String, Vec<u8>)> {
+    let (kind, logo, accent, sidebar, highlight, light, dark) = row;
+    let (mime, bytes) = logo.as_deref().and_then(decode_data_url)?;
+    let colors = BrandColors {
+        accent: accent.as_deref(),
+        sidebar: sidebar.as_deref(),
+        highlight: highlight.as_deref(),
+    };
+    let token = match mode {
+        ThemeMode::Light => light,
+        ThemeMode::Dark => dark,
+    };
+    Some(display_logo(
+        kind,
+        mime,
+        bytes,
+        token.as_deref(),
+        &colors,
+        mode,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct LogoQuery {
+    mode: Option<String>,
+}
+
 /// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`.
-pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
-    let logo: Option<String> =
-        sqlx::query_scalar("SELECT logo_data_url FROM host_branding WHERE id = 1")
-            .fetch_optional(pool.get_ref())
-            .await
-            .map_err(|e| {
-                error!(error = ?e, "[HOST_BRANDING] failed to load logo");
-                ApiError::Db(e)
-            })?
-            .flatten();
-    let (mime, bytes) = logo
-        .as_deref()
-        .and_then(decode_data_url)
+/// Relays have no theme, so they get the light tile; `?mode=dark` is for the mobile app.
+pub async fn get_host_branding_logo(
+    pool: web::Data<PgPool>,
+    query: web::Query<LogoQuery>,
+) -> Result<HttpResponse, ApiError> {
+    let row: Option<LogoRow> = sqlx::query_as(
+        "SELECT logo_kind, logo_data_url, accent_color, sidebar_color, highlight_color, \
+                icon_bg_light, icon_bg_dark FROM host_branding WHERE id = 1",
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[HOST_BRANDING] failed to load logo");
+        ApiError::Db(e)
+    })?;
+    let mode = match query.mode.as_deref() {
+        Some("dark") => ThemeMode::Dark,
+        _ => ThemeMode::Light,
+    };
+    let (mime, bytes) = row
+        .as_ref()
+        .and_then(|r| served_logo(r, mode))
         .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
     Ok(HttpResponse::Ok()
         .insert_header(("Content-Type", mime))
@@ -298,4 +348,71 @@ pub async fn update_host_branding(
     .await;
 
     Ok(HttpResponse::Ok().json(load(pool.get_ref()).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    fn icon_data_url() -> String {
+        let img = image::RgbaImage::from_fn(40, 40, |x, y| {
+            let inside = (10..30).contains(&x) && (10..30).contains(&y);
+            image::Rgba([255, 255, 255, if inside { 255 } else { 0 }])
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png)
+        )
+    }
+
+    fn row(kind: &str, light: Option<&str>, dark: Option<&str>) -> LogoRow {
+        (
+            kind.into(),
+            Some(icon_data_url()),
+            Some("#1f6f78".into()),
+            None,
+            None,
+            light.map(String::from),
+            dark.map(String::from),
+        )
+    }
+
+    fn corner(png: &[u8]) -> [u8; 3] {
+        let px = image::load_from_memory(png).unwrap().to_rgba8();
+        let p = px.get_pixel(1, 1).0;
+        [p[0], p[1], p[2]]
+    }
+
+    #[test]
+    fn an_image_logo_is_served_as_uploaded() {
+        let (mime, bytes) = served_logo(&row("image", None, None), ThemeMode::Light).unwrap();
+        let (stored_mime, stored) = decode_data_url(&icon_data_url()).unwrap();
+        assert_eq!((mime, bytes), (stored_mime, stored));
+    }
+
+    #[test]
+    fn an_icon_is_served_rendered_on_the_light_tile_by_default() {
+        let (mime, bytes) =
+            served_logo(&row("icon", None, Some("black")), ThemeMode::Light).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(corner(&bytes), [0x1f, 0x6f, 0x78]);
+    }
+
+    #[test]
+    fn the_dark_mode_tile_uses_the_dark_token() {
+        let (_, bytes) =
+            served_logo(&row("icon", Some("white"), Some("black")), ThemeMode::Dark).unwrap();
+        assert_eq!(corner(&bytes), [0, 0, 0]);
+    }
+
+    #[test]
+    fn no_logo_means_nothing_to_serve() {
+        let mut r = row("icon", None, None);
+        r.1 = None;
+        assert!(served_logo(&r, ThemeMode::Light).is_none());
+    }
 }
