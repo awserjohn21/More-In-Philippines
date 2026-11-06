@@ -204,9 +204,13 @@ commits after it keep their ids; only the rewritten old commits are new.
 - **Readers** run once per clone:
   `git fetch origin 'refs/replace/*:refs/replace/*'`. A plain clone, and the
   website, still start at the single commit.
-- **Not verified:** that ngit and the grasp servers accept `refs/replace/*`
-  and a push of this size. Rehearse on `autodrafter-test` before the team
-  repository.
+- **Tried 2026-11-06 on `autodrafter-test`, as dev3: ngit rejects
+  `refs/replace/*`.** The full push ran 7 min 55 s and ended "failed to push to
+  any git server"; a one-commit replace ref with no new files was refused the
+  same way in 20 s, so the ref type is the cause, not the size. Nothing changed
+  on the test repository (`main` only). The grasp servers hold branches and
+  tags. So option C as built cannot be published through ngit; see the state
+  log for what was decided next.
 
 ## Part B: The migration, step by step
 
