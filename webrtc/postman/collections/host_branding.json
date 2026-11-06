@@ -2657,7 +2657,7 @@
               "pm.test(\"Icon settings are returned\", function () {",
               "    const b = pm.response.json();",
               "    pm.expect(b.logo_kind).to.eql(\"icon\");",
-              "    pm.expect([b.icon_tile_bg, b.icon_tile_ink, b.icon_ink_light, b.icon_ink_dark]).to.eql([\"white\", \"light\", \"accent\", \"auto\"]);",
+              "    pm.expect([b.icon_tile_bg, b.icon_tile_ink, b.icon_ink_light, b.icon_ink_dark]).to.eql([\"sidebar_dark\", \"light\", \"accent\", \"auto\"]);",
               "});"
             ],
             "type": "text/javascript",
@@ -2690,7 +2690,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"logo_kind\": \"icon\",\n    \"logo_data_url\": \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAF0lEQVR4nGNgGAUY4D8BMGrAyDBgBAIAGmr/AV8iCRIAAAAASUVORK5CYII=\",\n    \"icon_tile_bg\": \"white\",\n    \"icon_tile_ink\": \"light\",\n    \"icon_ink_light\": \"accent\",\n    \"icon_ink_dark\": \"auto\"\n}",
+          "raw": "{\n    \"logo_kind\": \"icon\",\n    \"logo_data_url\": \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAF0lEQVR4nGNgGAUY4D8BMGrAyDBgBAIAGmr/AV8iCRIAAAAASUVORK5CYII=\",\n    \"icon_tile_bg\": \"sidebar_dark\",\n    \"icon_tile_ink\": \"light\",\n    \"icon_ink_light\": \"accent\",\n    \"icon_ink_dark\": \"auto\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -2723,7 +2723,7 @@
               "    const b = pm.response.json();",
               "    pm.expect(b.logo_kind).to.eql(\"icon\");",
               "    pm.expect(b.icon_ink_light).to.eql(\"accent\");",
-              "    pm.expect(b.icon_tile_bg).to.eql(\"white\");",
+              "    pm.expect(b.icon_tile_bg).to.eql(\"sidebar_dark\");",
               "    pm.expect(b.icon_tile_ink).to.eql(\"light\");",
               "});"
             ],
