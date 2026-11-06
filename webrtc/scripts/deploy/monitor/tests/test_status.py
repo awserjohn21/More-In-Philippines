@@ -244,6 +244,55 @@ class Pipeline(Base):
         self.assertEqual(state["deploys"][0]["duration_secs"], 600)
 
 
+def manual_run(sha, start, minutes=10, name="dev3"):
+    """The deploy button's run: its own unit, and a "by hand" line in place of the timer's."""
+    out = []
+    for r in deployed_run(sha, start, minutes):
+        m = r["MESSAGE"]
+        if m.startswith("==> new commit on main"):
+            r = {**r, "MESSAGE": f"==> deploying {sha} by hand for {name}"}
+        elif r["SYSLOG_IDENTIFIER"] == "systemd":
+            r = {**r, "MESSAGE": m.replace("autodeploy.service", "autodeploy-manual.service")}
+        out.append(r)
+    return out
+
+
+class ManualDeploys(Base):
+    def test_a_deploy_by_hand_is_in_the_history_with_who_asked(self):
+        manual = parse_runs(manual_run(OLD, "2026-10-30T09:40:00+08:00"), unit="autodeploy-manual.service")
+        snap = self.snap(deployed_run(HEAD, "2026-10-30T09:00:00+08:00"), ci("ci-success.json"),
+                         test_version="v0.9.0-650-g8636f40a", manual_runs=manual)
+        d = self.state(snap)["deploys"][0]
+        self.assertEqual((d["sha"], d["result"], d["by"]), (OLD, "deployed", "by hand, for dev3"))
+        self.assertEqual(d["duration_secs"], 600)
+
+    def test_going_back_by_hand_is_not_called_stuck(self):
+        # The timer has handled HEAD and idles; the test server runs OLD because someone chose it.
+        manual = parse_runs(manual_run(OLD, "2026-10-30T09:40:00+08:00"), unit="autodeploy-manual.service")
+        records = deployed_run(HEAD, "2026-10-30T09:20:00+08:00") + idle_run("2026-10-30T09:58:00+08:00")
+        state = self.state(self.snap(records, ci("ci-success.json"), test_version="v0.9.0-650-g8636f40a",
+                                     manual_runs=manual))
+        status = state["servers"]["test"]["status"]
+        self.assertEqual(status["key"], "held")
+        self.assertIn("8636f40a", status["label"])
+        self.assertNotIn("sudo rm", self.warning_texts(state))
+        self.assertNotEqual(state["pipeline"]["state"], "stuck")
+
+    def test_without_a_deploy_by_hand_the_same_picture_is_still_stuck(self):
+        records = deployed_run(HEAD, "2026-10-30T09:20:00+08:00") + idle_run("2026-10-30T09:58:00+08:00")
+        state = self.state(self.snap(records, ci("ci-success.json"), test_version="v0.9.0-650-g8636f40a"))
+        self.assertEqual(state["servers"]["test"]["status"]["key"], "stuck")
+
+    def test_a_running_deploy_by_hand_shows_on_the_test_server(self):
+        manual = parse_runs(manual_run(OLD, "2026-10-30T09:55:00+08:00", minutes=20)[:3], unit="autodeploy-manual.service")
+        snap = self.snap(idle_run("2026-10-30T09:58:00+08:00"), ci("ci-success.json"),
+                         test_version="v0.9.0-651-g4f6dc925", manual_runs=manual)
+        status = self.state(snap)["servers"]["test"]["status"]
+        self.assertEqual(status["key"], "deploying")
+        self.assertIn("8636f40a", status["label"])
+        self.assertIn("by hand", status["label"])
+
+
 def failed_run(sha, start):
     s = at(start)
     t = lambda m: (s + timedelta(minutes=m)).isoformat()

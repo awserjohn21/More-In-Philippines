@@ -1,0 +1,16 @@
+# Runs ci-cancel.sh for the deploy monitor's Cancel requests (started by
+# deploymon-ci.path). As autodeploy because it is already in the docker group,
+# which reaching into the CI coordinator needs; no Google key is involved.
+[Unit]
+Description=Cancel the CI runs stopped on the deploy monitor
+After=docker.service
+
+[Service]
+Type=oneshot
+User=autodeploy
+Group=autodeploy
+ExecStart=/home/autodeploy/deploy/ci-cancel.sh
+TimeoutStartSec=2min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
