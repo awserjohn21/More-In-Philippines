@@ -487,8 +487,9 @@ icon/logo), editable by the Host from the dashboard.
   'white' (migration 127)
 - CHECK: icon_ink_light, icon_ink_dark each NULL or one of 'auto', 'accent', 'sidebar', 'highlight',
   'black', 'white' (migration 128)
-- CHECK: icon_tile_bg NULL or one of 'accent', 'sidebar', 'highlight', 'black', 'white'; icon_tile_ink
-  NULL or one of 'light', 'dark' (migration 129)
+- CHECK: icon_tile_bg NULL or one of 'accent', 'sidebar', 'highlight', their dark-mode shades
+  'accent_dark', 'sidebar_dark', 'highlight_dark', 'black', 'white'; icon_tile_ink NULL or one of
+  'light', 'dark' (migration 129)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -512,7 +513,9 @@ icon/logo), editable by the Host from the dashboard.
 >
 > `icon_tile_bg` and `icon_tile_ink` define the one logo shown outside the app (relay picture, mobile
 > app, stamped documents): the icon on a palette-colour tile, drawn in the light-surface or dark-surface
-> icon colour. NULL means an accent tile and the dark-surface colour. `icon_bg_light` and
+> icon colour. NULL means an accent tile and the dark-surface colour. A `_dark` background is the
+> dark-mode shade of that palette colour, which differs from the light one only where the colour is
+> left at its built-in default. `icon_bg_light` and
 > `icon_bg_dark` (migration 127) are **unused since migration 129** and kept until a later migration
 > drops them, one deploy after the last code that read them.
 >
