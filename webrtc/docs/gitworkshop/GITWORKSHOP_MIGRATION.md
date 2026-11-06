@@ -180,6 +180,34 @@ branches (VD 3.1, step 5).
 
 ---
 
+### Attaching the old history
+
+**Decided by the user on 2026-11-06, reversing the section above.** The old
+`main` is rewritten so every author and committer is an npub, and grafted
+under the single commit: `git log` and `git blame` then run through it into
+the old commits for anyone who fetches replace refs. The single commit and the
+commits after it keep their ids; only the rewritten old commits are new.
+
+- **Tool:** `webrtc/scripts/gitworkshop/import-history.sh [--push] <old-repo>
+  <old-tip> <nostr-url|folder>`. The old tip is `a63c49e2` (the archive's
+  `main` on 2026-10-29): its files equal the single commit's `7e74f38`, which
+  the script checks, so blame credits no line to the single commit.
+- **Who is which npub:** `webrtc/gitworkshop-history-authors.txt` (gitignored;
+  `.example` committed), one `<email> <npub>` per line, every one of the 28
+  emails, non-people included. The run lists the missing ones and writes
+  nothing.
+- **What changes in the commits:** names and emails become npubs. Trees,
+  messages and dates stay. GitHub's signatures are dropped, which makes 169
+  signed twins one commit each: 2,549 commits become 2,380. **Messages are not
+  scrubbed**: `Merge pull request ... from <user>/...` and `Co-authored-by:`
+  lines still name people.
+- **Readers** run once per clone:
+  `git fetch origin 'refs/replace/*:refs/replace/*'`. A plain clone, and the
+  website, still start at the single commit.
+- **Not verified:** that ngit and the grasp servers accept `refs/replace/*`
+  and a push of this size. Rehearse on `autodrafter-test` before the team
+  repository.
+
 ## Part B: The migration, step by step
 
 ### Phase 0: Decide
