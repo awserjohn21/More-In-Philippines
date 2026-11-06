@@ -15,6 +15,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
+from .actions import MAX_BODY, Actions, Refused
 from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
@@ -45,6 +46,10 @@ def env(name, default):
 
 def repo_name(nostr_url):
     return nostr_url.rstrip("/").rsplit("/", 1)[-1]
+
+
+def repo_owner(nostr_url):
+    return decode_npub(nostr_url.removeprefix("nostr://").split("/", 1)[0])
 
 
 class Config:
@@ -78,6 +83,8 @@ class Config:
         self.audit_key = Path(env("AUDIT_KEY_FILE", "/secrets/deploy-monitor.json"))
         self.gcp_project = env("GCP_PROJECT", "white-list-504802-c8")
         self.deploy_sa = env("DEPLOY_SA", "cd-deployer@white-list-504802-c8.iam.gserviceaccount.com")
+        # Where the buttons' requests go for the host's helpers; without it the buttons are off.
+        self.requests = Path(env("REQUESTS_DIR", "/requests"))
 
 
 class CiWatcher(threading.Thread):
@@ -165,6 +172,8 @@ class Monitor:
         self.stream = RelayStream(self.stream_command, self.on_ci_event)
         self.runs = []
         self.audit_cache = {}
+        self.repo_owners = {repo_name(u): repo_owner(u) for u in (cfg.repo, cfg.offline_repo)}
+        self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo))
         self.audit = None
         if cfg.audit_key.is_file():
             try:
@@ -199,7 +208,8 @@ class Monitor:
         self.dirty.set()
 
     def current(self):
-        return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status()}
+        return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status(),
+                "actions": {"enabled": self.actions.enabled()}}
 
     def job_steps(self, run_id, job):
         if not (run_id and job):
@@ -262,7 +272,9 @@ class Monitor:
 
     def refresh_maintainers(self, shown):
         found = dict(self.maintainers)
-        for owner, repo in {(o, r) for _, o, r in shown.values() if o}:
+        # The two monitored repositories always, since the buttons ask about them with no PR shown.
+        repos = {(o, r) for _, o, r in shown.values() if o} | {(o, r) for r, o in self.repo_owners.items()}
+        for owner, repo in repos:
             events = nak_events(["nak", "req", "-k", "30617", "-a", owner, "-d", repo, *self.cfg.lookup_relays])
             if events:
                 found[(owner, repo)] = repo_maintainers(max(events, key=lambda e: e["created_at"]))
@@ -406,6 +418,31 @@ class Monitor:
             clock.sleep(max(self.cfg.poll_secs - (clock.monotonic() - started), 1))
 
 
+class ActionWorld:
+    """What the buttons' checks ask of the monitor (see actions.Actions)."""
+
+    def __init__(self, monitor):
+        self.m = monitor
+
+    def maintainers(self, repo):
+        owner = self.m.repo_owners.get(repo)
+        if owner is None:
+            return frozenset()
+        return self.m.maintainers.get((owner, repo))
+
+    def run(self, run_id):
+        return next((r for r in self.m.board.running() if r["id"] == run_id), None)
+
+    def running_runs(self):
+        return self.m.board.running()
+
+    def has_commit(self, sha):
+        return self.m.repo.has(sha)
+
+    def name(self, pubkey):
+        return self.m.names.get(pubkey)
+
+
 def handler_for(monitor):
     class Handler(BaseHTTPRequestHandler):
         def send(self, code, body, ctype):
@@ -433,6 +470,29 @@ def handler_for(monitor):
                 self.send(200, b"ok\n", "text/plain")
             else:
                 self.send(404, b"not found\n", "text/plain")
+
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            try:
+                if not path.startswith("/api/actions/"):
+                    raise Refused(404, "not_found", "Not found.")
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > MAX_BODY:
+                    raise Refused(413, "too_large", "The request is too large.")
+                body = self.rfile.read(length) if length else b""
+                # The browser signs the URL it sees, so it is rebuilt from the Host it used.
+                url = f"http://{self.headers.get('Host', '')}{path}"
+                result = monitor.actions.handle(path.removeprefix("/api/actions/"),
+                                                self.headers.get("Authorization"), url, body)
+                self.send(202, json.dumps(result).encode(), "application/json")
+            except Refused as e:
+                if e.status == 413:
+                    self.close_connection = True
+                self.send(e.status, json.dumps(e.body()).encode(), "application/json")
+            except Exception:  # a handler error answers 500; the monitor keeps running
+                log.exception("action %s failed", path)
+                self.send(500, json.dumps({"error": "The monitor could not take the request.",
+                                           "code": "internal", "details": None}).encode(), "application/json")
 
         def stream(self):
             self.send_response(200)

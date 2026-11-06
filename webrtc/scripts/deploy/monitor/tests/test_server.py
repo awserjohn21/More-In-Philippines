@@ -1,10 +1,12 @@
 import json
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from deploymon.server import Hub, handler_for
+from deploymon.actions import Refused
+from deploymon.server import ActionWorld, Hub, handler_for
 
 
 class HubTest(unittest.TestCase):
@@ -36,10 +38,35 @@ class HubTest(unittest.TestCase):
         self.assertEqual(json.loads(got[0][1]), {"b": 2})
 
 
+class ActionWorldTest(unittest.TestCase):
+    def test_maintainers_are_those_of_the_configured_owners_repository(self):
+        m = type("M", (), {})()
+        m.repo_owners = {"MoreInLaw-Online": "own"}
+        m.maintainers = {("own", "MoreInLaw-Online"): {"me"}, ("someone-else", "MoreInLaw-Online"): {"them"}}
+        world = ActionWorld(m)
+        self.assertEqual(world.maintainers("MoreInLaw-Online"), {"me"})
+        # Not monitored: nobody may act on it, rather than "not read yet".
+        self.assertEqual(world.maintainers("autodrafter-test"), frozenset())
+        m.maintainers = {}
+        self.assertIsNone(world.maintainers("MoreInLaw-Online"))
+
+
+class FakeActions:
+    def __init__(self):
+        self.calls = []
+
+    def handle(self, name, header, url, body):
+        self.calls.append((name, header, url, body))
+        if not header:
+            raise Refused(401, "auth_missing", "Sign the request with your Nostr extension.")
+        return {"runs": ["r1"], "skipped": 0}
+
+
 class FakeMonitor:
     def __init__(self):
         self.hub = Hub()
         self.hub.publish({"hello": "world"})
+        self.actions = FakeActions()
 
     def job_steps(self, run, job):
         return [{"name": "Install", "state": "success", "secs": 1.0, "lines": ["ok"]}] if (run, job) == ("r1", "build") else None
@@ -84,6 +111,35 @@ class Endpoints(unittest.TestCase):
 
     def test_health_returns_both_servers_parts(self):
         self.assertEqual(self.get_json("/api/health"), {"test": [{"key": "api"}], "production": None})
+
+    def post(self, path, body, headers=None):
+        req = urllib.request.Request(f"{self.base}{path}", data=body, method="POST", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    def test_a_signed_action_is_accepted_with_202(self):
+        status, body = self.post("/api/actions/cancel", b'{"run":"r1"}', {"Authorization": "Nostr abc"})
+        self.assertEqual((status, body), (202, {"runs": ["r1"], "skipped": 0}))
+        name, header, url, raw = self.monitor.actions.calls[0]
+        self.assertEqual((name, header, raw), ("cancel", "Nostr abc", b'{"run":"r1"}'))
+        # The browser signs the URL it sees, so the monitor rebuilds it from the Host header.
+        self.assertEqual(url, f"{self.base}/api/actions/cancel")
+
+    def test_a_refused_action_answers_with_the_error_shape(self):
+        status, body = self.post("/api/actions/cancel", b"{}")
+        self.assertEqual(status, 401)
+        self.assertEqual(body, {"error": "Sign the request with your Nostr extension.", "code": "auth_missing", "details": None})
+
+    def test_an_oversized_body_is_refused_unread(self):
+        status, body = self.post("/api/actions/cancel", b"x" * 5000, {"Authorization": "Nostr abc"})
+        self.assertEqual((status, body["code"]), (413, "too_large"))
+        self.assertEqual(self.monitor.actions.calls, [])
+
+    def test_post_elsewhere_is_a_404(self):
+        self.assertEqual(self.post("/api/state", b"{}")[0], 404)
 
     @staticmethod
     def next_data(r):
