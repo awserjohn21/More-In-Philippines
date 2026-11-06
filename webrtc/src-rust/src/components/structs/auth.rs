@@ -229,6 +229,10 @@ pub struct PendingLawyerItem {
     /// latest badge-request lifecycle event for this lawyer, if any. One of
     /// "pending" / "rejected" / `None` (never requested, or already badged).
     pub badge_request_status: Option<String>,
+    /// The phone's own screening of the latest submission's affidavit, read from its signed
+    /// manifest. Self-reported, never checked by the server; `None` for older phones.
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
 }
 
 /// How many lawyers are in each approval state, for the list's filter tabs.
