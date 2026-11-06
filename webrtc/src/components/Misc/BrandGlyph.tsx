@@ -1,5 +1,4 @@
 import type { ElementType } from 'react';
-import { Box } from '@mui/material';
 import BalanceIcon from '@mui/icons-material/Balance';
 import GavelIcon from '@mui/icons-material/Gavel';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
@@ -8,6 +7,7 @@ import ShieldIcon from '@mui/icons-material/Shield';
 import PolicyIcon from '@mui/icons-material/Policy';
 import WorkspacesIcon from '@mui/icons-material/Workspaces';
 import BrandMark from './BrandMark';
+import BrandLogoImage from './BrandLogoImage';
 import { useBrandingState } from '../States/BrandingState';
 
 /** Keys must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. An unknown
@@ -35,16 +35,9 @@ export default function BrandGlyph({ size = 22, color }: { size?: number; color?
   const Icon = BRAND_ICONS[branding.icon_key ?? ''] ?? BrandMark;
 
   if (branding.logo_data_url) {
-    return (
-      <Box
-        component="img"
-        src={branding.logo_data_url}
-        alt=""
-        // Height-bound, not cropped: a wide wordmark stays legible beside the text. The cap on
-        // width stops an extreme aspect ratio from pushing the rest of the bar off-screen.
-        sx={{ height: size, maxWidth: size * 5, objectFit: 'contain', display: 'block', flexShrink: 0 }}
-      />
-    );
+    // Height-bound, not cropped: a wide wordmark stays legible beside the text. The cap on
+    // width stops an extreme aspect ratio from pushing the rest of the bar off-screen.
+    return <BrandLogoImage src={branding.logo_data_url} height={size} maxWidth={size * 5} />;
   }
   return <Icon sx={{ fontSize: size, color, flexShrink: 0 }} />;
 }

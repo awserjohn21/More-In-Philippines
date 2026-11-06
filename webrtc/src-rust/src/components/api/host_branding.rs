@@ -12,8 +12,8 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::host_branding::{
-    decode_data_url, validate_banner_headline, validate_banner_image, validate_color,
-    validate_icon_key, validate_logo_data_url, validate_privacy_contact_email,
+    decode_data_url, served_logo_csp, validate_banner_headline, validate_banner_image,
+    validate_color, validate_icon_key, validate_logo_data_url, validate_privacy_contact_email,
     validate_privacy_contact_name, validate_privacy_org_address, validate_privacy_org_name,
     validate_product_name, validate_welcome_line, HostBrandingResponse, UpdateHostBrandingRequest,
 };
@@ -63,7 +63,11 @@ pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpRespo
         .as_deref()
         .and_then(decode_data_url)
         .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
-    Ok(HttpResponse::Ok()
+    let mut resp = HttpResponse::Ok();
+    if let Some(csp) = served_logo_csp(&mime) {
+        resp.insert_header(("Content-Security-Policy", csp));
+    }
+    Ok(resp
         .insert_header(("Content-Type", mime))
         .insert_header(("Cache-Control", "public, max-age=300"))
         .insert_header(("X-Content-Type-Options", "nosniff"))

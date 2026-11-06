@@ -12,6 +12,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { useBrandingState, useProductName } from "../../States/BrandingState";
 import { StatusPill } from "../../SuperAdmin/hostChrome";
+import BrandLogoImage from "../../Misc/BrandLogoImage";
 
 const ROLE_LINE: Record<string, string> = {
     host: "Host of this deployment",
@@ -65,7 +66,7 @@ export default function BadgeIdCard({
                 }}
             >
                 {logo ? (
-                    <Box component="img" src={logo} alt="" sx={{ width: 32, height: 32, borderRadius: 1, objectFit: "contain", bgcolor: "#fff" }} />
+                    <BrandLogoImage src={logo} height={32} maxWidth={96} />
                 ) : (
                     <MilitaryTechIcon aria-hidden />
                 )}
