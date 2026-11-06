@@ -699,10 +699,10 @@ function BrandingPanel() {
             {logo && (
               <Box component="section" aria-label="Logo on light and dark" sx={{ mt: 1.5 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: "stretch" }}>
-                  {[{ bg: "#FFFFFF", label: "On light" }, { bg: "#111827", label: "On dark" }].map((p) => (
+                  {([{ bg: "#FFFFFF", label: "On light", surface: "light" }, { bg: "#111827", label: "On dark", surface: "dark" }] as const).map((p) => (
                     <Box key={p.label} sx={{ flex: 1, minWidth: 0, border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
                       <Box sx={{ bgcolor: p.bg, display: "grid", placeItems: "center", height: 64 }}>
-                        <BrandLogoImage src={logo} height={36} maxWidth={140} />
+                        <BrandLogoImage src={logo} height={36} maxWidth={140} surface={p.surface} />
                       </Box>
                       <Typography variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", py: 0.25 }}>
                         {p.label}
@@ -717,7 +717,7 @@ function BrandingPanel() {
             )}
             <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
               Pick an icon, or upload or drop your logo: PNG, JPEG, WebP or SVG, up to {MAX_LOGO_BYTES / 1024} KB.
-              A white logo is shown on a dark plate so it stays visible.
+              A white logo gets a dark backing in light mode, a black logo a light one in dark mode.
             </Typography>
           </Card>
 

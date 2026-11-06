@@ -1,45 +1,89 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { ThemeProvider, createTheme } from '@mui/material/styles';
 
-import { needsDarkPlate } from '../../components/Misc/logoContrast';
+import { logoTone, plateFor } from '../../components/Misc/logoContrast';
 import BrandLogoImage from '../../components/Misc/BrandLogoImage';
 
 jest.mock('../../components/Misc/logoContrast', () => {
   const actual = jest.requireActual('../../components/Misc/logoContrast');
-  return { ...actual, measureLogo: jest.fn((src: string) => Promise.resolve(src.includes('white'))) };
+  return {
+    ...actual,
+    measureLogo: jest.fn((src: string) =>
+      Promise.resolve(src.includes('white') ? 'light' : src.includes('black') ? 'dark' : 'neutral'),
+    ),
+  };
 });
 
 /** RGBA pixels: `n` copies of one colour. */
 const pixels = (n: number, rgba: [number, number, number, number]) =>
   new Uint8ClampedArray(Array.from({ length: n }, () => rgba).flat());
 
-describe('needsDarkPlate', () => {
-  it('wants a plate for a white logo on transparency', () => {
+describe('logoTone', () => {
+  it('calls a white logo on transparency light', () => {
     const p = new Uint8ClampedArray([...pixels(50, [255, 255, 255, 255]), ...pixels(50, [0, 0, 0, 0])]);
-    expect(needsDarkPlate(p)).toBe(true);
+    expect(logoTone(p)).toBe('light');
   });
 
-  it('wants none for a dark logo', () => {
-    expect(needsDarkPlate(pixels(100, [20, 30, 60, 255]))).toBe(false);
+  it('calls a black logo on transparency dark', () => {
+    const p = new Uint8ClampedArray([...pixels(50, [10, 10, 10, 255]), ...pixels(50, [0, 0, 0, 0])]);
+    expect(logoTone(p)).toBe('dark');
   });
 
-  it('wants none for a coloured logo with some white', () => {
+  it('calls a coloured logo neutral', () => {
     const p = new Uint8ClampedArray([...pixels(30, [255, 255, 255, 255]), ...pixels(70, [200, 30, 30, 255])]);
-    expect(needsDarkPlate(p)).toBe(false);
+    expect(logoTone(p)).toBe('neutral');
   });
 
-  it('wants none for a fully transparent image', () => {
-    expect(needsDarkPlate(pixels(100, [255, 255, 255, 0]))).toBe(false);
+  it('calls a fully transparent image neutral', () => {
+    expect(logoTone(pixels(100, [255, 255, 255, 0]))).toBe('neutral');
   });
 });
 
-describe('BrandLogoImage', () => {
-  it('puts a light logo on a dark plate', async () => {
-    render(<BrandLogoImage src="data:white-logo" height={24} />);
-    await waitFor(() => expect(screen.getByTestId('logo-plate')).toBeInTheDocument());
+describe('plateFor', () => {
+  it('backs a light logo only on a light surface', () => {
+    expect(plateFor('light', 'light')).toBe('dark');
+    expect(plateFor('light', 'dark')).toBeNull();
   });
 
-  it('shows a dark logo as is', async () => {
-    render(<BrandLogoImage src="data:navy-logo" height={24} />);
+  it('backs a dark logo only on a dark surface', () => {
+    expect(plateFor('dark', 'dark')).toBe('light');
+    expect(plateFor('dark', 'light')).toBeNull();
+  });
+
+  it('never backs a neutral logo', () => {
+    expect(plateFor('neutral', 'light')).toBeNull();
+    expect(plateFor('neutral', 'dark')).toBeNull();
+  });
+});
+
+const inMode = (mode: 'light' | 'dark', node: React.ReactNode) =>
+  render(<ThemeProvider theme={createTheme({ palette: { mode } })}>{node}</ThemeProvider>);
+
+describe('BrandLogoImage', () => {
+  it('puts a white logo on a dark plate in light mode', async () => {
+    inMode('light', <BrandLogoImage src="data:white-logo" height={24} />);
+    await waitFor(() => expect(screen.getByTestId('logo-plate')).toHaveAttribute('data-plate', 'dark'));
+  });
+
+  it('shows a white logo as is in dark mode', async () => {
+    inMode('dark', <BrandLogoImage src="data:white-logo" height={24} />);
+    await waitFor(() => expect(document.querySelector('img')).toBeInTheDocument());
+    expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
+  });
+
+  it('puts a black logo on a light plate in dark mode', async () => {
+    inMode('dark', <BrandLogoImage src="data:black-logo" height={24} />);
+    await waitFor(() => expect(screen.getByTestId('logo-plate')).toHaveAttribute('data-plate', 'light'));
+  });
+
+  it('shows a black logo as is in light mode', async () => {
+    inMode('light', <BrandLogoImage src="data:black-logo" height={24} />);
+    await waitFor(() => expect(document.querySelector('img')).toBeInTheDocument());
+    expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
+  });
+
+  it('follows an explicit surface over the theme, for the light/dark preview', async () => {
+    inMode('light', <BrandLogoImage src="data:white-logo" height={24} surface="dark" />);
     await waitFor(() => expect(document.querySelector('img')).toBeInTheDocument());
     expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
   });
