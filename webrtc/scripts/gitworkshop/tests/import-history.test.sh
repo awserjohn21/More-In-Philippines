@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
-# Offline tests for import-history.sh: a small old repository (two roots, a
-# merge, a signed commit, a "GitHub" committer) is rewritten to npubs and
-# grafted under a one-commit repository with the same files, the way
-# MoreInLaw - Online's old history goes under 7e74f38. Destinations are local
-# bare folders; nothing reaches a network.
+# Offline tests for import-history.sh and attach-history.sh: a small old
+# repository (two roots, a merge, a signed commit, a "GitHub" committer) is
+# rewritten to npubs and pushed as a branch, then a reader grafts it under a
+# one-commit repository with the same files, the way MoreInLaw - Online's old
+# history goes under 7e74f38. Destinations are local bare folders; nothing
+# reaches a network.
 #
 # Usage:
 #   bash webrtc/scripts/gitworkshop/tests/import-history.test.sh [name-filter]
@@ -17,6 +18,7 @@ BOB="npub1$(printf 'p%.0s' $(seq 58))"
 CAROL="npub1$(printf 'z%.0s' $(seq 58))"
 DAVE="npub1$(printf 'r%.0s' $(seq 58))"
 IMPORT="$TOOLS/import-history.sh"
+ATTACH="$TOOLS/attach-history.sh"
 
 # $1 name, $2 email, $3 committer name, $4 committer email, rest: commit args.
 commit_by() {
@@ -84,15 +86,43 @@ EOF
 
 run_import() { (cd "$NEW" && "$IMPORT" "$@") >"$T/out" 2>&1; }
 
-# A clone of what was pushed, with the replace refs a reader fetches.
+# A clone of what was pushed, with the old history attached the way a reader does.
 reader() {
-  git clone -q "$DEST" "$T/reader" 2>/dev/null
-  git -C "$T/reader" fetch -q origin 'refs/replace/*:refs/replace/*'
+  git clone -q -b main "$DEST" "$T/reader" 2>/dev/null
+  (cd "$T/reader" && "$ATTACH") >"$T/attach.out" 2>&1 || { fail "$(cat "$T/attach.out")"; return 1; }
 }
 
 t_without_push_nothing_is_sent() {
   run_import "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
-  assert_eq "$(git -C "$DEST" for-each-ref refs/replace | wc -l)" 0
+  assert_eq "$(git -C "$DEST" for-each-ref refs/heads/history refs/replace | wc -l)" 0
+}
+
+t_the_push_is_a_branch_not_a_replace_ref() {
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
+  assert_eq "$(git -C "$DEST" for-each-ref --format='%(refname)' refs/heads refs/replace | sort | tr '\n' ' ')" "refs/heads/history refs/heads/main "
+}
+
+t_a_plain_clone_stops_at_the_single_commit_until_attached() {
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
+  git clone -q -b main "$DEST" "$T/plain" 2>/dev/null
+  assert_eq "$(git -C "$T/plain" rev-list --count main)" 2
+}
+
+t_attaching_twice_is_harmless() {
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
+  reader || return
+  (cd "$T/reader" && "$ATTACH") >"$T/again.out" 2>&1 || { fail "$(cat "$T/again.out")"; return; }
+  assert_eq "$(git -C "$T/reader" rev-list --count main)" "$(( $(git -C "$OLD" rev-list --count "$OLD_TIP") + 2 ))"
+}
+
+t_attaching_refuses_a_history_whose_files_differ() {
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
+  git init -q "$T/other"
+  put "$T/other" z.txt "something else"
+  GIT_AUTHOR_NAME=$TEAM_NPUB GIT_AUTHOR_EMAIL=$TEAM_NPUB GIT_COMMITTER_NAME=$TEAM_NPUB GIT_COMMITTER_EMAIL=$TEAM_NPUB commit_all "$T/other" unrelated
+  git -C "$T/other" remote add origin "$DEST"
+  (cd "$T/other" && "$ATTACH") >"$T/refused.out" 2>&1 && { fail "attached to the wrong repository"; return; }
+  grep -q "files differ" "$T/refused.out" || fail "$(cat "$T/refused.out")"
 }
 
 t_every_author_and_committer_becomes_an_npub() {
@@ -175,7 +205,7 @@ t_an_unmapped_email_aborts_naming_it_and_sends_nothing() {
   grep -v '^dave@' "$T/authors.txt" >"$T/short.txt"
   GITWORKSHOP_HISTORY_AUTHORS="$T/short.txt" run_import --push "$OLD" "$OLD_TIP" "$DEST" && { fail "went through"; return; }
   grep -q "dave@example.com" "$T/out" || { fail "$(cat "$T/out")"; return; }
-  assert_eq "$(git -C "$DEST" for-each-ref refs/replace | wc -l)" 0
+  assert_eq "$(git -C "$DEST" for-each-ref refs/heads/history | wc -l)" 0
 }
 
 t_a_tip_whose_files_differ_from_the_single_commit_is_refused() {
