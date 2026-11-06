@@ -216,6 +216,10 @@ commits after it keep their ids; only the rewritten old commits are new.
   npub, `git fsck --strict` clean, and `git blame` reaching old dates. Only
   the branch `history` was added to the test repository; its `main` is as it
   was.
+- **Done on the team repository, 2026-11-06:** `history` is `7d258d37`, pushed in
+  9 min 7 s; `main` and the developer branches are untouched. Checked from a
+  scratch clone: `attach-history.sh` (16 s) gave 2,463 commits from "Initial
+  commit", 0 non-npub identities before 2026-10-28, `fsck --strict` clean.
 
 ## Part B: The migration, step by step
 
