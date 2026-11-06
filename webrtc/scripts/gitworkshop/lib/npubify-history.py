@@ -8,11 +8,14 @@
 # same changes under npubs. A signature is dropped: it covered the old bytes.
 #
 # Who is which npub comes from a file of "<email> <npub>" lines, matched
-# without regard to case. Every email in the history must be listed, the
+# without regard to case, and a "# note" may follow. Every email in the history must be listed, the
 # non-people too (GitHub's web-flow committer, bots): one unlisted email would
 # publish a name, so the run lists all of them and writes nothing. An identity
 # that is already an npub ("<npub> <npub>" or "<npub> <npub@nostr>") passes
-# through and is normalised to "<npub> <npub>".
+# through and is normalised to "<npub> <npub>". A commit and its signed twin
+# (GitHub's web-flow signed copies, 169 in this history) differ only in the
+# dropped signature, so they become one commit, and a merge of two twins
+# keeps one parent.
 #
 # Usage: npubify-history.py <authors-file> <rev>
 
@@ -35,8 +38,8 @@ def load_map(path):
         sys.exit(f"npubify-history: no authors file at {path}; copy gitworkshop-history-authors.example.txt")
     people = {}
     for n, line in enumerate(open(path, encoding="utf-8"), 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
+        line = line.split("#", 1)[0].strip()
+        if not line:
             continue
         parts = line.split()
         if len(parts) != 2:
@@ -114,11 +117,16 @@ def main(argv):
     renamed = {}
     for oid in order:
         head, sep, body = raws[oid].partition(b"\n\n")
-        out = []
+        out, parents = [], set()
         for field in fields(head):
             line = field[0]
             if line.startswith(b"parent "):
-                field[0] = b"parent " + renamed[line[7:]]
+                parent = renamed[line[7:]]
+                # Two parents that were twins before are one commit now.
+                if parent in parents:
+                    continue
+                parents.add(parent)
+                field[0] = b"parent " + parent
             elif line.split(b" ", 1)[0] in SIGNATURE:
                 continue
             else:
@@ -131,7 +139,10 @@ def main(argv):
         renamed[oid] = git("hash-object", "-t", "commit", "-w", "--stdin", stdin=new).strip()
     read.close()
 
+    twins = len(order) - len(set(renamed.values()))
     print(f"{len(order)} commits rewritten, {len(people)} emails listed", file=sys.stderr)
+    if twins:
+        print(f"{twins} commits were copies of another that differed only in a signature or an identity, now the same commit", file=sys.stderr)
     print(renamed[tip].decode())
 
 

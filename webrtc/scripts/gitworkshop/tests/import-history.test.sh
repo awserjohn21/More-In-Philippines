@@ -136,6 +136,28 @@ t_blame_credits_the_mapped_npub() {
   assert_eq "$(git -C "$T/reader" blame --line-porcelain f.txt | awk '/^author /{print $2}' | tr '\n' ' ')" "$ALICE $BOB $CAROL "
 }
 
+t_a_note_after_an_entry_is_ignored() {
+  sed -i "s/^bob@example.com \(.*\)$/bob@example.com \1   # Bob, 2 commits/" "$T/authors.txt"
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" || fail "$(cat "$T/out")"
+}
+
+# GitHub's signed copies of the same commit: only the signature told them apart.
+t_signed_twins_become_one_commit_and_a_merge_of_them_keeps_one_parent() {
+  local x xs m raw
+  export GIT_AUTHOR_NAME=Bob GIT_AUTHOR_EMAIL=bob@example.com GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com
+  export GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000"
+  x="$(git -C "$OLD" commit-tree -m twin -p "$OLD_TIP" "$OLD_TIP^{tree}")"
+  raw="$(git -C "$OLD" cat-file commit "$x")"
+  xs="$(printf '%s\n' "$raw" | sed '/^committer /a gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----' \
+    | git -C "$OLD" hash-object -t commit -w --stdin)"
+  m="$(git -C "$OLD" commit-tree -m "merge twins" -p "$x" -p "$xs" "$OLD_TIP^{tree}")"
+  run_import --push "$OLD" "$m" "$DEST" || { fail "$(cat "$T/out")"; return; }
+  grep -q "differed only in a signature" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  reader
+  assert_eq "$(git -C "$T/reader" rev-list --parents main | awk 'NF>2{delete s; for(i=2;i<=NF;i++) if(s[$i]++){c++; break}} END{print c+0}')" 0 || return
+  assert_eq "$(git -C "$T/reader" log main --format=%s | grep -c '^twin$')" 1
+}
+
 t_a_signature_is_dropped() {
   run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
   reader
