@@ -1,7 +1,10 @@
 // src/config.rs
 use crate::payments_gate::payments_enabled;
 use crate::services::btcpay::BtcPayClient;
+use crate::services::electrum::ElectrumSettings;
+use crate::services::onchain_watcher::OnchainSettings;
 use crate::services::probono_code::CodeKey;
+use electrum_client::bitcoin::Network;
 use nostr_sdk::Keys;
 use reqwest::Client;
 use std::collections::HashMap;
@@ -44,6 +47,16 @@ pub struct Config {
     // HMAC key for pro bono codes (PROBONO_CODE_HMAC_KEY). None = issuing answers 503;
     // redeeming stored codes needs no key.
     pub probono_code_key: Option<CodeKey>,
+
+    // On-chain payments to lawyers' static addresses, confirmed through the platform's private
+    // Electrum server. None = not configured: the watcher doesn't start and nothing else changes.
+    pub onchain: Option<OnchainSettings>,
+
+    // ONCHAIN_PAYMENT_MODE=static: /generate-onchain-payment pays the lawyer's static profile
+    // address (confirmed by the watcher above) instead of creating an invoice on their BTCPay
+    // store. False (the default, "btcpay") keeps today's behaviour, so deploying this changes
+    // nothing until a server opts in. Only ever true when `onchain` is Some.
+    pub onchain_static: bool,
 }
 
 impl Config {
@@ -53,6 +66,12 @@ impl Config {
         let probono_code_key = CodeKey::from_env()?;
 
         let payment = payment_settings(|name| env::var(name).ok(), payments_enabled())?;
+        let onchain = onchain_settings(|name| env::var(name).ok(), payments_enabled())?;
+        let onchain_static = onchain_static_mode(
+            |name| env::var(name).ok(),
+            onchain.is_some(),
+            payments_enabled(),
+        )?;
 
         // Platform fee is being phased out: the fee is now forced to 0 in the payment
         // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
@@ -81,6 +100,8 @@ impl Config {
             http_client,
             nostr_zapper_keys: Keys::generate(),
             probono_code_key,
+            onchain,
+            onchain_static,
         })
     }
 
@@ -104,6 +125,21 @@ impl Config {
         } else {
             println!("💳 Payments off and BTCPay not configured: pro bono codes only");
         }
+        match &self.onchain {
+            Some(o) => println!(
+                "⛓️  On-chain watcher: {} ({}, {} confirmation(s))",
+                o.electrum.url, o.electrum.network, o.required_confirmations
+            ),
+            None => println!("⛓️  On-chain watcher: off (ELECTRUM_URL / ONCHAIN_NETWORK not set)"),
+        }
+        println!(
+            "⛓️  On-chain payments: {}",
+            if self.onchain_static {
+                "static profile address"
+            } else {
+                "lawyer's BTCPay store"
+            }
+        );
         println!();
     }
 }
@@ -163,6 +199,124 @@ fn payment_settings(
     })
 }
 
+/// Settings for on-chain payments to static addresses. Both ELECTRUM_URL and ONCHAIN_NETWORK
+/// unset means the feature is off (None). Set but incomplete or invalid is a mistake: with
+/// payments on it stops startup, like payment_settings; with payments off it's logged and the
+/// feature stays off, so a typo can't take down the pro bono-only paywall.
+fn onchain_settings(
+    get: impl Fn(&str) -> Option<String>,
+    payments_on: bool,
+) -> Result<Option<OnchainSettings>, String> {
+    let value = |name: &str| {
+        get(name)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+
+    let url = value("ELECTRUM_URL");
+    let network = value("ONCHAIN_NETWORK");
+    if url.is_none() && network.is_none() {
+        return Ok(None);
+    }
+
+    let parsed = (|| {
+        let url = url.ok_or("ELECTRUM_URL must be set when ONCHAIN_NETWORK is")?;
+        if !(url.starts_with("ssl://") || url.starts_with("tcp://")) {
+            return Err(format!(
+                "ELECTRUM_URL must start with ssl:// or tcp://, got {url}"
+            ));
+        }
+        let network = match network
+            .ok_or("ONCHAIN_NETWORK must be set when ELECTRUM_URL is")?
+            .to_lowercase()
+            .as_str()
+        {
+            "bitcoin" | "mainnet" => Network::Bitcoin,
+            "testnet" => Network::Testnet,
+            "signet" => Network::Signet,
+            "regtest" => Network::Regtest,
+            other => {
+                return Err(format!(
+                    "ONCHAIN_NETWORK must be bitcoin, testnet, signet or regtest, got {other}"
+                ))
+            }
+        };
+        let validate_tls = match value("ELECTRUM_TLS_VALIDATE").as_deref() {
+            None | Some("true") | Some("1") => true,
+            Some("false") | Some("0") => false,
+            Some(other) => {
+                return Err(format!(
+                    "ELECTRUM_TLS_VALIDATE must be true or false, got {other}"
+                ))
+            }
+        };
+        let number = |name: &str, default: i64, min: i64| -> Result<i64, String> {
+            match value(name) {
+                None => Ok(default),
+                Some(v) => match v.parse::<i64>() {
+                    Ok(n) if n >= min => Ok(n),
+                    _ => Err(format!(
+                        "{name} must be a whole number of at least {min}, got {v}"
+                    )),
+                },
+            }
+        };
+        Ok::<_, String>(OnchainSettings {
+            electrum: ElectrumSettings {
+                url,
+                validate_tls,
+                network,
+                timeout_secs: 10,
+            },
+            required_confirmations: number("ONCHAIN_REQUIRED_CONFIRMATIONS", 1, 1)?,
+            poll_seconds: number("ONCHAIN_POLL_SECONDS", 20, 5)? as u64,
+            max_amount_offset_sats: number("ONCHAIN_MAX_AMOUNT_OFFSET_SATS", 999, 1)?,
+            expired_amount_hold_hours: number("ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS", 48, 1)?,
+        })
+    })();
+
+    match parsed {
+        Ok(settings) => Ok(Some(settings)),
+        Err(e) if payments_on => Err(e),
+        Err(e) => {
+            eprintln!("[config] on-chain payments left off: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// ONCHAIN_PAYMENT_MODE: unset or "btcpay" keeps on-chain payments on the lawyer's BTCPay
+/// store; "static" switches them to the lawyer's static profile address. Static needs the
+/// Electrum settings, since without the watcher nothing would ever confirm a payment. A bad
+/// value or static without Electrum stops startup with payments on, and is logged and ignored
+/// (back to btcpay) with payments off, the same rule as onchain_settings.
+fn onchain_static_mode(
+    get: impl Fn(&str) -> Option<String>,
+    onchain_configured: bool,
+    payments_on: bool,
+) -> Result<bool, String> {
+    let mode = get("ONCHAIN_PAYMENT_MODE")
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty());
+    let result = match mode.as_deref() {
+        None | Some("btcpay") => Ok(false),
+        Some("static") if onchain_configured => Ok(true),
+        Some("static") => Err(
+            "ONCHAIN_PAYMENT_MODE=static needs ELECTRUM_URL and ONCHAIN_NETWORK set".to_string(),
+        ),
+        Some(other) => Err(format!(
+            "ONCHAIN_PAYMENT_MODE must be btcpay or static, got {other}"
+        )),
+    };
+    match result {
+        Err(e) if !payments_on => {
+            eprintln!("[config] on-chain payments stay on BTCPay: {e}");
+            Ok(false)
+        }
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +374,124 @@ mod tests {
         ];
         assert!(payment_settings(env_of(pairs), true).is_err());
         assert!(!payment_settings(env_of(pairs), false).unwrap().configured);
+    }
+
+    // ---------- onchain_settings ----------
+
+    const ONCHAIN_MIN: &[(&str, &str)] = &[
+        ("ELECTRUM_URL", "ssl://electrum.example:50002"),
+        ("ONCHAIN_NETWORK", "regtest"),
+    ];
+
+    #[test]
+    fn onchain_is_off_when_neither_setting_is_present() {
+        for on in [true, false] {
+            assert_eq!(onchain_settings(env_of(&[]), on).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn onchain_defaults_fill_in_the_rest() {
+        let s = onchain_settings(env_of(ONCHAIN_MIN), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.electrum.url, "ssl://electrum.example:50002");
+        assert_eq!(s.electrum.network, Network::Regtest);
+        assert!(s.electrum.validate_tls);
+        assert_eq!(s.required_confirmations, 1);
+        assert_eq!(s.poll_seconds, 20);
+        assert_eq!(s.max_amount_offset_sats, 999);
+        assert_eq!(s.expired_amount_hold_hours, 48);
+    }
+
+    #[test]
+    fn onchain_reads_every_setting() {
+        let pairs: &'static [(&str, &str)] = &[
+            ("ELECTRUM_URL", "tcp://electrum.lan:50001"),
+            ("ONCHAIN_NETWORK", "Mainnet"),
+            ("ELECTRUM_TLS_VALIDATE", "false"),
+            ("ONCHAIN_REQUIRED_CONFIRMATIONS", "3"),
+            ("ONCHAIN_POLL_SECONDS", "30"),
+            ("ONCHAIN_MAX_AMOUNT_OFFSET_SATS", "500"),
+            ("ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS", "12"),
+        ];
+        let s = onchain_settings(env_of(pairs), true).unwrap().unwrap();
+        assert_eq!(s.electrum.network, Network::Bitcoin);
+        assert!(!s.electrum.validate_tls);
+        assert_eq!(s.required_confirmations, 3);
+        assert_eq!(s.poll_seconds, 30);
+        assert_eq!(s.max_amount_offset_sats, 500);
+        assert_eq!(s.expired_amount_hold_hours, 12);
+    }
+
+    #[test]
+    fn onchain_half_configured_stops_startup_only_with_payments_on() {
+        let pairs: &'static [(&str, &str)] = &[("ELECTRUM_URL", "ssl://electrum.example:50002")];
+        let err = onchain_settings(env_of(pairs), true).unwrap_err();
+        assert!(err.contains("ONCHAIN_NETWORK"), "{err}");
+        assert_eq!(onchain_settings(env_of(pairs), false).unwrap(), None);
+    }
+
+    #[test]
+    fn onchain_rejects_bad_values() {
+        let bad: [&'static [(&str, &str)]; 5] = [
+            &[
+                ("ELECTRUM_URL", "https://x:50002"),
+                ("ONCHAIN_NETWORK", "regtest"),
+            ],
+            &[
+                ("ELECTRUM_URL", "ssl://x:50002"),
+                ("ONCHAIN_NETWORK", "dogecoin"),
+            ],
+            &[
+                ("ELECTRUM_URL", "ssl://x:50002"),
+                ("ONCHAIN_NETWORK", "regtest"),
+                ("ELECTRUM_TLS_VALIDATE", "maybe"),
+            ],
+            &[
+                ("ELECTRUM_URL", "ssl://x:50002"),
+                ("ONCHAIN_NETWORK", "regtest"),
+                ("ONCHAIN_REQUIRED_CONFIRMATIONS", "0"),
+            ],
+            &[
+                ("ELECTRUM_URL", "ssl://x:50002"),
+                ("ONCHAIN_NETWORK", "regtest"),
+                ("ONCHAIN_POLL_SECONDS", "1"),
+            ],
+        ];
+        for pairs in bad {
+            assert!(onchain_settings(env_of(pairs), true).is_err(), "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn onchain_blank_values_count_as_missing() {
+        let pairs: &'static [(&str, &str)] = &[("ELECTRUM_URL", "  "), ("ONCHAIN_NETWORK", "")];
+        assert_eq!(onchain_settings(env_of(pairs), true).unwrap(), None);
+    }
+
+    // ---------- onchain_static_mode ----------
+
+    #[test]
+    fn mode_defaults_to_btcpay() {
+        assert!(!onchain_static_mode(env_of(&[]), true, true).unwrap());
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "btcpay")];
+        assert!(!onchain_static_mode(env_of(pairs), true, true).unwrap());
+    }
+
+    #[test]
+    fn static_mode_needs_the_watcher() {
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", " Static ")];
+        assert!(onchain_static_mode(env_of(pairs), true, true).unwrap());
+        assert!(onchain_static_mode(env_of(pairs), false, true).is_err());
+        // Payments off: logged, and on-chain stays on BTCPay instead of failing startup.
+        assert!(!onchain_static_mode(env_of(pairs), false, false).unwrap());
+    }
+
+    #[test]
+    fn an_unknown_mode_is_refused_with_payments_on() {
+        let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "lightning")];
+        assert!(onchain_static_mode(env_of(pairs), true, true).is_err());
+        assert!(!onchain_static_mode(env_of(pairs), true, false).unwrap());
     }
 }

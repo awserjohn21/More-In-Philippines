@@ -117,5 +117,40 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(runs[0].current_phase(), "build")
 
 
+M_START = "Starting autodeploy-manual.service - Deploy the commit picked on the deploy monitor to the test server..."
+M_FINISH = "Finished autodeploy-manual.service - Deploy the commit picked on the deploy monitor to the test server."
+MANUAL = "autodeploy-manual.service"
+
+
+class ManualDeploys(unittest.TestCase):
+    def test_a_deploy_by_hand_names_who_asked_and_ends_deployed(self):
+        runs = parse_runs([
+            sysd("2026-11-06T11:00:00+08:00", M_START),
+            rec("2026-11-06T11:00:01+08:00", f"==> deploying {SHA} by hand for dev3", ident="manual-deploy-test.sh"),
+            rec("2026-11-06T11:02:00+08:00", "==> building the four images", pid="101"),
+            rec("2026-11-06T11:09:00+08:00", f"==> deployed {SHA}", ident="manual-deploy-test.sh"),
+            sysd("2026-11-06T11:09:01+08:00", M_FINISH),
+        ], unit=MANUAL)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((runs[0].sha, runs[0].by, runs[0].outcome), (SHA, "dev3", "deployed"))
+        self.assertEqual(runs[0].phase_start("prepare"), runs[0].steps[0].at)
+
+    def test_a_refused_deploy_by_hand_is_failed_with_its_reason(self):
+        runs = parse_runs([
+            sysd("2026-11-06T11:00:00+08:00", M_START),
+            rec("2026-11-06T11:00:01+08:00", f"==> deploying {SHA} by hand for dev3", ident="manual-deploy-test.sh"),
+            rec("2026-11-06T11:01:01+08:00", "manual-deploy-test: another deploy is running; press Deploy again when it has finished"),
+            sysd("2026-11-06T11:01:01+08:00", "autodeploy-manual.service: Failed with result 'exit-code'."),
+        ], unit=MANUAL)
+        self.assertEqual(runs[0].outcome, "failed")
+        self.assertIn("another deploy is running", runs[0].error)
+        self.assertIsNotNone(runs[0].ended)
+
+    def test_the_timers_runs_have_no_by(self):
+        runs = parse_runs([sysd("2026-10-30T09:00:00+08:00", START),
+                           rec("2026-10-30T09:00:01+08:00", f"==> new commit on main: {SHA}")])
+        self.assertIsNone(runs[0].by)
+
+
 if __name__ == "__main__":
     unittest.main()

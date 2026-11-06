@@ -1,3 +1,8 @@
+// Lists every lawyer application with its status and the AI result the phone reported.
+// The Host reviews, approves or rejects from here. If the list fails to load, it shows an
+// error and an empty table. This runs when the Host opens Lawyer onboarding and reports a
+// missing application, a wrong status or a blank AI screening column.
+
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -14,6 +19,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import GavelIcon from "@mui/icons-material/Gavel";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import CheckIcon from "@mui/icons-material/Check";
@@ -194,10 +200,19 @@ function LawyerStatusPill({ lawyer }: { lawyer: LawyerApplication }) {
 function classificationColor(label: string | null): "success" | "error" | "warning" | "default" {
   if (!label) return "default";
   const l = label.toLowerCase();
-  if (l.includes("approve") || l.includes("compliant")) return "success";
+  // "non" is tested first: "affidavit_non_compliant" also contains "compliant".
   if (l.includes("reject") || l.includes("non")) return "error";
+  if (l.includes("approve") || l.includes("compliant") || l.includes("stamp")) return "success";
   return "warning";
 }
+
+const SCREENING_WORDS: Record<string, string> = {
+  affidavit_compliant: "Compliant",
+  affidavit_non_compliant: "Non-compliant",
+  affidavit_unreadable: "Unreadable",
+  stamp_recognised: "Stamp recognised",
+};
+const screeningWord = (label: string) => SCREENING_WORDS[label] ?? label;
 
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -209,10 +224,11 @@ const formatDay = (iso: string | null) =>
  *  height and footer position never shift between pages or filters. */
 const PAGE_SIZE = 6;
 /** Every row — real, filler and skeleton — is pinned to this so the panel is the same
- *  height on every page. Sized for the tallest cell: the AI chip over its confidence line. */
+ *  height on every page. */
 const ROW_HEIGHT = 68;
 const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
+const DELETE_HINT = "Removes the account and its files";
 const LEGACY_LABEL = "Legacy · no submission";
 
 /** Applicant · Registry · Submitted · Waiting/Status · AI screening · Action */
@@ -1000,20 +1016,32 @@ function PendingLawyersList() {
 
                       <TableCell>
                         {l.classification_label ? (
-                          <>
-                            <Chip
-                              label={l.classification_label}
-                              size="small"
-                              color={classificationColor(l.classification_label)}
-                              variant="outlined"
-                              sx={{ fontSize: "0.58rem", textTransform: "uppercase", height: 22 }}
-                            />
-                            {l.classification_confidence != null && (
-                              <Typography sx={{ fontSize: "0.66rem", color: "text.secondary", mt: 0.5 }}>
-                                {(l.classification_confidence * 100).toFixed(1)}% confidence
-                              </Typography>
-                            )}
-                          </>
+                          (() => {
+                            const tone = classificationColor(l.classification_label);
+                            return (
+                              <Chip
+                                size="small"
+                                label={
+                                  <>
+                                    {screeningWord(l.classification_label)}
+                                    {l.classification_confidence != null && (
+                                      <Box component="span" sx={{ ml: 0.75, fontWeight: 500, opacity: 0.8 }}>
+                                        {Math.round(l.classification_confidence * 100)}%
+                                      </Box>
+                                    )}
+                                  </>
+                                }
+                                sx={{
+                                  height: 22,
+                                  borderRadius: "6px",
+                                  fontSize: "0.7rem",
+                                  fontWeight: 600,
+                                  bgcolor: tone === "default" ? "action.hover" : `${tone}.light`,
+                                  color: tone === "default" ? "text.secondary" : `${tone}.main`,
+                                }}
+                              />
+                            );
+                          })()
                         ) : (
                           <Typography sx={{ color: "text.disabled" }}>—</Typography>
                         )}
@@ -1068,20 +1096,42 @@ function PendingLawyersList() {
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
         {actionsFor && [
+          // role="presentation" and disabled keep the header out of the menu's arrow-key
+          // order; MenuList would otherwise try to focus it as the first item.
           <MenuItem
-            key="open"
-            component="a"
-            href={reviewHref(actionsFor.lawyer.npub)}
-            target="_blank"
-            rel="noopener"
-            onClick={() => setActionsFor(null)}
+            key="header"
+            disabled
+            role="presentation"
+            sx={{ "&.Mui-disabled": { opacity: 1 }, flexDirection: "column", alignItems: "flex-start", minWidth: 220, cursor: "default" }}
           >
-            Open in a new tab
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "0.95rem", lineHeight: 1.2 }}>
+              {displayName(actionsFor.lawyer)}
+            </Typography>
+            <Typography sx={{ fontFamily: '"DM Mono", ui-monospace, monospace', fontSize: "0.62rem", color: "text.secondary" }}>
+              {shortNpub(actionsFor.lawyer.npub)}
+            </Typography>
           </MenuItem>,
-          <MenuItem key="copy" onClick={() => copyNpub(actionsFor.lawyer.npub)}>Copy npub</MenuItem>,
-          <Divider key="divider" />,
-          <MenuItem key="delete" onClick={() => askDelete(actionsFor.lawyer.npub)} sx={{ color: "error.main" }}>
-            Delete application…
+          <Divider key="divider-top" />,
+          <MenuItem key="copy" onClick={() => copyNpub(actionsFor.lawyer.npub)} sx={{ fontSize: "0.82rem", minHeight: 36 }}>
+            <ContentCopyIcon sx={{ fontSize: 16, mr: 1.25 }} />
+            Copy npub
+          </MenuItem>,
+          <Divider key="divider-bottom" />,
+          // The description is aria-describedby, not part of the name, so the item is still
+          // announced and found as "Delete application…".
+          <MenuItem
+            key="delete"
+            aria-describedby="lawyer-delete-hint"
+            onClick={() => askDelete(actionsFor.lawyer.npub)}
+            sx={{ color: "error.main", fontSize: "0.82rem", minHeight: 36 }}
+          >
+            <DeleteOutlineIcon sx={{ fontSize: 16, mr: 1.25 }} />
+            <Box sx={{ display: "flex", flexDirection: "column" }}>
+              <span>Delete application…</span>
+              <Typography id="lawyer-delete-hint" component="span" aria-hidden sx={{ fontSize: "0.68rem", opacity: 0.85 }}>
+                {DELETE_HINT}
+              </Typography>
+            </Box>
           </MenuItem>,
         ]}
       </Menu>
@@ -1130,43 +1180,48 @@ function PendingLawyersList() {
           },
         }}
       >
-        <Typography id="lawyer-actions-title" variant="h6" sx={{ mb: 0.5 }}>
-          {actionsFor ? displayName(actionsFor.lawyer) : ""}
-        </Typography>
+        {actionsFor && (
+          <Box sx={{ px: 0.5, pb: 0.5 }}>
+            <Typography
+              id="lawyer-actions-title"
+              sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem", lineHeight: 1.2 }}
+            >
+              {displayName(actionsFor.lawyer)}
+            </Typography>
+            <Typography sx={{ fontFamily: '"DM Mono", ui-monospace, monospace', fontSize: "0.7rem", color: "text.secondary" }}>
+              {shortNpub(actionsFor.lawyer.npub)}
+            </Typography>
+          </Box>
+        )}
         {actionsFor && (
           <>
             <Button
               fullWidth
-              variant="outlined"
-              component="a"
-              href={reviewHref(actionsFor.lawyer.npub)}
-              target="_blank"
-              rel="noopener"
-              onClick={() => setActionsFor(null)}
-              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
-            >
-              Open in a new tab
-            </Button>
-            <Button
-              fullWidth
-              variant="outlined"
               onClick={() => copyNpub(actionsFor.lawyer.npub)}
-              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
+              startIcon={<ContentCopyIcon />}
+              sx={{ minHeight: 52, justifyContent: "flex-start", textTransform: "none", fontSize: "0.9rem", color: "text.primary" }}
             >
               Copy npub
             </Button>
+            <Divider />
             <Button
               fullWidth
-              variant="outlined"
               color="error"
+              aria-describedby="lawyer-delete-hint-sheet"
               onClick={() => askDelete(actionsFor.lawyer.npub)}
-              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
+              startIcon={<DeleteOutlineIcon />}
+              sx={{ minHeight: 52, justifyContent: "flex-start", textTransform: "none", fontSize: "0.9rem", textAlign: "left" }}
             >
-              Delete application…
+              <Box sx={{ display: "flex", flexDirection: "column" }}>
+                <span>Delete application…</span>
+                <Typography id="lawyer-delete-hint-sheet" component="span" aria-hidden sx={{ fontSize: "0.68rem", opacity: 0.85 }}>
+                  {DELETE_HINT}
+                </Typography>
+              </Box>
             </Button>
           </>
         )}
-        <Button fullWidth onClick={() => setActionsFor(null)} sx={{ minHeight: 48, textTransform: "none" }}>
+        <Button fullWidth onClick={() => setActionsFor(null)} sx={{ minHeight: 52, textTransform: "none", fontSize: "0.9rem", color: "text.secondary" }}>
           Cancel
         </Button>
       </Drawer>

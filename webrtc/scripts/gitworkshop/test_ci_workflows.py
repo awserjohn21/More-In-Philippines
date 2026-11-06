@@ -241,9 +241,40 @@ class NgitUsesOnlyWhatTheCoordinatorAllows(unittest.TestCase):
                 uses = step.get("uses", "")
                 with self.subTest(job=job, uses=uses):
                     self.assertFalse(uses.startswith("Swatinem/"))
-                    if uses.startswith("actions/cache@"):
-                        self.assertEqual(uses, "actions/cache@v4")
+                    if uses.startswith("actions/cache"):
+                        self.assertIn(uses, {"actions/cache@v4", "actions/cache/restore@v4",
+                                             "actions/cache/save@v4"})
                         self.assertTrue(step.get("continue-on-error"))
+
+    # 2026-11-06: on a slow office line each Rust job spent 10-26 minutes downloading
+    # two toolchains (stable, then the pinned one) and one run hit the 60-minute timeout.
+    # Saved right after the download: a timed-out job runs no post step, so a
+    # plain actions/cache would never save on the slow days this is for.
+    def test_rust_toolchains_come_from_the_cache_when_saved(self):
+        last_install = {"code-quality": "Install pinned Rust toolchain + components",
+                        "frontend": "Install wasm-pack"}
+        for job, last in last_install.items():
+            with self.subTest(job=job):
+                steps = self.ng["jobs"][job]["steps"]
+                names = [s.get("name") for s in steps]
+                restore = step_named(self.ng, job, "Restore Rust toolchain")
+                save = step_named(self.ng, job, "Save Rust toolchain")
+                self.assertEqual(restore["uses"], "actions/cache/restore@v4")
+                self.assertEqual(save["uses"], "actions/cache/save@v4")
+                for step in (restore, save):
+                    self.assertTrue(step.get("continue-on-error"))
+                    self.assertIn("~/.rustup", step["with"]["path"].split())
+                    self.assertIn("~/.cargo/bin", step["with"]["path"].split())
+                self.assertEqual(save["with"]["key"], restore["with"]["key"])
+                self.assertEqual(save["if"], f"steps.{restore['id']}.outputs.cache-hit != 'true'")
+                self.assertLess(names.index("Restore Rust toolchain"), names.index("Install rustup"))
+                self.assertEqual(names.index("Save Rust toolchain"), names.index(last) + 1)
+                install = step_named(self.ng, job, "Install rustup")["run"]
+                self.assertTrue(install.startswith("command -v rustup"), install)
+
+    def test_wasm_pack_is_not_reinstalled_over_a_cached_one(self):
+        run = step_named(self.ng, "frontend", "Install wasm-pack")["run"]
+        self.assertTrue(run.startswith("command -v wasm-pack"), run)
 
     # Each run is checked out under a new /data/work/<run-id>, and a restored
     # target directory keeps absolute paths into wherever it was built.

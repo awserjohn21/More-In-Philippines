@@ -41,6 +41,9 @@ class Snapshot:
     ci_stall_secs: int = 10 * 60
     meta: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
+    # Deploy button presses (autodeploy-manual.service), kept apart from `runs` so
+    # the timer's own health ("has not checked since") is judged on the timer alone.
+    manual_runs: list = field(default_factory=list)
 
 
 def sha_from_label(label):
@@ -78,6 +81,7 @@ class _Builder:
         # until it gets past that with green CI it is a check, not a deploy.
         a = self.active
         self.deploying = a if a and a.sha and (a.current_phase() != "prepare" or self.ci.deployable) else None
+        self.by_hand = next((r for r in reversed(snap.manual_runs) if r.outcome == "running" and r.sha), None)
 
     def loc(self, dt):
         return dt.astimezone(self.s.tz).isoformat() if dt else None
@@ -123,6 +127,16 @@ class _Builder:
         return {"finish_at": self.loc(finish), "secs": round(remaining.secs), "overdue": remaining.overdue,
                 "learned": self.est.learned, "_finish": finish}
 
+    def held_by_hand(self, test_full):
+        """The Deploy button's run that put the test server on what it runs now, unless the timer deployed since."""
+        if not test_full:
+            return None
+        manual = next((r for r in reversed(self.s.manual_runs) if r.outcome == "deployed" and r.finished), None)
+        if not manual or not manual.sha.startswith(test_full[:7]):
+            return None
+        timer = [r.finished for r in self.s.runs if r.outcome == "deployed" and r.finished]
+        return manual if not timer or manual.finished > max(timer) else None
+
     def test_status(self, test_full):
         s, ci, head = self.s, self.ci, self.s.main_sha
         srv = s.servers["test"]
@@ -131,6 +145,9 @@ class _Builder:
         if self.deploying:
             phase = self.deploying.current_phase() or "prepare"
             return "deploying", f"Deploying {self.deploying.sha[:8]}: {PHASE_LABELS[phase]}", "info"
+        if self.by_hand:
+            phase = self.by_hand.current_phase() or "prepare"
+            return "deploying", f"Deploying {self.by_hand.sha[:8]} by hand: {PHASE_LABELS[phase]}", "info"
         if head and test_full and head.startswith(test_full[:7]):
             return "up-to-date", "Up to date with main", "ok"
         if ci.state in ("none", "running", "unknown"):
@@ -140,6 +157,10 @@ class _Builder:
             return "ci-failed", "Not deploying: CI failed", "error"
         if not ci.trusted:
             return "ci-untrusted", "Not deploying: CI green but not maintainer-directed", "warn"
+        held = self.held_by_hand(test_full)
+        if held:
+            # A deliberate step back looks exactly like "stuck"; its sudo rm advice would undo it.
+            return "held", f"Set by hand to {held.sha[:8]}; the next new commit on main replaces it", "info"
         tried = [r for r in self.runs_for(head) if r.outcome not in ("idle", "running")]
         last_tried = tried[-1] if tried else None
         if last_tried and last_tried.outcome in FINAL_FAILURES:
@@ -275,7 +296,7 @@ class _Builder:
 
     def deploys(self):
         out = []
-        for r in self.s.runs:
+        for r in [*self.s.runs, *self.s.manual_runs]:
             if r.outcome in ("deployed", "failed", "gave-up", "killed", "retrying") and r.sha:
                 end = r.finished or r.ended
                 begin = r.phase_start("prepare") or r.started
@@ -284,7 +305,8 @@ class _Builder:
                     "subject": (self.s.commits.get(r.sha) or {}).get("subject"),
                     "author": author_name((self.s.commits.get(r.sha) or {}).get("author"), self.s.names),
                     "at": end, "duration_secs": round((end - begin).total_seconds()) if end else None,
-                    "result": r.outcome, "by": "auto deploy", "error": r.error, "steps": self.steps(r, end),
+                    "result": r.outcome, "by": f"by hand, for {r.by}" if r.by else "auto deploy",
+                    "error": r.error, "steps": self.steps(r, end),
                 })
         auto_shas = {d["sha"][:7] for d in out if d["result"] == "deployed"}
         for env in ("test", "production"):

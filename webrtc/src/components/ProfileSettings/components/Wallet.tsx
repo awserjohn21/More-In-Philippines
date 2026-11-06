@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
 import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
@@ -31,7 +31,12 @@ interface Props {
   nwcConfigured: boolean;
   bolt12Offer: string;
   setBolt12Offer: (v: string) => void;
+  /** The lawyer's saved on-chain address (users/lawyer_payment_methods.onchain_address, which
+   * GET /db_api/user already returns). Optional so the parent can be wired up separately: until
+   * it passes this, the field starts empty and saving it still works. */
+  onchainAddress?: string;
 }
+
 
 /** Wallet/payments tab: lud16 address (all users) + on-chain payout wallet & consultation fee (lawyers). */
 export default function WalletSettings({
@@ -49,8 +54,14 @@ export default function WalletSettings({
   nwcConfigured,
   bolt12Offer,
   setBolt12Offer,
+  onchainAddress,
 }: Props) {
   const [saving, setSaving] = useState(false);
+  // Editable copy of the saved address; follows the parent's value whenever it (re)loads.
+  const [onchainAddressInput, setOnchainAddressInput] = useState(onchainAddress ?? "");
+  useEffect(() => {
+    setOnchainAddressInput(onchainAddress ?? "");
+  }, [onchainAddress]);
   // Write-only: the stored key is never returned, so this stays empty on load. A non-empty
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
@@ -133,6 +144,9 @@ export default function WalletSettings({
           btcpay_api_key: trimmedKey || undefined,
           nwc_connection: trimmedNwc || undefined,
           bolt12_offer: bolt12Offer.trim() || undefined,
+          // Empty leaves the saved address as it is (the backend COALESCEs it), so clearing
+          // the field never wipes it by accident. The backend checks it's a real address.
+          onchain_address: onchainAddressInput.trim() || undefined,
         });
       } else {
         // Clients aren't allowed on the lawyer-only payment_settings endpoint, but still
@@ -300,6 +314,35 @@ export default function WalletSettings({
 
         {isLawyer && (
           <>
+            <Divider sx={{ my: 1 }} />
+            <Typography variant="caption"
+              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
+              On-chain Bitcoin address
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              Where clients send on-chain payments straight to you, from any Bitcoin wallet, on servers
+              that take on-chain payments this way. Each booking asks for a slightly different amount (a
+              few sats under your fee) so its payment can be recognised. Use an address from a wallet you control, such as Sparrow. A single-signature
+              (bc1q…) or Taproot (bc1p…) address works best.
+            </Typography>
+            <TextField
+              label="Bitcoin address"
+              placeholder="bc1q…"
+              value={onchainAddressInput}
+              onChange={(e) => setOnchainAddressInput(e.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <CurrencyBitcoinIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
               sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>

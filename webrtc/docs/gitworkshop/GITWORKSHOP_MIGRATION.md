@@ -180,6 +180,47 @@ branches (VD 3.1, step 5).
 
 ---
 
+### Attaching the old history
+
+**Decided by the user on 2026-11-06, reversing the section above.** The old
+`main` is rewritten so every author and committer is an npub, and grafted
+under the single commit: `git log` and `git blame` then run through it into
+the old commits for anyone who runs `attach-history.sh` in their clone. The single commit and the
+commits after it keep their ids; only the rewritten old commits are new.
+
+- **Tool:** `webrtc/scripts/gitworkshop/import-history.sh [--push] <old-repo>
+  <old-tip> <nostr-url|folder>` publishes the rewritten history as the branch
+  `history`. The old tip is `a63c49e2` (the archive's
+  `main` on 2026-10-29): its files equal the single commit's `7e74f38`, which
+  the script checks, so blame credits no line to the single commit.
+- **Who is which npub:** `webrtc/gitworkshop-history-authors.txt` (gitignored;
+  `.example` committed), one `<email> <npub>` per line, every one of the 28
+  emails, non-people included. The run lists the missing ones and writes
+  nothing.
+- **What changes in the commits:** names and emails become npubs. Trees,
+  messages and dates stay. GitHub's signatures are dropped, which makes 169
+  signed twins one commit each: 2,549 commits become 2,380. **Messages are not
+  scrubbed**: `Merge pull request ... from <user>/...` and `Co-authored-by:`
+  lines still name people.
+- **Readers** run `webrtc/scripts/gitworkshop/attach-history.sh` once per
+  clone: it fetches `history` and grafts it under the single commit with
+  `git replace`, kept in that clone's `.git` only (undo: `git replace -d
+  <id>`). It refuses a `history` whose files differ from the first commit's. A
+  plain clone, and the website, still start at the single commit.
+- **Why a branch:** tried 2026-11-06 on `autodrafter-test`, as dev3, ngit
+  rejects `refs/replace/*` (a one-commit replace ref was refused in 20 s; the
+  first full attempt ran 7 min 55 s and failed the same way). A branch is
+  accepted: the 2,380 rewritten commits went up in **8 min 51 s**, and
+  `attach-history.sh` in a clone took **2 min 35 s**, after which `git log`
+  showed 2,462 commits from "Initial commit" (2024-09-11), every old author an
+  npub, `git fsck --strict` clean, and `git blame` reaching old dates. Only
+  the branch `history` was added to the test repository; its `main` is as it
+  was.
+- **Done on the team repository, 2026-11-06:** `history` is `7d258d37`, pushed in
+  9 min 7 s; `main` and the developer branches are untouched. Checked from a
+  scratch clone: `attach-history.sh` (16 s) gave 2,463 commits from "Initial
+  commit", 0 non-npub identities before 2026-10-28, `fsck --strict` clean.
+
 ## Part B: The migration, step by step
 
 ### Phase 0: Decide

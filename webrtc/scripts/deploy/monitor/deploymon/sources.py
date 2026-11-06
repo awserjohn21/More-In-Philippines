@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .ci import parse_ci
 
-JOURNAL_PATTERN = r"^(==>|deploy-test:|auto-deploy-test:)|autodeploy\.service"
+JOURNAL_PATTERN = r"^(==>|deploy-test:|auto-deploy-test:|manual-deploy-test:)|autodeploy(-manual)?\.service"
 
 
 def _run(args, cwd=None, timeout=60):
@@ -26,8 +26,14 @@ def https_url_of(nostr_url):
 
 
 def read_journal(unit, since="-14d"):
-    out = _run(["journalctl", "-u", unit, "--since", since, "-o", "json", "--no-pager",
-                "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "-g", JOURNAL_PATTERN], timeout=30)
+    try:
+        out = _run(["journalctl", "-u", unit, "--since", since, "-o", "json", "--no-pager",
+                    "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "-g", JOURNAL_PATTERN], timeout=30)
+    except subprocess.CalledProcessError as e:
+        # With -g, "nothing matched" is exit 1 and silence, not an error.
+        if e.returncode == 1 and not (e.stdout or "").strip() and not (e.stderr or "").strip():
+            return []
+        raise
     records = []
     for line in out.splitlines():
         try:

@@ -1,8 +1,9 @@
-"""Turns autodeploy.service's journal into one Run per timer firing.
+"""Turns autodeploy.service's journal into one Run per timer firing, and
+autodeploy-manual.service's into one per Deploy button press.
 
-The patterns follow the messages of auto-deploy-test.sh, deploy-test.sh,
-deploy-lib.sh and deploy-roll.sh; a message they stop printing only makes the
-page vaguer, never wrong, because unmatched lines are ignored.
+The patterns follow the messages of auto-deploy-test.sh, manual-deploy-test.sh,
+deploy-test.sh, deploy-lib.sh and deploy-roll.sh; a message they stop printing
+only makes the page vaguer, never wrong, because unmatched lines are ignored.
 """
 
 import re
@@ -11,8 +12,10 @@ from datetime import datetime, timezone
 
 PHASES = ("prepare", "build", "push", "copy", "roll")
 
+_BY_HAND = re.compile(r"^==> deploying ([0-9a-f]{40}) by hand for (.*)$")
 _PHASE_PATTERNS = (
     ("prepare", re.compile(r"^==> new commit on main: ([0-9a-f]{40})$")),
+    ("prepare", _BY_HAND),
     ("build", re.compile(r"^==> building the four images")),
     ("push", re.compile(r"^==> pushing them to ")),
     ("copy", re.compile(r"^==> copying the deploy files to ")),
@@ -23,14 +26,20 @@ _DEPLOYED = re.compile(r"^==> deployed ([0-9a-f]{40})$")
 _WAITING_CI = re.compile(r"has no green CI result yet")
 _RETRYING = re.compile(r"^auto-deploy-test: .*failed before the server was touched \(try \d+ of \d+\); the next run")
 _GAVE_UP = re.compile(r"^auto-deploy-test: .*; gave up")
-_FAILED = re.compile(r"^auto-deploy-test: ")
+_FAILED = re.compile(r"^(auto|manual)-deploy-test: ")
 _SKIPPED = re.compile(r"a run is still going; skipped")
-_KILLED = re.compile(r"^autodeploy\.service: Main process exited, code=killed")
-_STARTING = re.compile(r"^Starting autodeploy\.service")
-_ENDED = re.compile(r"^(Finished autodeploy\.service|autodeploy\.service: Failed with result)")
-# systemd's "Consumed … CPU time" follows "Finished", and a shutdown adds
-# "Stopped" after "Failed"; read as messages they would open a run that never ends.
-_BOOKKEEPING = re.compile(r"^(autodeploy\.service: (Consumed|Deactivated|Scheduled)|Stopp(ing|ed) autodeploy\.service)")
+
+
+def _unit_patterns(unit):
+    u = re.escape(unit)
+    return {
+        "killed": re.compile(rf"^{u}: Main process exited, code=killed"),
+        "starting": re.compile(rf"^Starting {u}"),
+        "ended": re.compile(rf"^(Finished {u}|{u}: Failed with result)"),
+        # systemd's "Consumed … CPU time" follows "Finished", and a shutdown adds
+        # "Stopped" after "Failed"; read as messages they would open a run that never ends.
+        "bookkeeping": re.compile(rf"^({u}: (Consumed|Deactivated|Scheduled)|Stopp(ing|ed) {u})"),
+    }
 
 
 @dataclass
@@ -52,6 +61,8 @@ class Run:
     finished: datetime | None = None
     killed: bool = False
     failed_exit: bool = False
+    # Who pressed Deploy, for a run of autodeploy-manual.service; None for the timer's.
+    by: str | None = None
 
     def phases(self):
         seen, out = set(), []
@@ -99,7 +110,8 @@ def _settle(run):
         run.outcome = "killed"
 
 
-def parse_runs(records):
+def parse_runs(records, unit="autodeploy.service"):
+    p = _unit_patterns(unit)
     runs = []
     run = None
     for record in records:
@@ -107,25 +119,25 @@ def parse_runs(records):
             continue
         msg = _message(record)
         when = _when(record)
-        if _STARTING.search(msg):
+        if p["starting"].search(msg):
             if run is not None:
                 _settle(run)
             run = Run(started=when)
             runs.append(run)
             continue
-        if _BOOKKEEPING.search(msg):
+        if p["bookkeeping"].search(msg):
             continue
         if run is None:
             run = Run(started=when)
             runs.append(run)
 
-        if _ENDED.search(msg):
+        if p["ended"].search(msg):
             run.ended = when
-            run.failed_exit = msg.startswith("autodeploy.service: Failed")
+            run.failed_exit = msg.startswith(f"{unit}: Failed")
             _settle(run)
             run = None
             continue
-        if _KILLED.search(msg):
+        if p["killed"].search(msg):
             run.killed = True
             continue
 
@@ -134,6 +146,8 @@ def parse_runs(records):
             if m:
                 if key == "prepare":
                     run.sha = m.group(1)
+                    if pattern is _BY_HAND:
+                        run.by = m.group(2)
                 run.steps.append(Step(when, key, msg))
                 break
         else:
