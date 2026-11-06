@@ -3531,7 +3531,11 @@ const buildDspChainSafe = async (
         // The video link was refused while they waited (not admitted yet) and may sit in a long
         // backoff. Reconnect now; the short delay lets the admission reach the database first.
         window.setTimeout(() => {
-          if (lobbyStateRef.current === "admitted" && !peerRef.current?.open) {
+          const peer = peerRef.current;
+          // Only a link that was already refused or dropped: one still opening normally is left
+          // alone rather than torn down and restarted.
+          const refused = peerRetriesRef.current > 0 || !peer || peer.disconnected || peer.destroyed;
+          if (lobbyStateRef.current === "admitted" && !peer?.open && refused) {
             retryMediaLinkRef.current?.();
           }
         }, 1500);
@@ -4021,13 +4025,6 @@ const buildDspChainSafe = async (
     // false, every participant parked in pendingPeerIdsRef, and no code path
     // anywhere built a replacement. Now failure means a fresh Peer with a fresh id.
     function createPeer() {
-      // A rebuild abandons the old peer id. The presence server only reaps closed sockets and this
-      // one stays open, so unless it is told, everyone keeps a frozen "connecting" tile for it.
-      const replacedPeerId = hasSentJoinRef.current ? openPeerIdRef.current : null;
-      const presence = socketRef.current;
-      if (replacedPeerId && presence?.readyState === WebSocket.OPEN) {
-        presence.send(JSON.stringify({ type: "peer-replaced", room, oldPeerId: replacedPeerId }));
-      }
       // `<roomId>-<epoch>-<uuid>`, the shape peerjs-server.cjs authorizes against -- a bare
       // uuid carries no room, so the server has nothing to check and refuses it.
       const myPeerId = `${room}-${sessionEpoch}-${uuidv4()}`;
