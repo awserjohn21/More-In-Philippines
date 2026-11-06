@@ -19,6 +19,16 @@ pub const BRAND_ICON_KEYS: &[&str] = &[
     "workspaces",
 ];
 
+/// Palette tokens, not hex values, so an icon's tile follows later palette edits. The frontend
+/// list (`IconBgToken` in `brandIcon.ts`) must stay in step.
+pub const ICON_BG_TOKENS: &[&str] = &["accent", "sidebar", "highlight", "black", "white"];
+
+/// Share of fully transparent pixels below which a PNG is a picture, not an icon. An icon is
+/// recoloured through its alpha channel, so one with no clear canvas would become a solid tile.
+const ICON_MIN_TRANSPARENT_SHARE: f64 = 0.10;
+const ICON_NOT_TRANSPARENT: &str =
+    "An icon needs a transparent background. Upload it as an Image instead, or remove the background.";
+
 /// The branding GET is public and runs on every page load, so the logo rides the critical path.
 pub const MAX_LOGO_BYTES: usize = 256 * 1024;
 pub const MAX_PRODUCT_NAME_LEN: usize = 60;
@@ -32,7 +42,8 @@ pub const MAX_PRIVACY_CONTACT_EMAIL_LEN: usize = 254;
 pub const MAX_BANNER_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Declared MIME paired with the magic bytes that must actually be present. No SVG: it can
-/// carry `<script>` and renders inline.
+/// carry `<script>` and renders inline. The browser turns an uploaded SVG icon into a PNG
+/// before it gets here, so no SVG is ever stored or served.
 const ALLOWED_LOGO_TYPES: &[(&str, &[&[u8]])] = &[
     ("image/png", &[b"\x89PNG\r\n\x1a\n"]),
     ("image/jpeg", &[b"\xFF\xD8\xFF"]),
@@ -54,6 +65,9 @@ pub struct HostBrandingResponse {
     pub privacy_org_address: Option<String>,
     pub privacy_contact_name: Option<String>,
     pub privacy_contact_email: Option<String>,
+    pub logo_kind: String,
+    pub icon_bg_light: Option<String>,
+    pub icon_bg_dark: Option<String>,
 }
 
 /// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
@@ -82,6 +96,9 @@ pub struct UpdateHostBrandingRequest {
     pub privacy_org_address: Option<String>,
     pub privacy_contact_name: Option<String>,
     pub privacy_contact_email: Option<String>,
+    pub logo_kind: Option<String>,
+    pub icon_bg_light: Option<String>,
+    pub icon_bg_dark: Option<String>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.
@@ -281,6 +298,64 @@ pub fn validate_icon_key(raw: Option<&String>) -> Result<FieldUpdate, String> {
         return Err("That icon is not one of the available brand icons.".into());
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// `logo_kind` is NOT NULL, so an empty value resets to `image` rather than clearing.
+pub fn validate_logo_kind(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    match raw.trim() {
+        "" => Ok(FieldUpdate::Set("image".into())),
+        kind @ ("image" | "icon") => Ok(FieldUpdate::Set(kind.into())),
+        _ => Err("The logo type must be an image or an icon.".into()),
+    }
+}
+
+/// One of the palette tokens; `label` names the field in the error the Host reads.
+pub fn validate_icon_bg(raw: Option<&String>, label: &str) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if !ICON_BG_TOKENS.contains(&trimmed) {
+        return Err(format!(
+            "{label} must be one of the brand colours, black or white."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// An icon is a PNG with a clear canvas, because it is recoloured through its alpha channel.
+/// Decoding is capped: the file is small but its declared dimensions are caller-controlled, and
+/// an unbounded decode of a crafted PNG would allocate gigabytes.
+pub fn check_icon_png(bytes: &[u8]) -> Result<(), String> {
+    use image::{io::Limits, io::Reader, ImageFormat};
+
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("An icon must be a PNG or SVG with a transparent background.".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    let mut reader = Reader::with_format(std::io::Cursor::new(bytes), ImageFormat::Png);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .map_err(|_| "That PNG could not be read.".to_string())?;
+    if !img.color().has_alpha() {
+        return Err(ICON_NOT_TRANSPARENT.into());
+    }
+    let pixels = img.to_rgba8();
+    let clear = pixels.pixels().filter(|p| p.0[3] == 0).count();
+    if (clear as f64) < ICON_MIN_TRANSPARENT_SHARE * pixels.pixels().len() as f64 {
+        return Err(ICON_NOT_TRANSPARENT.into());
+    }
+    Ok(())
 }
 
 /// Decoded rather than trusted: the declared MIME is caller-supplied, so the magic-byte check
@@ -676,5 +751,93 @@ mod tests {
         assert_eq!(mime, "image/png");
         assert_eq!(bytes, PNG);
         assert!(decode_data_url("nope").is_none());
+    }
+
+    fn png_with_alpha(alpha_of: impl Fn(u32, u32) -> u8) -> Vec<u8> {
+        let img =
+            image::RgbaImage::from_fn(20, 20, |x, y| image::Rgba([255, 255, 255, alpha_of(x, y)]));
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn logo_kind_accepts_image_and_icon_only() {
+        assert_eq!(validate_logo_kind(None).unwrap(), FieldUpdate::Unchanged);
+        assert_eq!(
+            validate_logo_kind(s("icon").as_ref()).unwrap(),
+            FieldUpdate::Set("icon".into())
+        );
+        assert_eq!(
+            validate_logo_kind(s(" image ").as_ref()).unwrap(),
+            FieldUpdate::Set("image".into())
+        );
+        // The column is NOT NULL, so clearing means going back to the default kind.
+        assert_eq!(
+            validate_logo_kind(s("").as_ref()).unwrap(),
+            FieldUpdate::Set("image".into())
+        );
+        assert!(validate_logo_kind(s("svg").as_ref()).is_err());
+    }
+
+    #[test]
+    fn icon_bg_accepts_the_five_tokens_and_empty_clears() {
+        assert_eq!(
+            validate_icon_bg(None, "Light-mode icon colour").unwrap(),
+            FieldUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_icon_bg(s("").as_ref(), "Light-mode icon colour").unwrap(),
+            FieldUpdate::Clear
+        );
+        for token in ["accent", "sidebar", "highlight", "black", "white"] {
+            assert_eq!(
+                validate_icon_bg(s(token).as_ref(), "Light-mode icon colour").unwrap(),
+                FieldUpdate::Set(token.into())
+            );
+        }
+        for bad in ["#ffffff", "red", "Accent", "accent; drop table"] {
+            assert!(
+                validate_icon_bg(s(bad).as_ref(), "Light-mode icon colour").is_err(),
+                "accepted {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_png_accepts_transparent_png() {
+        // A glyph in the middle of a clear canvas, like a real white icon.
+        let png = png_with_alpha(|x, y| {
+            if (5..15).contains(&x) && (5..15).contains(&y) {
+                255
+            } else {
+                0
+            }
+        });
+        assert!(check_icon_png(&png).is_ok());
+    }
+
+    #[test]
+    fn icon_png_rejects_opaque_png() {
+        let png = png_with_alpha(|_, _| 255);
+        let err = check_icon_png(&png).unwrap_err();
+        assert!(err.contains("transparent background"), "{err}");
+    }
+
+    #[test]
+    fn icon_png_rejects_png_with_no_alpha_channel() {
+        let img = image::RgbImage::from_pixel(20, 20, image::Rgb([255, 255, 255]));
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        assert!(check_icon_png(&out).is_err());
+    }
+
+    #[test]
+    fn icon_png_rejects_jpeg_and_garbage() {
+        assert!(check_icon_png(b"\xFF\xD8\xFF\xE0 jpeg-ish").is_err());
+        assert!(check_icon_png(PNG).is_err());
+        assert!(check_icon_png(b"").is_err());
     }
 }

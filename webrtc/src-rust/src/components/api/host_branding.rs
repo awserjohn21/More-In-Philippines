@@ -12,17 +12,18 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::host_branding::{
-    decode_data_url, validate_banner_headline, validate_banner_image, validate_color,
-    validate_icon_key, validate_logo_data_url, validate_privacy_contact_email,
-    validate_privacy_contact_name, validate_privacy_org_address, validate_privacy_org_name,
-    validate_product_name, validate_welcome_line, HostBrandingResponse, UpdateHostBrandingRequest,
+    check_icon_png, decode_data_url, validate_banner_headline, validate_banner_image,
+    validate_color, validate_icon_bg, validate_icon_key, validate_logo_data_url,
+    validate_logo_kind, validate_privacy_contact_email, validate_privacy_contact_name,
+    validate_privacy_org_address, validate_privacy_org_name, validate_product_name,
+    validate_welcome_line, FieldUpdate, HostBrandingResponse, UpdateHostBrandingRequest,
 };
 
 const SELECT_COLS: &str =
     "product_name, welcome_line, accent_color, sidebar_color, highlight_color, \
                            icon_key, logo_data_url, banner_headline, banner_image_data_url, \
                            privacy_org_name, privacy_org_address, privacy_contact_name, \
-                           privacy_contact_email";
+                           privacy_contact_email, logo_kind, icon_bg_light, icon_bg_dark";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     let row: Option<HostBrandingResponse> = sqlx::query_as(&format!(
@@ -36,7 +37,51 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     })?;
 
     // A missing row is the default branding, not an error: the instance simply looks as built.
-    Ok(row.unwrap_or_default())
+    let mut branding = row.unwrap_or_default();
+    if branding.logo_kind.is_empty() {
+        branding.logo_kind = "image".into();
+    }
+    Ok(branding)
+}
+
+/// An `icon` is recoloured through its alpha channel, so a saved icon must be a transparent
+/// PNG. Checked against the logo as it will be after this save, which may be the stored one:
+/// switching the kind alone must not make an opaque photo the icon.
+async fn check_icon_after_save(
+    pool: &PgPool,
+    kind: &FieldUpdate,
+    logo: &FieldUpdate,
+) -> Result<(), ApiError> {
+    if matches!(kind, FieldUpdate::Unchanged)
+        && matches!(logo, FieldUpdate::Unchanged | FieldUpdate::Clear)
+    {
+        return Ok(());
+    }
+    let stored: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT logo_kind, logo_data_url FROM host_branding WHERE id = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "[HOST_BRANDING] failed to load logo for icon check");
+                ApiError::Db(e)
+            })?;
+    let (stored_kind, stored_logo) = stored.unwrap_or_else(|| ("image".into(), None));
+    let kind = match kind {
+        FieldUpdate::Set(k) => k.clone(),
+        _ => stored_kind,
+    };
+    let logo = match logo {
+        FieldUpdate::Set(l) => Some(l.clone()),
+        FieldUpdate::Clear => None,
+        FieldUpdate::Unchanged => stored_logo,
+    };
+    if kind != "icon" {
+        return Ok(());
+    }
+    let Some((_, bytes)) = logo.as_deref().and_then(decode_data_url) else {
+        return Ok(());
+    };
+    check_icon_png(&bytes).map_err(|m| bad_field("BRANDING_ICON_NOT_TRANSPARENT", m))
 }
 
 /// 400 carrying a machine code so the frontend can point at the offending field.
@@ -110,6 +155,13 @@ pub async fn update_host_branding(
         .map_err(|m| bad_field("INVALID_BANNER_HEADLINE", m))?;
     let banner_image = validate_banner_image(body.banner_image_data_url.as_ref())
         .map_err(|m| bad_field("INVALID_BANNER_IMAGE", m))?;
+    let logo_kind = validate_logo_kind(body.logo_kind.as_ref())
+        .map_err(|m| bad_field("BRANDING_LOGO_KIND_INVALID", m))?;
+    let icon_bg_light = validate_icon_bg(body.icon_bg_light.as_ref(), "The light-mode icon colour")
+        .map_err(|m| bad_field("BRANDING_ICON_BG_INVALID", m))?;
+    let icon_bg_dark = validate_icon_bg(body.icon_bg_dark.as_ref(), "The dark-mode icon colour")
+        .map_err(|m| bad_field("BRANDING_ICON_BG_INVALID", m))?;
+    check_icon_after_save(pool.get_ref(), &logo_kind, &logo).await?;
     let privacy_org = validate_privacy_org_name(body.privacy_org_name.as_ref())
         .map_err(|m| bad_field("INVALID_PRIVACY_CONTACT", m))?;
     let privacy_addr = validate_privacy_org_address(body.privacy_org_address.as_ref())
@@ -132,6 +184,9 @@ pub async fn update_host_branding(
     let (p_addr_set, p_addr_val) = privacy_addr.to_bind();
     let (p_cname_set, p_cname_val) = privacy_cname.to_bind();
     let (p_email_set, p_email_val) = privacy_email.to_bind();
+    let (kind_set, kind_val) = logo_kind.to_bind();
+    let (bg_light_set, bg_light_val) = icon_bg_light.to_bind();
+    let (bg_dark_set, bg_dark_val) = icon_bg_dark.to_bind();
 
     // The row is seeded by the migration, but an ON CONFLICT upsert means a database that
     // somehow lost it still takes the write rather than silently updating nothing.
@@ -141,9 +196,10 @@ pub async fn update_host_branding(
                                     welcome_line, banner_headline, banner_image_data_url,
                                     privacy_org_name, privacy_org_address,
                                     privacy_contact_name, privacy_contact_email,
+                                    logo_kind, icon_bg_light, icon_bg_dark,
                                     updated_by_user_id, updated_at)
          VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19,
-                 $21, $23, $25, $27, $13, now())
+                 $21, $23, $25, $27, COALESCE($29, 'image'), $31, $33, $13, now())
          ON CONFLICT (id) DO UPDATE SET
              product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
              accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
@@ -162,6 +218,9 @@ pub async fn update_host_branding(
                  CASE WHEN $24 THEN $25 ELSE host_branding.privacy_contact_name END,
              privacy_contact_email =
                  CASE WHEN $26 THEN $27 ELSE host_branding.privacy_contact_email END,
+             logo_kind     = CASE WHEN $28 THEN $29 ELSE host_branding.logo_kind     END,
+             icon_bg_light = CASE WHEN $30 THEN $31 ELSE host_branding.icon_bg_light END,
+             icon_bg_dark  = CASE WHEN $32 THEN $33 ELSE host_branding.icon_bg_dark  END,
              updated_by_user_id = $13,
              updated_at         = now()",
     )
@@ -192,6 +251,12 @@ pub async fn update_host_branding(
     .bind(p_cname_val)
     .bind(p_email_set)
     .bind(p_email_val)
+    .bind(kind_set)
+    .bind(kind_val)
+    .bind(bg_light_set)
+    .bind(bg_light_val)
+    .bind(bg_dark_set)
+    .bind(bg_dark_val)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -224,6 +289,9 @@ pub async fn update_host_branding(
                 "privacy_org_address_changed": p_addr_set,
                 "privacy_contact_name_changed": p_cname_set,
                 "privacy_contact_email_changed": p_email_set,
+                "logo_kind_changed": kind_set,
+                "icon_bg_light_changed": bg_light_set,
+                "icon_bg_dark_changed": bg_dark_set,
             })),
         },
     )
