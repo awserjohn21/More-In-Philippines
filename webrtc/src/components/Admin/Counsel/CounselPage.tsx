@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEmbedSheet } from '../../Routes/EmbedSheet';
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
+import { embedCardSx, embedEmptySx, embedFilterSx, embedSectionSx, embedTitleSx } from "../../Routes/embedPatterns";
 import {
   Alert, Avatar, Box, Chip, Container, Typography, Button, TextField,
   InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions, Drawer,
@@ -34,6 +35,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
 import { Pager, PhonePager } from "../../SuperAdmin/hostChrome";
 import { usePageTitle } from "../../Chat/unreadTitle";
+import { EmbedCardSkeletons } from "../../Routes/EmbedSkeletons";
 
 const PAGE_SIZE = 9;
 /** Search waits this long after the last keystroke, so typing a name is one request, not one per letter. */
@@ -206,6 +208,13 @@ function CountBadge({ count, attention }: { count: number; attention: boolean })
 const referralTabSx = {
   border: 0, borderRadius: "7px !important", textTransform: "none", fontSize: "0.9rem", color: "text.primary",
   "&.Mui-selected, &.Mui-selected:hover": { bgcolor: "brand.card", color: "text.primary", fontWeight: 600, boxShadow: 1 },
+} as const;
+
+// Inside the app: the phone app's filter pills instead of a segmented box.
+const embedReferralPillSx = {
+  minHeight: 44, gap: 0.75, border: "1px solid", borderColor: "divider", borderRadius: "999px !important", textTransform: "none",
+  fontSize: 14, fontWeight: 500, color: "text.primary",
+  "&.Mui-selected, &.Mui-selected:hover": { bgcolor: "primary.main", color: "primary.contrastText", borderColor: "primary.main" },
 } as const;
 
 const panelHeadingSx = { fontFamily: SERIF, fontSize: "1.45rem", fontWeight: 600, lineHeight: 1.2 };
@@ -510,6 +519,7 @@ export default function CounselPage() {
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
         <Container maxWidth={false} sx={{ maxWidth: 1320, py: { xs: 3, md: 4 } }}>
+          {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Counsel</Typography>}
           {!embedded && <>
           <Typography component="h1" sx={{ fontFamily: SERIF, fontSize: { xs: "2rem", md: "2.6rem" }, fontWeight: 500, lineHeight: 1.1 }}>
             Counsel network
@@ -544,10 +554,8 @@ export default function CounselPage() {
                       <Button
                         key={a ?? "all"}
                         aria-pressed={area === a}
-                        variant={area === a ? "contained" : "outlined"}
-                        color={area === a ? "primary" : "inherit"}
                         onClick={() => chooseArea(a)}
-                        sx={{ flex: "none", borderRadius: 999, textTransform: "none", minHeight: 44, px: 2, whiteSpace: "nowrap", ...(area !== a && { borderColor: "divider", color: "text.secondary" }) }}
+                        sx={embedFilterSx(area === a)}
                       >
                         {a ?? "All areas"}
                       </Button>
@@ -591,15 +599,15 @@ export default function CounselPage() {
                   opacity: pageLoading && loadedOnce ? 0.55 : 1, transition: "opacity 150ms",
                 }}
               >
-                {!loadedOnce && Array.from({ length: pageSize }, (_, i) => (
+                {!loadedOnce && (embedded ? <EmbedCardSkeletons count={3} height={146} /> : Array.from({ length: pageSize }, (_, i) => (
                   <Skeleton key={i} variant="rectangular" height={268} sx={{ borderRadius: "12px" }} />
-                ))}
+                )))}
 
                 {loadedOnce && loadError && (
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ gridColumn: "1 / -1", py: 6, textAlign: "center", border: "1.5px dashed", borderColor: "divider", borderRadius: "12px" }}
+                    sx={embedded ? [embedEmptySx, { gridColumn: "1 / -1" }] : { gridColumn: "1 / -1", py: 6, textAlign: "center", border: "1.5px dashed", borderColor: "divider", borderRadius: "12px" }}
                   >
                     Could not load colleagues.
                   </Typography>
@@ -609,7 +617,7 @@ export default function CounselPage() {
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ gridColumn: "1 / -1", py: 6, textAlign: "center", border: "1.5px dashed", borderColor: "divider", borderRadius: "12px" }}
+                    sx={embedded ? [embedEmptySx, { gridColumn: "1 / -1" }] : { gridColumn: "1 / -1", py: 6, textAlign: "center", border: "1.5px dashed", borderColor: "divider", borderRadius: "12px" }}
                   >
                     {area && debouncedSearch
                       ? `No colleagues in ${area} match that search.`
@@ -633,9 +641,9 @@ export default function CounselPage() {
                       component="article"
                       key={c.id}
                       sx={{
-                        bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px",
+                        ...(embedded ? embedCardSx : { bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px" }),
                         // Tighter on the phone: at desktop spacing three and a half colleagues filled the screen.
-                        p: embedded ? 1.5 : "20px 16px 16px", minWidth: 0,
+                        p: embedded ? 2 : "20px 16px 16px", minWidth: 0,
                         display: "flex", flexDirection: "column", alignItems: embedded ? "stretch" : "center", textAlign: embedded ? "left" : "center",
                       }}
                     >
@@ -653,7 +661,7 @@ export default function CounselPage() {
                         {c.name.replace(/^Atty\.\s*/, "").charAt(0).toUpperCase()}
                       </Avatar>
                       <Box sx={embedded ? { flex: 1, minWidth: 0 } : { display: "contents" }}>
-                      <Typography component="h3" noWrap sx={{ mt: embedded ? 0 : 1.5, width: "100%", fontFamily: SERIF, fontSize: embedded ? "1.15rem" : "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
+                      <Typography component="h3" noWrap sx={embedded ? { width: "100%", fontSize: 15, fontWeight: 600 } : { mt: 1.5, width: "100%", fontFamily: SERIF, fontSize: "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
                         {c.name}
                       </Typography>
                       <Box sx={{ mt: 0.5, height: 20, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.5, color: "text.secondary" }}>
@@ -702,7 +710,7 @@ export default function CounselPage() {
                               color={embedded ? "inherit" : "primary"}
                               disableElevation
                               onClick={() => void openReferDialog(c)}
-                              sx={{ ...actionButtonSx, ...(embedded && { borderColor: "divider", minHeight: 40, height: 40 }) }}
+                              sx={{ ...actionButtonSx, ...(embedded && { minHeight: 44, height: 44 }) }}
                             >
                               Refer a matter
                             </Button>
@@ -720,7 +728,7 @@ export default function CounselPage() {
                                 bookingFor.current = c.id;
                                 sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                               }}
-                              sx={{ ...actionButtonSx, ...(embedded && { minHeight: 40, height: 40 }) }}
+                              sx={{ ...actionButtonSx, ...(embedded && { minHeight: 44, height: 44 }) }}
                             >
                               {embedded ? "Book" : "Book consult"}
                             </Button>
@@ -758,16 +766,16 @@ export default function CounselPage() {
                 fullWidth
                 value={tab}
                 onChange={(_, next: "received" | "sent" | null) => { if (next) setTab(next); }}
-                sx={{
+                sx={embedded ? { gap: 1 } : {
                   height: 46, p: 0.5, gap: 0.5, boxSizing: "border-box", bgcolor: "brand.surface2",
                   border: 1, borderColor: "divider", borderRadius: "10px",
                 }}
               >
-                <ToggleButton value="received" sx={referralTabSx}>
+                <ToggleButton value="received" sx={embedded ? embedReferralPillSx : referralTabSx}>
                   Received
                   <CountBadge count={pendingReceived.length} attention={pendingReceived.length > 0} />
                 </ToggleButton>
-                <ToggleButton value="sent" sx={referralTabSx}>
+                <ToggleButton value="sent" sx={embedded ? embedReferralPillSx : referralTabSx}>
                   Sent
                   <CountBadge count={sent.length} attention={false} />
                 </ToggleButton>
@@ -780,12 +788,13 @@ export default function CounselPage() {
                   sx={{
                     position: { md: "absolute" }, inset: { md: 0 }, overflowY: { md: "auto" },
                     display: "flex", flexDirection: "column",
-                    bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px", p: 2.5,
+                    // Inside the app, sections under headings like the phone app's, not a box.
+                    ...(!embedded && { bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px", p: 2.5 }),
                   }}
                 >
                   {tab === "received" ? (
                     <>
-                      <Typography component="h2" sx={panelHeadingSx}>Waiting for your answer</Typography>
+                      <Typography component="h2" sx={embedded ? embedSectionSx : panelHeadingSx}>Waiting for your answer</Typography>
                       {pendingReceived.length === 0 && (
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
                           Nothing waiting. When a colleague refers a matter to you, it shows up here.
@@ -850,7 +859,7 @@ export default function CounselPage() {
                     </>
                   ) : (
                     <>
-                      <Typography component="h2" sx={panelHeadingSx}>Referrals you sent</Typography>
+                      <Typography component="h2" sx={embedded ? embedSectionSx : panelHeadingSx}>Referrals you sent</Typography>
                       {sent.length === 0 && (
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
                           You haven&apos;t referred a matter yet. Use &quot;Refer a matter&quot; on a colleague&apos;s card.
@@ -871,7 +880,7 @@ export default function CounselPage() {
                   )}
 
                   <Box sx={{ mt: "auto", pt: 3 }}>
-                    <Box sx={{ p: "14px 16px", borderRadius: "10px", bgcolor: "brand.surface2" }}>
+                    <Box sx={embedded ? { borderTop: 1, borderColor: "divider", pt: 2.25 } : { p: "14px 16px", borderRadius: "10px", bgcolor: "brand.surface2" }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                         <InfoOutlinedIcon sx={{ fontSize: 18 }} />
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>How referral fees work</Typography>

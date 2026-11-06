@@ -15,7 +15,8 @@
 
 import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
+import { embedSectionSx, embedTitleSx } from '../Routes/embedPatterns';
 import {
   Box,
   Container,
@@ -212,6 +213,7 @@ const formatRoomCode = (room: string) =>
  *  useMyConsultations hook, same real data source as the full Consultations page. */
 function UpcomingRibbon({ consultation }: { consultation: Consultation | null }) {
   const theme = useTheme();
+  const embedded = useIsEmbedded();
   const [previewOpen, setPreviewOpen] = useState(false);
   if (!consultation) {
     return null;
@@ -220,7 +222,16 @@ function UpcomingRibbon({ consultation }: { consultation: Consultation | null })
   return (
     <Box
       data-testid="upcoming-ribbon"
-      sx={{
+      // Inside the app a plain row with a full-width Join now, as the phone app draws it; the
+      // website keeps its banner.
+      sx={embedded ? {
+        mb: 1,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.5,
+        flexWrap: 'wrap',
+        '& > .MuiButton-root': { flexBasis: '100%', minHeight: 48 },
+      } : {
         mb: 4,
         p: 2.5,
         borderRadius: 2,
@@ -786,6 +797,7 @@ export function ConsultationCard({
   consultation: Consultation;
   onChanged?: () => void;
 }) {
+  const embedded = useIsEmbedded();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -796,7 +808,8 @@ export function ConsultationCard({
     : { borderTopColor: `${meta.color}.main` };
 
   return (
-    <Card sx={{ mb: 2, borderTop: '4px solid', ...accentSx }}>
+    // Inside the app an item card without the coloured edge: the status pill already says it.
+    <Card sx={embedded ? { mb: 1.25 } : { mb: 2, borderTop: '4px solid', ...accentSx }}>
       <CardContent>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
           <Box
@@ -1062,6 +1075,7 @@ export function LawyerFilterPanel({
 function CHome() {
   usePageTitle("Dashboard");
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   const sheet = useEmbedSheet();
   const theme = useTheme();
   // Below `md` the arrows move under the cards: a full-width card leaves them nothing to sit on
@@ -1390,6 +1404,7 @@ function CHome() {
   return (
     <Box data-testid="client-dashboard">
       <Container maxWidth="lg" sx={{ pt: 4, ...DASHBOARD_WIDTH_SX }}>
+        {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Dashboard</Typography>}
         {/* Upcoming Consultation Ribbon */}
         <UpcomingRibbon consultation={upNextConsultation} />
 
@@ -1403,14 +1418,13 @@ function CHome() {
               alignItems: 'baseline',
               flexWrap: 'wrap',
               columnGap: 1.5,
-              borderLeft: '3px solid',
-              borderColor: 'brand.gold',
-              pl: 1,
+              // The phone app has no side stripes; inside it this is a plain grey heading.
+              ...(!embedded && { borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }),
               flex: '1 1 260px',
               minWidth: 0,
             }}
           >
-            <Typography component="h2" variant="overline" sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}>
+            <Typography component="h2" variant="overline" sx={embedded ? [embedSectionSx, { mt: 0 }] : { color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}>
               Choose your counsel
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -1749,7 +1763,7 @@ function CHome() {
             <Typography
               component="h2"
               variant="overline"
-              sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}
+              sx={embedded ? [embedSectionSx, { m: 0 }] : { color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}
             >
               My Consultations
             </Typography>
@@ -1782,7 +1796,7 @@ function CHome() {
                 {hidden > 0 && (
                   <ButtonBase
                     onClick={() => navigate('/consultations')}
-                    sx={{
+                    sx={embedded ? { py: 1.5, justifyContent: 'flex-start' } : {
                       p: 2,
                       minHeight: 140,
                       border: '2px dashed',

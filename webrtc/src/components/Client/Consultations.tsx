@@ -15,6 +15,8 @@ import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularPr
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { ConsultationCard, type Consultation } from './Home';
 import EmbedConsultationCard from './EmbedConsultationCard';
+import { embedTitleSx } from '../Routes/embedPatterns';
+import { EmbedCardSkeletons } from '../Routes/EmbedSkeletons';
 import { useMyConsultations } from './useMyConsultations';
 import AgendaRow from './AgendaRow';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
@@ -193,12 +195,15 @@ export default function ConsultationsPage() {
 
         {error && <Alert severity="warning" sx={{ mb: 3 }}>{error}</Alert>}
 
-        {loading ? (
+        {loading && embedded ? (
+          <EmbedCardSkeletons count={4} height={76} />
+        ) : loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
             <CircularProgress />
           </Box>
         ) : (
           <>
+            {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Consultations</Typography>}
             {embedded && (
               <ToggleButtonGroup
                 exclusive
@@ -206,11 +211,13 @@ export default function ConsultationsPage() {
                 value={tab}
                 onChange={(_, v) => { if (v) { setTab(v); setEmbedPageIndex(0); } }}
                 aria-label="Consultation list"
+                // The phone app's filter pills, not a segmented box.
                 sx={{
-                  mb: 2, p: '3px', gap: '3px', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2,
+                  mb: 2, gap: 1,
                   '& .MuiToggleButton-root': {
-                    minHeight: 38, border: 0, borderRadius: '6px !important', textTransform: 'none', fontSize: 14, color: 'text.secondary',
-                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'brand.surface2', color: 'text.primary', fontWeight: 600 },
+                    minHeight: 44, border: '1px solid', borderColor: 'divider', borderRadius: '999px !important', textTransform: 'none',
+                    fontSize: 14, fontWeight: 500, color: 'text.primary',
+                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'primary.main', color: 'primary.contrastText', borderColor: 'primary.main' },
                   },
                 }}
               >

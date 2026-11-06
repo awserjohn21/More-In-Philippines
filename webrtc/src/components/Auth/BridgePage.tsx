@@ -1,4 +1,5 @@
-// The page the MoreInLaw app opens to sign someone in here: confirm the account, then on.
+// The page the MoreInLaw app opens to sign someone in here: confirm the account, then on. Opened
+// from the app it sits under the organization's name and logo, like every other app page.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, Typography } from "@mui/material";
@@ -10,13 +11,14 @@ import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PriorityHighRoundedIcon from "@mui/icons-material/PriorityHighRounded";
 import { nip19 } from "nostr-tools";
+import EmbedOrgHeader from "../Routes/EmbedOrgHeader";
 import {
   bridgeErrorReply,
   completeBridgeLogin,
   holdsAccount,
   requestFreshLogin,
   type BridgeRequest,
-} from "./vdBridge";
+} from "./milBridge";
 import { LOGIN_POLICIES, ROLE_HOME, sanitizeRedirect, type LoginRole, type UnifiedLoginResponse } from "./loginPolicy";
 import {
   getAccountInfoKey,
@@ -34,7 +36,7 @@ const WAIT_FOR_APP_MS = 6000;
 // shortcut: fixed MoreInLaw colours, so a Host's branding does not reach this page; read the
 // brand tokens as AuthPageShell does if a Host ever embeds the app.
 const DARK = {
-  page: "#12181B", band: "#161D21", disc: "#1B2328", discLine: "rgba(241,233,210,0.28)",
+  page: "#12181B", band: "#12181B", disc: "#1B2328", discLine: "rgba(241,233,210,0.28)",
   ink: "#F2ECE4", soft: "#A9B7BC", gold: "#C9A24A", onGold: "#12181B", eyebrow: "#C9A24A",
   primary: "#F1E9D2", onPrimary: "#102D37", link: "#F1E9D2", rule: "rgba(255,255,255,0.08)",
   warnBg: "rgba(214,166,74,0.16)", warn: "#D6A64A", error: "#D66B4F", onError: "#1A0C08",
@@ -284,6 +286,8 @@ export default function BridgePage() {
 
   return (
     <Box component="main" sx={{ minHeight: "100vh", bgcolor: c.page, color: c.ink, fontFamily: '"Libre Franklin", system-ui, sans-serif' }}>
+      {/* The app's colours mean the app opened it, so it gets the header every app page has. */}
+      {c === DARK && <EmbedOrgHeader />}
       <Band c={c} link={linkFor[phase]} />
       <Box sx={{ maxWidth: 560, mx: "auto" }}>
         <Box sx={{ px: 3, pt: 2.25, display: "flex", flexDirection: "column", gap: 1.5 }}>{body}</Box>
@@ -330,7 +334,11 @@ function Band({ c, link }: { c: Colors; link: Link }) {
   return (
     <Box sx={{ bgcolor: c.band, borderBottom: `1px solid ${c.rule}`, px: 3, pt: 1.75, pb: 1.5 }}>
       <Box sx={{ maxWidth: 512, mx: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
-        <Typography sx={{ fontFamily: MONO, fontWeight: 500, fontSize: 12, letterSpacing: "0.28em", textTransform: "uppercase", color: c.eyebrow }}>
+        <Typography
+          sx={c === DARK
+            ? { fontSize: 13, color: c.soft }
+            : { fontFamily: MONO, fontWeight: 500, fontSize: 12, letterSpacing: "0.28em", textTransform: "uppercase", color: c.eyebrow }}
+        >
           MoreInLaw sign-in
         </Typography>
         <Box sx={{ display: "flex", alignItems: "center" }} aria-hidden>

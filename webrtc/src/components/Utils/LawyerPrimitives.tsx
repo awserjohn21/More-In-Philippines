@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useIsEmbedded } from '../../hooks/useAppNavigate';
 import { Avatar as MuiAvatar, Box, Card, Typography, type SxProps, type Theme } from '@mui/material';
 
 /** First letters of up to the first two words, uppercased. */
@@ -169,6 +170,7 @@ export function CollapsibleSection({
   countLabel: string;
   children: React.ReactNode;
 }) {
+  const embedded = useIsEmbedded();
   const [open, setOpen] = useState(false);
   return (
     <Box>
@@ -187,7 +189,8 @@ export function CollapsibleSection({
         }}
       >
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '0.14em', color: 'text.secondary', fontWeight: 600 }}>
+          {/* Inside the app: the phone app's plain grey heading, not spaced capitals. */}
+          <Typography variant="caption" sx={embedded ? { fontSize: 13, color: 'text.secondary', fontWeight: 600 } : { textTransform: 'uppercase', letterSpacing: '0.14em', color: 'text.secondary', fontWeight: 600 }}>
             {label}
           </Typography>
           {description && (

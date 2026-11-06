@@ -1,20 +1,20 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { parseBridgePayload, setBridgeHandler, type BridgeRequest } from "./vdBridge";
+import { parseBridgePayload, setBridgeHandler, type BridgeRequest } from "./milBridge";
 import { useBridgeRequestState } from "../States/BridgeRequestState";
 import { EMBED_PREFIX } from "../Routes/embedRoutes";
 
 export const BRIDGE_PATH = `${EMBED_PREFIX}/bridge`;
 
 /*
-  The other half of `vdBridge.ts`'s success path, for BOTH delivery
+  The other half of `milBridge.ts`'s success path, for BOTH delivery
   mechanisms.
 
-  `vdBridge.ts` runs in main.tsx, before Routes ever mounts, so it has no
+  `milBridge.ts` runs in main.tsx, before Routes ever mounts, so it has no
   Router context and cannot call `useNavigate()` itself. The first version of
   this used `window.location.assign(...)` instead, which is a full page
   reload, and a reload wipes every in-memory Zustand store, including the
-  access token `vdBridge.ts` had just set on `useTokenState`. The reloaded
+  access token `milBridge.ts` had just set on `useTokenState`. The reloaded
   page then had no token, `ProtectedRoute`'s own `verify_bearer` check found
   nothing to attach, and the lawyer landed back on a login prompt having
   supposedly just succeeded. Confirmed on a real device: the bridge itself
@@ -31,7 +31,7 @@ export const BRIDGE_PATH = `${EMBED_PREFIX}/bridge`;
   app build still loads `/` and posts there; routing it the same way keeps the
   question in front of it.
 */
-export default function VdBridgeNavigator() {
+export default function MilBridgeNavigator() {
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export default function VdBridgeNavigator() {
     setBridgeHandler((request) => toBridge(request));
 
     /*
-      The system-browser delivery path: VD's "open in the system browser"
+      The system-browser delivery path: the MoreInLaw app's "open in the system browser"
       button, on a bridged page, cannot use `postMessage` at all: a real OS
       browser tab is a separate process with no shared JavaScript context, no
       window reference to send to. It instead base64-encodes the same signed

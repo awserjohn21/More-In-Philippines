@@ -46,6 +46,8 @@ import {
   type ScheduleKind,
 } from './scheduleWeek';
 import { useEmbedSheet } from '../../Routes/EmbedSheet';
+import { useIsEmbedded } from '../../../hooks/useAppNavigate';
+import { embedFilterSx, embedSectionSx, embedSubSx } from '../../Routes/embedPatterns';
 import { usePageTitle } from '../../Chat/unreadTitle';
 
 type ScheduleView = 'day' | 'week' | 'month';
@@ -625,6 +627,7 @@ const LawyerCalendar: React.FC = () => {
   };
 
   const isPhone = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true });
+  const embedded = useIsEmbedded();
   const [view, setView] = useState<ScheduleView>(() => (isPhone ? 'day' : 'week'));
   /** What the lawyer clicked; when it is not on screen the panel falls back to a sensible default. */
   const [pickedKey, setPickedKey] = useState<string | null>(null);
@@ -735,6 +738,12 @@ const LawyerCalendar: React.FC = () => {
           <DateStrip start={weekStart} selected={viewSelectedDate} today={now} dotFor={dotFor} onPick={goTo} />
         )}
 
+        {/* Inside the app the phone app's pattern: one grey line, not three boxes. */}
+        {embedded ? (
+          <Box data-testid="count-line" sx={[embedSubSx, { mt: -0.5 }]}>
+            {`${tiles.booked} booked · ${tiles.toVerify} to verify · ${formatHours(tiles.blockedHours)} h blocked`}
+          </Box>
+        ) : (
         <Box role="group" aria-label="This week" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1 }}>
           {tileItems.map((t) => (
             <Box key={t.label} sx={{ ...card, p: 1.5, display: 'grid', gap: '2px', minWidth: 0 }}>
@@ -744,10 +753,11 @@ const LawyerCalendar: React.FC = () => {
             </Box>
           ))}
         </Box>
+        )}
 
-        <Box component="section" aria-label={view === 'week' ? 'Week' : 'Day'} sx={{ ...card, minWidth: 0, p: { xs: 1.5, md: 2 } }}>
+        <Box component="section" aria-label={view === 'week' ? 'Week' : 'Day'} sx={embedded ? { minWidth: 0 } : { ...card, minWidth: 0, p: { xs: 1.5, md: 2 } }}>
           {isPhone ? (
-            <Box sx={{ ...eyebrowSx, mx: 0.25, mb: 1.25 }}>{view === 'week' ? weekSummary : selectedDaySummary}</Box>
+            <Box component={embedded ? 'h2' : 'div'} sx={embedded ? [embedSectionSx, { mt: 0, mb: 1 }] : { ...eyebrowSx, mx: 0.25, mb: 1.25 }}>{view === 'week' ? weekSummary : selectedDaySummary}</Box>
           ) : (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
               <IconButton aria-label={view === 'week' ? 'Previous week' : 'Previous day'} onClick={() => step(-1)} sx={{ width: 44, height: 44, border: '1px solid', borderColor: 'divider' }}>
@@ -802,6 +812,7 @@ const LawyerCalendar: React.FC = () => {
           monoTitle={selected ? monoTitle(selected) : false}
           canModify={selected ? isEditableEvent(selected) : false}
           canDrag={!isPhone}
+          flat={embedded}
           onDetails={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`); }}
           onEdit={() => { if (selected) openEditFor(toSelectedEvent(selected)); }}
           onDelete={() => { if (selected) openDeleteFor(selected.id); }}
@@ -853,7 +864,7 @@ const LawyerCalendar: React.FC = () => {
       <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 2, sm: 2.5 } }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
           <Box sx={{ display: 'grid', gap: 0.25, minWidth: 0 }}>
-            <Box sx={eyebrowSx}>{phoneDay ? `Schedule · ${monthTitle(viewSelectedDate)}` : 'My calendar'}</Box>
+            <Box sx={embedded ? [embedSubSx, { mt: 0 }] : eyebrowSx}>{phoneDay ? `Schedule · ${monthTitle(viewSelectedDate)}` : 'My calendar'}</Box>
             <Typography component="h1" sx={{ m: 0, fontFamily: SERIF_FONT, fontWeight: 600, fontSize: { xs: 30, md: 36 }, lineHeight: 1.1, color: 'text.primary' }}>
               {phoneDay ? dayTitle(viewSelectedDate) : 'Schedule'}
             </Typography>
@@ -871,9 +882,15 @@ const LawyerCalendar: React.FC = () => {
             <Box
               role="group"
               aria-label="View"
-              sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr', p: '3px', ...card, flex: isPhone ? '1 1 0' : '0 0 auto' }}
+              sx={embedded
+                ? { display: 'flex', gap: 1, flex: '1 1 100%' }
+                : { display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr', p: '3px', ...card, flex: isPhone ? '1 1 0' : '0 0 auto' }}
             >
-              {(['day', 'week', 'month'] as const).map((v) => (
+              {(['day', 'week', 'month'] as const).map((v) => embedded ? (
+                <Button key={v} aria-pressed={view === v} onClick={() => setView(v)} sx={[embedFilterSx(view === v), { flex: 1 }]}>
+                  {VIEW_LABEL[v]}
+                </Button>
+              ) : (
                 <Box
                   key={v}
                   component="button"

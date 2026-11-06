@@ -22,6 +22,7 @@ import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
+import { embedFilterSx, embedMedallionSx, embedRowSx, embedTitleSx } from "../../Routes/embedPatterns";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadataMany } from "../../Utils/NostrUtilsGlobal";
 import { InitialsAvatar } from "../../Utils/LawyerPrimitives";
@@ -41,6 +42,7 @@ import {
   type MatterFilter,
   type MatterPage,
 } from "./clientRoster";
+import { EmbedRowSkeletons } from "../../Routes/EmbedSkeletons";
 
 const PAGE_SIZE = 10;
 const SESSIONS_SHOWN = 5;
@@ -479,7 +481,8 @@ export default function ClientsPage() {
   return (
     <Box sx={{ minHeight: embedded ? "auto" : "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
-        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 }, ...(embedded && { py: 2, px: 2 }) }}>
+        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 }, ...(embedded && { py: 2, px: 2.5 }) }}>
+          {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Clients</Typography>}
           {!embedded && (
             <>
               <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: "0.18em" }}>
@@ -521,7 +524,7 @@ export default function ClientsPage() {
                   sx={{ flex: isPhone ? "1 1 100%" : "0 0 340px", minWidth: 0, ...(embedded ? {} : { bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "10px", overflow: "hidden" }) }}
                 >
                   {embedded ? (
-                    <Box sx={{ display: "grid", gap: 1.25, pb: 1.5 }}>
+                    <Box sx={{ display: "grid", gap: 1.5, pb: 1.5 }}>
                       <TextField
                         type="search"
                         size="small"
@@ -539,10 +542,8 @@ export default function ClientsPage() {
                           <Button
                             key={f.key}
                             aria-pressed={filter === f.key}
-                            variant={filter === f.key ? "contained" : "outlined"}
-                            color={filter === f.key ? "primary" : "inherit"}
                             onClick={() => changeFilter(f.key)}
-                            sx={{ flex: "none", borderRadius: 999, textTransform: "none", minHeight: 44, px: 2, gap: 0.75, whiteSpace: "nowrap", ...(filter !== f.key && { borderColor: "divider", color: "text.secondary" }) }}
+                            sx={[embedFilterSx(filter === f.key), { gap: 0.75 }]}
                           >
                             {f.label}
                             {data && <Box component="span" sx={{ fontSize: "0.75rem" }}>{data.counts[f.key]}</Box>}
@@ -572,9 +573,9 @@ export default function ClientsPage() {
                   </Box>
                   )}
 
-                  {!data && !loadError && Array.from({ length: 4 }, (_, i) => (
+                  {!data && !loadError && (embedded ? <EmbedRowSkeletons count={5} /> : Array.from({ length: 4 }, (_, i) => (
                     <Skeleton key={i} variant="rectangular" height={52} sx={{ mx: 1.5, mb: 1, borderRadius: "8px" }} />
-                  ))}
+                  )))}
                   {data && items.length === 0 && (
                     <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 3, textAlign: "center", borderTop: 1, borderColor: "divider" }}>
                       No clients match this filter.
@@ -590,26 +591,19 @@ export default function ClientsPage() {
                           key={m.id}
                           data-testid="client-card"
                           onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
-                          sx={{ width: "100%", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", justifyContent: "stretch", gap: 1.25, textAlign: "left", mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
+                          sx={[embedRowSx, { "& + &": { borderTop: 1, borderColor: "divider" } }]}
                         >
-                          <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
-                            <InitialsAvatar name={label.text} size={38} />
-                            <Box component="span" sx={{ flex: 1, minWidth: 0, fontFamily: SERIF, fontSize: 17, fontWeight: 600, lineHeight: 1.2, overflowWrap: "anywhere" }}>
+                          <Box component="span" sx={embedMedallionSx}>{label.text.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</Box>
+                          <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+                            <Box component="span" sx={{ display: "block", fontSize: 15, fontWeight: 500, overflowWrap: "anywhere", ...(!label.name && { fontFamily: MONO, fontSize: 13 }) }}>
                               {label.text}
                             </Box>
-                            <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
-                              {status.label}
+                            <Box component="span" sx={{ display: "block", fontSize: 13, color: "text.secondary" }}>
+                              <Box component="span" sx={{ color: status.color }}>{status.label}</Box>
+                              {` · ${m.consultations} ${m.consultations === 1 ? "consult" : "consults"}`}
                             </Box>
                           </Box>
-                          <Box component="span" sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", pt: 1.25, fontSize: 13, color: "text.secondary" }}>
-                            <Box component="span" sx={{ display: "flex", gap: 0.5 }}>
-                              <span>Consults</span>
-                              <Box component="span" sx={{ fontFamily: MONO, color: "text.primary", fontWeight: 500 }}>{m.consultations}</Box>
-                            </Box>
-                            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.25, color: "primary.main" }}>
-                              <span>Details</span> <ChevronRightIcon sx={{ fontSize: 16 }} />
-                            </Box>
-                          </Box>
+                          <ChevronRightIcon sx={{ color: "text.secondary", flexShrink: 0 }} />
                         </ButtonBase>
                       );
                     }

@@ -11,7 +11,7 @@ jest.mock("../../components/Utils/apiClient", () => ({
   default: { get: jest.fn() },
   extractApiError: (e: unknown) => String(e),
 }));
-jest.mock("../../hooks/useAppNavigate", () => ({ useAppNavigate: () => jest.fn() }));
+jest.mock("../../hooks/useAppNavigate", () => ({ useAppNavigate: () => jest.fn(), useIsEmbedded: () => false }));
 jest.mock("../../components/Utils/documentViewer", () => ({
   resolveDocumentUrl: jest.fn(() => Promise.resolve(null)),
 }));
