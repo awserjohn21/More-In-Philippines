@@ -541,7 +541,7 @@ function runMeta(r) {
   const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
   const cancelled = cancelledBy(r);
   return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}${
-    cancelled ? ` · cancel asked by ${people(cancelled)}` : ""}`;
+    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? ", waits for the jobs to start" : ""}` : ""}`;
 }
 function runWhen(r) {
   if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
@@ -572,6 +572,7 @@ function deployIds() {
 // it hands the request to a helper on the mini PC (see README.md).
 const canAct = () => !!(state && state.actions && state.actions.enabled);
 const FULL_SHA = /^[0-9a-f]{40}$/;
+const cancelWaits = (r) => r.state === "running" && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
 const cancelledBy = (r) => (state && state.actions && state.actions.cancelled && state.actions.cancelled[r.id]) || null;
 
 // crypto.subtle exists only on HTTPS or localhost, and this page is plain http://serverlan.local.
@@ -929,7 +930,7 @@ function renderRun() {
   }
   $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
       r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger") : ""}</div>
-    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}.</p>` : ""}
+    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? ". It waits for the run's jobs to start, then stops them" : ""}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
       <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>

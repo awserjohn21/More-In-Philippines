@@ -64,6 +64,13 @@ class ActLive(unittest.TestCase):
         self.assertEqual(set(logs.jobs(RUN)), {"build-backend"})
         self.assertEqual(logs.slot(RUN), "b")
 
+    def test_started_is_the_utc_start_in_the_newest_files_name(self):
+        logs = ActLogs(self.dir)
+        self.assertIsNone(logs.started(RUN))
+        self.write("", name=f"20261104T000000Z-a-{RUN}.out")
+        self.write("")
+        self.assertEqual(logs.started(RUN), 1_793_754_018)
+
     def test_job_log_is_parse_act_log_ready_text(self):
         self.write("".join(self.lines))
         logs = ActLogs(self.dir)

@@ -210,7 +210,8 @@ class Monitor:
 
     def current(self):
         return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status(),
-                "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled()}}
+                "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled(),
+                            "cancel_waiting": self.actions.waiting(self.act_logs.started)}}
 
     def job_steps(self, run_id, job):
         if not (run_id and job):
@@ -249,6 +250,10 @@ class Monitor:
         while True:
             try:
                 if self.act_logs.poll(self.board.unfinished()):
+                    self.dirty.set()
+                running = {r["id"] for r in self.board.running()}
+                for run_id in self.actions.resend_cancels(running, self.act_logs.started):
+                    log.info("act started on cancelled CI run %s; sent the cancel again", run_id[:8])
                     self.dirty.set()
             except Exception:  # live job states are a nicety; the relays' results still arrive
                 log.exception("Reading act's output failed")

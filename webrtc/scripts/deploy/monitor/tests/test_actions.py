@@ -210,6 +210,41 @@ class ActionsTest(unittest.TestCase):
             actions.handle("cancel", auth(body, url=URL), URL, body)
         self.assertEqual((cm.exception.status, cm.exception.code), (503, "actions_off"))
 
+    # A run is "running" for minutes before ngit-ci starts its act (8 on 2026-11-06),
+    # and ci-cancel.sh can stop only act.
+    def resend(self, started, running=(RUN, OTHER_RUN)):
+        return self.actions.resend_cancels(set(running), started.get)
+
+    def test_a_cancel_sent_before_act_starts_is_sent_again_once_act_starts(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({}), [])
+        self.assertEqual(self.actions.waiting({}.get), [RUN])
+        self.actions.now = lambda: NOW + 200
+        self.assertEqual(self.resend({RUN: NOW + 190}), [RUN])
+        first, again = sorted(self.requests("ci"), key=lambda r: r["at"])
+        self.assertEqual((again["action"], again["runs"], again["by"], again["name"]),
+                         ("cancel", [RUN], ME, first["name"]))
+        self.assertEqual(self.actions.waiting({RUN: NOW + 190}.get), [])
+
+    def test_it_is_sent_again_only_once_per_act_start(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({RUN: NOW + 5}), [RUN])
+        self.assertEqual(self.resend({RUN: NOW + 5}), [])
+        self.assertEqual(self.resend({RUN: NOW + 60}), [RUN])
+        self.assertEqual(len(self.requests("ci")), 3)
+
+    def test_an_act_that_was_already_running_gets_no_second_request(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({RUN: NOW - 300}), [])
+        self.assertEqual(len(self.requests("ci")), 1)
+
+    def test_a_run_that_ended_is_forgotten(self):
+        self.call("cancel", {"run": RUN})
+        self.resend({}, running=())
+        self.assertEqual(self.resend({RUN: NOW + 5}), [])
+        self.assertEqual(self.actions.waiting({}.get), [])
+        self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
+
 
 if __name__ == "__main__":
     unittest.main()

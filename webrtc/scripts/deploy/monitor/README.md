@@ -94,7 +94,10 @@ writable way out is the buttons' request folder, below.
   all running**, beside the runner line. The pull request then shows the run as
   failed, since ngit-ci has no cancelled state. Queued runs stay, and the next
   one starts at once. Cancel all takes only the runs of repositories the
-  signer maintains.
+  signer maintains. A run spends its first minutes cloning before its jobs
+  start, and only started jobs can be stopped: a Cancel pressed then shows
+  "waits for the jobs to start", and the monitor sends it again as they do
+  (it forgets this on restart).
 - **Deploy to test**, on `main` and on every commit in the version history:
   builds that commit and rolls it out as the auto deploy does. An older commit
   takes the test server back until the next new commit on `main`. It refuses
