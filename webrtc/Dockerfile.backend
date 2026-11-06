@@ -17,6 +17,9 @@ RUN cargo install cargo-chef --locked --version 0.1.77
 # without this deps were cooked on the image default (1.98.1) and the app built on 1.92.0 —
 # two compilers over one target dir, and 1.98.1 segfaults on hex-conservative.
 COPY src-rust/rust-toolchain.toml .
+# Installed here, in a cached layer, because otherwise rustup auto-installs it in both the
+# planner and the cook stage: on the office line that was 16 + 22 minutes per CI build.
+RUN rustup toolchain install
 
 # ---------- Planner: capture the dependency recipe ----------
 FROM chef AS planner
