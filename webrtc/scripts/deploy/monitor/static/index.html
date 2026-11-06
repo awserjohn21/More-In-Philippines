@@ -253,6 +253,29 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
   background: var(--bg); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 24px var(--shadow); }
 .toast .ico { margin-top: 2px; }
 
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg-subtle); color: var(--fg); font: 500 13px/1 var(--font); cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn:disabled { opacity: .6; cursor: progress; }
+.btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
+.btn-danger { color: var(--danger); }
+.btn-danger:hover { background: var(--danger-subtle); border-color: var(--danger-border); }
+.btn-go { background: var(--success-em); border-color: transparent; color: #fff; }
+.btn-go:hover { background: var(--success); }
+.btn-go.btn-danger { background: var(--danger-em); color: #fff; }
+.runner-line .btn { margin-left: auto; }
+.run-head .btn { margin-left: auto; flex: none; }
+.stage-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+/* A whole-row link cannot hold a button, so the button sits beside it and the li draws the rule. */
+.rows > li.with-act { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--border-muted); }
+.rows > li.with-act:first-child { border-top: 0; }
+.rows > li.with-act > .row, .rows > li.with-act > details > .row { border-top: 0; }
+.rows > li.with-act > .btn { margin: 10px 16px 0 0; }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.dialog-error { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-border); border-radius: 6px; background: var(--danger-subtle); color: var(--fg); }
+.cmd { display: flex; gap: 8px; align-items: stretch; margin: 8px 0; }
+.cmd input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-subtle); color: var(--fg); font: 12px/1.5 var(--mono); }
+
 @container (max-width: 860px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid2, .ci-layout, .run-body { grid-template-columns: minmax(0, 1fr); }
@@ -350,6 +373,13 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
     <button class="icon-btn" type="button" id="about-close" aria-label="Close"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
   </div>
   <div class="dialog-body" id="about-body"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <div class="dialog-head"><span id="confirm-title"></span>
+    <button class="icon-btn" type="button" data-close aria-label="Close"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </div>
+  <div class="dialog-body" id="confirm-body"></div>
+  <div class="dialog-foot"><button class="btn" type="button" data-close id="confirm-back">Back</button><button class="btn btn-go" type="button" id="confirm-go"></button></div>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -505,7 +535,9 @@ function runTitle(r) {
 function runMeta(r) {
   const author = r.author || (r.pr && r.pr.author);
   const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
-  return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}`;
+  const cancelled = cancelledBy(r);
+  return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}${
+    cancelled ? ` · cancel asked by ${people(cancelled)}` : ""}`;
 }
 function runWhen(r) {
   if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
@@ -532,6 +564,141 @@ function deployIds() {
     return seen[base] > 1 ? `${base}-${seen[base]}` : base;
   });
 }
+// The buttons. The monitor acts only on a press signed by a maintainer's Nostr extension;
+// it hands the request to a helper on the mini PC (see README.md).
+const canAct = () => !!(state && state.actions && state.actions.enabled);
+const FULL_SHA = /^[0-9a-f]{40}$/;
+const cancelledBy = (r) => (state && state.actions && state.actions.cancelled && state.actions.cancelled[r.id]) || null;
+
+// crypto.subtle exists only on HTTPS or localhost, and this page is plain http://serverlan.local.
+const ror = (x, n) => (x >>> n) | (x << (32 - n));
+const PRIMES = (() => { const p = []; for (let n = 2; p.length < 64; n++) if (p.every((q) => n % q)) p.push(n); return p; })();
+const SHA_K = PRIMES.map((p) => (Math.cbrt(p) % 1) * 2 ** 32 | 0);
+const SHA_H = PRIMES.slice(0, 8).map((p) => (Math.sqrt(p) % 1) * 2 ** 32 | 0);
+function sha256hex(text) {
+  const bytes = new TextEncoder().encode(text), len = bytes.length;
+  const buf = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+  buf.set(bytes);
+  buf[len] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(buf.length - 8, Math.floor(len / 2 ** 29));
+  dv.setUint32(buf.length - 4, (len * 8) >>> 0);
+  const H = SHA_H.slice(), W = new Int32Array(64);
+  for (let o = 0; o < buf.length; o += 64) {
+    for (let i = 0; i < 16; i++) W[i] = dv.getInt32(o + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const a = W[i - 15], b = W[i - 2];
+      W[i] = (W[i - 16] + (ror(a, 7) ^ ror(a, 18) ^ (a >>> 3)) + W[i - 7] + (ror(b, 17) ^ ror(b, 19) ^ (b >>> 10))) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + W[i]) | 0;
+      const t2 = ((ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+  }
+  return H.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+async function signedPost(name, payload) {
+  if (!window.nostr) throw new Error("This button needs a Nostr browser extension, such as nos2x or Alby, signed in with a maintainer's key.");
+  const body = JSON.stringify(payload);
+  // The monitor checks the signature against the URL it was reached at, so sign exactly that.
+  const event = await window.nostr.signEvent({kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "",
+    tags: [["u", `${location.origin}/api/actions/${name}`], ["method", "POST"], ["payload", sha256hex(body)]]});
+  const auth = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(event))));
+  const res = await fetch(`api/actions/${name}`, {method: "POST", headers: {"Content-Type": "application/json", Authorization: `Nostr ${auth}`}, body});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `The monitor answered ${res.status}.`);
+  return data;
+}
+
+let confirmGo = null;
+function openConfirm({title, body, go, danger, run}) {
+  $("confirm-title").textContent = title;
+  $("confirm-body").innerHTML = body;
+  const btn = $("confirm-go");
+  btn.hidden = !go;
+  btn.textContent = go || "";
+  btn.disabled = false;
+  btn.classList.toggle("btn-danger", !!danger);
+  $("confirm-back").textContent = go ? "Back" : "Close";
+  confirmGo = run ? async () => {
+    btn.disabled = true;
+    btn.textContent = "Waiting for your signature…";
+    $("confirm-body").querySelector(".dialog-error")?.remove();
+    try {
+      const msg = await run();
+      $("confirm").close();
+      announce("success", msg);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = go;
+      $("confirm-body").insertAdjacentHTML("beforeend", `<div class="dialog-error" role="alert">${esc(e.message || e)}</div>`);
+    }
+  } : null;
+  $("confirm").showModal();
+}
+
+const CANCEL_NOTE = "<p>The run will show as <strong>failed</strong>: ngit-ci has no cancelled state. Queued runs are not touched; the next one starts at once.</p>";
+const ACTIONS = {
+  cancel(el) {
+    const r = allRuns().find((x) => x.id === el.dataset.run);
+    if (!r) return;
+    openConfirm({title: "Cancel this run?", go: "Cancel run", danger: true,
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${CANCEL_NOTE}`,
+      run: async () => { await signedPost("cancel", {run: r.id}); return `Cancel sent for “${runTitle(r)}”.`; }});
+  },
+  "cancel-all"() {
+    const running = (state.ci_board.runners || []).filter((s) => s.run).map((s) => s.run);
+    openConfirm({title: running.length === 1 ? "Cancel the running run?" : `Cancel all ${running.length} running runs?`, go: "Cancel all running", danger: true,
+      body: `<ul>${running.map((r) => `<li>${esc(r.label)}: ${esc(runTitle(r))}</li>`).join("")}</ul>
+        <p>Only runs of repositories you maintain are cancelled.</p>${CANCEL_NOTE}`,
+      run: async () => {
+        const res = await signedPost("cancel-all", {});
+        return `Cancel sent for ${res.runs.length} run${res.runs.length === 1 ? "" : "s"}${res.skipped ? `; ${res.skipped} left running (not your repository)` : ""}.`;
+      }});
+  },
+  "deploy-test"(el) {
+    const sha = el.dataset.sha, isHead = state.main && state.main.sha === sha;
+    const d = (state.deploys || []).find((x) => x.sha === sha);
+    const subject = isHead ? state.main.subject : d && d.subject;
+    const typical = state.pipeline && state.pipeline.typical;
+    openConfirm({title: "Deploy to the test server?", go: "Deploy to test",
+      body: `<p><span class="mono">${esc(sha.slice(0, 8))}</span>${subject ? ` <strong>${esc(subject)}</strong>` : ""}</p>
+        <p>The mini PC builds this commit and rolls it out exactly as the auto deploy does: database backed up, migrated, then rolled,
+        and rolled back if unhealthy${typical ? `; about ${dur(typical.deploy_secs)}` : ""}. It refuses a commit whose CI is not green.</p>
+        ${isHead ? "" : "<p>This is not main's newest commit, so it takes the test server back. The database keeps any newer migrations, and the auto deploy moves forward again only when a new commit lands on main.</p>"}`,
+      run: async () => { await signedPost("deploy-test", {sha}); return `Deploy of ${sha.slice(0, 8)} sent; it shows on the Servers tab once it starts.`; }});
+  },
+  prod(el) {
+    const sha = el.dataset.sha;
+    const cmd = sha ? `webrtc/scripts/deploy/deploy-production.sh ${sha}` : "";
+    openConfirm({title: "Deploy to production",
+      body: `<p>Production is deployed by hand from a maintainer's own computer, never from the mini PC, which holds no production key.</p>
+        ${sha ? `<p>Run this from the repository, signed in to Google Cloud (<code>gcloud auth login</code>). It deploys the commit the test server runs now,
+        <span class="mono">${esc(sha.slice(0, 8))}</span>, asks you to type the production server's name, then backs up, migrates and rolls.</p>
+        <div class="cmd"><input id="prod-cmd" readonly value="${esc(cmd)}" aria-label="Command"><button class="btn" type="button" id="prod-copy">Copy</button></div>`
+        : "<p>The test server's commit is not known right now, so there is no command to give.</p>"}`});
+    const copy = $("prod-copy");
+    if (copy) copy.onclick = () => {
+      const input = $("prod-cmd");
+      input.select();
+      // navigator.clipboard is HTTPS-only too.
+      copy.textContent = document.execCommand("copy") ? "Copied" : "Select and copy it";
+    };
+  },
+};
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el || !ACTIONS[el.dataset.act]) return;
+  e.preventDefault();
+  e.stopPropagation();
+  ACTIONS[el.dataset.act](el);
+});
+const actBtn = (act, label, attrs = "", cls = "btn btn-sm") => `<button class="${cls}" type="button" data-act="${act}" ${attrs}>${esc(label)}</button>`;
+
 const allWarnings = () => [...((state && state.warnings) || []), ...((state && state.ci_board && state.ci_board.warnings) || [])]
   .sort((a, b) => ({error: 0, warn: 1, info: 2}[a.level] ?? 3) - ({error: 0, warn: 1, info: 2}[b.level] ?? 3));
 const warnKind = (l) => l === "error" ? "failure" : l === "warn" ? "warning" : "info";
@@ -630,11 +797,11 @@ function renderHealth() {
 
 const ARROW = '<svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h35M31 3l6 5-6 5"/></svg>';
 const behindText = (n, what) => `${n} commit${n === 1 ? "" : "s"} behind ${what}`;
-function stage(name, kind, word, version, subject, meta, href) {
+function stage(name, kind, word, version, subject, meta, href, action = "") {
   return `<section class="box stage"><div class="box-head"><span>${st(kind, kind === "info" ? "running" : undefined)}${href
       ? `<a href="${esc(href)}" target="_blank" rel="noopener" style="color:inherit">${name}</a>` : name}</span><span class="label k-${kind}">${esc(word)}</span></div>
     <div class="stage-body"><div class="stage-ver">${esc(version || "—")}</div>${subject ? `<div class="stage-subject">${esc(subject)}</div>` : ""}
-      <ul class="stage-meta">${meta.filter(Boolean).map((l) => `<li>${l}</li>`).join("")}</ul></div></section>`;
+      <ul class="stage-meta">${meta.filter(Boolean).map((l) => `<li>${l}</li>`).join("")}</ul>${action ? `<div class="stage-act">${action}</div>` : ""}</div></section>`;
 }
 function renderPipeline() {
   const m = state.main, t = state.servers.test, p = state.servers.production;
@@ -645,11 +812,13 @@ function renderPipeline() {
   const toTest = t.status.key === "deploying" ? ["info", "deploying now"] : t.behind_main ? ["neutral", behindText(t.behind_main, "main")] : ["success", "up to date"];
   const toProd = p.same_as_test ? ["success", "same as test"] : p.behind_test ? ["neutral", behindText(p.behind_test, "test")] : ["neutral", ""];
   return `<div class="pipe">
-    ${stage("main", ciKind, ciWord, m.short, m.subject, [m.author && `${ui("commit")}by ${people(m.author)}`, m.date && `${ui("calendar")}committed ${ago(m.date)}`])}
+    ${stage("main", ciKind, ciWord, m.short, m.subject, [m.author && `${ui("commit")}by ${people(m.author)}`, m.date && `${ui("calendar")}committed ${ago(m.date)}`], null,
+      canAct() && FULL_SHA.test(m.sha || "") ? actBtn("deploy-test", "Deploy to test", `data-sha="${esc(m.sha)}"`) : "")}
     <div class="pipe-link k-${toTest[0]}">${ARROW}<span>${esc(toTest[1])}</span></div>
     ${stage("Test server", serverKind(t), serverWord(t), t.version, t.subject, [t.author && `${ui("commit")}by ${people(t.author)}`, deployed(t)], t.url)}
     <div class="pipe-link k-${toProd[0]}">${ARROW}<span>${esc(toProd[1])}</span></div>
-    ${stage("Production", serverKind(p), serverWord(p), p.version, p.subject, [p.author && `${ui("commit")}by ${people(p.author)}`, deployed(p)], p.url)}
+    ${stage("Production", serverKind(p), serverWord(p), p.version, p.subject, [p.author && `${ui("commit")}by ${people(p.author)}`, deployed(p)], p.url,
+      actBtn("prod", "Deploy to production", `data-sha="${esc(FULL_SHA.test(t.sha || "") ? t.sha : "")}"`))}
   </div>`;
 }
 function renderServers() {
@@ -662,13 +831,16 @@ function renderServers() {
     const meta = `${d.env === "production" ? "Production" : "Test server"} · <span class="mono">${esc(d.short || "—")}</span>${by(d.author)} · ${
       d.result === "seen" ? "version changed" : esc(d.by || "")}`;
     const side = `<span class="row-side"><span>${ui("calendar")}${ago(d.at)}</span>${d.duration_secs != null ? `<span>${ui("stopwatch")}${dur(d.duration_secs)}</span>` : ""}</span>`;
+    const redeploy = canAct() && FULL_SHA.test(d.sha || "")
+      ? actBtn("deploy-test", "Deploy to test", `data-sha="${esc(d.sha)}" aria-label="Deploy ${esc(d.short)} to the test server"`) : "";
+    const li = redeploy ? '<li class="with-act"' : "<li";
     if (!d.steps || !d.steps.length) {
-      return `<li id="${id}"><div class="row static"><span></span>${st(k, k === "info" ? "info" : undefined)}<span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</div></li>`;
+      return `${li} id="${id}"><div class="row static"><span></span>${st(k, k === "info" ? "info" : undefined)}<span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</div>${redeploy}</li>`;
     }
     const steps = d.steps.map((s) => `<li>${st(s.state === "failed" ? "failure" : s.state === "current" ? "running" : "success")}<span>${esc(s.label)}</span>
       <span class="t">${clock(s.started)}</span><span class="t mono">${dur(s.secs)}</span></li>`).join("");
-    return `<li><details class="deploy" id="${id}"${openDeploys.has(id) ? " open" : ""}><summary class="row">${ui("chevron", "chev")}${st(k)}
-      <span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</summary><ol class="steps">${steps}</ol></details></li>`;
+    return `${li}><details class="deploy" id="${id}"${openDeploys.has(id) ? " open" : ""}><summary class="row">${ui("chevron", "chev")}${st(k)}
+      <span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</summary><ol class="steps">${steps}</ol></details>${redeploy}</li>`;
   }).join("");
   el.innerHTML = `<h1 class="page-title">Servers</h1>
     ${renderPipeline()}
@@ -685,7 +857,8 @@ function renderCi() {
   const count = (f) => runs.filter((r) => f === "all" || r.label === f).length;
   const tab = (f, label, href) => `<a href="${href}"${ciFilter === f ? ' aria-current="page"' : ""}>${label}<span class="count">${count(f)}</span></a>`;
   const line = !b.coordinator.online ? `${st("warning")}The CI coordinator has gone quiet (last heard ${clock(b.coordinator.seen_at)})`
-    : `${st(busy ? "running" : "success")}${busy} of ${b.capacity} runners busy · ${b.queue.length ? `${b.queue.length} queued` : "nothing queued"}`;
+    : `${st(busy ? "running" : "success")}${busy} of ${b.capacity} runners busy · ${b.queue.length ? `${b.queue.length} queued` : "nothing queued"}${
+      busy && canAct() ? actBtn("cancel-all", "Cancel all running", "", "btn btn-sm btn-danger") : ""}`;
   el.innerHTML = `<div class="ci-layout">
       <nav class="filter" aria-label="Repositories"><div class="filter-title">Runs</div>${tab("all", "All runs", "#ci")}${tab("Online", "Online", "#ci-online")}${tab("Offline", "Offline", "#ci-offline")}</nav>
       <div class="view">
@@ -693,10 +866,13 @@ function renderCi() {
         <div class="runner-line">${line}</div>
         ${renderQueue(b)}
         <section class="box"><div class="box-head">${shown.length} run${shown.length === 1 ? "" : "s"} <span class="muted">last two days</span></div>
-          <ul class="rows">${shown.map((r) => `<li><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
+          <ul class="rows">${shown.map((r) => {
+            const cancel = r.state === "running" && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger") : "";
+            return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
             <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
             ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
-            <span class="row-side">${runWhen(r)}</span></a></li>`).join("") || `<li class="empty">No runs in the last two days.</li>`}</ul></section>
+            <span class="row-side">${runWhen(r)}</span></a>${cancel}</li>`;
+          }).join("") || `<li class="empty">No runs in the last two days.</li>`}</ul></section>
       </div></div>`;
 }
 
@@ -738,7 +914,9 @@ function renderRun() {
     el.innerHTML = `<div class="view run-shell"><a class="back" href="${r.label === "Offline" ? "#ci-offline" : r.label === "Online" ? "#ci-online" : "#ci"}">${ui("back")}${esc(r.label)} runs</a>
       <div id="run-top"></div><div class="run-body"><nav class="jobs" aria-label="Jobs" id="run-jobs"></nav><section class="job-panel" id="job-panel"></section></div></div>`;
   }
-  $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1></div>
+  $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
+      r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger") : ""}</div>
+    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
       <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>
@@ -976,6 +1154,9 @@ $("about-open").onclick = () => { renderAbout(); $("about").showModal(); };
 $("about-close").onclick = () => $("about").close();
 $("about").addEventListener("click", (e) => { if (e.target === $("about")) $("about").close(); });
 $("toast").onclick = () => { $("toast").hidden = true; };
+$("confirm-go").onclick = () => { if (confirmGo) confirmGo(); };
+$("confirm").querySelectorAll("[data-close]").forEach((b) => { b.onclick = () => $("confirm").close(); });
+$("confirm").addEventListener("click", (e) => { if (e.target === $("confirm")) $("confirm").close(); });
 route();
 connect();
 setInterval(tick, 1000);

@@ -210,7 +210,7 @@ class Monitor:
 
     def current(self):
         return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status(),
-                "actions": {"enabled": self.actions.enabled()}}
+                "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled()}}
 
     def job_steps(self, run_id, job):
         if not (run_id and job):

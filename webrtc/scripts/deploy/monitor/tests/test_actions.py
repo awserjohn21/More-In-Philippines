@@ -70,7 +70,7 @@ class CheckAuth(unittest.TestCase):
 class NakVerify(unittest.TestCase):
     def test_a_real_signature_passes_and_a_changed_event_fails(self):
         out = subprocess.run(["nak", "event", "-k", "27235", "-t", f"u={URL}", "--sec", "01" * 32, "-c", ""],
-                             capture_output=True, text=True, check=True).stdout
+                             input="", capture_output=True, text=True, check=True, timeout=10).stdout
         event = json.loads(out)
         self.assertTrue(nak_verify(event))
         self.assertFalse(nak_verify({**event, "content": "changed"}))
@@ -136,6 +136,11 @@ class ActionsTest(unittest.TestCase):
     def test_the_name_cannot_break_into_a_second_journal_line(self):
         self.call("cancel", {"run": RUN})
         self.assertNotIn("\n", self.requests("ci")[0]["name"])
+
+    def test_the_page_learns_who_asked_to_cancel_each_run(self):
+        self.assertEqual(self.actions.cancelled(), {})
+        self.call("cancel-all", {})
+        self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
 
     def test_someone_who_does_not_maintain_the_runs_repository_is_refused(self):
         e = self.refused("cancel", {"run": OTHER_RUN})

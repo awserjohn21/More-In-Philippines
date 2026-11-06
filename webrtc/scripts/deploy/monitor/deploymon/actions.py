@@ -78,9 +78,15 @@ class Actions:
         self.now = now
         self.lock = threading.Lock()
         self.seen = {}
+        # run id -> who pressed Cancel, since ngit-ci shows a cancelled run only as failed.
+        # In memory: a monitor restart forgets it, and the board keeps only two days anyway.
+        self._cancelled = {}
 
     def enabled(self):
         return (self.spool / "ci").is_dir() and (self.spool / "deploy").is_dir()
+
+    def cancelled(self):
+        return dict(self._cancelled)
 
     def handle(self, name, header, url, body):
         handlers = {"cancel": self.cancel, "cancel-all": self.cancel_all, "deploy-test": self.deploy_test}
@@ -125,6 +131,8 @@ class Actions:
         tmp = folder / f".{eid}.tmp"
         tmp.write_text(json.dumps(request))
         os.replace(tmp, folder / f"{eid}.json")
+        if request["action"] == "cancel":
+            self._cancelled = {**self._cancelled, **{r: name for r in request["runs"]}}
 
     def cancel(self, event, payload):
         run_id = payload.get("run")
