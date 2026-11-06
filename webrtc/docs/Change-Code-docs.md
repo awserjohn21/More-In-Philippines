@@ -209,8 +209,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `126` | dev2 | `126_room_guest_links.sql` — `users_role_check` gains `guest` (full list rewritten); new `room_guest_links` (token hash, room, expiry, bound guest, last-seen ping, closed reason): a lawyer's one-person link into their video room. Additive only. |
 | `127` | dev5 | `127_host_branding_icon.sql` — `host_branding.logo_kind` (`image`/`icon`, NOT NULL, default `image`), `icon_bg_light`, `icon_bg_dark` (palette token or NULL): a Host's recolourable organisation icon and which brand colour it sits on in light and dark mode. Additive only. |
 | `128` | dev5 | `128_host_branding_icon_ink.sql` — `host_branding.icon_ink_light`, `icon_ink_dark` (palette token or NULL): the colour a Host's icon is drawn in per theme, beside 127's tile colour. NULL means white or black by contrast. Additive only. |
+| `129` | dev5 | `129_host_branding_icon_tile.sql` — `host_branding.icon_tile_bg` (palette token or NULL), `icon_tile_ink` (`light`/`dark` or NULL): the one logo shown outside the app, the icon on a palette tile in the light- or dark-surface icon colour. Replaces 127's `icon_bg_light`/`icon_bg_dark`, which stay unused until a later migration drops them. Additive only. |
 
-Next free number: **129**.
+Next free number: **130**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

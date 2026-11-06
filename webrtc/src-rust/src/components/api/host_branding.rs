@@ -5,27 +5,29 @@
 //! does not force a `.sqlx/` regeneration on every branch that builds this.
 
 use actix_web::{web, HttpRequest, HttpResponse};
-use serde::Deserialize;
 use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::services::brand_icon::{display_logo, BrandColors, ThemeMode};
+use crate::components::services::brand_icon::{
+    display_logo, tile_ink_token, BrandColors, ThemeMode,
+};
 use crate::components::structs::host_branding::{
     check_icon_png, decode_data_url, validate_banner_headline, validate_banner_image,
-    validate_color, validate_icon_bg, validate_icon_ink, validate_icon_key, validate_logo_data_url,
+    validate_color, validate_icon_ink, validate_icon_key, validate_logo_data_url,
     validate_logo_kind, validate_privacy_contact_email, validate_privacy_contact_name,
     validate_privacy_org_address, validate_privacy_org_name, validate_product_name,
-    validate_welcome_line, FieldUpdate, HostBrandingResponse, UpdateHostBrandingRequest,
+    validate_tile_bg, validate_tile_ink, validate_welcome_line, FieldUpdate, HostBrandingResponse,
+    UpdateHostBrandingRequest,
 };
 
 const SELECT_COLS: &str =
     "product_name, welcome_line, accent_color, sidebar_color, highlight_color, \
                            icon_key, logo_data_url, banner_headline, banner_image_data_url, \
                            privacy_org_name, privacy_org_address, privacy_contact_name, \
-                           privacy_contact_email, logo_kind, icon_bg_light, icon_bg_dark, \
+                           privacy_contact_email, logo_kind, icon_tile_bg, icon_tile_ink, \
                            icon_ink_light, icon_ink_dark";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
@@ -104,49 +106,43 @@ struct LogoRow {
     accent_color: Option<String>,
     sidebar_color: Option<String>,
     highlight_color: Option<String>,
-    icon_bg_light: Option<String>,
-    icon_bg_dark: Option<String>,
+    icon_tile_bg: Option<String>,
+    icon_tile_ink: Option<String>,
     icon_ink_light: Option<String>,
     icon_ink_dark: Option<String>,
 }
 
-/// What the logo URL returns: the stored image, or an icon already drawn on its tile.
-fn served_logo(row: &LogoRow, mode: ThemeMode) -> Option<(String, Vec<u8>)> {
+/// What the logo URL returns: the stored image, or an icon already drawn on its tile. This one
+/// image is the organization's logo everywhere outside the app, so there is no per-theme version.
+fn served_logo(row: &LogoRow) -> Option<(String, Vec<u8>)> {
     let (mime, bytes) = row.logo_data_url.as_deref().and_then(decode_data_url)?;
     let colors = BrandColors {
         accent: row.accent_color.as_deref(),
         sidebar: row.sidebar_color.as_deref(),
         highlight: row.highlight_color.as_deref(),
     };
-    let (bg, ink) = match mode {
-        ThemeMode::Light => (&row.icon_bg_light, &row.icon_ink_light),
-        ThemeMode::Dark => (&row.icon_bg_dark, &row.icon_ink_dark),
-    };
+    let ink = tile_ink_token(
+        row.icon_tile_ink.as_deref(),
+        row.icon_ink_light.as_deref(),
+        row.icon_ink_dark.as_deref(),
+    );
     Some(display_logo(
         &row.logo_kind,
         mime,
         bytes,
-        bg.as_deref(),
-        ink.as_deref(),
+        row.icon_tile_bg.as_deref(),
+        ink,
         &colors,
-        mode,
+        ThemeMode::Light,
     ))
 }
 
-#[derive(Deserialize)]
-pub struct LogoQuery {
-    mode: Option<String>,
-}
-
-/// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`.
-/// Relays have no theme, so they get the light tile; `?mode=dark` is for the mobile app.
-pub async fn get_host_branding_logo(
-    pool: web::Data<PgPool>,
-    query: web::Query<LogoQuery>,
-) -> Result<HttpResponse, ApiError> {
+/// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`
+/// and the mobile app's logo. One image for every consumer.
+pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let row: Option<LogoRow> = sqlx::query_as(
         "SELECT logo_kind, logo_data_url, accent_color, sidebar_color, highlight_color, \
-                icon_bg_light, icon_bg_dark, icon_ink_light, icon_ink_dark \
+                icon_tile_bg, icon_tile_ink, icon_ink_light, icon_ink_dark \
          FROM host_branding WHERE id = 1",
     )
     .fetch_optional(pool.get_ref())
@@ -155,13 +151,9 @@ pub async fn get_host_branding_logo(
         error!(error = ?e, "[HOST_BRANDING] failed to load logo");
         ApiError::Db(e)
     })?;
-    let mode = match query.mode.as_deref() {
-        Some("dark") => ThemeMode::Dark,
-        _ => ThemeMode::Light,
-    };
     let (mime, bytes) = row
         .as_ref()
-        .and_then(|r| served_logo(r, mode))
+        .and_then(served_logo)
         .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
     Ok(HttpResponse::Ok()
         .insert_header(("Content-Type", mime))
@@ -212,10 +204,16 @@ pub async fn update_host_branding(
         .map_err(|m| bad_field("INVALID_BANNER_IMAGE", m))?;
     let logo_kind = validate_logo_kind(body.logo_kind.as_ref())
         .map_err(|m| bad_field("BRANDING_LOGO_KIND_INVALID", m))?;
-    let icon_bg_light = validate_icon_bg(body.icon_bg_light.as_ref(), "The light-mode icon colour")
-        .map_err(|m| bad_field("BRANDING_ICON_BG_INVALID", m))?;
-    let icon_bg_dark = validate_icon_bg(body.icon_bg_dark.as_ref(), "The dark-mode icon colour")
-        .map_err(|m| bad_field("BRANDING_ICON_BG_INVALID", m))?;
+    let icon_tile_bg = validate_tile_bg(
+        body.icon_tile_bg.as_ref(),
+        "The outside logo's background colour",
+    )
+    .map_err(|m| bad_field("BRANDING_ICON_BG_INVALID", m))?;
+    let icon_tile_ink = validate_tile_ink(
+        body.icon_tile_ink.as_ref(),
+        "The outside logo's icon colour",
+    )
+    .map_err(|m| bad_field("BRANDING_TILE_INK_INVALID", m))?;
     let icon_ink_light =
         validate_icon_ink(body.icon_ink_light.as_ref(), "The light-mode icon colour")
             .map_err(|m| bad_field("BRANDING_ICON_INK_INVALID", m))?;
@@ -245,8 +243,8 @@ pub async fn update_host_branding(
     let (p_cname_set, p_cname_val) = privacy_cname.to_bind();
     let (p_email_set, p_email_val) = privacy_email.to_bind();
     let (kind_set, kind_val) = logo_kind.to_bind();
-    let (bg_light_set, bg_light_val) = icon_bg_light.to_bind();
-    let (bg_dark_set, bg_dark_val) = icon_bg_dark.to_bind();
+    let (tile_bg_set, tile_bg_val) = icon_tile_bg.to_bind();
+    let (tile_ink_set, tile_ink_val) = icon_tile_ink.to_bind();
     let (ink_light_set, ink_light_val) = icon_ink_light.to_bind();
     let (ink_dark_set, ink_dark_val) = icon_ink_dark.to_bind();
 
@@ -258,7 +256,7 @@ pub async fn update_host_branding(
                                     welcome_line, banner_headline, banner_image_data_url,
                                     privacy_org_name, privacy_org_address,
                                     privacy_contact_name, privacy_contact_email,
-                                    logo_kind, icon_bg_light, icon_bg_dark,
+                                    logo_kind, icon_tile_bg, icon_tile_ink,
                                     icon_ink_light, icon_ink_dark,
                                     updated_by_user_id, updated_at)
          VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19,
@@ -282,8 +280,8 @@ pub async fn update_host_branding(
              privacy_contact_email =
                  CASE WHEN $26 THEN $27 ELSE host_branding.privacy_contact_email END,
              logo_kind     = CASE WHEN $28 THEN $29 ELSE host_branding.logo_kind     END,
-             icon_bg_light = CASE WHEN $30 THEN $31 ELSE host_branding.icon_bg_light END,
-             icon_bg_dark  = CASE WHEN $32 THEN $33 ELSE host_branding.icon_bg_dark  END,
+             icon_tile_bg  = CASE WHEN $30 THEN $31 ELSE host_branding.icon_tile_bg  END,
+             icon_tile_ink = CASE WHEN $32 THEN $33 ELSE host_branding.icon_tile_ink END,
              icon_ink_light = CASE WHEN $34 THEN $35 ELSE host_branding.icon_ink_light END,
              icon_ink_dark  = CASE WHEN $36 THEN $37 ELSE host_branding.icon_ink_dark  END,
              updated_by_user_id = $13,
@@ -318,10 +316,10 @@ pub async fn update_host_branding(
     .bind(p_email_val)
     .bind(kind_set)
     .bind(kind_val)
-    .bind(bg_light_set)
-    .bind(bg_light_val)
-    .bind(bg_dark_set)
-    .bind(bg_dark_val)
+    .bind(tile_bg_set)
+    .bind(tile_bg_val)
+    .bind(tile_ink_set)
+    .bind(tile_ink_val)
     .bind(ink_light_set)
     .bind(ink_light_val)
     .bind(ink_dark_set)
@@ -359,8 +357,8 @@ pub async fn update_host_branding(
                 "privacy_contact_name_changed": p_cname_set,
                 "privacy_contact_email_changed": p_email_set,
                 "logo_kind_changed": kind_set,
-                "icon_bg_light_changed": bg_light_set,
-                "icon_bg_dark_changed": bg_dark_set,
+                "icon_tile_bg_changed": tile_bg_set,
+                "icon_tile_ink_changed": tile_ink_set,
                 "icon_ink_light_changed": ink_light_set,
                 "icon_ink_dark_changed": ink_dark_set,
             })),
@@ -390,13 +388,11 @@ mod tests {
         )
     }
 
-    fn row(kind: &str, light: Option<&str>, dark: Option<&str>) -> LogoRow {
+    fn row(kind: &str) -> LogoRow {
         LogoRow {
             logo_kind: kind.into(),
             logo_data_url: Some(icon_data_url()),
             accent_color: Some("#1f6f78".into()),
-            icon_bg_light: light.map(String::from),
-            icon_bg_dark: dark.map(String::from),
             ..Default::default()
         }
     }
@@ -414,44 +410,51 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_uses_the_ink_chosen_for_the_mode() {
-        let mut r = row("icon", Some("white"), Some("black"));
+    fn the_logo_uses_the_tile_background_and_chosen_ink() {
+        let mut r = row("icon");
+        r.icon_tile_bg = Some("white".into());
+        r.icon_tile_ink = Some("light".into());
         r.icon_ink_light = Some("accent".into());
+        r.icon_ink_dark = Some("black".into());
+        let (mime, bytes) = served_logo(&r).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(corner(&bytes), [255, 255, 255]);
+        assert_eq!(centre(&bytes), [0x1f, 0x6f, 0x78]);
+
+        r.icon_tile_ink = Some("dark".into());
+        let (_, bytes) = served_logo(&r).unwrap();
+        assert_eq!(centre(&bytes), [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_dark_mode_tile_background_is_drawn_from_the_dark_palette() {
+        let mut r = row("icon");
+        r.icon_tile_bg = Some("sidebar_dark".into());
+        let (_, bytes) = served_logo(&r).unwrap();
+        assert_eq!(corner(&bytes), [0x0a, 0x18, 0x1d]);
+    }
+
+    #[test]
+    fn no_tile_choice_means_accent_tile_and_dark_surface_ink() {
+        let mut r = row("icon");
+        r.icon_ink_light = Some("black".into());
         r.icon_ink_dark = Some("white".into());
-        let (_, light) = served_logo(&r, ThemeMode::Light).unwrap();
-        assert_eq!(corner(&light), [255, 255, 255]);
-        assert_eq!(centre(&light), [0x1f, 0x6f, 0x78]);
-        let (_, dark) = served_logo(&r, ThemeMode::Dark).unwrap();
-        assert_eq!(corner(&dark), [0, 0, 0]);
-        assert_eq!(centre(&dark), [255, 255, 255]);
+        let (_, bytes) = served_logo(&r).unwrap();
+        assert_eq!(corner(&bytes), [0x1f, 0x6f, 0x78]);
+        assert_eq!(centre(&bytes), [255, 255, 255]);
     }
 
     #[test]
     fn an_image_logo_is_served_as_uploaded() {
-        let (mime, bytes) = served_logo(&row("image", None, None), ThemeMode::Light).unwrap();
+        let (mime, bytes) = served_logo(&row("image")).unwrap();
         let (stored_mime, stored) = decode_data_url(&icon_data_url()).unwrap();
         assert_eq!((mime, bytes), (stored_mime, stored));
     }
 
     #[test]
-    fn an_icon_is_served_rendered_on_the_light_tile_by_default() {
-        let (mime, bytes) =
-            served_logo(&row("icon", None, Some("black")), ThemeMode::Light).unwrap();
-        assert_eq!(mime, "image/png");
-        assert_eq!(corner(&bytes), [0x1f, 0x6f, 0x78]);
-    }
-
-    #[test]
-    fn the_dark_mode_tile_uses_the_dark_token() {
-        let (_, bytes) =
-            served_logo(&row("icon", Some("white"), Some("black")), ThemeMode::Dark).unwrap();
-        assert_eq!(corner(&bytes), [0, 0, 0]);
-    }
-
-    #[test]
     fn no_logo_means_nothing_to_serve() {
-        let mut r = row("icon", None, None);
+        let mut r = row("icon");
         r.logo_data_url = None;
-        assert!(served_logo(&r, ThemeMode::Light).is_none());
+        assert!(served_logo(&r).is_none());
     }
 }

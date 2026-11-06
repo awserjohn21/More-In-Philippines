@@ -26,7 +26,9 @@ use tracing::{error, info};
 
 use crate::components::api::lawyer_onboarding::{read_evidence, sniff_evidence_type};
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::services::brand_icon::{display_logo, BrandColors, ThemeMode};
+use crate::components::services::brand_icon::{
+    display_logo, tile_ink_token, BrandColors, ThemeMode,
+};
 use crate::components::services::evidence_keys::{
     encrypt_object, generate_file_key, service_keys, wrap_for_storage,
 };
@@ -804,14 +806,17 @@ async fn issue(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
         "SELECT product_name, logo_data_url, logo_kind, accent_color, sidebar_color,
-                highlight_color, icon_bg_light, icon_ink_light FROM host_branding WHERE id = 1",
+                highlight_color, icon_tile_bg, icon_tile_ink, icon_ink_light, icon_ink_dark
+         FROM host_branding WHERE id = 1",
     )
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("loading branding: {e}"))?;
-    let (name, logo, logo_kind, accent, sidebar, highlight, icon_bg_light, icon_ink_light) =
+    let (name, logo, logo_kind, accent, sidebar, highlight, tile_bg, tile_ink, ink_light, ink_dark) =
         branding.unwrap_or_default();
     let colors = BrandColors {
         accent: accent.as_deref(),
@@ -843,8 +848,12 @@ async fn issue(
         logo: stamp_logo(
             logo.as_deref(),
             &logo_kind,
-            icon_bg_light.as_deref(),
-            icon_ink_light.as_deref(),
+            tile_bg.as_deref(),
+            tile_ink_token(
+                tile_ink.as_deref(),
+                ink_light.as_deref(),
+                ink_dark.as_deref(),
+            ),
             &colors,
         ),
         product_name,

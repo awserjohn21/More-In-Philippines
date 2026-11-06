@@ -19,9 +19,20 @@ pub const BRAND_ICON_KEYS: &[&str] = &[
     "workspaces",
 ];
 
-/// Palette tokens, not hex values, so an icon's tile follows later palette edits. The frontend
-/// list (`IconBgToken` in `brandIcon.ts`) must stay in step.
-pub const ICON_BG_TOKENS: &[&str] = &["accent", "sidebar", "highlight", "black", "white"];
+/// Palette tokens, not hex values, so an icon's tile follows later palette edits. A `_dark` token
+/// is the dark-mode shade of that colour, which differs from the light one only where the Host has
+/// left it at its built-in default. The frontend list (`TILE_BG_TOKENS` in `brandIcon.ts`) must
+/// stay in step.
+pub const TILE_BG_TOKENS: &[&str] = &[
+    "accent",
+    "sidebar",
+    "highlight",
+    "accent_dark",
+    "sidebar_dark",
+    "highlight_dark",
+    "black",
+    "white",
+];
 
 /// The icon's own colour: the tile tokens plus `auto`, which is white or black by contrast. The
 /// frontend list (`ICON_INK_TOKENS` in `brandIcon.ts`) must stay in step.
@@ -70,8 +81,8 @@ pub struct HostBrandingResponse {
     pub privacy_contact_name: Option<String>,
     pub privacy_contact_email: Option<String>,
     pub logo_kind: String,
-    pub icon_bg_light: Option<String>,
-    pub icon_bg_dark: Option<String>,
+    pub icon_tile_bg: Option<String>,
+    pub icon_tile_ink: Option<String>,
     pub icon_ink_light: Option<String>,
     pub icon_ink_dark: Option<String>,
 }
@@ -103,8 +114,8 @@ pub struct UpdateHostBrandingRequest {
     pub privacy_contact_name: Option<String>,
     pub privacy_contact_email: Option<String>,
     pub logo_kind: Option<String>,
-    pub icon_bg_light: Option<String>,
-    pub icon_bg_dark: Option<String>,
+    pub icon_tile_bg: Option<String>,
+    pub icon_tile_ink: Option<String>,
     pub icon_ink_light: Option<String>,
     pub icon_ink_dark: Option<String>,
 }
@@ -320,8 +331,8 @@ pub fn validate_logo_kind(raw: Option<&String>) -> Result<FieldUpdate, String> {
     }
 }
 
-/// One of the palette tokens; `label` names the field in the error the Host reads.
-pub fn validate_icon_bg(raw: Option<&String>, label: &str) -> Result<FieldUpdate, String> {
+/// One of the tile background tokens; `label` names the field in the error the Host reads.
+pub fn validate_tile_bg(raw: Option<&String>, label: &str) -> Result<FieldUpdate, String> {
     let Some(raw) = raw else {
         return Ok(FieldUpdate::Unchanged);
     };
@@ -329,9 +340,9 @@ pub fn validate_icon_bg(raw: Option<&String>, label: &str) -> Result<FieldUpdate
     if trimmed.is_empty() {
         return Ok(FieldUpdate::Clear);
     }
-    if !ICON_BG_TOKENS.contains(&trimmed) {
+    if !TILE_BG_TOKENS.contains(&trimmed) {
         return Err(format!(
-            "{label} must be one of the brand colours, black or white."
+            "{label} must be one of the brand colours, a dark-mode shade, black or white."
         ));
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
@@ -349,6 +360,24 @@ pub fn validate_icon_ink(raw: Option<&String>, label: &str) -> Result<FieldUpdat
     if !ICON_INK_TOKENS.contains(&trimmed) {
         return Err(format!(
             "{label} must be automatic, one of the brand colours, black or white."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// Which of the Host's two icon colours the outside logo uses. Stored as `light` or `dark`, not as
+/// a colour, so it follows later edits to either ink.
+pub fn validate_tile_ink(raw: Option<&String>, label: &str) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if !matches!(trimmed, "light" | "dark") {
+        return Err(format!(
+            "{label} must be the light-surface or dark-surface colour."
         ));
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
@@ -807,24 +836,40 @@ mod tests {
     }
 
     #[test]
-    fn icon_bg_accepts_the_five_tokens_and_empty_clears() {
+    fn tile_bg_accepts_palette_dark_shades_and_empty_clears() {
+        let label = "The outside logo's background colour";
         assert_eq!(
-            validate_icon_bg(None, "Light-mode icon colour").unwrap(),
+            validate_tile_bg(None, label).unwrap(),
             FieldUpdate::Unchanged
         );
         assert_eq!(
-            validate_icon_bg(s("").as_ref(), "Light-mode icon colour").unwrap(),
+            validate_tile_bg(s("").as_ref(), label).unwrap(),
             FieldUpdate::Clear
         );
-        for token in ["accent", "sidebar", "highlight", "black", "white"] {
+        for token in [
+            "accent",
+            "sidebar",
+            "highlight",
+            "accent_dark",
+            "sidebar_dark",
+            "highlight_dark",
+            "black",
+            "white",
+        ] {
             assert_eq!(
-                validate_icon_bg(s(token).as_ref(), "Light-mode icon colour").unwrap(),
+                validate_tile_bg(s(token).as_ref(), label).unwrap(),
                 FieldUpdate::Set(token.into())
             );
         }
-        for bad in ["#ffffff", "red", "Accent", "accent; drop table"] {
+        for bad in [
+            "#ffffff",
+            "red",
+            "Accent",
+            "black_dark",
+            "accent; drop table",
+        ] {
             assert!(
-                validate_icon_bg(s(bad).as_ref(), "Light-mode icon colour").is_err(),
+                validate_tile_bg(s(bad).as_ref(), label).is_err(),
                 "accepted {bad:?}"
             );
         }
@@ -850,6 +895,31 @@ mod tests {
         for bad in ["#ffffff", "red", "Auto", "auto; drop table"] {
             assert!(
                 validate_icon_ink(s(bad).as_ref(), label).is_err(),
+                "accepted {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tile_ink_accepts_light_and_dark_and_empty_clears() {
+        let label = "The outside logo's icon colour";
+        assert_eq!(
+            validate_tile_ink(None, label).unwrap(),
+            FieldUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_tile_ink(s("").as_ref(), label).unwrap(),
+            FieldUpdate::Clear
+        );
+        for choice in ["light", "dark"] {
+            assert_eq!(
+                validate_tile_ink(s(choice).as_ref(), label).unwrap(),
+                FieldUpdate::Set(choice.into())
+            );
+        }
+        for bad in ["white", "auto", "Light", "light; drop table"] {
+            assert!(
+                validate_tile_ink(s(bad).as_ref(), label).is_err(),
                 "accepted {bad:?}"
             );
         }

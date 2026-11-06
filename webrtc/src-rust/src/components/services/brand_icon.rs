@@ -42,6 +42,15 @@ pub fn resolve_icon_bg(token: Option<&str>, colors: &BrandColors, mode: ThemeMod
     palette_colour(token.unwrap_or("accent"), colors, mode)
 }
 
+/// The outside logo's tile colour. A `_dark` token is the dark-mode shade of that palette colour;
+/// everything else, and no choice, is the light-mode one. A colour the Host set is the same in both.
+pub fn resolve_tile_bg(token: Option<&str>, colors: &BrandColors) -> [u8; 3] {
+    match token.and_then(|t| t.strip_suffix("_dark")) {
+        Some(base) => resolve_icon_bg(Some(base), colors, ThemeMode::Dark),
+        None => resolve_icon_bg(token, colors, ThemeMode::Light),
+    }
+}
+
 /// The icon's colour. `None`, `auto` and any value the app does not know are white or black by
 /// contrast with the tile, so an unrecognised stored value can never blank the icon.
 pub fn resolve_icon_ink(
@@ -55,6 +64,20 @@ pub fn resolve_icon_ink(
             palette_colour(t, colors, mode)
         }
         _ => ink_for(bg),
+    }
+}
+
+/// Which icon colour the outside logo is drawn in: the Host's light-surface or dark-surface one.
+/// No choice is the dark-surface colour, which is usually white and so reads on the default tile.
+pub fn tile_ink_token<'a>(
+    choice: Option<&str>,
+    ink_light: Option<&'a str>,
+    ink_dark: Option<&'a str>,
+) -> Option<&'a str> {
+    if choice == Some("light") {
+        ink_light
+    } else {
+        ink_dark
     }
 }
 
@@ -109,7 +132,7 @@ pub fn display_logo(
     if kind != "icon" {
         return (mime, bytes);
     }
-    let bg = resolve_icon_bg(bg_token, colors, mode);
+    let bg = resolve_tile_bg(bg_token, colors);
     let ink = resolve_icon_ink(ink_token, bg, colors, mode);
     match render_icon_png(&bytes, bg, ink, 512) {
         Ok(png) => ("image/png".to_string(), png),
@@ -313,6 +336,49 @@ mod tests {
             ThemeMode::Light,
         );
         assert_eq!(fallback, b"junk");
+    }
+
+    #[test]
+    fn a_dark_mode_tile_background_uses_the_dark_palette() {
+        let teal = BrandColors {
+            accent: Some("#1f6f78"),
+            ..NONE
+        };
+        // Unset colours differ by theme, so the dark shade is the dark-mode default.
+        assert_eq!(
+            resolve_tile_bg(Some("sidebar_dark"), &NONE),
+            [0x0a, 0x18, 0x1d]
+        );
+        assert_eq!(
+            resolve_tile_bg(Some("highlight_dark"), &NONE),
+            [0xc9, 0xa2, 0x4a]
+        );
+        assert_eq!(
+            resolve_tile_bg(Some("accent_dark"), &NONE),
+            [0xf1, 0xe9, 0xd2]
+        );
+        // A colour the Host set is the same in both themes.
+        assert_eq!(
+            resolve_tile_bg(Some("accent_dark"), &teal),
+            [0x1f, 0x6f, 0x78]
+        );
+        // The light tokens, black, white and no choice are unchanged.
+        assert_eq!(resolve_tile_bg(Some("accent"), &NONE), [0x8c, 0x5c, 0x46]);
+        assert_eq!(resolve_tile_bg(None, &teal), [0x1f, 0x6f, 0x78]);
+        assert_eq!(resolve_tile_bg(Some("black"), &teal), [0, 0, 0]);
+        assert_eq!(resolve_tile_bg(Some("white"), &teal), [255, 255, 255]);
+    }
+
+    #[test]
+    fn the_tile_ink_choice_picks_one_of_the_two_icon_colours() {
+        let (light, dark) = (Some("black"), Some("white"));
+        assert_eq!(tile_ink_token(Some("light"), light, dark), Some("black"));
+        assert_eq!(tile_ink_token(Some("dark"), light, dark), Some("white"));
+        // No choice, or one the app does not know, is the dark-surface colour.
+        assert_eq!(tile_ink_token(None, light, dark), Some("white"));
+        assert_eq!(tile_ink_token(Some("sideways"), light, dark), Some("white"));
+        // The chosen colour may itself be unset, which means automatic downstream.
+        assert_eq!(tile_ink_token(Some("light"), None, dark), None);
     }
 
     #[test]

@@ -5334,3 +5334,33 @@ BEGIN
 EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
+
+-- Mirror of db/migrations/129_host_branding_icon_tile.sql. The one logo shown outside the app:
+-- the icon on a palette tile in the light-surface or dark-surface icon colour.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_bg TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_ink TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_tile_bg_check CHECK (
+            icon_tile_bg IS NULL
+            OR icon_tile_bg IN (
+                'accent', 'sidebar', 'highlight',
+                'accent_dark', 'sidebar_dark', 'highlight_dark',
+                'black', 'white'
+            )
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_tile_ink_check CHECK (
+            icon_tile_ink IS NULL OR icon_tile_ink IN ('light', 'dark')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
