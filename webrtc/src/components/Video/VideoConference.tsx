@@ -54,9 +54,11 @@ import PanToolIcon from "@mui/icons-material/PanTool";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import PeopleOutlinedIcon from "@mui/icons-material/PeopleOutlined";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
-import Badge from "@mui/material/Badge";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
+import DockControl from "./DockControl";
+import LeaveSplitButton from "./LeaveSplitButton";
+import CameraOffAvatar from "./CameraOffAvatar";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import { mergeKnock, type KnockRequest } from "./knockRequests";
@@ -148,7 +150,7 @@ import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { getInitials } from "./participantVisuals";
 // Tile geometry lives in its own module so it can be asserted directly — it is pure
 // arithmetic whose mistakes look like a slightly odd layout rather than an error.
-import { STAGE_GUTTER_PX, fitTiles, fitPhoneTileHeight } from "./tileGeometry";
+import { STAGE_GUTTER_PX, TILE_GAP_PX, fitTileGrid, fitPhoneTileHeight } from "./tileGeometry";
 
 interface VideoChatProps {
   displayName: string;
@@ -331,16 +333,24 @@ const canCaptureDisplay = () =>
   typeof navigator !== "undefined" &&
   typeof navigator.mediaDevices?.getDisplayMedia === "function";
 
+const DockDivider = () => (
+  <Box aria-hidden sx={{ width: "1px", alignSelf: "stretch", bgcolor: "divider", mx: 0.75, my: 0.5, flexShrink: 0 }} />
+);
+
+// A pill inset from the corners, not a full-width gradient: the gradient ran into the tile's
+// rounded corners and darkened the bottom edge of every camera feed. The pill is its own
+// backdrop, so the name stays legible over any video.
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
-    position: "absolute", bottom: 0, left: 0, right: 0,
-    px: small ? 0.5 : 1, py: small ? 0.25 : 0.5,
-    background: "linear-gradient(transparent, rgba(0,0,0,0.82))",
-    display: "flex", alignItems: "center", gap: 0.5,
+    position: "absolute", bottom: small ? 4 : 8, left: small ? 4 : 8, maxWidth: small ? "calc(100% - 8px)" : "calc(100% - 16px)",
+    px: small ? 0.75 : 1.25, py: small ? 0.125 : 0.5, borderRadius: 999, zIndex: 1,
+    bgcolor: "rgba(8,14,17,0.72)", backdropFilter: "blur(6px)",
+    display: "flex", alignItems: "center", gap: 0.5, minWidth: 0,
   }}>
     {children}
   </Box>
 );
+
 
 interface ThumbnailTileProps {
   id: string;
@@ -429,16 +439,20 @@ const useAvailableTileSpace = (deps: unknown[], bottomBoundary: HTMLElement | nu
  * anywhere in the room invalidated the memo on every tile at once — and, before the speaking
  * store existed, re-rendered SessionPage and the Quill editor too.
  */
-const SpeakingRing = React.memo(({ peerId, thick = true }: { peerId: string; thick?: boolean }) => {
+const SpeakingRing = React.memo(({ peerId }: { peerId: string }) => {
   const isSpeaking = useIsSpeaking(peerId);
+  // A glow rising from the bottom edge instead of an outline. Outlines on a borderless tile read
+  // as the border everyone asked to be rid of, and a glow also stays visible on a tile that is
+  // too small for a ring to be more than a hairline.
   return (
-    <Box sx={{
+    <Box sx={(theme) => ({
       position: "absolute", inset: 0, borderRadius: "inherit",
-      border: thick ? "2.5px solid" : "2px solid", borderColor: "success.main",
+      background: `radial-gradient(120% 55% at 50% 118%, ${alpha(theme.palette.success.main, 0.38)}, transparent 70%)`,
       pointerEvents: "none", zIndex: 2,
       opacity: isSpeaking ? 1 : 0,
-      transition: "opacity 150ms ease",
-    }} />
+      transition: "opacity 250ms ease",
+      "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+    })} />
   );
 });
 SpeakingRing.displayName = "SpeakingRing";
@@ -464,7 +478,7 @@ const ThumbnailTile = React.memo(({
       <IconButton
         size="small"
         onClick={onUnpin}
-        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, "@media (max-width: 640px)": { width: 44, height: 44 }, bgcolor: "warning.main", color: "warning.contrastText", "&:hover": { bgcolor: "warning.dark" } }}
       >
         <PushPinIcon fontSize="small" />
       </IconButton>
@@ -477,7 +491,14 @@ const ThumbnailTile = React.memo(({
       <IconButton
         size="small"
         onClick={() => onTogglePin(id)}
-        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+        sx={{
+          position: "absolute", top: 8, right: 8, zIndex: 3, "@media (max-width: 640px)": { width: 44, height: 44 },
+          // Gold when pinned: the old translucent-parchment icon on a dark chip was nearly
+          // invisible, so a pinned tile did not look pinned.
+          ...(isPinned
+            ? { bgcolor: "warning.main", color: "warning.contrastText", "&:hover": { bgcolor: "warning.dark" } }
+            : { bgcolor: "rgba(8,14,17,0.72)", color: "text.primary", "&:hover": { bgcolor: "rgba(8,14,17,0.92)" } }),
+        }}
       >
         {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
       </IconButton>
@@ -497,14 +518,20 @@ const ThumbnailTile = React.memo(({
         ? (tileHeight ? "0 0 auto" : tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
         : (isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)"),
       ...(!isFocused && !isGrid ? { "@media (max-width: 640px)": { flex: "0 0 96px" } } : {}),
+      // A grid tile keeps its fitted width but yields to the row when the row is briefly narrower
+      // than the fit (the panel opening), instead of overflowing it.
+      ...(isGrid ? { maxWidth: "100%" } : {}),
       // A fitted height is authoritative and replaces the aspect ratio, which would otherwise
       // re-derive a height from the full-column width and undo the fit. `object-fit: cover`
       // on the video absorbs the difference.
       ...(isGrid && tileHeight
         ? { width: "100%", height: `${tileHeight}px` }
         : { aspectRatio: "16/9" }),
-      bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2 : 1.5, overflow: "hidden",
-      ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: isGrid ? "2px" : "1px" } : {}),
+      // No border of any kind. The tile stands off the stage by being a lighter surface with a
+      // soft light pooled behind the middle; a camera feed simply covers it.
+      bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2.5 : 1.5, overflow: "hidden",
+      backgroundImage: "radial-gradient(80% 70% at 50% 35%, rgba(255,255,255,0.05), transparent 70%)",
+      boxShadow: isLargeTile ? "0 24px 48px -28px rgba(0,0,0,0.7)" : "none",
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
         animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
@@ -524,11 +551,7 @@ const ThumbnailTile = React.memo(({
           {localStreamReady && (
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }} />
           )}
-          {isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isLargeTile ? 32 : 20 }} />
-            </Box>
-          )}
+          {isCameraOff && <CameraOffAvatar name={displayName ?? ""} large={isLargeTile} />}
           <NameBar small={!isLargeTile}>
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isLargeTile ? 14 : 12 }} />}
             <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
@@ -568,16 +591,14 @@ const ThumbnailTile = React.memo(({
             </Box>
           )}
           {(isGrid ? hasStream && isCameraOff : isCameraOff) && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isGrid ? 32 : 20 }} />
-            </Box>
+            <CameraOffAvatar name={displayName ?? ""} large={isLargeTile} />
           )}
           <NameBar small={!isLargeTile}>
             <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
-          <SpeakingRing peerId={id} thick={isLargeTile} />
+          <SpeakingRing peerId={id} />
           {pinControl}
         </>
       )}
@@ -4871,10 +4892,17 @@ const buildDspChainSafe = async (
     controlsContainer ?? null,
   );
   const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
-  const galleryTileWidth =
+  const galleryFit =
     isPhone || !galleryMeasured
       ? null
-      : fitTiles(galleryTileCount, gallerySpace.width, gallerySpace.height);
+      : fitTileGrid(galleryTileCount, gallerySpace.width, gallerySpace.height);
+  const galleryTileWidth = galleryFit?.tileWidth ?? null;
+  // Side padding that narrows the row to exactly the fitted column count, so a wide, short stage
+  // cannot wrap five tiles onto one line. Padding, not max-width: the stage is measured from this
+  // element's outer width, and shrinking that would feed back into the fit.
+  const galleryRowPadX = galleryFit
+    ? Math.max(0, Math.floor((gallerySpace.width - (galleryFit.cols * galleryFit.tileWidth + TILE_GAP_PX * (galleryFit.cols - 1))) / 2))
+    : 0;
   // The phone counterpart: same measurement, fitted down one column instead of across a grid.
   // Null off phones, so only ever one of the two is set.
   const galleryTileHeight =
@@ -5141,12 +5169,18 @@ const buildDspChainSafe = async (
                   // overflow strands the first tile above the scroll origin, unreachable.
                   justifyContent: "center",
                   alignContent: isPhone ? "flex-start" : "center",
+                  px: `${galleryRowPadX}px`,
                   flex: 1, minHeight: 0,
                   // Rarely engages now that both layouts fit their tiles to the measured space
                   // — but tiles bottom out at a legibility floor, and scrolling beats clipping
                   // a participant. Phones had no overflow here at all, so the excess escaped
                   // into the body band and scrolled the whole room, control bar included.
                   overflowY: "auto",
+                  // Never a sideways scrollbar. Opening or closing the panel narrows this row a
+                  // moment before the fit catches up, and a tile still at its old width spilled
+                  // past the edge, flashing a native scrollbar over the stage. The fit sizes
+                  // tiles to the width, so there is nothing to scroll to sideways.
+                  overflowX: "hidden",
                 };
 
         const renderRosterTile = (sid: string) => {
@@ -5346,21 +5380,33 @@ const buildDspChainSafe = async (
             audio pipeline is degraded, and at 8px that pushed the bar to 376px — back over a
             360px screen, clipping Leave off the edge again. The indicator earns its place
             (it appears exactly when something is wrong), so the spacing gives way instead. */}
-        <Box sx={{ display: "flex", gap: { xs: 0.5, sm: 1 }, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
-          <Tooltip title={isMuted ? "Unmute" : "Mute"}>
-            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
-              {isMuted ? <MicOffIcon /> : <MicIcon />}
-            </IconButton>
-          </Tooltip>
+        <Box sx={{ display: "flex", gap: { xs: 0.5, sm: 0.5 }, alignItems: "flex-start", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
+          {/* The desktop bar is three labelled groups (audio and video, share and capture, room
+              tools) split by hairlines; the phone bar keeps its round icon-only buttons, so the
+              word under each icon is the only thing that changes on a desktop. */}
+          <DockControl
+            compact={isPhone}
+            label={isMuted ? "Unmute" : "Mute"}
+            ariaLabel={isMuted ? "Unmute" : "Mute"}
+            icon={isMuted ? <MicOffIcon /> : <MicIcon />}
+            tone={isMuted ? "off" : "neutral"}
+            pressed={!isMuted}
+            onClick={toggleMute}
+          />
 
           {/* Only renders when the audio chain is degraded — see the component. */}
           <AudioDspStatusIndicator />
 
-          <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
-            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "action.selected" } }}>
-              {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
-            </IconButton>
-          </Tooltip>
+          <DockControl
+            compact={isPhone}
+            label={isCameraOff ? "Start video" : "Stop video"}
+            ariaLabel={isCameraOff ? "Turn camera on" : "Turn camera off"}
+            icon={isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
+            tone={isCameraOff ? "off" : "neutral"}
+            pressed={!isCameraOff}
+            onClick={toggleCamera}
+          />
+          {!isPhone && <DockDivider />}
 
           {/* Stopping is unambiguous, so it stays a single press. Starting offers the choice,
               because "show everyone this thing" is the same intent whether the thing is a
@@ -5369,22 +5415,21 @@ const buildDspChainSafe = async (
               the menu would hold one live item and one that always fails, so the button drops
               the menu and becomes Present outright. */}
           {(canShareDisplay || onPresentDocumentRequest) && (
-            <Tooltip title={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present" : "Present a document"}>
-              <IconButton
-                onClick={(e) =>
-                  isSharingScreen
-                    ? confirmStopScreenShare()
-                    : canShareDisplay
-                      ? (onPresentDocumentRequest ? setShareMenuAnchor(e.currentTarget) : setShowAudioPrompt(true))
-                      : onPresentDocumentRequest?.()
-                }
-                size="medium"
-                aria-label={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present a document" : "Present a document"}
-                sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
-              >
-                {isSharingScreen ? <StopScreenShareIcon /> : canShareDisplay ? <ScreenShareIcon /> : <DescriptionOutlinedIcon />}
-              </IconButton>
-            </Tooltip>
+            <DockControl
+              compact={isPhone}
+              label={isSharingScreen ? "Stop share" : canShareDisplay ? "Share" : "Present"}
+              tooltip={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present" : "Present a document"}
+              ariaLabel={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present a document" : "Present a document"}
+              icon={isSharingScreen ? <StopScreenShareIcon /> : canShareDisplay ? <ScreenShareIcon /> : <DescriptionOutlinedIcon />}
+              tone={isSharingScreen ? "on" : "neutral"}
+              onClick={(e) =>
+                isSharingScreen
+                  ? confirmStopScreenShare()
+                  : canShareDisplay
+                    ? (onPresentDocumentRequest ? setShareMenuAnchor(e.currentTarget) : setShowAudioPrompt(true))
+                    : onPresentDocumentRequest?.()
+              }
+            />
           )}
           <Menu
             anchorEl={shareMenuAnchor}
@@ -5406,39 +5451,28 @@ const buildDspChainSafe = async (
               right. Sized like every other control — it was a 10px Box dot against 24px
               icons, which read as a rendering glitch rather than a button. */}
           {!isPhone && role === "admin" && canShareDisplay && (
-            <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
-              <IconButton
-                onClick={() => (isRecording ? stopRecording() : startRecording())}
-                size="medium"
-                aria-label={isRecording ? "Stop recording" : "Start recording"}
-                sx={{
-                  color: isRecording ? "error.main" : "text.primary",
-                  bgcolor: isRecording ? "error.light" : "action.hover",
-                  p: { xs: 1.5, sm: 1 },
-                  "&:hover": { bgcolor: isRecording ? "error.light" : "action.selected" },
-                  ...(isRecording && {
-                    animation: "record-pulse 1.5s ease-in-out infinite",
-                  }),
-                }}
-              >
-                {isRecording ? <StopCircleIcon /> : <FiberManualRecordIcon />}
-              </IconButton>
-            </Tooltip>
+            <DockControl
+              label={isRecording ? "Stop rec" : "Record"}
+              ariaLabel={isRecording ? "Stop recording" : "Start recording"}
+              tooltip={isRecording ? "Stop recording" : "Start recording"}
+              icon={isRecording ? <StopCircleIcon /> : <FiberManualRecordIcon />}
+              tone={isRecording ? "record" : "neutral"}
+              onClick={() => (isRecording ? stopRecording() : startRecording())}
+            />
           )}
 
           {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
               (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
           {!isPhone && (
-            <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
-              <IconButton
-                onClick={toggleRaiseHand}
-                size="medium"
-                sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
-              >
-                {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
-              </IconButton>
-            </Tooltip>
+            <DockControl
+              label={handRaised ? "Lower hand" : "Raise hand"}
+              icon={handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
+              tone={handRaised ? "hand" : "neutral"}
+              pressed={handRaised}
+              onClick={toggleRaiseHand}
+            />
           )}
+          {!isPhone && <DockDivider />}
 
           {onOpenPanel && (
             <>
@@ -5447,17 +5481,14 @@ const buildDspChainSafe = async (
                   at the price of a bar slot. Chat is kept as the one with an unread count;
                   People stays reachable from the panel's tabs, the header's raised-hand chip
                   and the phone's More menu. */}
-              <Tooltip title="Chat">
-                <IconButton
-                  onClick={() => onOpenPanel("chat")}
-                  size="medium"
-                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
-                >
-                  <Badge badgeContent={panelUnreadCount} color="error" max={99}>
-                    <ChatBubbleOutlineIcon />
-                  </Badge>
-                </IconButton>
-              </Tooltip>
+              <DockControl
+                compact={isPhone}
+                label="Chat"
+                ariaLabel="Chat"
+                icon={<ChatBubbleOutlineIcon />}
+                badge={panelUnreadCount}
+                onClick={() => onOpenPanel("chat")}
+              />
             </>
           )}
 
@@ -5467,45 +5498,38 @@ const buildDspChainSafe = async (
               differ only in which of the two tiles is larger, so the 1:1 consultation carried
               a button whose effect barely registered. */}
           {!isPhone && !isSharingScreen && remotePeerIds.length >= 2 && (
-            <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
-              <IconButton
-                onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
-                size="medium"
-                sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
-              >
-                {layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
-              </IconButton>
-            </Tooltip>
+            <DockControl
+              label="Layout"
+              ariaLabel={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}
+              icon={layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
+              onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
+            />
           )}
 
-
           {!isPhone && (
-            <Tooltip title="Device settings">
-              <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
-                <SettingsIcon />
-              </IconButton>
-            </Tooltip>
+            <DockControl
+              label="Devices"
+              ariaLabel="Device settings"
+              icon={<SettingsIcon />}
+              onClick={() => setShowSettings(true)}
+            />
           )}
 
           {/* Connection diagnostics — the only way back once the panel's X has persisted a
               dismissal, which previously stranded anyone without DevTools. */}
           {!isPhone && (
-            <Tooltip title={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}>
-              <IconButton
-                onClick={toggleDiagPanel}
-                size="medium"
-                aria-label={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}
-                aria-pressed={diagPanelVisible}
-                sx={{
-                  color: diagPanelVisible ? "primary.contrastText" : "text.primary",
-                  bgcolor: diagPanelVisible ? "primary.main" : "action.hover",
-                  p: { xs: 1.5, sm: 1 },
-                  "&:hover": { bgcolor: diagPanelVisible ? "primary.dark" : "action.selected" },
-                }}
-              >
-                <NetworkCheckIcon />
-              </IconButton>
-            </Tooltip>
+            // The quality dot used to be a separate 10px circle after this button, with its meaning
+            // only in a hover tooltip. It now sits on the button itself, and the tooltip names it.
+            <DockControl
+              label="Network"
+              ariaLabel={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}
+              tooltip={`${remotePeerIds.length > 0 ? `${qualityLabel[connQuality]}. ` : ""}${diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}`}
+              icon={<NetworkCheckIcon />}
+              tone={diagPanelVisible ? "on" : "neutral"}
+              pressed={diagPanelVisible}
+              statusColor={remotePeerIds.length > 0 ? qualityColor[connQuality] : undefined}
+              onClick={toggleDiagPanel}
+            />
           )}
 
           {/* More — phone-only overflow holding everything the reduced bar demotes.
@@ -5524,14 +5548,8 @@ const buildDspChainSafe = async (
             </Tooltip>
           )}
 
-          {/* Desktop only. Its meaning lives entirely in a hover tooltip, which a touch
-              device cannot show, so on a phone it was a 10px dot that said nothing — it
-              reads as a labelled row in the More menu instead. */}
-          {!isPhone && remotePeerIds.length > 0 && (
-            <Tooltip title={qualityLabel[connQuality]}>
-              <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality], flexShrink: 0 }} />
-            </Tooltip>
-          )}
+          {/* On a phone the quality reads as a labelled row in the More menu instead of a dot
+              whose meaning lived only in a hover tooltip. */}
         </Box>
 
         {/* Right zone — session exit. flex:1 mirrors the left zone so the centre group stays
@@ -5569,38 +5587,26 @@ const buildDspChainSafe = async (
             </IconButton>
           </Tooltip>
         ) : (
-          <>
-            <Button
-              variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
-              onClick={async () => {
-                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                if (confirmed) onLeaveCall();
-              }}
-              sx={{ flexShrink: 0 }}
-            >
-              Leave Call
-            </Button>
-
-            {role === "admin" && (
-              <Button
-                variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
-                onClick={async () => {
-                  const confirmed = await confirmExit(
-                    END_SESSION_TITLE,
-                    END_SESSION_BODY,
-                    "End Session",
-                  );
-                  if (confirmed) {
-                    sendSignal({ type: "end-session", room, peerId: localPeerId });
-                    onEndCall();
-                  }
-                }}
-                sx={{ flexShrink: 0 }}
-              >
-                End Session
-              </Button>
-            )}
-          </>
+          // End Session used to be a second button beside Leave Call, an irreversible action one
+          // misclick away from the routine one. It now lives in Leave Call's menu, and still asks
+          // first through the same confirm dialog.
+          <LeaveSplitButton
+            onLeave={async () => {
+              const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
+              if (confirmed) onLeaveCall();
+            }}
+            onEndSession={role === "admin" ? async () => {
+              const confirmed = await confirmExit(
+                END_SESSION_TITLE,
+                END_SESSION_BODY,
+                "End Session",
+              );
+              if (confirmed) {
+                sendSignal({ type: "end-session", room, peerId: localPeerId });
+                onEndCall();
+              }
+            } : undefined}
+          />
         )}
         </Box>
       </Box>
