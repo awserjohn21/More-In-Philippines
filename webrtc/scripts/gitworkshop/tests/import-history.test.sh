@@ -158,6 +158,12 @@ t_signed_twins_become_one_commit_and_a_merge_of_them_keeps_one_parent() {
   assert_eq "$(git -C "$T/reader" log main --format=%s | grep -c '^twin$')" 1
 }
 
+t_a_line_still_marked_needs_npub_counts_as_unlisted() {
+  sed -i "s/^dave@example.com .*/dave@example.com NEEDS_NPUB/" "$T/authors.txt"
+  run_import --push "$OLD" "$OLD_TIP" "$DEST" && { fail "went through"; return; }
+  grep -q "no npub for dave@example.com" "$T/out" || fail "$(cat "$T/out")"
+}
+
 t_a_signature_is_dropped() {
   run_import --push "$OLD" "$OLD_TIP" "$DEST" || { fail "$(cat "$T/out")"; return; }
   reader

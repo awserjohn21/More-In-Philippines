@@ -6,7 +6,7 @@
 #
 # One line per email that appears as an author or committer anywhere in the old
 # history, matched without regard to case:
-#   <email>  <npub>
+#   <email>  <npub>   (NEEDS_NPUB in place of the npub means not filled in yet)
 # Every email must be listed, or the run stops and names the ones missing. That
 # includes the non-people: GitHub's web-flow committer (noreply@github.com), bots
 # (noreply@anthropic.com), placeholders (your_email@example.com). Several emails

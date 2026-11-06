@@ -45,6 +45,8 @@ def load_map(path):
         if len(parts) != 2:
             sys.exit(f"npubify-history: {path}:{n}: expected '<email> <npub>', got {line!r}")
         email, npub = parts
+        if npub == "NEEDS_NPUB":
+            continue
         if not NPUB.fullmatch(npub):
             sys.exit(f"npubify-history: {path}:{n}: {npub!r} is not an npub")
         if people.setdefault(email.lower().encode(), npub.encode()) != npub.encode():
