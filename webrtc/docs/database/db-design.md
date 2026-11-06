@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-05, after `db/migrations/127_host_branding_icon.sql`.
+2026-11-06, after `db/migrations/128_host_branding_icon_ink.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -466,6 +466,8 @@ icon/logo), editable by the Host from the dashboard.
 | logo_kind | text | NOT NULL | 'image' |
 | icon_bg_light | text | | |
 | icon_bg_dark | text | | |
+| icon_ink_light | text | | |
+| icon_ink_dark | text | | |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -481,6 +483,8 @@ icon/logo), editable by the Host from the dashboard.
 - CHECK: logo_kind IN ('image', 'icon') (migration 127)
 - CHECK: icon_bg_light, icon_bg_dark each NULL or one of 'accent', 'sidebar', 'highlight', 'black',
   'white' (migration 127)
+- CHECK: icon_ink_light, icon_ink_dark each NULL or one of 'auto', 'accent', 'sidebar', 'highlight',
+  'black', 'white' (migration 128)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -498,7 +502,9 @@ icon/logo), editable by the Host from the dashboard.
 > `logo_kind` says how to draw `logo_data_url`: `image` shows it as uploaded, `icon` treats it as a
 > white, transparent-background PNG that is recoloured on a brand-colour tile. `icon_bg_light` and
 > `icon_bg_dark` pick that tile's colour per theme as a palette token, not a hex value, so the icon
-> follows later palette edits; NULL means `accent`. They are ignored while `logo_kind` is `image`.
+> follows later palette edits; NULL means `accent`. `icon_ink_light` and `icon_ink_dark` pick the
+> icon's own colour the same way; NULL or `auto` means white or black, whichever contrasts better with
+> the tile. All four are ignored while `logo_kind` is `image`.
 >
 > `welcome_line`, `banner_headline` and `banner_image_data_url` are the landing-page greeting and
 > hero banner. NULL means none is shown. The banner image is capped at about 2 MB decoded

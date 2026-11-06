@@ -23,6 +23,10 @@ pub const BRAND_ICON_KEYS: &[&str] = &[
 /// list (`IconBgToken` in `brandIcon.ts`) must stay in step.
 pub const ICON_BG_TOKENS: &[&str] = &["accent", "sidebar", "highlight", "black", "white"];
 
+/// The icon's own colour: the tile tokens plus `auto`, which is white or black by contrast. The
+/// frontend list (`ICON_INK_TOKENS` in `brandIcon.ts`) must stay in step.
+pub const ICON_INK_TOKENS: &[&str] = &["auto", "accent", "sidebar", "highlight", "black", "white"];
+
 /// Share of fully transparent pixels below which a PNG is a picture, not an icon. An icon is
 /// recoloured through its alpha channel, so one with no clear canvas would become a solid tile.
 const ICON_MIN_TRANSPARENT_SHARE: f64 = 0.10;
@@ -68,6 +72,8 @@ pub struct HostBrandingResponse {
     pub logo_kind: String,
     pub icon_bg_light: Option<String>,
     pub icon_bg_dark: Option<String>,
+    pub icon_ink_light: Option<String>,
+    pub icon_ink_dark: Option<String>,
 }
 
 /// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
@@ -99,6 +105,8 @@ pub struct UpdateHostBrandingRequest {
     pub logo_kind: Option<String>,
     pub icon_bg_light: Option<String>,
     pub icon_bg_dark: Option<String>,
+    pub icon_ink_light: Option<String>,
+    pub icon_ink_dark: Option<String>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.
@@ -324,6 +332,23 @@ pub fn validate_icon_bg(raw: Option<&String>, label: &str) -> Result<FieldUpdate
     if !ICON_BG_TOKENS.contains(&trimmed) {
         return Err(format!(
             "{label} must be one of the brand colours, black or white."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// One of `auto` or the palette tokens; `label` names the field in the error the Host reads.
+pub fn validate_icon_ink(raw: Option<&String>, label: &str) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if !ICON_INK_TOKENS.contains(&trimmed) {
+        return Err(format!(
+            "{label} must be automatic, one of the brand colours, black or white."
         ));
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
@@ -800,6 +825,31 @@ mod tests {
         for bad in ["#ffffff", "red", "Accent", "accent; drop table"] {
             assert!(
                 validate_icon_bg(s(bad).as_ref(), "Light-mode icon colour").is_err(),
+                "accepted {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_ink_accepts_auto_and_palette_tokens_and_empty_clears() {
+        let label = "Light-mode icon colour";
+        assert_eq!(
+            validate_icon_ink(None, label).unwrap(),
+            FieldUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_icon_ink(s("").as_ref(), label).unwrap(),
+            FieldUpdate::Clear
+        );
+        for token in ["auto", "accent", "sidebar", "highlight", "black", "white"] {
+            assert_eq!(
+                validate_icon_ink(s(token).as_ref(), label).unwrap(),
+                FieldUpdate::Set(token.into())
+            );
+        }
+        for bad in ["#ffffff", "red", "Auto", "auto; drop table"] {
+            assert!(
+                validate_icon_ink(s(bad).as_ref(), label).is_err(),
                 "accepted {bad:?}"
             );
         }

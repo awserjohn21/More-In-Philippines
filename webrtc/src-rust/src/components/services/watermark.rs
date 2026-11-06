@@ -742,12 +742,13 @@ fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
     STANDARD.decode(payload).ok()
 }
 
-/// The logo to stamp. A Host's icon is white on a clear canvas, which would vanish on a white
-/// page, so it is stamped drawn on its light-mode tile.
+/// The logo to stamp. A Host's icon is a shape on a clear canvas, which would vanish on a white
+/// page, so it is stamped drawn on its light-mode tile, in the colour chosen for light mode.
 fn stamp_logo(
     logo_data_url: Option<&str>,
     kind: &str,
-    light_token: Option<&str>,
+    bg_token: Option<&str>,
+    ink_token: Option<&str>,
     colors: &BrandColors,
 ) -> Option<Vec<u8>> {
     let bytes = data_url_bytes(logo_data_url?)?;
@@ -755,7 +756,8 @@ fn stamp_logo(
         kind,
         "image/png".into(),
         bytes,
-        light_token,
+        bg_token,
+        ink_token,
         colors,
         ThemeMode::Light,
     );
@@ -801,14 +803,15 @@ async fn issue(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
         "SELECT product_name, logo_data_url, logo_kind, accent_color, sidebar_color,
-                highlight_color, icon_bg_light FROM host_branding WHERE id = 1",
+                highlight_color, icon_bg_light, icon_ink_light FROM host_branding WHERE id = 1",
     )
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("loading branding: {e}"))?;
-    let (name, logo, logo_kind, accent, sidebar, highlight, icon_bg_light) =
+    let (name, logo, logo_kind, accent, sidebar, highlight, icon_bg_light, icon_ink_light) =
         branding.unwrap_or_default();
     let colors = BrandColors {
         accent: accent.as_deref(),
@@ -841,6 +844,7 @@ async fn issue(
             logo.as_deref(),
             &logo_kind,
             icon_bg_light.as_deref(),
+            icon_ink_light.as_deref(),
             &colors,
         ),
         product_name,
@@ -992,13 +996,20 @@ mod tests {
             highlight: None,
         };
 
-        let raw = stamp_logo(Some(&url), "image", None, &colors).unwrap();
+        let raw = stamp_logo(Some(&url), "image", None, None, &colors).unwrap();
         assert_eq!(raw, transparent_white);
 
-        let drawn = stamp_logo(Some(&url), "icon", None, &colors).unwrap();
+        let drawn = stamp_logo(Some(&url), "icon", None, None, &colors).unwrap();
         let px = image::load_from_memory(&drawn).unwrap().to_rgba8();
         assert_eq!(px.get_pixel(1, 1).0, [0x1f, 0x6f, 0x78, 255]);
-        assert!(stamp_logo(None, "icon", None, &colors).is_none());
+        assert!(stamp_logo(None, "icon", None, None, &colors).is_none());
+
+        // The stamp uses the ink the Host chose for light mode, not only white or black.
+        let chosen =
+            stamp_logo(Some(&url), "icon", Some("white"), Some("accent"), &colors).unwrap();
+        let px = image::load_from_memory(&chosen).unwrap().to_rgba8();
+        assert_eq!(px.get_pixel(1, 1).0, [255, 255, 255, 255]);
+        assert_eq!(px.get_pixel(256, 256).0, [0x1f, 0x6f, 0x78, 255]);
     }
 
     #[test]

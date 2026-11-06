@@ -1,7 +1,7 @@
-//! Draws the organization's icon as a normal PNG: the Host's white icon on a brand-colour tile,
-//! in white or black depending on which reads better. Other apps and relays that show the
-//! organization's picture cannot recolour anything, so they get this finished image, and a
-//! missing or wrongly coloured logo there points here.
+//! Draws the organization's icon as a normal PNG: the Host's icon on a brand-colour tile, in the
+//! colour the Host chose for it, or white or black by contrast when they chose none. Other apps
+//! and relays that show the organization's picture cannot recolour anything, so they get this
+//! finished image, and a missing or wrongly coloured logo there points here.
 //!
 //! This runs when a relay client or the MoreInLaw mobile app fetches the logo, or a stamped
 //! document draws it, and the Host has saved the logo as an icon.
@@ -21,9 +21,10 @@ pub struct BrandColors<'a> {
     pub highlight: Option<&'a str>,
 }
 
-/// Which brand colour the tile uses. `None` is `accent`, the same default the migration documents.
-pub fn resolve_icon_bg(token: Option<&str>, colors: &BrandColors, mode: ThemeMode) -> [u8; 3] {
-    let (stored, built_in) = match token.unwrap_or("accent") {
+/// A palette token as a colour. Anything unrecognised is the accent, the same default the
+/// migrations document.
+fn palette_colour(token: &str, colors: &BrandColors, mode: ThemeMode) -> [u8; 3] {
+    let (stored, built_in) = match token {
         "black" => return [0, 0, 0],
         "white" => return [255, 255, 255],
         "sidebar" => (colors.sidebar, [[0x10, 0x2d, 0x37], [0x0a, 0x18, 0x1d]]),
@@ -34,6 +35,27 @@ pub fn resolve_icon_bg(token: Option<&str>, colors: &BrandColors, mode: ThemeMod
         ThemeMode::Light => built_in[0],
         ThemeMode::Dark => built_in[1],
     })
+}
+
+/// Which brand colour the tile uses. `None` is `accent`.
+pub fn resolve_icon_bg(token: Option<&str>, colors: &BrandColors, mode: ThemeMode) -> [u8; 3] {
+    palette_colour(token.unwrap_or("accent"), colors, mode)
+}
+
+/// The icon's colour. `None`, `auto` and any value the app does not know are white or black by
+/// contrast with the tile, so an unrecognised stored value can never blank the icon.
+pub fn resolve_icon_ink(
+    token: Option<&str>,
+    bg: [u8; 3],
+    colors: &BrandColors,
+    mode: ThemeMode,
+) -> [u8; 3] {
+    match token {
+        Some(t @ ("accent" | "sidebar" | "highlight" | "black" | "white")) => {
+            palette_colour(t, colors, mode)
+        }
+        _ => ink_for(bg),
+    }
 }
 
 fn parse_hex(raw: &str) -> Option<[u8; 3]> {
@@ -72,22 +94,24 @@ pub fn ink_for(bg: [u8; 3]) -> [u8; 3] {
 }
 
 /// What to show or serve for the Host's logo. An image is returned as uploaded. An icon is a
-/// white shape on a clear canvas, which is invisible to anything that cannot recolour it, so it
-/// comes back already drawn on its tile for `mode`. If it will not render, the stored bytes are
-/// returned: a logo that is hard to see beats a missing one.
+/// shape on a clear canvas, which anything that cannot recolour it would show as nothing, so it
+/// comes back already drawn on its tile, in the Host's colours for `mode`. If it will not render,
+/// the stored bytes are returned: a logo that is hard to see beats a missing one.
 pub fn display_logo(
     kind: &str,
     mime: String,
     bytes: Vec<u8>,
-    token: Option<&str>,
+    bg_token: Option<&str>,
+    ink_token: Option<&str>,
     colors: &BrandColors,
     mode: ThemeMode,
 ) -> (String, Vec<u8>) {
     if kind != "icon" {
         return (mime, bytes);
     }
-    let bg = resolve_icon_bg(token, colors, mode);
-    match render_icon_png(&bytes, bg, 512) {
+    let bg = resolve_icon_bg(bg_token, colors, mode);
+    let ink = resolve_icon_ink(ink_token, bg, colors, mode);
+    match render_icon_png(&bytes, bg, ink, 512) {
         Ok(png) => ("image/png".to_string(), png),
         Err(e) => {
             tracing::error!(error = %e, "[BRAND_ICON] icon render failed; using the stored logo");
@@ -99,16 +123,20 @@ pub fn display_logo(
 /// Share of the tile the icon may fill, so it keeps a margin and survives a circular crop.
 const ICON_SHARE_PERCENT: u32 = 64;
 
-/// `icon_png` recoloured to the ink for `bg`, centred on a `size` square filled with `bg`.
-/// Only the icon's alpha is used: its own colours are ignored, which is what recolouring means.
-pub fn render_icon_png(icon_png: &[u8], bg: [u8; 3], size: u32) -> Result<Vec<u8>, String> {
+/// `icon_png` recoloured to `ink`, centred on a `size` square filled with `bg`. Only the icon's
+/// alpha is used: its own colours are ignored, which is what recolouring means.
+pub fn render_icon_png(
+    icon_png: &[u8],
+    bg: [u8; 3],
+    ink: [u8; 3],
+    size: u32,
+) -> Result<Vec<u8>, String> {
     let icon = image::load_from_memory(icon_png)
         .map_err(|e| format!("the icon could not be read: {e}"))?;
     let fit = (size * ICON_SHARE_PERCENT / 100).max(1);
     let icon = icon
         .resize(fit, fit, imageops::FilterType::Lanczos3)
         .to_rgba8();
-    let ink = ink_for(bg);
 
     let mut tile = RgbaImage::from_pixel(size, size, Rgba([bg[0], bg[1], bg[2], 255]));
     let (left, top) = ((size - icon.width()) / 2, (size - icon.height()) / 2);
@@ -219,14 +247,14 @@ mod tests {
     fn render_puts_bg_in_the_corner_and_ink_in_the_centre() {
         let icon = square_icon([255, 255, 255]);
         let dark_bg = [0x1f, 0x6f, 0x78];
-        let out = render_icon_png(&icon, dark_bg, 512).unwrap();
+        let out = render_icon_png(&icon, dark_bg, ink_for(dark_bg), 512).unwrap();
         let decoded = image::load_from_memory(&out).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (512, 512));
         assert_eq!(pixel(&out, 2, 2), dark_bg);
         assert_eq!(pixel(&out, 256, 256), [255, 255, 255]);
 
         let light_bg = [0xf1, 0xe9, 0xd2];
-        let out = render_icon_png(&icon, light_bg, 512).unwrap();
+        let out = render_icon_png(&icon, light_bg, ink_for(light_bg), 512).unwrap();
         assert_eq!(pixel(&out, 2, 2), light_bg);
         assert_eq!(pixel(&out, 256, 256), [0, 0, 0]);
     }
@@ -234,14 +262,15 @@ mod tests {
     #[test]
     fn render_ignores_the_icons_own_colour() {
         let bg = [0x1f, 0x6f, 0x78];
-        let from_red = render_icon_png(&square_icon([255, 0, 0]), bg, 128).unwrap();
-        let from_white = render_icon_png(&square_icon([255, 255, 255]), bg, 128).unwrap();
+        let ink = [255, 255, 255];
+        let from_red = render_icon_png(&square_icon([255, 0, 0]), bg, ink, 128).unwrap();
+        let from_white = render_icon_png(&square_icon([255, 255, 255]), bg, ink, 128).unwrap();
         assert_eq!(pixel(&from_red, 64, 64), pixel(&from_white, 64, 64));
     }
 
     #[test]
     fn render_refuses_bytes_that_are_not_an_image() {
-        assert!(render_icon_png(b"not an image", [0, 0, 0], 64).is_err());
+        assert!(render_icon_png(b"not an image", [0, 0, 0], [255, 255, 255], 64).is_err());
     }
 
     #[test]
@@ -256,6 +285,7 @@ mod tests {
             "image/png".into(),
             icon.clone(),
             None,
+            None,
             &teal,
             ThemeMode::Light,
         );
@@ -267,6 +297,7 @@ mod tests {
             "image/png".into(),
             icon.clone(),
             None,
+            None,
             &teal,
             ThemeMode::Light,
         );
@@ -277,9 +308,73 @@ mod tests {
             "image/png".into(),
             b"junk".to_vec(),
             None,
+            None,
             &teal,
             ThemeMode::Light,
         );
         assert_eq!(fallback, b"junk");
+    }
+
+    #[test]
+    fn auto_ink_is_the_contrast_rule() {
+        let bg = [0x1f, 0x6f, 0x78];
+        assert_eq!(
+            resolve_icon_ink(None, bg, &NONE, ThemeMode::Light),
+            ink_for(bg)
+        );
+        assert_eq!(
+            resolve_icon_ink(Some("auto"), bg, &NONE, ThemeMode::Light),
+            ink_for(bg)
+        );
+        // A stored value the app does not know must not blank the icon.
+        assert_eq!(
+            resolve_icon_ink(Some("neon"), bg, &NONE, ThemeMode::Light),
+            ink_for(bg)
+        );
+    }
+
+    #[test]
+    fn a_chosen_ink_uses_the_palette_colour() {
+        let teal = BrandColors {
+            accent: Some("#1f6f78"),
+            ..NONE
+        };
+        let white = [255, 255, 255];
+        let at = |t| resolve_icon_ink(t, white, &teal, ThemeMode::Light);
+        assert_eq!(at(Some("accent")), [0x1f, 0x6f, 0x78]);
+        assert_eq!(at(Some("black")), [0, 0, 0]);
+        assert_eq!(at(Some("white")), [255, 255, 255]);
+        assert_eq!(
+            resolve_icon_ink(Some("sidebar"), white, &NONE, ThemeMode::Dark),
+            [0x0a, 0x18, 0x1d]
+        );
+    }
+
+    #[test]
+    fn render_uses_the_given_ink() {
+        let teal = [0x1f, 0x6f, 0x78];
+        let out =
+            render_icon_png(&square_icon([255, 255, 255]), [255, 255, 255], teal, 512).unwrap();
+        assert_eq!(pixel(&out, 2, 2), [255, 255, 255]);
+        assert_eq!(pixel(&out, 256, 256), teal);
+    }
+
+    #[test]
+    fn display_logo_draws_the_chosen_ink_on_the_chosen_tile() {
+        let teal = BrandColors {
+            accent: Some("#1f6f78"),
+            ..NONE
+        };
+        let (_, bytes) = display_logo(
+            "icon",
+            "image/png".into(),
+            square_icon([255, 255, 255]),
+            Some("white"),
+            Some("accent"),
+            &teal,
+            ThemeMode::Light,
+        );
+        assert_eq!(pixel(&bytes, 2, 2), [255, 255, 255]);
+        assert_eq!(pixel(&bytes, 256, 256), [0x1f, 0x6f, 0x78]);
     }
 }
