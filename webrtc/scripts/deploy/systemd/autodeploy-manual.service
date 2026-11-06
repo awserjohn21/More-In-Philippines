@@ -1,0 +1,26 @@
+# Runs manual-deploy-test.sh once per Deploy-to-test request (started by
+# autodeploy-manual.path). Signed in exactly as autodeploy.service, so a press
+# can reach the test server and never production; the two share one lock.
+[Unit]
+Description=Deploy the commit picked on the deploy monitor to the test server
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=autodeploy
+Group=autodeploy
+WorkingDirectory=/home/autodeploy
+# The same settings as autodeploy.service; see the reasons there.
+Environment=SHELL=/bin/bash
+Environment=PATH=/home/autodeploy/.local/bin:/home/autodeploy/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=/home/autodeploy/.config/test-deployer.json
+Environment=CLOUDSDK_CORE_PROJECT=white-list-504802-c8
+Environment=CLOUDSDK_CORE_ACCOUNT=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
+Environment=GCP_DEPLOY_SA=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
+EnvironmentFile=/home/autodeploy/.config/autodeploy.env
+ExecStart=/home/autodeploy/deploy/manual-deploy-test.sh --repo ${AUTODEPLOY_REPO}
+TimeoutStartSec=90min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
