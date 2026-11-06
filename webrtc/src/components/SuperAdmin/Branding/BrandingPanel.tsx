@@ -796,7 +796,7 @@ function BrandingPanel() {
               <Box sx={{ width: 190, flexShrink: 0, bgcolor: "brand.sidebar", color: "brand.onDark", p: 1.5, display: "flex", flexDirection: "column", gap: 0.25 }}>
                 <Box data-testid="header-preview" sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.75, pb: 1.75 }}>
                   {logo
-                    ? <Box component="img" src={logo} alt="" sx={{ height: 22, maxWidth: 90, objectFit: "contain" }} />
+                    ? <BrandLogoImage src={logo} height={22} maxWidth={90} surface="dark" />
                     : <ActiveIcon sx={{ fontSize: 22 }} />}
                   <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, letterSpacing: "0.06em" }}>
                     {previewName}
@@ -856,7 +856,8 @@ function BrandingPanel() {
                 }}
               >
                 {logo && (
-                  <Box component="img" src={logo} alt="" sx={{ maxHeight: 22, maxWidth: 90, objectFit: "contain" }} />
+                  // The public pages are always light; the banner puts a dark overlay behind the bar.
+                  <BrandLogoImage src={logo} height={22} maxWidth={90} surface={bannerImage ? "dark" : "light"} />
                 )}
                 <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
                   {productName.trim() || DEFAULT_PRODUCT_NAME}
