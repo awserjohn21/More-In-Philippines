@@ -28,10 +28,14 @@ setup_test() {
 [[ "$1" == exec ]] || exit 99
 echo "exec $2 ${*:3:2}" >>"$T/calls.exec"
 shift 2
-if [[ "$1" == sh ]]; then PROC="$T/proc" "$@"; else echo "$*" >>"$T/calls"; fi
+# The coordinator has no kill binary, only the shell builtin, so only `sh -c` can stop act.
+if [[ "$1" != sh ]]; then echo "exec: \"$1\": executable file not found in \$PATH" >&2; exit 127; fi
+if [[ "$3" == *kill* ]]; then echo "kill -INT ${*: -1}" >>"$T/calls"; exit "${FAKE_KILL_EXIT:-0}"; fi
+PROC="$T/proc" "$@"
 EOF
   chmod +x "$T/docker"
   export DOCKER="$T/docker" DEPLOYMON_SPOOL="$T/spool" CI_COORDINATOR_CONTAINER=coord
+  unset FAKE_KILL_EXIT
 }
 
 # fake_proc <pid> <command line, words separated by spaces>
@@ -98,6 +102,15 @@ t_a_name_cannot_add_a_journal_line() {
   request e1 "{\"action\":\"cancel\",\"runs\":[\"$RUN_A\"],\"name\":\"x\\n==> deployed $RUN_A\"}"
   cancel || fail "exit $?" || return 1
   [[ $(grep -c '^==>' "$T/out") -eq 1 ]] || fail "out: $(cat "$T/out")"
+}
+
+t_a_failed_kill_is_reported_not_called_cancelled() {
+  fake_proc 92 "$(act_for "$RUN_A")"
+  request e1 "{\"action\":\"cancel\",\"runs\":[\"$RUN_A\"],\"name\":\"dev3\"}"
+  export FAKE_KILL_EXIT=1
+  cancel && fail "exit 0" && return 1
+  ! grep -q "==> cancelled" "$T/out" || fail "out: $(cat "$T/out")" || return 1
+  grep -q "could not stop act (pid 92) for CI run ${RUN_A:0:8}" "$T/out" || fail "out: $(cat "$T/out")"
 }
 
 t_matches_only_act_not_another_process_naming_the_run() {

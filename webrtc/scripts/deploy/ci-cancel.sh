@@ -40,8 +40,14 @@ cancel_run() {
   pids=$(grep -E '^[0-9]+$' <<<"$pids" || true)
   case $(grep -c . <<<"$pids") in
     0) echo "$PROG: no running act for CI run ${run:0:8}; it had already ended" ;;
-    1) "$DOCKER" exec "$CONTAINER" kill -INT "$pids"
-       echo "==> cancelled CI run ${run:0:8} for $name (act pid $pids)" ;;
+    # Through sh: the coordinator has no kill binary, only the shell's builtin
+    # ("executable file not found" on 2026-11-06, when the run went on).
+    1) if "$DOCKER" exec "$CONTAINER" sh -c 'kill -INT "$1"' sh "$pids"; then
+         echo "==> cancelled CI run ${run:0:8} for $name (act pid $pids)"
+       else
+         echo "$PROG: could not stop act (pid $pids) for CI run ${run:0:8}"
+         return 1
+       fi ;;
     *) echo "$PROG: $(grep -c . <<<"$pids") act processes name CI run ${run:0:8}; stopped none" ;;
   esac
 }
