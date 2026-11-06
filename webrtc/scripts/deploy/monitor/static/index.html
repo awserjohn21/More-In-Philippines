@@ -451,9 +451,10 @@ const PIPE = {
   idle: ["success", "success", "All good: nothing to deploy"], stuck: ["warning", "warning", "The auto deploy looks stuck"],
   "ci-failed": ["failure", "failure", "Not deploying: CI failed on main"], "ci-untrusted": ["warning", "warning", "Not deploying: this CI run was not maintainer-directed"],
   "deploy-failed": ["failure", "failure", "The last deploy failed"], unreachable: ["failure", "failure", "The test server is not answering"],
+  held: ["info", "info", "The test server was set by hand; the next new commit on main replaces it"],
 };
 const PIPE_SHORT = {deploying: "Deploying", retrying: "Retrying", "waiting-ci": "Waiting", "waiting-check": "Waiting", idle: "All good", stuck: "Stuck",
-  "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", unreachable: "No answer"};
+  "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", unreachable: "No answer", held: "Set by hand"};
 
 // Servers and Overview show what a server runs; how well it runs belongs to the Health tab.
 function serverKind(s) {

@@ -127,6 +127,16 @@ class _Builder:
         return {"finish_at": self.loc(finish), "secs": round(remaining.secs), "overdue": remaining.overdue,
                 "learned": self.est.learned, "_finish": finish}
 
+    def held_by_hand(self, test_full):
+        """The Deploy button's run that put the test server on what it runs now, unless the timer deployed since."""
+        if not test_full:
+            return None
+        manual = next((r for r in reversed(self.s.manual_runs) if r.outcome == "deployed" and r.finished), None)
+        if not manual or not manual.sha.startswith(test_full[:7]):
+            return None
+        timer = [r.finished for r in self.s.runs if r.outcome == "deployed" and r.finished]
+        return manual if not timer or manual.finished > max(timer) else None
+
     def test_status(self, test_full):
         s, ci, head = self.s, self.ci, self.s.main_sha
         srv = s.servers["test"]
@@ -147,6 +157,10 @@ class _Builder:
             return "ci-failed", "Not deploying: CI failed", "error"
         if not ci.trusted:
             return "ci-untrusted", "Not deploying: CI green but not maintainer-directed", "warn"
+        held = self.held_by_hand(test_full)
+        if held:
+            # A deliberate step back looks exactly like "stuck"; its sudo rm advice would undo it.
+            return "held", f"Set by hand to {held.sha[:8]}; the next new commit on main replaces it", "info"
         tried = [r for r in self.runs_for(head) if r.outcome not in ("idle", "running")]
         last_tried = tried[-1] if tried else None
         if last_tried and last_tried.outcome in FINAL_FAILURES:
