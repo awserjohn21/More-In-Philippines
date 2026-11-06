@@ -1425,8 +1425,11 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
         CREATE TABLE IF NOT EXISTS btcpay_onchain_payments (
             id SERIAL PRIMARY KEY,
             lawyer_id INTEGER NOT NULL,
-            btcpay_invoice_id TEXT NOT NULL UNIQUE,
-            address TEXT NOT NULL UNIQUE,
+            -- Nullable and address not unique since migration 125: static-address rows have no
+            -- BTCPay invoice and share the lawyer's one address. The new columns themselves come
+            -- from the migration; this only avoids creating the old shape on an empty database.
+            btcpay_invoice_id TEXT UNIQUE,
+            address TEXT NOT NULL,
             txid TEXT,
             amount_received_sats BIGINT,
             platform_fee_sats BIGINT,
