@@ -107,6 +107,23 @@ async fn main() -> std::io::Result<()> {
         eprintln!("[forwarders] not started: BTCPay isn't configured and payments are off");
     }
 
+    // Static-address on-chain watcher. Reads the private Electrum server and only touches rows
+    // with watch_status set, so it runs independently of BTCPay and does nothing until the new
+    // flow creates requests.
+    if let Some(onchain) = config.onchain.clone() {
+        let db_clone = db.pool.clone();
+        tokio::spawn(async move {
+            loop {
+                eprintln!("[onchain watcher] task started");
+                services::onchain_watcher::onchain_watcher(db_clone.clone(), onchain.clone()).await;
+                eprintln!("[onchain watcher] task exited unexpectedly — restarting in 5s");
+                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+            }
+        });
+    } else {
+        eprintln!("[onchain watcher] not started: ELECTRUM_URL / ONCHAIN_NETWORK not set");
+    }
+
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
     config.print_startup_info(use_https);

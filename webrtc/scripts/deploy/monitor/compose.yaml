@@ -28,6 +28,10 @@ services:
       # Optional: a read-only Google Cloud key (deploy-monitor.json) turns on
       # naming who deployed, from the audit log. See README.md.
       - ./secrets:/secrets:ro
+      # The buttons' requests for the host's helpers, the container's only
+      # writable way out. Without the ci/ and deploy/ folders the buttons are
+      # off. See README.md, "Buttons".
+      - /var/lib/deploymon/requests:/requests
       # act's output as a CI run goes, the only place a job's state shows
       # before ngit-ci publishes every job's result at the end of the run.
       - type: volume

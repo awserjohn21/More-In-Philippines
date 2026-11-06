@@ -1,0 +1,11 @@
+# Starts autodeploy-manual.service when the deploy monitor's Deploy button
+# leaves a request. The folder is the monitor's only writable way out of its
+# container; see webrtc/scripts/deploy/monitor/README.md.
+[Unit]
+Description=Watch for the deploy monitor's Deploy-to-test requests
+
+[Path]
+PathExistsGlob=/var/lib/deploymon/requests/deploy/*.json
+
+[Install]
+WantedBy=paths.target

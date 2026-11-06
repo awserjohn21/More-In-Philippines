@@ -1,0 +1,10 @@
+# Starts deploymon-ci.service when the deploy monitor's Cancel or Cancel all
+# button leaves a request; see webrtc/scripts/deploy/monitor/README.md.
+[Unit]
+Description=Watch for the deploy monitor's CI cancel requests
+
+[Path]
+PathExistsGlob=/var/lib/deploymon/requests/ci/*.json
+
+[Install]
+WantedBy=paths.target

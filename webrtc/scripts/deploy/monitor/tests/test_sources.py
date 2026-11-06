@@ -1,6 +1,23 @@
+import subprocess
 import unittest
+from unittest import mock
 
+from deploymon import sources
 from deploymon.sources import components_of
+
+
+class Journal(unittest.TestCase):
+    def test_a_unit_with_no_entries_yet_has_no_records(self):
+        # journalctl -g exits 1 when nothing matches, as for the Deploy button's unit before its first press.
+        none = subprocess.CalledProcessError(1, ["journalctl"], output="", stderr="")
+        with mock.patch.object(sources, "_run", side_effect=none):
+            self.assertEqual(sources.read_journal("autodeploy-manual.service"), [])
+
+    def test_a_real_failure_still_raises(self):
+        broken = subprocess.CalledProcessError(1, ["journalctl"], output="", stderr="Failed to open journal")
+        with mock.patch.object(sources, "_run", side_effect=broken):
+            with self.assertRaises(subprocess.CalledProcessError):
+                sources.read_journal("autodeploy.service")
 
 STATUS = {"overall": "degraded", "components": [
     {"key": "video", "name": "Video consultations", "status": "degraded", "latencyMs": 7, "uptimePercent": 99.83,
