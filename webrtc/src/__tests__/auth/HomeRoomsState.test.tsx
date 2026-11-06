@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material';
 import CHome from '../../components/Client/Home';
 import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
-import { lightTheme } from '../../theme';
+import { embedTheme, lightTheme } from '../../theme';
 
 // LawyerCard renders under MUI's theme; no custom palette extension is needed
 // here (unlike Stage 3 Phase B's earlier practice-area-accent attempt), but
@@ -239,6 +239,32 @@ describe('Client home dashboard', () => {
     renderHome();
 
     expect(await screen.findByText('Hi, User')).toBeInTheDocument();
+  });
+
+  describe('inside the MoreInLaw app', () => {
+    const renderInApp = () =>
+      render(
+        <ThemeProvider theme={embedTheme}>
+          <MemoryRouter initialEntries={['/app/home']}>
+            <CHome />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+    it('titles the page as the phone app does and heads its sections in plain grey, no gold stripe', async () => {
+      renderInApp();
+      await screen.findByTestId('lawyer-roster');
+      expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
+      const counsel = screen.getByRole('heading', { name: 'Choose your counsel' });
+      expect(counsel.parentElement).not.toHaveStyle('border-left-width: 3px');
+      expect(screen.getByRole('heading', { name: 'My Consultations' })).not.toHaveStyle('border-left-width: 3px');
+    });
+
+    it('keeps the website without the app title', async () => {
+      renderHome();
+      await screen.findByTestId('lawyer-roster');
+      expect(screen.queryByRole('heading', { level: 1, name: 'Dashboard' })).not.toBeInTheDocument();
+    });
   });
 
   it('shows the full lawyer roster once Nostr profiles resolve', async () => {

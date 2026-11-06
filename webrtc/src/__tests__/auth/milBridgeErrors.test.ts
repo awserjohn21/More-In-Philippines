@@ -1,12 +1,12 @@
 import {
-  answerVdErrorRequest,
+  answerAppErrorRequest,
   bridgeErrorReply,
   errorsForVd,
-  isVdOrigin,
-} from "../../components/Auth/vdBridge";
+  isAppOrigin,
+} from "../../components/Auth/milBridge";
 import { clearClientLogs, recordLog } from "../../components/ErrorHandling/clientLogBuffer";
 
-const VD_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+const APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
 const requestFrom = (origin: string, source: unknown): MessageEvent =>
   ({ data: { type: "vd-ad-errors-request" }, origin, source }) as unknown as MessageEvent;
@@ -27,12 +27,12 @@ describe("VD error-lines request", () => {
     expect(errorsForVd()).toEqual(["e1", "f1", "e2"]);
   });
 
-  it.each(VD_ORIGINS)("answers %s when asked by the parent", (origin) => {
+  it.each(APP_ORIGINS)("answers %s when asked by the parent", (origin) => {
     recordLog("warn", "w1");
     recordLog("error", "e1");
     const post = jest.spyOn(window, "postMessage").mockImplementation(() => {});
 
-    expect(answerVdErrorRequest(requestFrom(origin, window.parent))).toBe(true);
+    expect(answerAppErrorRequest(requestFrom(origin, window.parent))).toBe(true);
 
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith({ type: "vd-ad-errors", errors: ["e1"] }, { targetOrigin: origin });
@@ -42,7 +42,7 @@ describe("VD error-lines request", () => {
     recordLog("error", "e1");
     const post = jest.spyOn(window, "postMessage").mockImplementation(() => {});
 
-    expect(answerVdErrorRequest(requestFrom("https://evil.example", window.parent))).toBe(false);
+    expect(answerAppErrorRequest(requestFrom("https://evil.example", window.parent))).toBe(false);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -50,7 +50,7 @@ describe("VD error-lines request", () => {
     recordLog("error", "e1");
     const other = { postMessage: jest.fn() };
 
-    expect(answerVdErrorRequest(requestFrom("tauri://localhost", other))).toBe(false);
+    expect(answerAppErrorRequest(requestFrom("tauri://localhost", other))).toBe(false);
     expect(other.postMessage).not.toHaveBeenCalled();
   });
 
@@ -58,14 +58,14 @@ describe("VD error-lines request", () => {
     const post = jest.spyOn(window, "postMessage").mockImplementation(() => {});
     const ev = { data: { type: "vd-bridge-login" }, origin: "tauri://localhost", source: window.parent };
 
-    expect(answerVdErrorRequest(ev as unknown as MessageEvent)).toBe(false);
+    expect(answerAppErrorRequest(ev as unknown as MessageEvent)).toBe(false);
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("isVdOrigin accepts only the exact Tauri 2 origins", () => {
-    VD_ORIGINS.forEach((o) => expect(isVdOrigin(o)).toBe(true));
+  it("isAppOrigin accepts only the exact Tauri 2 origins", () => {
+    APP_ORIGINS.forEach((o) => expect(isAppOrigin(o)).toBe(true));
     ["", "http://localhost", "tauri://localhost.evil.example", "https://evil.example/tauri.localhost"].forEach(
-      (o) => expect(isVdOrigin(o)).toBe(false)
+      (o) => expect(isAppOrigin(o)).toBe(false)
     );
   });
 });

@@ -2,12 +2,12 @@ import { render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
-import VdBridgeNavigator from '../../components/Auth/VdBridgeNavigator';
-import { setBridgeHandler, type BridgeRequest } from '../../components/Auth/vdBridge';
+import MilBridgeNavigator from '../../components/Auth/MilBridgeNavigator';
+import { setBridgeHandler, type BridgeRequest } from '../../components/Auth/milBridge';
 import { useBridgeRequestState } from '../../components/States/BridgeRequestState';
 
-jest.mock('../../components/Auth/vdBridge', () => ({
-  ...jest.requireActual('../../components/Auth/vdBridge'),
+jest.mock('../../components/Auth/milBridge', () => ({
+  ...jest.requireActual('../../components/Auth/milBridge'),
   setBridgeHandler: jest.fn(),
 }));
 jest.mock('../../components/Utils/apiClient', () => ({ __esModule: true, default: { post: jest.fn() } }));
@@ -27,7 +27,7 @@ const renderAt = (entry: string) => {
   window.history.pushState({}, '', entry);
   return render(
     <MemoryRouter initialEntries={[entry]}>
-      <VdBridgeNavigator />
+      <MilBridgeNavigator />
       <Where />
     </MemoryRouter>
   );
@@ -38,7 +38,7 @@ beforeEach(() => {
   (setBridgeHandler as jest.Mock).mockClear();
 });
 
-describe('VdBridgeNavigator', () => {
+describe('MilBridgeNavigator', () => {
   it('takes a ?vdlogin= link to the bridge page, keeping where it was going', async () => {
     renderAt(`/lawyers?x=1&vdlogin=${blob}`);
     expect(await screen.findByTestId('where')).toHaveTextContent(

@@ -6,16 +6,14 @@
 import { useMemo, useState } from 'react';
 import { Alert, Box, ButtonBase, InputBase, Stack, Typography } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import { InitialsAvatar } from '../../Utils/LawyerPrimitives';
 import { PhonePager } from '../../SuperAdmin/hostChrome';
+import { embedFilterSx, embedPillSx, embedSectionSx, embedTitleSx } from '../../Routes/embedPatterns';
 import type { Lawyer } from './LawyerCard';
 
 // Eight one-row cards fit a phone screen; more turns the list into a long scroll.
 const PAGE_SIZE = 8;
-const SERIF = '"Cormorant Garamond", Georgia, serif';
-const MONO = '"DM Mono", ui-monospace, monospace';
 
 interface Props {
   lawyers: Lawyer[];
@@ -38,11 +36,7 @@ function Pill({ label, on, onClick, icon }: { label: string; on: boolean; onClic
       onClick={onClick}
       aria-pressed={on}
       sx={{
-        flex: 'none', height: 34, px: 1.75, gap: 0.5, borderRadius: 999, fontSize: 13, border: 1,
-        borderColor: on ? 'primary.main' : 'divider',
-        bgcolor: on ? 'primary.main' : 'transparent',
-        color: on ? 'primary.contrastText' : 'text.secondary',
-        fontWeight: on ? 600 : 400,
+        ...embedFilterSx(on),
       }}
     >
       {icon}
@@ -75,8 +69,9 @@ export default function EmbedLawyerList({
 
   return (
     <Box>
-      <Box sx={{ position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', px: 2, pt: 1.5, pb: 1.25, borderBottom: 1, borderColor: 'divider', display: 'grid', gap: 1.25 }}>
-        <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', height: 46, px: 1.75, border: 1, borderColor: 'divider', borderRadius: '6px', bgcolor: 'background.paper', color: 'text.secondary' }}>
+      <Typography component="h1" sx={[embedTitleSx, { px: 2.5, pt: 2 }]}>Lawyers</Typography>
+      <Box sx={{ position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', px: 2.5, pt: 1.5, pb: 1.25, display: 'grid', gap: 1.25 }}>
+        <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', height: 48, px: 1.5, border: 1, borderColor: 'divider', borderRadius: '6px', bgcolor: 'rgba(0,0,0,0.18)', color: 'text.secondary' }}>
           <SearchIcon fontSize="small" />
           <InputBase
             type="search"
@@ -87,7 +82,7 @@ export default function EmbedLawyerList({
             sx={{ flex: 1, color: 'text.primary', fontSize: 15 }}
           />
         </Stack>
-        <Stack direction="row" spacing={0.75} sx={{ overflowX: 'auto', mx: -2, px: 2, scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}>
+        <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', mx: -2.5, px: 2.5, scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}>
           <Pill
             label={locationLabel ?? 'Location'}
             on={locationLabel !== null}
@@ -99,25 +94,20 @@ export default function EmbedLawyerList({
         </Stack>
       </Box>
 
-      <Box sx={{ p: 2, pb: 5, display: 'grid', gap: 1 }}>
+      <Box sx={{ px: 2.5, pt: 1, pb: 5, display: 'grid', gap: 1.25 }}>
         {notice && (
           <Alert
             severity="success"
             onClose={onDismissNotice}
-            sx={{ bgcolor: 'brand.surface2', color: 'text.primary', border: 1, borderColor: 'success.main', borderRadius: 2 }}
+            sx={{ color: 'text.primary' }}
           >
             {notice}
           </Alert>
         )}
         <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <Typography component="h2" sx={{ fontFamily: SERIF, fontSize: 22, fontWeight: 600 }}>
-            {matches.length} {matches.length === 1 ? 'lawyer' : 'lawyers'} available
+          <Typography component="h2" sx={[embedSectionSx, { mt: 1 }]}>
+            {matches.length} {matches.length === 1 ? 'lawyer' : 'lawyers'} available{nearYou ? ' · near you' : ''}
           </Typography>
-          {nearYou && (
-            <Typography sx={{ fontFamily: MONO, fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'text.secondary' }}>
-              Near you
-            </Typography>
-          )}
         </Stack>
         {shown.map((l) => {
           const subtitle = cardSubtitle(l);
@@ -128,13 +118,12 @@ export default function EmbedLawyerList({
               aria-label={`Request consult with ${l.name}`}
               sx={{
                 display: 'flex', gap: 1.5, alignItems: 'center', width: '100%', minHeight: 64, textAlign: 'left',
-                bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2, px: 1.5, py: 1.25,
-                '&:hover': { borderColor: 'text.secondary' },
+                bgcolor: 'background.paper', borderRadius: '18px', p: 1.75,
               }}
             >
               <InitialsAvatar name={l.name} size={40} src={l.image} sx={{ fontWeight: 700, fontSize: 16 }} />
               <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography component="span" noWrap sx={{ display: 'block', fontFamily: SERIF, fontSize: 18, fontWeight: 600, lineHeight: 1.2 }}>
+                <Typography component="span" noWrap sx={{ display: 'block', fontSize: 15, fontWeight: 600 }}>
                   {l.name}
                 </Typography>
                 {subtitle && (
@@ -145,11 +134,10 @@ export default function EmbedLawyerList({
               </Box>
               {/* The badge is what offers pro bono booking (the calendar gates its pro bono options on it). */}
               {l.hasBadge && (
-                <Box component="span" sx={{ flex: 'none', px: 1, py: '3px', borderRadius: 999, backgroundColor: 'color-mix(in srgb, currentColor 16%, transparent)', color: 'success.main', fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>
+                <Box component="span" sx={embedPillSx('success.main')}>
                   Pro bono
                 </Box>
               )}
-              <ChevronRightIcon sx={{ flex: 'none', fontSize: 20, color: 'text.secondary' }} />
             </ButtonBase>
           );
         })}

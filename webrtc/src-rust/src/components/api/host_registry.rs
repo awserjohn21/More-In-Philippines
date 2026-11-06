@@ -22,9 +22,10 @@ use crate::components::structs::host_organizations::{
     HostIdentityResponse, HostOrganizationAdmin, RepublishAllResponse,
 };
 
-/// Builds the identity answer from the Host's configured slug and operator key.
+/// Builds the identity answer from the Host's configured slug, directory name and operator key.
 pub fn identity_from(
     slug: Option<String>,
+    name: Option<String>,
     keys: Option<&Keys>,
 ) -> Result<HostIdentityResponse, ApiError> {
     let not_ready =
@@ -41,6 +42,7 @@ pub fn identity_from(
     Ok(HostIdentityResponse {
         slug,
         operator_npub,
+        name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
     })
 }
 
@@ -64,6 +66,7 @@ pub async fn require_maintainer_instance(
 pub async fn get_host_identity() -> Result<HttpResponse, ApiError> {
     let identity = identity_from(
         std::env::var("HOST_ORG_SLUG").ok(),
+        std::env::var("HOST_ORG_NAME").ok(),
         host_operator_keys().as_ref(),
     )?;
     Ok(HttpResponse::Ok().json(identity))
@@ -274,9 +277,24 @@ mod tests {
     #[test]
     fn host_identity_returns_slug_and_operator_key() {
         let keys = Keys::generate();
-        let got = identity_from(Some(" main-org ".into()), Some(&keys)).unwrap();
+        let got = identity_from(Some(" main-org ".into()), None, Some(&keys)).unwrap();
         assert_eq!(got.slug, "main-org");
         assert_eq!(got.operator_npub, keys.public_key().to_bech32().unwrap());
+    }
+
+    #[test]
+    fn host_identity_carries_the_directory_name_when_set() {
+        let keys = Keys::generate();
+        let named = identity_from(
+            Some("main-org".into()),
+            Some(" main-org ".into()),
+            Some(&keys),
+        )
+        .unwrap();
+        assert_eq!(named.name.as_deref(), Some("main-org"));
+        let blank =
+            identity_from(Some("main-org".into()), Some("  ".into()), Some(&keys)).unwrap();
+        assert_eq!(blank.name, None);
     }
 
     #[test]
@@ -288,7 +306,7 @@ mod tests {
             (Some("main-org".to_string()), None),
         ] {
             assert!(matches!(
-                identity_from(slug, keys),
+                identity_from(slug, None, keys),
                 Err(ApiError::ServiceUnavailable(_))
             ));
         }

@@ -3,13 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import BridgePage from '../../components/Auth/BridgePage';
-import { completeBridgeLogin, requestFreshLogin, type BridgeRequest } from '../../components/Auth/vdBridge';
+import { completeBridgeLogin, requestFreshLogin, type BridgeRequest } from '../../components/Auth/milBridge';
 import { useBridgeRequestState } from '../../components/States/BridgeRequestState';
 
 jest.mock('../../components/Utils/apiClient', () => ({ __esModule: true, default: { post: jest.fn() } }));
+jest.mock('../../components/Routes/EmbedOrgHeader', () => ({ __esModule: true, default: () => <div>org-header</div> }));
 jest.mock('../../components/Auth/applyLoginSideEffects', () => ({ applyLoginSideEffects: jest.fn() }));
-jest.mock('../../components/Auth/vdBridge', () => ({
-  ...jest.requireActual('../../components/Auth/vdBridge'),
+jest.mock('../../components/Auth/milBridge', () => ({
+  ...jest.requireActual('../../components/Auth/milBridge'),
   completeBridgeLogin: jest.fn(),
   requestFreshLogin: jest.fn(() => true),
 }));
@@ -56,6 +57,12 @@ describe('BridgePage from a link', () => {
     await userEvent.click(screen.getByRole('button', { name: /Continue/ }));
     expect(completeBridgeLogin).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('LAWYERS PAGE')).toBeInTheDocument();
+  });
+
+  it('has no organization header in a browser', async () => {
+    show(link());
+    await screen.findByText('Sign in from the MoreInLaw app?');
+    expect(screen.queryByText('org-header')).not.toBeInTheDocument();
   });
 
   it('never signs in when cancelled, and lands on the login page', async () => {
@@ -107,6 +114,12 @@ describe('BridgePage inside the app', () => {
     await userEvent.click(screen.getByRole('button', { name: /Continue/ }));
     expect(await screen.findByText('LAWYERS PAGE')).toBeInTheDocument();
     expect(reply).toHaveBeenLastCalledWith('ok');
+  });
+
+  it('opens under the organization header, as every app page does', async () => {
+    show(fromApp('client').request);
+    await screen.findByText(/The MoreInLaw app is signing you in/);
+    expect(screen.getByText('org-header')).toBeInTheDocument();
   });
 
   it('answers cancelled on Cancel', async () => {
