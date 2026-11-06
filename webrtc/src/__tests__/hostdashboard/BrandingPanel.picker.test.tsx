@@ -19,9 +19,9 @@ jest.mock('../../components/Utils/AlertContext', () => ({
 
 jest.mock('../../components/Misc/logoContrast', () => ({
   __esModule: true,
-  logoTone: () => 'neutral',
+  logoLuminance: () => null,
   plateFor: () => null,
-  measureLogo: () => Promise.resolve('neutral'),
+  measureLogo: () => Promise.resolve(null),
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };

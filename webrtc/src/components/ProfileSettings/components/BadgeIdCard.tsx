@@ -66,7 +66,7 @@ export default function BadgeIdCard({
                 }}
             >
                 {logo ? (
-                    <BrandLogoImage src={logo} height={32} maxWidth={96} />
+                    <BrandLogoImage src={logo} height={32} maxWidth={96} surface="dark" />
                 ) : (
                     <MilitaryTechIcon aria-hidden />
                 )}

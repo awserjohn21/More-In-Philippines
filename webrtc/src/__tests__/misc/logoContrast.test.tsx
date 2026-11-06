@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
-import { logoTone, plateFor } from '../../components/Misc/logoContrast';
+import { logoLuminance, plateFor } from '../../components/Misc/logoContrast';
 import BrandLogoImage from '../../components/Misc/BrandLogoImage';
 
 jest.mock('../../components/Misc/logoContrast', () => {
@@ -9,7 +9,7 @@ jest.mock('../../components/Misc/logoContrast', () => {
   return {
     ...actual,
     measureLogo: jest.fn((src: string) =>
-      Promise.resolve(src.includes('white') ? 'light' : src.includes('black') ? 'dark' : 'neutral'),
+      Promise.resolve(src.includes('white') ? 1 : src.includes('black') ? 0.01 : 0.2),
     ),
   };
 });
@@ -18,41 +18,41 @@ jest.mock('../../components/Misc/logoContrast', () => {
 const pixels = (n: number, rgba: [number, number, number, number]) =>
   new Uint8ClampedArray(Array.from({ length: n }, () => rgba).flat());
 
-describe('logoTone', () => {
-  it('calls a white logo on transparency light', () => {
+describe('logoLuminance', () => {
+  it('is null for a fully transparent image', () => {
+    expect(logoLuminance(pixels(100, [255, 255, 255, 0]))).toBeNull();
+  });
+
+  it('ignores transparent pixels', () => {
     const p = new Uint8ClampedArray([...pixels(50, [255, 255, 255, 255]), ...pixels(50, [0, 0, 0, 0])]);
-    expect(logoTone(p)).toBe('light');
-  });
-
-  it('calls a black logo on transparency dark', () => {
-    const p = new Uint8ClampedArray([...pixels(50, [10, 10, 10, 255]), ...pixels(50, [0, 0, 0, 0])]);
-    expect(logoTone(p)).toBe('dark');
-  });
-
-  it('calls a coloured logo neutral', () => {
-    const p = new Uint8ClampedArray([...pixels(30, [255, 255, 255, 255]), ...pixels(70, [200, 30, 30, 255])]);
-    expect(logoTone(p)).toBe('neutral');
-  });
-
-  it('calls a fully transparent image neutral', () => {
-    expect(logoTone(pixels(100, [255, 255, 255, 0]))).toBe('neutral');
+    expect(logoLuminance(p)).toBeCloseTo(1, 2);
   });
 });
 
 describe('plateFor', () => {
-  it('backs a light logo only on a light surface', () => {
-    expect(plateFor('light', 'light')).toBe('dark');
-    expect(plateFor('light', 'dark')).toBeNull();
+  const lum = (rgba: [number, number, number, number]) => logoLuminance(pixels(10, rgba));
+
+  it('backs a white logo on a light surface, not on a dark one', () => {
+    expect(plateFor(lum([255, 255, 255, 255]), 'light')).toBe('dark');
+    expect(plateFor(lum([255, 255, 255, 255]), 'dark')).toBeNull();
   });
 
-  it('backs a dark logo only on a dark surface', () => {
-    expect(plateFor('dark', 'dark')).toBe('light');
-    expect(plateFor('dark', 'light')).toBeNull();
+  it('backs a black logo on a dark surface, not on a light one', () => {
+    expect(plateFor(lum([10, 10, 10, 255]), 'dark')).toBe('light');
+    expect(plateFor(lum([10, 10, 10, 255]), 'light')).toBeNull();
   });
 
-  it('never backs a neutral logo', () => {
-    expect(plateFor('neutral', 'light')).toBeNull();
-    expect(plateFor('neutral', 'dark')).toBeNull();
+  it('backs a dark teal brand logo on a dark surface (reported: it vanished in dark mode)', () => {
+    expect(plateFor(lum([24, 58, 64, 255]), 'dark')).toBe('light');
+  });
+
+  it('leaves a mid-tone coloured logo alone on both', () => {
+    expect(plateFor(lum([200, 40, 40, 255]), 'light')).toBeNull();
+    expect(plateFor(lum([200, 40, 40, 255]), 'dark')).toBeNull();
+  });
+
+  it('never backs an image it could not read', () => {
+    expect(plateFor(null, 'light')).toBeNull();
   });
 });
 
