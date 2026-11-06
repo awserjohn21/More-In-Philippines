@@ -147,7 +147,10 @@ addressable event with a newer one, so the status-tagged entry is what reliably 
 The event goes to AD over HTTPS only (`POST /api/lawyer_verification/submissions`); it is never
 published to a relay. AD checks the signature, that the kind is 4777, that the signer is the
 logged-in lawyer, and that `created_at` is fresh. Unlike the login kind (finding F2), the kind
-is pinned. AD keeps the whole signed event as proof of what was submitted. Contract:
+is pinned. AD keeps the whole signed event as proof of what was submitted. The content may
+carry an optional `client_screening` (`label` from a fixed list, optional `confidence` 0 to 1):
+the phone's own screening of the affidavit. AD checks only its shape, refuses a bad one as
+`bad_content`, and shows it in the Host lawyer list. Contract:
 `docs/plan-docs/vd-lawyer-verification-ad-plan.md` (local, gitignored).
 
 ## 5. Calendar
