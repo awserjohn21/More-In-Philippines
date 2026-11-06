@@ -38,6 +38,7 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 	DEFAULT_RELAYS: [],
 	convertToHex: (npub: string) => `hex-${npub}`,
 	fetchMetadata: jest.fn(async () => null),
+	sanitizeBio: (value?: string) => value ?? "",
 	resolveDisplayName: (meta: { display_name?: string; name?: string } | null) =>
 		meta?.display_name?.trim() || meta?.name?.trim() || undefined,
 	fetchMetadataMany: jest.fn(

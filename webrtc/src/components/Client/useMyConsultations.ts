@@ -75,6 +75,7 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     lawyerName: b.lawyer_npub ? shortNpub(b.lawyer_npub) : 'Unknown lawyer',
     date: formatDate(start),
     time: formatTime(start),
+    startTime: b.start_time,
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
     // Awaiting-lawyer-review bookings stay flagged even past their scheduled time —
     // a silently-expired unconfirmed booking should still read as "needs attention,"

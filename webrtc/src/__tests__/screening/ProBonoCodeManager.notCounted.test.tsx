@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import MonthlyProBonoCodeManager from "../../components/ProfileSettings/components/ProBonoCodeManager";
@@ -49,15 +49,13 @@ describe("codes given to clients outside the Philippines", () => {
     expect(screen.getByText("Codes given to clients outside the Philippines are not counted.")).toBeInTheDocument();
   });
 
-  it("never stand in for the lawyer's own code for this month", async () => {
+  it("do not count toward the lawyer's 10 active codes", async () => {
     codes = [
       code({ id: 2, code: "ABRO-ADAB-ROAD-ABRO", description: "Outside the Philippines", counts_toward_limit: false }),
       code({ id: 1, code: "MINE-MINE-MINE-MINE" }),
     ];
     render(<MemoryRouter><MonthlyProBonoCodeManager lawyerId={106} /></MemoryRouter>);
 
-    const mine = await screen.findByDisplayValue("MINE-MINE-MINE-MINE");
-    expect(within(mine.closest("div")!).queryByDisplayValue("ABRO-ADAB-ROAD-ABRO")).toBeNull();
-    expect(screen.queryByDisplayValue("ABRO-ADAB-ROAD-ABRO")).toBeNull();
+    expect(await screen.findByText("1 of 10 active")).toBeInTheDocument();
   });
 });

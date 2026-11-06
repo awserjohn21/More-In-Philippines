@@ -11,6 +11,7 @@ import AuthenticatedThemeProvider from './AuthenticatedThemeProvider';
 import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
+import JoinByLink from '../Guest/JoinByLink';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
 import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
@@ -30,7 +31,8 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
-import VdBridgeNavigator from '../Auth/VdBridgeNavigator';
+import VdBridgeNavigator, { BRIDGE_PATH } from '../Auth/VdBridgeNavigator';
+import BridgePage from '../Auth/BridgePage';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
@@ -158,6 +160,9 @@ function Main() {
             without an account is not a notice. */}
         <Route path="/privacy" element={<PrivacyNotice />} />
         <Route path="/session/:room" element={<SessionPage />} />
+        {/* A lawyer's guest link: public, the token is the only key. See Guest/JoinByLink. */}
+        <Route path="/join/:token" element={<JoinByLink />} />
+        <Route path="/join" element={<JoinByLink />} />
         {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
             `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
             are bookmarked. Retargeting those strings to /login is a separate cleanup. */}
@@ -198,6 +203,8 @@ function Main() {
         <Route element={<EmbedClientLayout />}>
           <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
         </Route>
+        {/* Public: it is where a sign-in from the MoreInLaw app arrives, before any session. */}
+        <Route path={BRIDGE_PATH} element={<BridgePage />} />
         <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'

@@ -22,10 +22,12 @@ import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 import { extractApiError } from "../../Utils/apiClient";
 import { downloadBlob } from "../../Utils/downloadFile";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 type Phase = "creating" | "failed" | "ready";
 
 function CGenerateKey() {
+    usePageTitle("Save your secret key");
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
     const { formData: profileData } = useProfileState((state) => state);
     const { serverType } = useNostrState();

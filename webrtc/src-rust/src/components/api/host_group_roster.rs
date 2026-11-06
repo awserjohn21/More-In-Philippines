@@ -1,6 +1,6 @@
 //! Super-Admin-only endpoints for the NIP-51 kind-30000 host-group roster (see
-//! `services::nostr_roster`). Mounted under `/host/organization`, same guard order as
-//! `/host/github_config`.
+//! `services::nostr_roster`). Mounted under `/host/organization`, Super Admin guard before the
+//! bearer check.
 
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;

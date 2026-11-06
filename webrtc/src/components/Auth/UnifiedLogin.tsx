@@ -29,6 +29,7 @@ import {
 import { applyLoginSideEffects } from "./applyLoginSideEffects";
 import { normalizeWireRole } from "../Utils/AuthContext";
 import { LOGIN_POLICIES, LoginRole, sanitizeRedirect, UnifiedLoginResponse } from "./loginPolicy";
+import { usePageTitle } from "../Chat/unreadTitle";
 
 /**
  * The one login page.
@@ -47,6 +48,7 @@ import { LOGIN_POLICIES, LoginRole, sanitizeRedirect, UnifiedLoginResponse } fro
 const shortNpub = (npub: string) => (npub.length <= 20 ? npub : `${npub.slice(0, 12)}…${npub.slice(-6)}`);
 
 function UnifiedLogin() {
+  usePageTitle("Sign in");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = sanitizeRedirect(searchParams.get("redirect"));

@@ -50,10 +50,6 @@ HOST_ORG_URL=https://<your-domain>
 
 ## 3. Operational config (optional, as needed)
 
-- Your own GitHub repo for operational support tickets: set it from the Super Admin
-  dashboard ("GitHub Integration" tab), not `.env`. `HOST_GITHUB_TOKEN` /
-  `HOST_GITHUB_REPO_URL` in `.env` target the maintainers' repo; leave them unset unless
-  the maintainer tells you otherwise
 - AI screening (`SCREENING_MODEL_DIR`, `ORT_DYLIB_PATH`) — optional, degrades to
   "workers disabled" if unset
 - BTCPay / Lightning vars — only needed if you're enabling the lawyer-booking payment flow

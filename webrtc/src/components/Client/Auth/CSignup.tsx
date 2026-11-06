@@ -8,8 +8,10 @@ import AuthPageShell from "../../Auth/AuthPageShell"
 import { useRegisterState, useProfileState, usePendingKeyState } from "../../States/AuthStates"
 import { showAlert } from "../../Utils/AlertContext";
 import { CountryOption, COUNTRIES } from "../../Utils/countries";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 const CSignup = () => {
+    usePageTitle("Create an account");
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const rawRedirect = searchParams.get("redirect");

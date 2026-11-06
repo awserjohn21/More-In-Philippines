@@ -57,6 +57,9 @@ pub enum NotifType {
     ReferralAccepted,
     /// A colleague declined a referral; sent to the lawyer who made it.
     ReferralDeclined,
+    /// A client knocked on the lawyer's video room while nobody was in it, so the lawyer
+    /// hears of them wherever they are in the app.
+    RoomKnock,
 }
 
 impl NotifType {
@@ -80,6 +83,7 @@ impl NotifType {
             Self::LostKeyDecided => "lost_key_decided",
             Self::ReferralAccepted => "referral_accepted",
             Self::ReferralDeclined => "referral_declined",
+            Self::RoomKnock => "room_knock",
         }
     }
 
@@ -105,6 +109,7 @@ impl NotifType {
             Self::LostKeyDecided => "Your lost-key report was reviewed",
             Self::ReferralAccepted => "Referral accepted",
             Self::ReferralDeclined => "Referral declined",
+            Self::RoomKnock => "A client is waiting in your room",
         }
     }
 }

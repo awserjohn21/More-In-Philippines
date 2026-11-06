@@ -84,8 +84,8 @@ jobs:
           - booking_payments.json
           - chat.json
           - db_api.json
+          - guest_links.json
           - host_branding.json
-          - host_github_config.json
           - host_group_roster.json
           - invites.json
           - lawyer_verification.json
@@ -99,7 +99,6 @@ jobs:
           - screening_submissions.json
           - superadmin_lawyer.json
           - tab_permissions.json
-          - tickets.json
 
     steps:
       - name: Checkout repository
@@ -141,7 +140,7 @@ jobs:
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
-          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          NEWMAN_DELAY_MS: '1'
           COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: |
           cd webrtc && docker compose up \

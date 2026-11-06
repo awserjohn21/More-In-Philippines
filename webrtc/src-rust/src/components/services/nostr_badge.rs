@@ -60,9 +60,8 @@
 //! publish with no retry. `attempt_account_badge` now only creates the
 //! `account_badges` row (`nostr_delivery_status` defaults to `'pending'`), and
 //! `services::nostr_badge_outbox` is the sole caller of [`try_publish_badge`],
-//! polling for pending/failed rows and retrying with exponential backoff —
-//! exactly the pattern `services::github_issue_outbox` already uses for ticket
-//! filing. This module still never blocks or fails the approval request itself;
+//! polling for pending/failed rows and retrying with exponential backoff.
+//! This module still never blocks or fails the approval request itself;
 //! it just no longer needs to swallow the *retry* problem too.
 //!
 //! ## Additive NIP-58 dual-publish (decided, not a replacement for kind 30777)

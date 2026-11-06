@@ -1,5 +1,4 @@
-use chrono::{Datelike, Utc};
-use paywall::services::probono::{has_user_used_probono_this_month, lawyer_has_active_badge};
+use paywall::services::probono::lawyer_has_active_badge;
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
 use std::env;
 
@@ -64,8 +63,7 @@ async fn init_test_db() -> Pool<Postgres> {
             booking_year INTEGER NOT NULL,
             code_id INTEGER NOT NULL,
             booking_id INTEGER,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year)
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         "#,
     )
@@ -111,88 +109,6 @@ async fn insert_mock_user(pool: &Pool<Postgres>, npub: &str) -> (i32, String) {
         .expect("failed to insert mock user");
 
     (row.get("id"), row.get("npub"))
-}
-
-/// Seed a mock pro_bono_code row and return its id.
-async fn insert_mock_code(pool: &Pool<Postgres>, lawyer_id: i32, code: &str) -> i32 {
-    let row = sqlx::query(
-        r#"
-        INSERT INTO pro_bono_codes (code, lawyer_id, description, valid_month, valid_year)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING id
-        "#,
-    )
-    .bind(code)
-    .bind(lawyer_id)
-    .bind("Test pro bono code")
-    .bind(1_i32)
-    .bind(2025_i32)
-    .fetch_one(pool)
-    .await
-    .expect("failed to insert mock pro bono code");
-
-    row.get("id")
-}
-
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn probono_usage_returns_none_when_user_has_no_usage() {
-    let pool = init_test_db().await;
-
-    // No rows inserted — user 42 simply doesn't exist in the temp table.
-    let result = has_user_used_probono_this_month(&pool, 42)
-        .await
-        .expect("query failed");
-
-    assert!(
-        result.is_none(),
-        "expected no usage for user without records"
-    );
-}
-
-#[tokio::test]
-async fn probono_usage_finds_current_month_record() {
-    let pool = init_test_db().await;
-
-    let (lawyer_id, lawyer_npub) = insert_mock_user(&pool, "npub_lawyer").await;
-    let (user_id, _) = insert_mock_user(&pool, "npub_client").await;
-
-    let unique_code = format!(
-        "TESTCODE_{}",
-        Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    );
-    let code_id = insert_mock_code(&pool, lawyer_id, &unique_code).await;
-
-    let now = chrono::Utc::now();
-    let current_month = now.month() as i32;
-    let current_year = now.year();
-
-    sqlx::query(
-        r#"
-        INSERT INTO pro_bono_monthly_usage (
-            user_id, lawyer_id, booking_month, booking_year, code_id
-        ) VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
-    .bind(user_id)
-    .bind(lawyer_id)
-    .bind(current_month)
-    .bind(current_year)
-    .bind(code_id)
-    .execute(&pool)
-    .await
-    .expect("failed to insert pro bono monthly usage");
-
-    let result = has_user_used_probono_this_month(&pool, user_id)
-        .await
-        .expect("query failed");
-
-    let (found_lawyer_id, found_lawyer_name) =
-        result.expect("expected a usage record for current month");
-
-    assert_eq!(found_lawyer_id, lawyer_id);
-    assert_eq!(found_lawyer_name, lawyer_npub);
 }
 
 // ---------------------------------------------------------------------------

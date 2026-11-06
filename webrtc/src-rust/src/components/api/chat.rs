@@ -13,7 +13,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::chat_auth::resolve_chat_peer;
+use crate::components::authentication::chat_auth::{
+    chat_pair_allowed, chat_party, chat_party_of, resolve_chat_peer, ChatParty,
+};
 use crate::components::errors::ApiError;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::structs::auth::Claims;
@@ -104,6 +106,11 @@ pub async fn list_conversations(
             (CASE WHEN c.user_a_id = $1 THEN c.user_b_id ELSE c.user_a_id END) AS "peer_user_id!",
             u.npub AS "peer_npub!",
             u.profile_pic_url AS "peer_profile_pic?",
+            u.deactivated_at IS NULL AS "peer_active!",
+            u.role = 'lawyer' AS "peer_is_lawyer_role!",
+            aa.approval_status AS "peer_approval_status!",
+            u.role = 'host' AS "peer_is_super_admin!",
+            u.role IN ('paralegal', 'tech') AS "peer_is_paralegal!",
             c.last_message_at AS "last_message_at?",
             last.sender_user_id AS "last_sender_user_id?",
             last.content_ciphertext AS "last_ciphertext?",
@@ -116,6 +123,7 @@ pub async fn list_conversations(
         FROM conversations c
         JOIN users u
             ON u.id = (CASE WHEN c.user_a_id = $1 THEN c.user_b_id ELSE c.user_a_id END)
+        JOIN account_approval aa ON aa.user_id = u.id
         LEFT JOIN LATERAL (
             SELECT sender_user_id, content_ciphertext, content_nonce, enc_version
             FROM chat_messages m2
@@ -136,9 +144,28 @@ pub async fn list_conversations(
         ApiError::Db(e)
     })?;
 
+    let my_party = chat_party(pool.get_ref(), me).await.map_err(|e| {
+        error!(error = ?e, user_id = me, "[chat] caller lookup failed");
+        ApiError::Db(e)
+    })?;
+
     let conversations: Vec<_> = rows
         .into_iter()
-        .map(|r| {
+        .filter_map(|r| {
+            let peer_party = chat_party_of(
+                r.peer_active,
+                r.peer_is_lawyer_role,
+                &r.peer_approval_status,
+                r.peer_is_super_admin,
+                r.peer_is_paralegal,
+            );
+            // A client↔client row from before the pair rule stays in the table, but is no
+            // longer a conversation either side can use, so it isn't listed.
+            if let (Some(mine), Some(theirs)) = (my_party, peer_party) {
+                if !chat_pair_allowed(mine, theirs) {
+                    return None;
+                }
+            }
             // Decrypt the preview only when all ciphertext columns are present.
             let last_body = match (r.last_ciphertext, r.last_nonce, r.last_enc_version) {
                 (Some(ct), Some(nonce), Some(ver)) => Some(
@@ -147,16 +174,17 @@ pub async fn list_conversations(
                 ),
                 _ => None,
             };
-            json!({
+            Some(json!({
                 "conversation_id": r.conversation_id,
                 "peer_user_id": r.peer_user_id,
                 "peer_npub": r.peer_npub,
                 "peer_profile_pic": r.peer_profile_pic,
+                "peer_is_lawyer": peer_party == Some(ChatParty::Lawyer),
                 "last_message_at": r.last_message_at.map(|t| t.to_rfc3339()),
                 "last_message_body": last_body,
                 "last_message_sender_user_id": r.last_sender_user_id,
                 "unread_count": r.unread_count,
-            })
+            }))
         })
         .collect();
     Ok(HttpResponse::Ok().json(json!({ "conversations": conversations })))

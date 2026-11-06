@@ -15,7 +15,6 @@ pub const TAB_ACCOUNTS: &str = "accounts";
 pub const TAB_LOGS: &str = "logs";
 pub const TAB_TAB_PERMISSIONS: &str = "tab_permissions";
 pub const TAB_BADGE: &str = "badge";
-pub const TAB_GITHUB_CONFIG: &str = "github_config";
 pub const TAB_BRANDING: &str = "branding";
 
 /// Fixed, code-defined universe of dashboard tab keys. The DB stores `enabled` per
@@ -27,7 +26,6 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_LOGS,
     TAB_TAB_PERMISSIONS,
     TAB_BADGE,
-    TAB_GITHUB_CONFIG,
     TAB_BRANDING,
 ];
 
@@ -44,9 +42,7 @@ pub const VALID_TAB_ROLES: &[&str] = &["host", "paralegal"];
 ///
 /// `accounts` and `tab_permissions` are host-only: both are privilege delegation
 /// (invite creation; editing this very matrix), so they are deliberately never
-/// Host-configurable for paralegal. `github_config` joins them for the same reason -- it
-/// carries a secret (the Host's GitHub token) and decides where this deployment's
-/// operational tickets get filed, so it is not paralegal-eligible either.
+/// Host-configurable for paralegal.
 ///
 /// `branding` is host-only on the same principle: it sets the product name, palette and
 /// logo for the whole instance, including the pages shown before anyone logs in. That is the
@@ -69,7 +65,6 @@ pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_BADGE, &["host", "paralegal"]),
     (TAB_ACCOUNTS, &["host"]),
     (TAB_TAB_PERMISSIONS, &["host"]),
-    (TAB_GITHUB_CONFIG, &["host"]),
     (TAB_BRANDING, &["host"]),
 ];
 
@@ -185,9 +180,19 @@ mod tests {
         }
     }
 
+    /// The GitHub settings tab was removed with ticket filing; a stale key must not come back
+    /// as an editable or grantable tab.
+    #[test]
+    fn github_config_is_not_a_tab() {
+        assert!(!VALID_TAB_KEYS.contains(&"github_config"));
+        assert!(TAB_ELIGIBILITY
+            .iter()
+            .all(|(tab, _)| *tab != "github_config"));
+    }
+
     #[test]
     fn accounts_and_tab_permissions_are_host_only() {
-        for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS, TAB_GITHUB_CONFIG] {
+        for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS] {
             {
                 let role = "paralegal";
                 assert!(

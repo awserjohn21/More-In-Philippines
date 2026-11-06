@@ -90,8 +90,9 @@ services:
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
-      # set explicitly to wherever Caddy is actually serving the frontend from.
-      CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # set explicitly to wherever Caddy is actually serving the frontend from. A Host that also
+      # serves the app from other domains lists them all in .env.deploy's CORS_ALLOWED_ORIGINS.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://${DEPLOY_DOMAIN}}
       # Base URL baked into every Super Admin invite link. Without it the backend falls back to
       # https://localhost:5173, so every paralegal invite would point at the recipient's own
       # machine — a link that generates cleanly, looks plausible and goes nowhere.
@@ -106,12 +107,6 @@ services:
       # variable goes inert the moment the first one exists — so a lost key means hand-written
       # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
-      # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
-      # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
-      # for an environment with no real destination. Without them passed through at all,
-      # though, there was no way to switch it on — tickets would insert and never be delivered.
-      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
-      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.
@@ -157,6 +152,8 @@ services:
       # today's behaviour:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
       #     published to those public relays (services/nostr_badge.rs; skipped when unset).
+      #   HOST_BADGE_NAME/DESCRIPTION/IMAGE_URL/THUMB_URL: the extra NIP-58 badge other Nostr
+      #     apps display; skipped unless all four are set. The in-app badge never needs them.
       #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's
       #     application to the MoreInLaw directory (services/host_registration.rs).
       #   LOGIN_REQUIRE_SERVER_TAG: "true" refuses a login whose server tag is missing or names
@@ -165,12 +162,14 @@ services:
       #     HOST_ORG_URL: the boot fails.
       #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
       #     applications from, and how often (services/host_registry.rs).
-      #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
-      #    they can also be set from the dashboard, which stores them in the database.)
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
       #     Logging); anything else, or unset, is the human-readable format.
       HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
       HOST_BADGE_RELAYS: ${HOST_BADGE_RELAYS:-}
+      HOST_BADGE_NAME: ${HOST_BADGE_NAME:-}
+      HOST_BADGE_DESCRIPTION: ${HOST_BADGE_DESCRIPTION:-}
+      HOST_BADGE_IMAGE_URL: ${HOST_BADGE_IMAGE_URL:-}
+      HOST_BADGE_THUMB_URL: ${HOST_BADGE_THUMB_URL:-}
       HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
       HOST_ORG_NAME: ${HOST_ORG_NAME:-}
       HOST_ORG_URL: ${HOST_ORG_URL:-}

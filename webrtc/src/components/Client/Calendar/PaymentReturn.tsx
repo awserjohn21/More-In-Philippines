@@ -8,8 +8,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, Alert, Button, Stack } from "@mui/material";
 import { readPendingPayment } from "./pendingPayment";
 import PaymentReturnView from "./PaymentReturnView";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 export default function PaymentReturn() {
+  usePageTitle("Payment");
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
