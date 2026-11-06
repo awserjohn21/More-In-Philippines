@@ -62,6 +62,7 @@ class Config:
         self.test_url = env("TEST_URL", "https://34-82-219-36.sslip.io")
         self.prod_url = env("PROD_URL", "https://morein.ph")
         self.unit = env("AUTODEPLOY_UNIT", "autodeploy.service")
+        self.manual_unit = env("MANUAL_DEPLOY_UNIT", "autodeploy-manual.service")
         self.offline_repo = env("OFFLINE_REPO_URL", "nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/"
                                                     "relay.ngit.dev/MoreInLaw-Offline")
         self.poll_secs = int(env("POLL_SECS", "10"))
@@ -170,7 +171,7 @@ class Monitor:
         self.dirty = threading.Event()
         self.started = clock.monotonic()
         self.stream = RelayStream(self.stream_command, self.on_ci_event)
-        self.runs = []
+        self.runs, self.manual_runs = [], []
         self.audit_cache = {}
         self.repo_owners = {repo_name(u): repo_owner(u) for u in (cfg.repo, cfg.offline_repo)}
         self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo))
@@ -350,10 +351,11 @@ class Monitor:
 
         try:
             self.runs = parse_runs(sources.read_journal(cfg.unit))
+            self.manual_runs = parse_runs(sources.read_journal(cfg.manual_unit), unit=cfg.manual_unit)
         except Exception as e:
             errors.append(f"journal: {e}")
 
-        shas = {self.head, *(r.sha for r in self.runs[-60:])}
+        shas = {self.head, *(r.sha for r in self.runs[-60:]), *(r.sha for r in self.manual_runs[-30:])}
         for srv in servers.values():
             shas.add(sha_from_label(srv["version"]))
         commits = {}
@@ -398,7 +400,8 @@ class Monitor:
         trigger = (f"ngit ci trigger --workflow {cfg.workflow} --ref refs/heads/main {cfg.coordinator} "
                    f"{self.head[:8]}") if self.head else None
         snap = Snapshot(
-            now=now, main_sha=self.head, commits=commits, ci=ci, runs=self.runs, servers=servers,
+            now=now, main_sha=self.head, commits=commits, ci=ci, runs=self.runs, manual_runs=self.manual_runs,
+            servers=servers,
             history=self.history, counts=counts, audit=audit, shutdown_at=cfg.shutdown_at, tz=cfg.tz,
             repo_web=cfg.repo_web, ci_trigger=trigger, names=dict(self.names),
             meta={"errors": errors, "audit_log": self.audit is not None, "poll_secs": cfg.poll_secs,

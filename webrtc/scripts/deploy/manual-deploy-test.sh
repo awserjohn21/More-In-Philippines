@@ -51,13 +51,14 @@ sha=$(jq -r '.sha // ""' <<<"$body")
 # The name goes into the journal, which the monitor reads back line by line.
 name=$(jq -r '.name // ""' <<<"$body" | tr -cd '[:alnum:] ._@-' | cut -c1-40)
 
+# Said before the lock, so a press refused below still shows on the page with its commit.
+say "deploying $sha by hand for ${name:-someone}"
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
 # The timer holds the lock for seconds when nothing is new, and for a whole
 # deploy otherwise; a press should outlast the first and not wait out the second.
 flock -w "$LOCK_WAIT" 9 || die "another deploy is running; press Deploy again when it has finished"
 
-say "deploying $sha by hand for ${name:-someone}"
 status=0
 GITWORKSHOP_CACHE="${GITWORKSHOP_CACHE:-$STATE/mirror}" DEPLOY_AS_SELF=1 \
   "$DEPLOY_CMD" --repo "$repo" --no-chunks "$sha" || status=$?
