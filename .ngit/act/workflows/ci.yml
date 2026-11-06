@@ -239,11 +239,35 @@ jobs:
       - name: Ensure cargo/rustup are on PATH
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      # Two toolchains (stable, then the pinned one) took 10-26 minutes to download on the
+      # office line (2026-11-06). Saved straight after the download, not at the job's end: a
+      # job that times out or fails runs no post step, so actions/cache would never save on
+      # the slow days it is for. Stable stays as first saved: raise v1 to take a newer one.
+      - name: Restore Rust toolchain
+        id: rust-toolchain
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: ad-rustup-v1-${{ hashFiles('webrtc/src-rust/rust-toolchain.toml') }}
+
       - name: Install rustup
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+        run: command -v rustup > /dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
+
+      - name: Save Rust toolchain
+        if: steps.rust-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: ad-rustup-v1-${{ hashFiles('webrtc/src-rust/rust-toolchain.toml') }}
 
       - name: Cache cargo registry + target
         uses: actions/cache@v4
@@ -348,14 +372,35 @@ jobs:
       - name: Ensure cargo/rustup are on PATH
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      # As in code-quality; wasm-pack lands in ~/.cargo/bin, so it comes back with it.
+      - name: Restore Rust toolchain
+        id: rust-toolchain
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: ad-rustup-wasm-v1
+
       - name: Install rustup
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+        run: command -v rustup > /dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        run: command -v wasm-pack > /dev/null || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Save Rust toolchain
+        if: steps.rust-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: ad-rustup-wasm-v1
 
       - name: Cache cargo registry + target
         uses: actions/cache@v4
