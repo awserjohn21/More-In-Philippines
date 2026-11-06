@@ -7,6 +7,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Box } from "@mui/material";
 import ProBonoDownloadReminder from "../Screening/ProBonoDownloadReminder";
+import LawyerPresencePing from "../Admin/LawyerPresencePing";
 import PullToRefreshIndicator from "./PullToRefreshIndicator";
 import EmbedOrgHeader from "./EmbedOrgHeader";
 import { usePullToRefresh } from "../../hooks/usePullToRefresh";
@@ -46,6 +47,7 @@ export function EmbedLawyerLayout() {
   return (
     <>
       <EmbedOrgHeader />
+      <LawyerPresencePing />
       <ProBonoDownloadReminder />
       <PullRefreshOutlet />
     </>

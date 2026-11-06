@@ -12,6 +12,7 @@ import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import JoinByLink from '../Guest/JoinByLink';
+import LawyerPresencePing from '../Admin/LawyerPresencePing';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
 import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
@@ -98,6 +99,7 @@ function LawyerLayout() {
   return (
     <>
       <LawyerTopBar activeTab={activeTab} />
+      <LawyerPresencePing />
       <ProBonoDownloadReminder />
       <NewMessageCard messagesPath="/admin/messages" />
       <Outlet />

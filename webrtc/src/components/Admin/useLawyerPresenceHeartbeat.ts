@@ -1,7 +1,7 @@
 // Keeps the lawyer shown as online and reports who is waiting in their video room. The server
 // treats a ping in the last 150 seconds as online, so a failed or stopped heartbeat makes the
 // "Join conference" button vanish from the lawyer's card and a waiting client go unannounced.
-// This runs while a lawyer has the app open and visible, pinging every minute.
+// This runs while a lawyer has the app open on any page, pinging every minute, hidden tab or not.
 
 import { useEffect, useState } from "react";
 
@@ -27,23 +27,18 @@ export function useLawyerPresenceHeartbeat(enabled: boolean): { waiting: string[
       }
     };
 
-    let timer: number | null = null;
-    const start = () => {
-      if (timer !== null) return;
-      void ping();
-      timer = window.setInterval(() => void ping(), PING_EVERY_MS);
+    // Keeps pinging in a hidden tab (browsers still allow a once-a-minute timer there): a lawyer
+    // with the app in a background tab is still at their desk, and stopping took the clients'
+    // "Join conference" button away. Coming back to the tab pings at once.
+    void ping();
+    const timer = window.setInterval(() => void ping(), PING_EVERY_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void ping();
     };
-    const stop = () => {
-      if (timer !== null) window.clearInterval(timer);
-      timer = null;
-    };
-    const onVisibility = () => (document.visibilityState === "visible" ? start() : stop());
-
-    if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
-      stop();
+      window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [enabled]);
