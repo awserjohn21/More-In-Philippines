@@ -2337,6 +2337,11 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 .unwrap_or_else(|| "Participant".to_string());
                             info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
                             self.joined = true;
+                            // A PeerJS rebuild re-joins this socket under a new id. The old one is
+                            // dropped AFTER the new one registers (the manager handles messages in
+                            // order), so the host pointer never lapses: dropping it first broadcast
+                            // "host left" to everyone, and keeping it left a frozen tile.
+                            let replaced = self.id.clone().filter(|old| *old != join.peerId);
                             self.id = Some(join.peerId.clone());
                             self.manager.do_send(RegisterSession {
                                 id: join.peerId,
@@ -2359,6 +2364,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 },
                                 npub: join.npub,
                             });
+                            if let Some(old) = replaced {
+                                self.manager.do_send(UnregisterSession {
+                                    id: old,
+                                    room_id: self.room_id.clone(),
+                                });
+                            }
                         }
                     }
                     "end-session" => {
@@ -3371,6 +3382,26 @@ mod tests {
             );
         }
 
+        /// What the join handler sends when a socket re-joins under a new peer id: the new
+        /// registration first, then the old id's removal.
+        fn replace_peer(
+            mgr: &mut WebSocketManager,
+            old_id: &str,
+            new_id: &str,
+            probe: &Addr<Probe>,
+            role: Option<&str>,
+        ) {
+            join(mgr, new_id, probe, role);
+            Handler::handle(
+                mgr,
+                UnregisterSession {
+                    id: old_id.to_string(),
+                    room_id: "42".to_string(),
+                },
+                &mut Context::new(),
+            );
+        }
+
         async fn knocks_seen(probe: &Addr<Probe>) -> usize {
             let seen = probe.send(Drain).await.unwrap();
             seen.texts
@@ -3414,6 +3445,35 @@ mod tests {
             assert!(mgr.pending.lock().unwrap().contains_key("knocker"));
         }
 
+        /// A rebuilt peer re-joins under a new id on the same socket. Registering the new id
+        /// before dropping the old one keeps the host pointer on the lawyer the whole time, so
+        /// guests see the old tile go without a "host left" banner flashing.
+        #[actix::test]
+        async fn a_host_rejoining_under_a_new_id_never_reads_as_the_host_leaving() {
+            let host = Probe(Seen::default()).start();
+            let guest = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            join(&mut mgr, "guest", &guest, None);
+            join(&mut mgr, "host-old", &host, Some("admin"));
+
+            replace_peer(&mut mgr, "host-old", "host-new", &host, Some("admin"));
+            let seen = guest.send(Drain).await.unwrap();
+
+            assert!(seen
+                .texts
+                .iter()
+                .any(|t| t.contains("\"user-left\"") && t.contains("host-old")));
+            assert!(
+                !seen.texts.iter().any(|t| t.contains("\"host-left\"")),
+                "{:?}",
+                seen.texts
+            );
+            assert_eq!(
+                mgr.host_peers.lock().unwrap().get("42").map(String::as_str),
+                Some("host-new")
+            );
+            assert!(!mgr.rooms.lock().unwrap()["42"].contains_key("host-old"));
+        }
         /// Waiting knocks are replayed when the host arrives, never to anyone else who joins.
         #[actix::test]
         async fn waiting_knocks_are_replayed_to_the_host_only() {

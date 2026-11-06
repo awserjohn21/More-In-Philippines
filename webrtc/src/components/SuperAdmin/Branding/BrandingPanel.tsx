@@ -1,12 +1,12 @@
 // Branding: the Host sets this deployment's name, welcome line, colours and brand mark. When it
 // goes wrong the Host sees a preview that doesn't match the saved app, colours that didn't stick
 // after "Save for everyone", a logo refused as too large or the wrong type, or an uploaded icon
-// refused for not being transparent, or a "bad design" warning on an icon. The Icon tab takes an
-// SVG or transparent PNG, sets its colour on light and on dark surfaces, and previews the one logo
-// shown outside the app; the Image tab takes a picture shown as is.
+// refused for not being transparent, or a "bad design" warning on an icon. An uploaded logo is
+// shown as is, unless "Recolour as an icon" is on: then an SVG or transparent PNG gets its colour
+// on light and on dark surfaces, and the one logo shown outside the app is previewed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, CircularProgress, Collapse, Stack, TextField, ToggleButton,
+  Alert, Box, Button, Card, CircularProgress, Collapse, FormControlLabel, Stack, Switch, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
 import { ThemeProvider, alpha, getContrastRatio } from "@mui/material/styles";
@@ -18,37 +18,40 @@ import ShieldIcon from "@mui/icons-material/Shield";
 import PolicyIcon from "@mui/icons-material/Policy";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
 import CheckIcon from "@mui/icons-material/Check";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import UploadIcon from "@mui/icons-material/Upload";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert, showConfirm } from "../../Utils/AlertContext";
 import { HostPageHeader, SaveBar, StatusPill } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
-import BrandIconTile from "../../Misc/BrandIconTile";
 import {
   ICON_NOT_TRANSPARENT, pngHasTransparentBackground, svgFileToPngDataUrl,
-  resolveTileBg, type IconInkToken, type TileBgToken, type TileInkChoice,
+  type IconInkToken, type TileBgToken, type TileInkChoice,
 } from "../../Utils/brandIcon";
 import IconLogoColours from "./IconLogoColours";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 import BrandingHelper from "./BrandingHelper";
+import BrandLogoImage from "../../Misc/BrandLogoImage";
 import { landingBandBackground, landingDeepest, topBarBackground } from "../../Landing/landingHero";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
 const ICON_CHOICES = [
-  { key: "balance", Icon: BalanceIcon },
-  { key: "gavel", Icon: GavelIcon },
-  { key: "account_balance", Icon: AccountBalanceIcon },
-  { key: "description", Icon: DescriptionIcon },
-  { key: "shield", Icon: ShieldIcon },
-  { key: "policy", Icon: PolicyIcon },
-  { key: "workspaces", Icon: WorkspacesIcon },
+  { key: "balance", label: "Scales", Icon: BalanceIcon },
+  { key: "gavel", label: "Gavel", Icon: GavelIcon },
+  { key: "account_balance", label: "Courthouse", Icon: AccountBalanceIcon },
+  { key: "description", label: "Document", Icon: DescriptionIcon },
+  { key: "shield", label: "Shield", Icon: ShieldIcon },
+  { key: "policy", label: "Policy", Icon: PolicyIcon },
+  { key: "workspaces", label: "Workspaces", Icon: WorkspacesIcon },
 ] as const;
 
 /** Mirrors the server's ceiling so an oversized file is refused before it is read, not after. */
 const MAX_LOGO_BYTES = 256 * 1024;
-const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const ACCEPTED_ICON_TYPES = ["image/svg+xml", "image/png"];
+const ACCEPTED_BANNER_TYPES = ["image/png", "image/jpeg", "image/webp"];
+/** SVG for the logo only: the server refuses one that carries scripts or outside links. */
+const ACCEPTED_LOGO_TYPES = [...ACCEPTED_BANNER_TYPES, "image/svg+xml"];
 const MAX_BANNER_BYTES = 2 * 1024 * 1024;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -289,8 +292,10 @@ function BrandingPanel() {
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
   const [bannerImage, setBannerImage] = useState<string | null>(null);
-  /** Which half of the Brand mark card is open. With a logo it also says how the logo is drawn. */
-  const [markTab, setMarkTab] = useState<"icon" | "image">("icon");
+  /** Whether the uploaded logo is a recolourable icon (stored as a PNG) rather than a picture. */
+  const [logoAsIcon, setLogoAsIcon] = useState(false);
+  /** The upload as it was before "Recolour as an icon" turned it into a PNG, to switch back to. */
+  const [logoBeforeIcon, setLogoBeforeIcon] = useState<string | null>(null);
   const [iconTileBg, setIconTileBg] = useState<TileBgToken | "">("");
   const [iconTileInk, setIconTileInk] = useState<TileInkChoice | "">("");
   const [iconInkLight, setIconInkLight] = useState<IconInkToken | "">("");
@@ -318,7 +323,8 @@ function BrandingPanel() {
     setIconKey(f.iconKey);
     setLogo(f.logo);
     setBannerImage(f.bannerImage);
-    setMarkTab(f.logo && f.logoKind === "image" ? "image" : "icon");
+    setLogoAsIcon(!!f.logo && f.logoKind === "icon");
+    setLogoBeforeIcon(null);
     setIconTileBg(f.iconTileBg);
     setIconTileInk(f.iconTileInk);
     setIconInkLight(f.iconInkLight);
@@ -376,7 +382,7 @@ function BrandingPanel() {
   const current: BrandingFields = {
     productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
     privacyOrgName, privacyOrgAddress, privacyContactName, privacyContactEmail,
-    logoKind: logo && markTab === "icon" ? "icon" : "image",
+    logoKind: logo && logoAsIcon ? "icon" : "image",
     iconTileBg, iconTileInk, iconInkLight, iconInkDark,
   };
   const privacyEmailInvalid = privacyContactEmail.trim() !== "" && !PRIVACY_EMAIL.test(privacyContactEmail.trim());
@@ -387,10 +393,10 @@ function BrandingPanel() {
 
   /** An icon is stored as a PNG: an SVG is drawn to one here, and a PNG must have a clear canvas,
    *  because the app recolours it through its transparency. */
-  const onPickIcon = async (file: File) => {
-    if (!ACCEPTED_ICON_TYPES.includes(file.type)) {
-      showAlert("An icon must be an SVG, or a PNG with a transparent background.", "warning");
-      return;
+  const iconFromFile = async (file: File): Promise<string | null> => {
+    if (file.type !== "image/svg+xml" && file.type !== "image/png") {
+      showAlert("Only an SVG, or a PNG with a transparent background, can be recoloured.", "warning");
+      return null;
     }
     try {
       let dataUrl: string;
@@ -400,26 +406,45 @@ function BrandingPanel() {
         dataUrl = await readAsDataUrl(file);
         if (!(await pngHasTransparentBackground(dataUrl))) {
           showAlert(ICON_NOT_TRANSPARENT, "warning");
-          return;
+          return null;
         }
       }
       if (dataUrlBytes(dataUrl) > MAX_LOGO_BYTES) {
         showAlert(`The icon must be smaller than ${MAX_LOGO_BYTES / 1024} KB.`, "warning");
-        return;
+        return null;
       }
-      setLogo(dataUrl);
+      return dataUrl;
     } catch (err) {
       showAlert(err instanceof Error && err.message !== "unreadable" ? err.message : "That file could not be read.", "warning");
+      return null;
     }
   };
 
+  const setRecolour = async (on: boolean) => {
+    if (!on) {
+      if (logoBeforeIcon) setLogo(logoBeforeIcon);
+      setLogoBeforeIcon(null);
+      setLogoAsIcon(false);
+      return;
+    }
+    if (!logo) return;
+    const [head, payload = ""] = logo.split(",");
+    const type = /^data:([^;]+)/.exec(head)?.[1] ?? "";
+    const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+    const icon = await iconFromFile(new File([bytes], "logo", { type }));
+    if (!icon) return;
+    setLogoBeforeIcon(logo);
+    setLogo(icon);
+    setLogoAsIcon(true);
+  };
+
   const onPickLogo = (file: File) => {
-    if (markTab === "icon") {
-      void onPickIcon(file);
+    if (logoAsIcon) {
+      void iconFromFile(file).then((icon) => { if (icon) { setLogoBeforeIcon(null); setLogo(icon); } });
       return;
     }
     if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
-      showAlert("The logo must be a PNG, JPEG or WebP image.", "warning");
+      showAlert("The logo must be a PNG, JPEG, WebP or SVG image.", "warning");
       return;
     }
     if (file.size > MAX_LOGO_BYTES) {
@@ -433,7 +458,7 @@ function BrandingPanel() {
   };
 
   const onPickBanner = (file: File) => {
-    if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
+    if (!ACCEPTED_BANNER_TYPES.includes(file.type)) {
       showAlert("The top bar image must be a PNG, JPEG or WebP image.", "warning");
       return;
     }
@@ -700,90 +725,112 @@ function BrandingPanel() {
             {/* One mark, one choice. These were two controls and the server silently
                 preferred the logo, so an instance could look like it had both set. */}
             <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Brand mark</Typography>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={markTab}
-              onChange={(_, next) => {
-                if (!next || next === markTab) return;
-                // Switching is what clears the other, so the two can never both be set. The
-                // logo goes too: an icon shown as an image is a white shape on nothing.
-                setMarkTab(next);
-                setLogo(null);
-                if (next === "image") setIconKey("");
-              }}
-              sx={{ mb: 1.5 }}
+            <Box
+              role="radiogroup"
+              aria-label="Brand mark"
+              sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(88px, 1fr))", gap: 1 }}
             >
-              <ToggleButton value="icon">Icon</ToggleButton>
-              <ToggleButton value="image">Image</ToggleButton>
-            </ToggleButtonGroup>
-
-            {logo ? (
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                {markTab === "icon" ? (
-                  <BrandIconTile src={logo} size={44} bg={resolveTileBg(iconTileBg || null, lightPreviewTheme, darkPreviewTheme)} inkToken={(iconTileInk === "light" ? iconInkLight : iconInkDark) || null} theme={lightPreviewTheme} />
-                ) : (
-                  <Box
-                    component="img"
-                    src={logo}
-                    alt=""
-                    sx={{ height: 44, maxWidth: 160, objectFit: "contain", border: "1px solid", borderColor: "divider", borderRadius: 1, p: 0.5 }}
-                  />
-                )}
-                <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
-                  Replace
-                </Button>
-                <Button size="small" color="inherit" onClick={() => setLogo(null)}>
-                  {markTab === "icon" ? "Use a bundled icon" : "Remove image"}
-                </Button>
-              </Stack>
-            ) : markTab === "icon" ? (
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-                {ICON_CHOICES.map(({ key, Icon }) => (
+              {ICON_CHOICES.map(({ key, label, Icon }) => {
+                const chosen = !logo && iconKey === key;
+                return (
                   <Box
                     key={key}
                     role="radio"
-                    aria-checked={iconKey === key}
-                    aria-label={key}
+                    aria-checked={chosen}
+                    aria-label={label}
                     tabIndex={0}
-                    onClick={() => setIconKey(iconKey === key ? "" : key)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIconKey(iconKey === key ? "" : key); }}
+                    onClick={() => { setLogo(null); setLogoAsIcon(false); setIconKey(chosen ? "" : key); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setLogo(null); setLogoAsIcon(false); setIconKey(chosen ? "" : key); }
+                    }}
                     sx={{
-                      display: "grid", placeItems: "center", width: 44, height: 44,
-                      borderRadius: 1, cursor: "pointer",
-                      border: "2px solid",
-                      borderColor: iconKey === key ? "primary.main" : "divider",
-                      color: iconKey === key ? "primary.main" : "text.secondary",
+                      position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5,
+                      py: 1.25, px: 0.5, borderRadius: 1.5, cursor: "pointer", minHeight: 76,
+                      border: "2px solid", borderColor: chosen ? "primary.main" : "divider",
+                      bgcolor: chosen ? (t) => alpha(t.palette.primary.main, 0.08) : "transparent",
+                      color: chosen ? "primary.main" : "text.secondary",
+                      transition: "border-color 120ms, background-color 120ms",
+                      "&:hover": { borderColor: chosen ? "primary.main" : "text.disabled" },
+                      "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
                     }}
                   >
-                    <Icon />
+                    {chosen && (
+                      <CheckCircleIcon aria-hidden sx={{ position: "absolute", top: 4, right: 4, fontSize: 16 }} />
+                    )}
+                    <Icon sx={{ fontSize: 28 }} />
+                    <Typography variant="caption" sx={{ fontWeight: chosen ? 700 : 500, lineHeight: 1.2 }}>{label}</Typography>
                   </Box>
-                ))}
-                <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()} sx={{ alignSelf: "center" }}>
-                  Upload an icon
-                </Button>
-              </Stack>
-            ) : (
-              <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
-                Upload an image
-              </Button>
-            )}
+                );
+              })}
+              <Box
+                component="button"
+                type="button"
+                aria-label={logo ? "Replace your logo" : "Upload your logo"}
+                onClick={() => fileRef.current?.click()}
+                onDragOver={(e: React.DragEvent) => e.preventDefault()}
+                onDrop={(e: React.DragEvent) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) onPickLogo(f); }}
+                sx={{
+                  position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                  gap: 0.5, py: 1.25, px: 0.5, minHeight: 76, borderRadius: 1.5, cursor: "pointer", font: "inherit",
+                  border: "2px dashed", borderColor: logo ? "primary.main" : "divider",
+                  bgcolor: logo ? (t) => alpha(t.palette.primary.main, 0.08) : "transparent",
+                  color: logo ? "primary.main" : "text.secondary",
+                  "&:hover": { borderColor: "primary.main" },
+                }}
+              >
+                {logo ? (
+                  <BrandLogoImage src={logo} height={28} maxWidth={72} />
+                ) : (
+                  <UploadIcon aria-hidden sx={{ fontSize: 28 }} />
+                )}
+                <Typography variant="caption" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
+                  {logo ? "Your logo" : "Upload logo"}
+                </Typography>
+              </Box>
+            </Box>
 
             <input
               ref={fileRef}
               data-testid="logo-file"
               type="file"
-              accept={(markTab === "icon" ? ACCEPTED_ICON_TYPES : ACCEPTED_LOGO_TYPES).join(",")}
+              accept={ACCEPTED_LOGO_TYPES.join(",")}
               hidden
               onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickLogo(f); e.target.value = ""; }}
             />
+
+            {logo && (
+              <Box component="section" aria-label="Logo on light and dark" sx={{ mt: 1.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "stretch" }}>
+                  {([{ bg: "#FFFFFF", label: "On light", surface: "light" }, { bg: "#111827", label: "On dark", surface: "dark" }] as const).map((p) => (
+                    <Box key={p.label} sx={{ flex: 1, minWidth: 0, border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+                      <Box sx={{ bgcolor: p.bg, display: "grid", placeItems: "center", height: 64 }}>
+                        <BrandLogoImage src={logo} height={36} maxWidth={140} surface={p.surface} />
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", py: 0.25 }}>
+                        {p.label}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+                <FormControlLabel
+                  sx={{ display: "flex", mt: 0.5, mx: 0 }}
+                  control={<Switch size="small" checked={logoAsIcon} onChange={(e) => void setRecolour(e.target.checked)} />}
+                  label="Recolour as an icon"
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                  A white icon on a transparent background (SVG or PNG) works best. It is recoloured for the logo shown outside the app.
+                </Typography>
+                <Button size="small" color="inherit" onClick={() => { setLogo(null); setLogoAsIcon(false); setLogoBeforeIcon(null); }} sx={{ mt: 0.75, textTransform: "none" }}>
+                  Remove logo, use an icon
+                </Button>
+              </Box>
+            )}
             <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
-              {markTab === "icon"
-                ? `Pick a bundled icon, or upload your own: a white icon on a transparent background (SVG or PNG, up to ${MAX_LOGO_BYTES / 1024} KB) works best, because it is recoloured to match your brand in light and dark mode.`
-                : `PNG, JPEG or WebP, up to ${MAX_LOGO_BYTES / 1024} KB, shown as uploaded. For an SVG or a transparent icon, use the Icon tab.`}
+              Pick an icon, or upload or drop your logo: PNG, JPEG, WebP or SVG, up to {MAX_LOGO_BYTES / 1024} KB.
+              A white logo gets a dark backing in light mode, a black logo a light one in dark mode.
             </Typography>
 
-            {markTab === "icon" && logo && (
+            {logoAsIcon && logo && (
               <IconLogoColours
                 logo={logo}
                 lightTheme={lightPreviewTheme}
@@ -828,7 +875,7 @@ function BrandingPanel() {
                 ref={bannerRef}
                 data-testid="banner-file"
                 type="file"
-                accept={ACCEPTED_LOGO_TYPES.join(",")}
+                accept={ACCEPTED_BANNER_TYPES.join(",")}
                 hidden
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickBanner(f); e.target.value = ""; }}
               />
@@ -875,7 +922,7 @@ function BrandingPanel() {
               <Box sx={{ width: 190, flexShrink: 0, bgcolor: "brand.sidebar", color: "brand.onDark", p: 1.5, display: "flex", flexDirection: "column", gap: 0.25 }}>
                 <Box data-testid="header-preview" sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.75, pb: 1.75 }}>
                   {logo
-                    ? <Box component="img" src={logo} alt="" sx={{ height: 22, maxWidth: 90, objectFit: "contain" }} />
+                    ? <BrandLogoImage src={logo} height={22} maxWidth={90} surface="dark" />
                     : <ActiveIcon sx={{ fontSize: 22 }} />}
                   <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, letterSpacing: "0.06em" }}>
                     {previewName}
@@ -935,7 +982,8 @@ function BrandingPanel() {
                 }}
               >
                 {logo && (
-                  <Box component="img" src={logo} alt="" sx={{ maxHeight: 22, maxWidth: 90, objectFit: "contain" }} />
+                  // The public pages are always light; the banner puts a dark overlay behind the bar.
+                  <BrandLogoImage src={logo} height={22} maxWidth={90} surface={bannerImage ? "dark" : "light"} />
                 )}
                 <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
                   {productName.trim() || DEFAULT_PRODUCT_NAME}

@@ -211,7 +211,9 @@ const ALLOW_TTL_MS = 60_000;
 // Denials expire faster: a denied client reconnects every ~2.5s forever, so caching
 // protects the backend, but a client whose booking window just opened should not wait a
 // full minute to get in.
-const DENY_TTL_MS = 15_000;
+// 2 s, not 15: a walk-in client or guest is refused until the lawyer admits them, and a longer
+// "no" kept them stuck at reconnecting well after they were let in.
+const DENY_TTL_MS = 2_000;
 const policyCache = new Map(); // `${userId}:${roomId}` -> { access, expiresAt }
 
 /** Resolves 'host' | 'participant' | 'none'. Fails closed on any error. */

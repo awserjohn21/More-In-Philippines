@@ -1,7 +1,7 @@
 -- The one logo a Host's organization shows outside the app: on the relay picture, in the mobile
 -- app and on stamped documents. It is the icon on a palette-colour tile, drawn in one of the
--- two icon colours the Host already set (light-surface or dark-surface, 128). It replaces the
--- per-theme tile colours 127 added, icon_bg_light and icon_bg_dark: those columns stay but
+-- two icon colours the Host already set (light-surface or dark-surface, 129). It replaces the
+-- per-theme tile colours 128 added, icon_bg_light and icon_bg_dark: those columns stay but
 -- nothing reads them, and a later migration drops them once no deployed code does.
 -- A `_dark` tile colour is the dark-mode shade of that palette colour: it differs from the light
 -- one only where the Host has left the colour at its built-in default.

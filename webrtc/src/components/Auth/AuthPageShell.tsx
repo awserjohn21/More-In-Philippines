@@ -68,7 +68,7 @@ export default function AuthPageShell({
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <BrandGlyph size={26} />
+          <BrandGlyph size={26} surface="dark" />
           <Box>
             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.15rem", letterSpacing: "0.1em", lineHeight: 1.2 }}>
               {displayName}

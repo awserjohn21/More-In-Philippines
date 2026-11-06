@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-06, after `db/migrations/129_host_branding_icon_tile.sql`.
+2026-11-06, after `db/migrations/130_host_branding_icon_tile.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -482,14 +482,14 @@ icon/logo), editable by the Host from the dashboard.
   char_length <= 2800000)
 - CHECK: privacy_org_name, privacy_org_address, privacy_contact_name, privacy_contact_email each NULL or
   1–120 / 1–400 / 1–120 / 1–254 characters (migration 121; shown on the public Privacy Notice)
-- CHECK: logo_kind IN ('image', 'icon') (migration 127)
+- CHECK: logo_kind IN ('image', 'icon') (migration 128)
 - CHECK: icon_bg_light, icon_bg_dark each NULL or one of 'accent', 'sidebar', 'highlight', 'black',
-  'white' (migration 127)
+  'white' (migration 128)
 - CHECK: icon_ink_light, icon_ink_dark each NULL or one of 'auto', 'accent', 'sidebar', 'highlight',
-  'black', 'white' (migration 128)
+  'black', 'white' (migration 129)
 - CHECK: icon_tile_bg NULL or one of 'accent', 'sidebar', 'highlight', their dark-mode shades
   'accent_dark', 'sidebar_dark', 'highlight_dark', 'black', 'white'; icon_tile_ink NULL or one of
-  'light', 'dark' (migration 129)
+  'light', 'dark' (migration 130)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -516,7 +516,7 @@ icon/logo), editable by the Host from the dashboard.
 > icon colour. NULL means an accent tile and the dark-surface colour. A `_dark` background is the
 > dark-mode shade of that palette colour, which differs from the light one only where the colour is
 > left at its built-in default. `icon_bg_light` and
-> `icon_bg_dark` (migration 127) are **unused since migration 129** and kept until a later migration
+> `icon_bg_dark` (migration 128) are **unused since migration 130** and kept until a later migration
 > drops them, one deploy after the last code that read them.
 >
 > `welcome_line`, `banner_headline` and `banner_image_data_url` are the landing-page greeting and

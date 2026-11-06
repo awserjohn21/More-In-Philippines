@@ -15,12 +15,12 @@ use crate::components::services::brand_icon::{
     display_logo, tile_ink_token, BrandColors, ThemeMode,
 };
 use crate::components::structs::host_branding::{
-    check_icon_png, decode_data_url, validate_banner_headline, validate_banner_image,
-    validate_color, validate_icon_ink, validate_icon_key, validate_logo_data_url,
-    validate_logo_kind, validate_privacy_contact_email, validate_privacy_contact_name,
-    validate_privacy_org_address, validate_privacy_org_name, validate_product_name,
-    validate_tile_bg, validate_tile_ink, validate_welcome_line, FieldUpdate, HostBrandingResponse,
-    UpdateHostBrandingRequest,
+    check_icon_png, decode_data_url, served_logo_csp, validate_banner_headline,
+    validate_banner_image, validate_color, validate_icon_ink, validate_icon_key,
+    validate_logo_data_url, validate_logo_kind, validate_privacy_contact_email,
+    validate_privacy_contact_name, validate_privacy_org_address, validate_privacy_org_name,
+    validate_product_name, validate_tile_bg, validate_tile_ink, validate_welcome_line, FieldUpdate,
+    HostBrandingResponse, UpdateHostBrandingRequest,
 };
 
 const SELECT_COLS: &str =
@@ -155,7 +155,11 @@ pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpRespo
         .as_ref()
         .and_then(served_logo)
         .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
-    Ok(HttpResponse::Ok()
+    let mut resp = HttpResponse::Ok();
+    if let Some(csp) = served_logo_csp(&mime) {
+        resp.insert_header(("Content-Security-Policy", csp));
+    }
+    Ok(resp
         .insert_header(("Content-Type", mime))
         .insert_header(("Cache-Control", "public, max-age=300"))
         .insert_header(("X-Content-Type-Options", "nosniff"))

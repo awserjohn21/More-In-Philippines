@@ -42,9 +42,16 @@ const svgFile = () => new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'm
 const pngFile = () => new File([new Uint8Array([137, 80, 78, 71])], 'mark.png', { type: 'image/png' });
 const radio = (name: string) => screen.getByRole('radio', { name });
 
-async function uploadIcon(file: File) {
+async function uploadLogo(file: File) {
   const input = await screen.findByTestId('logo-file');
   fireEvent.change(input, { target: { files: [file] } });
+}
+
+const recolourSwitch = () => screen.findByLabelText('Recolour as an icon');
+
+async function uploadIcon(file: File) {
+  await uploadLogo(file);
+  fireEvent.click(await recolourSwitch());
 }
 
 beforeEach(() => {
@@ -56,17 +63,21 @@ beforeEach(() => {
 });
 
 describe('BrandingPanel icon upload', () => {
-  it('takes SVG and PNG on the Icon tab, and the usual image types on the Image tab', async () => {
+  it('takes the usual image types and SVG as a logo, with no colour choices until recolouring is on', async () => {
     renderPanel();
     const input = await screen.findByTestId('logo-file');
-    expect(input).toHaveAttribute('accept', 'image/svg+xml,image/png');
-    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
-    expect(screen.getByTestId('logo-file')).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp');
+    expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/svg+xml');
+    expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
+    await uploadLogo(svgFile());
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    expect(mockedSvg).not.toHaveBeenCalled();
   });
 
   it('encourages a white icon on a transparent background', async () => {
     renderPanel();
-    await screen.findByTestId('logo-file');
+    await uploadLogo(svgFile());
+    await recolourSwitch();
     expect(screen.getByText(/white icon on a transparent background/i)).toBeInTheDocument();
   });
 
@@ -198,11 +209,40 @@ describe('BrandingPanel icon upload', () => {
     expect(screen.queryByText(BAD_CONTRAST_WARNING)).not.toBeInTheDocument();
   });
 
+  it('refuses to recolour a JPEG and keeps it as an image', async () => {
+    renderPanel();
+    await uploadLogo(new File([new Uint8Array([255, 216, 255])], 'photo.jpg', { type: 'image/jpeg' }));
+    fireEvent.click(await recolourSwitch());
+    await waitFor(() => expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/can be recoloured/), 'warning'));
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+  });
+
+  it('refuses a new opaque PNG while recolouring is on and keeps the icon already there', async () => {
+    renderPanel();
+    await uploadIcon(svgFile());
+    await screen.findByTestId('icon-previews');
+    mockedTransparent.mockResolvedValue(false);
+    await uploadLogo(pngFile());
+    await waitFor(() => expect(showAlert).toHaveBeenCalledWith(ICON_NOT_TRANSPARENT, 'warning'));
+    expect(screen.getByTestId('icon-previews')).toBeInTheDocument();
+  });
+
+  it('switching recolouring off brings the uploaded SVG back and saves it as an image', async () => {
+    renderPanel();
+    await uploadIcon(svgFile());
+    await screen.findByTestId('icon-previews');
+    fireEvent.click(await recolourSwitch());
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save for everyone' }));
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ logo_kind: 'image' });
+    expect(mockedApi.put.mock.calls[0][1].logo_data_url).toMatch(/^data:image\/svg\+xml/);
+  });
+
   it('saves a plain image upload as an image', async () => {
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'Image' }));
-    const input = screen.getByTestId('logo-file');
-    fireEvent.change(input, { target: { files: [new File([new Uint8Array([255, 216, 255])], 'photo.jpg', { type: 'image/jpeg' })] } });
+    await uploadLogo(new File([new Uint8Array([255, 216, 255])], 'photo.jpg', { type: 'image/jpeg' }));
     // The save bar appears once the file has been read and the form is dirty.
     fireEvent.click(await screen.findByRole('button', { name: 'Save for everyone' }));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
@@ -211,7 +251,7 @@ describe('BrandingPanel icon upload', () => {
     expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ logo_kind: 'image' });
   });
 
-  it('opens a saved icon on the Icon tab with its saved choices selected', async () => {
+  it('opens a saved icon with recolouring on and its saved choices selected', async () => {
     mockedApi.get.mockResolvedValue({
       data: {
         ...branding, logo_data_url: PNG_URL, logo_kind: 'icon',
@@ -220,17 +260,19 @@ describe('BrandingPanel icon upload', () => {
     });
     renderPanel();
     await screen.findByTestId('icon-previews');
+    expect(await recolourSwitch()).toBeChecked();
     expect(radio('White background')).toHaveAttribute('aria-checked', 'true');
     expect(radio('Light-surface colour')).toHaveAttribute('aria-checked', 'true');
     expect(radio('Black icon for light surfaces')).toHaveAttribute('aria-checked', 'true');
     expect(radio('Highlight icon for dark surfaces')).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('drops the icon when switching to the Image tab, so the two never both stay set', async () => {
+  it('drops an uploaded icon when a bundled icon is picked, so the two never both stay set', async () => {
     mockedApi.get.mockResolvedValue({ data: { ...branding, logo_data_url: PNG_URL, logo_kind: 'icon' } });
     renderPanel();
     await screen.findByTestId('icon-previews');
-    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Gavel' }));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
   });
 });

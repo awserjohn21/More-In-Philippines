@@ -43,21 +43,16 @@ describe("useLawyerPresenceHeartbeat", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
-  it("does not ping while the tab is hidden, and pings at once when it shows again", async () => {
+  it("keeps pinging while the tab is hidden, so a lawyer in another tab stays joinable", async () => {
     renderHook(() => useLawyerPresenceHeartbeat(true));
     await act(async () => {});
     post.mockClear();
 
     await act(async () => {
       setVisibility("hidden");
-      jest.advanceTimersByTime(180_000);
+      jest.advanceTimersByTime(120_000);
     });
-    expect(post).not.toHaveBeenCalled();
-
-    await act(async () => {
-      setVisibility("visible");
-    });
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing when disabled", async () => {

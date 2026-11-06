@@ -1,4 +1,4 @@
--- The colour a Host's icon is drawn in, per theme, next to the tile colour 127 added. It is a
+-- The colour a Host's icon is drawn in, per theme, next to the tile colour 128 added. It is a
 -- palette token, not a hex value, so the icon follows later palette edits. NULL or 'auto' means
 -- white or black, whichever contrasts better with the tile: what every icon did before this.
 -- Idempotent: safe to re-run.

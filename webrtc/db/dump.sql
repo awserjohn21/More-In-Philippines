@@ -6669,99 +6669,6 @@ CREATE INDEX IF NOT EXISTS idx_room_guest_links_room_open
 CREATE INDEX IF NOT EXISTS idx_room_guest_links_guest_user
     ON public.room_guest_links (guest_user_id) WHERE guest_user_id IS NOT NULL;
 
--- Mirror of db/migrations/127_host_branding_icon.sql. Recolourable organisation icon: logo kind
--- (image or icon) and the brand-colour token it sits on in light and dark mode.
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS logo_kind TEXT NOT NULL DEFAULT 'image';
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_light TEXT;
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_dark TEXT;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_logo_kind_check CHECK (logo_kind IN ('image', 'icon'));
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_bg_light_check CHECK (
-            icon_bg_light IS NULL
-            OR icon_bg_light IN ('accent', 'sidebar', 'highlight', 'black', 'white')
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_bg_dark_check CHECK (
-            icon_bg_dark IS NULL
-            OR icon_bg_dark IN ('accent', 'sidebar', 'highlight', 'black', 'white')
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
--- Mirror of db/migrations/128_host_branding_icon_ink.sql. The colour the organisation icon is
--- drawn in per theme (palette token; NULL or auto = white or black by contrast).
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_ink_light TEXT;
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_ink_dark TEXT;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_ink_light_check CHECK (
-            icon_ink_light IS NULL
-            OR icon_ink_light IN ('auto', 'accent', 'sidebar', 'highlight', 'black', 'white')
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_ink_dark_check CHECK (
-            icon_ink_dark IS NULL
-            OR icon_ink_dark IN ('auto', 'accent', 'sidebar', 'highlight', 'black', 'white')
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
--- Mirror of db/migrations/129_host_branding_icon_tile.sql. The one logo shown outside the app:
--- the icon on a palette tile in the light-surface or dark-surface icon colour.
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_bg TEXT;
-ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_ink TEXT;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_tile_bg_check CHECK (
-            icon_tile_bg IS NULL
-            OR icon_tile_bg IN (
-                'accent', 'sidebar', 'highlight',
-                'accent_dark', 'sidebar_dark', 'highlight_dark',
-                'black', 'white'
-            )
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-    ALTER TABLE public.host_branding
-        ADD CONSTRAINT host_branding_icon_tile_ink_check CHECK (
-            icon_tile_ink IS NULL OR icon_tile_ink IN ('light', 'dark')
-        );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/125_onchain_static_address.sql. Static-address on-chain payments:
 -- btcpay_onchain_payments gains the watcher's columns and loses UNIQUE (address). CI loads only
@@ -6854,3 +6761,96 @@ ALTER TABLE public.btcpay_onchain_payments
 ALTER TABLE public.btcpay_onchain_payments
     ADD CONSTRAINT btcpay_onchain_payments_watch_status_check
         CHECK (watch_status IN ('awaiting', 'seen', 'confirmed', 'expired', 'cancelled'));
+
+-- Mirror of db/migrations/128_host_branding_icon.sql. Recolourable organisation icon: logo kind
+-- (image or icon) and the brand-colour token it sits on in light and dark mode.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS logo_kind TEXT NOT NULL DEFAULT 'image';
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_light TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_bg_dark TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_logo_kind_check CHECK (logo_kind IN ('image', 'icon'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_bg_light_check CHECK (
+            icon_bg_light IS NULL
+            OR icon_bg_light IN ('accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_bg_dark_check CHECK (
+            icon_bg_dark IS NULL
+            OR icon_bg_dark IN ('accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/129_host_branding_icon_ink.sql. The colour the organisation icon is
+-- drawn in per theme (palette token; NULL or auto = white or black by contrast).
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_ink_light TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_ink_dark TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_ink_light_check CHECK (
+            icon_ink_light IS NULL
+            OR icon_ink_light IN ('auto', 'accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_ink_dark_check CHECK (
+            icon_ink_dark IS NULL
+            OR icon_ink_dark IN ('auto', 'accent', 'sidebar', 'highlight', 'black', 'white')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/130_host_branding_icon_tile.sql. The one logo shown outside the app:
+-- the icon on a palette tile in the light-surface or dark-surface icon colour.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_bg TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS icon_tile_ink TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_tile_bg_check CHECK (
+            icon_tile_bg IS NULL
+            OR icon_tile_bg IN (
+                'accent', 'sidebar', 'highlight',
+                'accent_dark', 'sidebar_dark', 'highlight_dark',
+                'black', 'white'
+            )
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_icon_tile_ink_check CHECK (
+            icon_tile_ink IS NULL OR icon_tile_ink IN ('light', 'dark')
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
