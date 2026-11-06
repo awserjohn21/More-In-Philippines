@@ -504,14 +504,8 @@ export default function Calendar() {
       return;
     }
 
-    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-    const userNsec = accountInfo.nsec;
-
-    if (!userNsec) {
-      navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`);
-      return;
-    }
-
+    // No private-key check: booking runs on the server session, and requireClient has already
+    // checked it. App and browser-extension sign-ins hold no key here by design.
     if (!lawyerNpub) {
       console.error("Lawyer npub not loaded.");
       return;
