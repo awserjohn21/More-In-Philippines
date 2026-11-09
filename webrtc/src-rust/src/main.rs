@@ -66,7 +66,7 @@ use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
 use crate::components::api::notifications::{
-    get_unread_count, list_notifications, mark_notification_read,
+    get_unread_count, list_notifications, mark_all_notifications_read, mark_notification_read,
 };
 use crate::components::api::presence::lawyer_heartbeat;
 use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
@@ -977,6 +977,7 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_notifications))
                             .route("/unread_count", web::get().to(get_unread_count))
+                            .route("/read_all", web::post().to(mark_all_notifications_read))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
                     )
                     // Files handed over in a room's Documents tab. Upload and list are open to

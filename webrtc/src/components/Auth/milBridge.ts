@@ -226,45 +226,6 @@ export function isAppOrigin(origin: string): boolean {
   return APP_ORIGINS.has(origin);
 }
 
-/** A pro bono decision for the app to tell the client about in the lawyer's chat. */
-export type AppDecisionMessage = {
-  clientNpub: string;
-  status: "approved" | "rejected";
-  lawyerId: number;
-  notes: string | null;
-};
-
-let decisionRequestId = 0;
-
-/**
- * Asks the MoreInLaw app to send a decision message from the lawyer's chat, because a sign-in from
- * the app keeps no key in this page. Null outside the app's frame. The app writes the text itself
- * from these fields, so this page can never make it send words of its own.
- */
-export function requestAppDecisionMessage(message: AppDecisionMessage, timeoutMs: number): Promise<boolean> | null {
-  if (window.self === window.top) return null;
-  const id = ++decisionRequestId;
-  return new Promise((resolve) => {
-    const finish = (ok: boolean) => {
-      clearTimeout(timer);
-      window.removeEventListener("message", onResult);
-      resolve(ok);
-    };
-    const onResult = (ev: MessageEvent) => {
-      if (ev.source !== window.parent || !isAppOrigin(ev.origin)) return;
-      if (ev.data?.type !== "vd-send-decision-message-result" || ev.data.id !== id) return;
-      finish(ev.data.ok === true);
-    };
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    window.addEventListener("message", onResult);
-    // After a reload this page no longer knows which app origin framed it; a post to the wrong
-    // origin is dropped by the browser, so only the real parent receives it.
-    for (const origin of APP_ORIGINS) {
-      window.parent.postMessage({ type: "vd-send-decision-message", id, ...message }, origin);
-    }
-  });
-}
-
 // `ApiError` bodies are `{ error, code }`; reading only `message` lost the server's sentence and
 // left the app with axios's generic status-code text. `code` lets the app tell "no account" apart.
 export function bridgeErrorReply(err: unknown): { detail: string; code?: string } {

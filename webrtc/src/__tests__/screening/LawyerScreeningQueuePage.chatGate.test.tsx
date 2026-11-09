@@ -22,7 +22,6 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
   convertToHex: jest.fn(() => "deadbeef"),
   fetchMetadata: jest.fn(() => Promise.resolve(null)),
 }));
-jest.mock("../../components/Screening/decisionMessage", () => ({ __esModule: true, sendDecisionMessage: jest.fn() }));
 jest.mock("../../components/Chat/chatGate", () => ({ __esModule: true, setChatAllowed: jest.fn() }));
 
 const NPUB = "npub1testapplicant000000000000000000000000000000000000000000";

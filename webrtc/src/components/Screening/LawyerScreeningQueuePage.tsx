@@ -24,7 +24,6 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import {
@@ -55,45 +54,9 @@ import { downloadBlob } from "../Utils/downloadFile";
 import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 import { usePageTitle } from "../Chat/unreadTitle";
-import { sendDecisionMessage, type DecisionMessage } from "./decisionMessage";
 import { setChatAllowed } from "../Chat/chatGate";
 
 type QueueFilter = ScreeningStatus | "all";
-
-type ClientMessage = { state: "sending" | "sent" | "failed"; message: DecisionMessage };
-
-function ClientMessageStatus({ entry, onRetry }: { entry: ClientMessage; onRetry: () => void }) {
-  if (entry.state === "sending") {
-    return (
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <CircularProgress size={14} />
-        <Typography variant="body2" color="text.secondary">
-          Messaging client…
-        </Typography>
-      </Stack>
-    );
-  }
-  if (entry.state === "sent") {
-    return (
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <CheckCircleRoundedIcon color="success" sx={{ fontSize: 16 }} />
-        <Typography variant="body2">Client messaged</Typography>
-      </Stack>
-    );
-  }
-  return (
-    <Alert
-      severity="warning"
-      action={
-        <Button color="inherit" size="small" onClick={onRetry} sx={{ whiteSpace: "nowrap", minHeight: 44 }}>
-          Message client
-        </Button>
-      }
-    >
-      {entry.message.status === "approved" ? "Approved" : "Rejected"}, but the client wasn’t messaged.
-    </Alert>
-  );
-}
 
 /** Allow chat / Close chat for one client: a pro bono client only reads until the lawyer allows it. */
 function ChatGateRow({ allowed, busy, onToggle }: { allowed: boolean; busy: boolean; onToggle: () => void }) {
@@ -224,14 +187,6 @@ export default function LawyerScreeningQueuePage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
   const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});
-  const [messageByKey, setMessageByKey] = useState<Record<string, ClientMessage>>({});
-
-  const messageClient = (key: string, message: DecisionMessage) => {
-    setMessageByKey((prev) => ({ ...prev, [key]: { state: "sending", message } }));
-    void sendDecisionMessage(message).then((ok) =>
-      setMessageByKey((prev) => ({ ...prev, [key]: { state: ok ? "sent" : "failed", message } })),
-    );
-  };
 
   // Per client, not per row: several requests from one client share one chat.
   const [chatAllowedByNpub, setChatAllowedByNpub] = useState<Record<string, boolean>>({});
@@ -253,18 +208,6 @@ export default function LawyerScreeningQueuePage() {
     }
   };
 
-  const sendingAny = Object.values(messageByKey).some((m) => m.state === "sending");
-  useEffect(() => {
-    if (!sendingAny) return;
-    // Only a reload or a closed tab loses a message still waiting on the client's chat: the send
-    // is not tied to this page, so moving elsewhere in the app lets it finish.
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [sendingAny]);
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
     page: 0,
     pageSize: 10,
@@ -356,12 +299,7 @@ export default function LawyerScreeningQueuePage() {
   }, [items]);
 
   const filteredItems = useMemo(() => {
-    // A row just decided keeps its place until the page reloads: its chat message status shows
-    // only on the row, and leaving the Pending list would hide whether the client was told.
-    const statusFiltered =
-      activeFilter === "all"
-        ? items
-        : items.filter((item) => item.status === activeFilter || messageByKey[item.key]);
+    const statusFiltered = activeFilter === "all" ? items : items.filter((item) => item.status === activeFilter);
 
     const query = searchQuery.trim().toLowerCase();
     if (!query) return statusFiltered;
@@ -379,7 +317,7 @@ export default function LawyerScreeningQueuePage() {
 
       return haystack.includes(query);
     });
-  }, [activeFilter, items, searchQuery, namesByNpub, messageByKey]);
+  }, [activeFilter, items, searchQuery, namesByNpub]);
 
   const openDocument = async (row: QueueRow, fileKey: string) => {
     setOpeningKey(row.key);
@@ -489,15 +427,6 @@ export default function LawyerScreeningQueuePage() {
           ...prev,
           [row.key]: updated.reviewer_notes ?? reviewerNotes,
         }));
-        // After the decision is saved, never before: a client must not hear of one that failed.
-        if (row.clientNpub) {
-          messageClient(row.key, {
-            clientNpub: row.clientNpub,
-            status,
-            lawyerId: updated.lawyer_id,
-            notes: updated.reviewer_notes ?? null,
-          });
-        }
         // Straight to the downloads: the form is removed shortly after this decision.
         if (status === "approved") setFormKey(row.key);
       }
@@ -681,11 +610,9 @@ export default function LawyerScreeningQueuePage() {
           const isProcessing = processingKey === row.key;
           const isOpening = openingKey === row.key;
           const notes = notesByKey[row.key] ?? row.reviewerNotes ?? "";
-          const sent = messageByKey[row.key];
 
           return (
-            <Stack spacing={0.75} sx={{ width: "100%", py: sent || row.clientNpub ? 0.75 : 0 }}>
-            {sent && <ClientMessageStatus entry={sent} onRetry={() => messageClient(row.key, sent.message)} />}
+            <Stack spacing={0.75} sx={{ width: "100%", py: row.clientNpub ? 0.75 : 0 }}>
             {row.clientNpub && (
               <ChatGateRow
                 allowed={chatAllowedFor(row)}
@@ -733,9 +660,8 @@ export default function LawyerScreeningQueuePage() {
         },
       },
     ],
-    // `messageClient` is recreated each render but only sets state, so a stale one is harmless.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, messageByKey, chatAllowedByNpub, chatBusyNpub],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, chatAllowedByNpub, chatBusyNpub],
   );
 
   return (
@@ -984,13 +910,6 @@ export default function LawyerScreeningQueuePage() {
                           allowed={chatAllowedFor(item)}
                           busy={chatBusyNpub === item.clientNpub}
                           onToggle={() => void toggleChat(item)}
-                        />
-                      )}
-
-                      {messageByKey[item.key] && (
-                        <ClientMessageStatus
-                          entry={messageByKey[item.key]}
-                          onRetry={() => messageClient(item.key, messageByKey[item.key].message)}
                         />
                       )}
 
