@@ -146,6 +146,14 @@ class ManualDeploys(unittest.TestCase):
         self.assertIn("another deploy is running", runs[0].error)
         self.assertIsNotNone(runs[0].ended)
 
+    def test_a_deploy_that_skipped_ci_says_so_in_who_asked(self):
+        runs = parse_runs([
+            sysd("2026-11-06T11:00:00+08:00", M_START),
+            rec("2026-11-06T11:00:01+08:00", f"==> deploying {SHA} by hand for dev3, CI check skipped",
+                ident="manual-deploy-test.sh"),
+        ], unit=MANUAL)
+        self.assertEqual(runs[0].by, "dev3, CI check skipped")
+
     def test_the_timers_runs_have_no_by(self):
         runs = parse_runs([sysd("2026-10-30T09:00:00+08:00", START),
                            rec("2026-10-30T09:00:01+08:00", f"==> new commit on main: {SHA}")])
