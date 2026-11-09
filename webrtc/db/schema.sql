@@ -1490,6 +1490,14 @@ COPY public.lawyer_time_slots (id, lawyer_id, client_id, start_time, end_time, s
 
 
 --
+-- Data for Name: notifications; Type: TABLE DATA; Schema: public; Owner: test_user
+--
+
+COPY public.notifications (id, recipient_user_id, notif_type, title, body, reference_id, created_at, read_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: persona_tab_permissions; Type: TABLE DATA; Schema: public; Owner: test_user
 --
 
