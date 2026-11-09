@@ -26,6 +26,9 @@ use tracing::{error, info};
 
 use crate::components::api::lawyer_onboarding::{read_evidence, sniff_evidence_type};
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::brand_icon::{
+    display_logo, tile_ink_token, BrandColors, ThemeMode,
+};
 use crate::components::services::evidence_keys::{
     encrypt_object, generate_file_key, service_keys, wrap_for_storage,
 };
@@ -741,6 +744,28 @@ fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
     STANDARD.decode(payload).ok()
 }
 
+/// The logo to stamp. A Host's icon is a shape on a clear canvas, which would vanish on a white
+/// page, so it is stamped drawn on its light-mode tile, in the colour chosen for light mode.
+fn stamp_logo(
+    logo_data_url: Option<&str>,
+    kind: &str,
+    bg_token: Option<&str>,
+    ink_token: Option<&str>,
+    colors: &BrandColors,
+) -> Option<Vec<u8>> {
+    let bytes = data_url_bytes(logo_data_url?)?;
+    let (_, bytes) = display_logo(
+        kind,
+        "image/png".into(),
+        bytes,
+        bg_token,
+        ink_token,
+        colors,
+        ThemeMode::Light,
+    );
+    Some(bytes)
+}
+
 async fn issue(
     pool: &PgPool,
     user_id: i32,
@@ -771,12 +796,33 @@ async fn issue(
         return Ok(Outcome::Skipped);
     };
 
-    let branding: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT product_name, logo_data_url FROM host_branding WHERE id = 1")
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| format!("loading branding: {e}"))?;
-    let (name, logo) = branding.unwrap_or_default();
+    #[allow(clippy::type_complexity)]
+    let branding: Option<(
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT product_name, logo_data_url, logo_kind, accent_color, sidebar_color,
+                highlight_color, icon_tile_bg, icon_tile_ink, icon_ink_light, icon_ink_dark
+         FROM host_branding WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("loading branding: {e}"))?;
+    let (name, logo, logo_kind, accent, sidebar, highlight, tile_bg, tile_ink, ink_light, ink_dark) =
+        branding.unwrap_or_default();
+    let colors = BrandColors {
+        accent: accent.as_deref(),
+        sidebar: sidebar.as_deref(),
+        highlight: highlight.as_deref(),
+    };
     let product_name = name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_PRODUCT_NAME.to_string());
@@ -799,7 +845,17 @@ async fn issue(
     .map_err(|e| e.to_string())?;
     let spec = std::sync::Arc::new(StampSpec {
         footer: footer_text(&product_name, date, &reviewed_hash),
-        logo: logo.as_deref().and_then(data_url_bytes),
+        logo: stamp_logo(
+            logo.as_deref(),
+            &logo_kind,
+            tile_bg.as_deref(),
+            tile_ink_token(
+                tile_ink.as_deref(),
+                ink_light.as_deref(),
+                ink_dark.as_deref(),
+            ),
+            &colors,
+        ),
         product_name,
         qr_text,
     });
@@ -927,6 +983,42 @@ mod tests {
     fn logo_png() -> Vec<u8> {
         let img = RgbaImage::from_fn(60, 40, |_, _| Rgba([200, 0, 0, 255]));
         encode(&DynamicImage::ImageRgba8(img), ImageFormat::Png)
+    }
+
+    #[test]
+    fn an_icon_is_stamped_drawn_on_its_tile_not_raw() {
+        use base64::engine::general_purpose::STANDARD;
+        let transparent_white = encode(
+            &DynamicImage::ImageRgba8(RgbaImage::from_fn(40, 40, |x, y| {
+                let inside = (10..30).contains(&x) && (10..30).contains(&y);
+                Rgba([255, 255, 255, if inside { 255 } else { 0 }])
+            })),
+            ImageFormat::Png,
+        );
+        let url = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(&transparent_white)
+        );
+        let colors = BrandColors {
+            accent: Some("#1f6f78"),
+            sidebar: None,
+            highlight: None,
+        };
+
+        let raw = stamp_logo(Some(&url), "image", None, None, &colors).unwrap();
+        assert_eq!(raw, transparent_white);
+
+        let drawn = stamp_logo(Some(&url), "icon", None, None, &colors).unwrap();
+        let px = image::load_from_memory(&drawn).unwrap().to_rgba8();
+        assert_eq!(px.get_pixel(1, 1).0, [0x1f, 0x6f, 0x78, 255]);
+        assert!(stamp_logo(None, "icon", None, None, &colors).is_none());
+
+        // The stamp uses the ink the Host chose for light mode, not only white or black.
+        let chosen =
+            stamp_logo(Some(&url), "icon", Some("white"), Some("accent"), &colors).unwrap();
+        let px = image::load_from_memory(&chosen).unwrap().to_rgba8();
+        assert_eq!(px.get_pixel(1, 1).0, [255, 255, 255, 255]);
+        assert_eq!(px.get_pixel(256, 256).0, [0x1f, 0x6f, 0x78, 255]);
     }
 
     #[test]
