@@ -6,11 +6,14 @@
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
 #
 # Usage:
-#   webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>
+#   webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] [--skip-ci] <commit-id>
 #
 #   --repo       the gitworkshop repository, the team's by default
 #   --no-chunks  skip the upload of the chunks MoreInLaw - Offline's drafting
 #                helper searches
+#   --skip-ci    deploy without a green ngit-ci result: only for a maintainer's
+#                deliberate choice (the deploy monitor's "Deploy even if CI
+#                isn't green"), never for the automatic deploy
 #
 # Before anything is built it refuses a commit that is not on gitworkshop's
 # main, or whose ngit-ci result is not green, or a Google sign-in that has
@@ -32,16 +35,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/deploy-lib.sh"
 CHUNK_BUCKET="${CHUNK_BUCKET:-moreinlaw-chunk}"
 CHUNKED_SOURCE=(webrtc/src-rust/src webrtc/src webrtc/code-chunker webrtc/scripts/chunker.sh)
 
-repo="$TEAM_REPO" chunks=1
+repo="$TEAM_REPO" chunks=1 skip_ci=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) [[ $# -ge 2 ]] || die "--repo needs a value"; repo="$2"; shift 2 ;;
     --no-chunks) chunks=0; shift ;;
+    --skip-ci) skip_ci=1; shift ;;
     -*) die "unknown option $1" ;;
     *) break ;;
   esac
 done
-[[ $# -eq 1 ]] || die "usage: deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>"
+[[ $# -eq 1 ]] || die "usage: deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] [--skip-ci] <commit-id>"
 require_commit_id "$1"
 require_tools git gcloud docker ngit jq
 require_sign_in
@@ -63,10 +67,14 @@ clone_gitworkshop "$repo" "$WORK/src"
 cd "$WORK/src"
 
 sha=$(commit_on_main "$1" "$repo") || exit 1
-say "checking ngit-ci's result for $sha"
-# Exit 3, not die's 1: auto-deploy-test.sh tries again later on this one.
-ngit ci status "$sha" --require-ci-trust maintainer-directed ||
-  { echo "$PROG: ngit-ci has no green result for $sha from a maintainer-directed run; nothing was deployed" >&2; exit 3; }
+if [[ $skip_ci -eq 1 ]]; then
+  say "skipping the CI check (asked by hand)"
+else
+  say "checking ngit-ci's result for $sha"
+  # Exit 3, not die's 1: auto-deploy-test.sh tries again later on this one.
+  ngit ci status "$sha" --require-ci-trust maintainer-directed ||
+    { echo "$PROG: ngit-ci has no green result for $sha from a maintainer-directed run; nothing was deployed" >&2; exit 3; }
+fi
 
 git checkout -q --detach "$sha"
 label=$(release_label "$sha") || exit 1
