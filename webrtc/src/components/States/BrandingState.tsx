@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import api from "../Utils/apiClient";
+import type { IconInkToken, TileBgToken, TileInkChoice } from "../Utils/brandIcon";
 
 /** Mirrors the backend `HostBrandingResponse`. `null` on a field means "built-in default". */
 export interface HostBranding {
@@ -17,6 +18,15 @@ export interface HostBranding {
   privacy_org_address: string | null;
   privacy_contact_name: string | null;
   privacy_contact_email: string | null;
+  /** How `logo_data_url` is drawn: as uploaded, or as an icon recoloured by the Host's choices. */
+  logo_kind: "image" | "icon";
+  /** The logo shown outside the app: tile colour (`null` is the accent) and which of the two icon
+   *  colours below it uses (`null` is the dark-surface one). */
+  icon_tile_bg: TileBgToken | null;
+  icon_tile_ink: TileInkChoice | null;
+  /** The icon's colour on light and on dark surfaces; `null` or `auto` is white or black by contrast. */
+  icon_ink_light: IconInkToken | null;
+  icon_ink_dark: IconInkToken | null;
 }
 
 export const EMPTY_BRANDING: HostBranding = {
@@ -33,6 +43,11 @@ export const EMPTY_BRANDING: HostBranding = {
   privacy_org_address: null,
   privacy_contact_name: null,
   privacy_contact_email: null,
+  logo_kind: "image",
+  icon_tile_bg: null,
+  icon_tile_ink: null,
+  icon_ink_light: null,
+  icon_ink_dark: null,
 };
 
 /** The name shown wherever branding has not been set. */

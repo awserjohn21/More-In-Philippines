@@ -145,6 +145,18 @@ t_ci_not_green_exits_with_its_own_code() {
   [[ $status == 3 ]] || fail "exit $status: $(cat "$T/out")"
 }
 
+# The deploy monitor's "Deploy even if CI isn't green" box.
+t_skip_ci_deploys_without_asking_ngit() {
+  FAKE_CI_EXIT=1 deploy --no-chunks --skip-ci "$MAIN" || { fail "exit $?: $(cat "$T/out")"; return; }
+  ! called "ngit ci status" || { fail "asked ngit: $(calls)"; return; }
+  grep -q "^==> skipping the CI check (asked by hand)" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_skip_ci_still_refuses_a_commit_not_on_main() {
+  if deploy --no-chunks --skip-ci "$SIDE"; then fail "deployed a commit that never reached main"; return; fi
+  nothing_shipped
+}
+
 t_other_refusals_do_not_use_the_ci_code() {
   local status=0
   deploy --no-chunks "$SIDE" || status=$?

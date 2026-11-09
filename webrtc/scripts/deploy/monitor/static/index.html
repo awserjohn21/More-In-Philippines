@@ -273,6 +273,9 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .rows > li.with-act > .btn { margin: 10px 16px 0 0; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
 .dialog-error { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-border); border-radius: 6px; background: var(--danger-subtle); color: var(--fg); }
+.check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--fg); font-weight: 600; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--danger-em); }
+.check-note { margin: 4px 0 0 24px !important; font-size: 12px; }
 .cmd { display: flex; gap: 8px; align-items: stretch; margin: 8px 0; }
 .cmd input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-subtle); color: var(--fg); font: 12px/1.5 var(--mono); }
 
@@ -538,7 +541,7 @@ function runMeta(r) {
   const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
   const cancelled = cancelledBy(r);
   return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}${
-    cancelled ? ` · cancel asked by ${people(cancelled)}` : ""}`;
+    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? ", waits for the jobs to start" : ""}` : ""}`;
 }
 function runWhen(r) {
   if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
@@ -569,6 +572,7 @@ function deployIds() {
 // it hands the request to a helper on the mini PC (see README.md).
 const canAct = () => !!(state && state.actions && state.actions.enabled);
 const FULL_SHA = /^[0-9a-f]{40}$/;
+const cancelWaits = (r) => r.state === "running" && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
 const cancelledBy = (r) => (state && state.actions && state.actions.cancelled && state.actions.cancelled[r.id]) || null;
 
 // crypto.subtle exists only on HTTPS or localhost, and this page is plain http://serverlan.local.
@@ -666,12 +670,21 @@ const ACTIONS = {
     const d = (state.deploys || []).find((x) => x.sha === sha);
     const subject = isHead ? state.main.subject : d && d.subject;
     const typical = state.pipeline && state.pipeline.typical;
+    const ci = isHead && state.main.ci ? state.main.ci.state : null;
+    const ciNote = ci && ci !== "success" ? {failure: "CI failed on this commit.", running: "CI is still running on this commit."}[ci] || "This commit has no green CI result yet." : null;
     openConfirm({title: "Deploy to the test server?", go: "Deploy to test",
       body: `<p><span class="mono">${esc(sha.slice(0, 8))}</span>${subject ? ` <strong>${esc(subject)}</strong>` : ""}</p>
         <p>The mini PC builds this commit and rolls it out exactly as the auto deploy does: database backed up, migrated, then rolled,
-        and rolled back if unhealthy${typical ? `; about ${dur(typical.deploy_secs)}` : ""}. It refuses a commit whose CI is not green.</p>
-        ${isHead ? "" : "<p>This is not main's newest commit, so it takes the test server back. The database keeps any newer migrations, and the auto deploy moves forward again only when a new commit lands on main.</p>"}`,
-      run: async () => { await signedPost("deploy-test", {sha}); return `Deploy of ${sha.slice(0, 8)} sent; it shows on the Servers tab once it starts.`; }});
+        and rolled back if unhealthy${typical ? `; about ${dur(typical.deploy_secs)}` : ""}. Unless you tick the box below, it refuses a commit whose CI is not green.</p>
+        ${isHead ? "" : "<p>This is not main's newest commit, so it takes the test server back. The database keeps any newer migrations, and the auto deploy moves forward again only when a new commit lands on main.</p>"}
+        ${ciNote ? `<p><strong>${esc(ciNote)}</strong></p>` : ""}
+        <label class="check"><input type="checkbox" id="skip-ci"> Deploy even if CI isn't green</label>
+        <p class="check-note">Skips the CI check for this deploy only. A failed health check still rolls the server back, but the database migrations will already have run.</p>`,
+      run: async () => {
+        const skip = $("skip-ci").checked;
+        await signedPost("deploy-test", {sha, skip_ci: skip});
+        return `Deploy of ${sha.slice(0, 8)} sent${skip ? ", CI check skipped" : ""}; it shows on the Servers tab once it starts.`;
+      }});
   },
   prod(el) {
     const sha = el.dataset.sha;
@@ -917,7 +930,7 @@ function renderRun() {
   }
   $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
       r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger") : ""}</div>
-    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}.</p>` : ""}
+    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? ". It waits for the run's jobs to start, then stops them" : ""}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
       <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>

@@ -39,7 +39,9 @@ cancel_run() {
     { echo "$PROG: could not look inside $CONTAINER for CI run ${run:0:8}"; return 1; }
   pids=$(grep -E '^[0-9]+$' <<<"$pids" || true)
   case $(grep -c . <<<"$pids") in
-    0) echo "$PROG: no running act for CI run ${run:0:8}; it had already ended" ;;
+    # Also before act starts: a run spends minutes cloning first. The monitor sends
+    # the cancel again once act's log appears.
+    0) echo "$PROG: no running act for CI run ${run:0:8}; it ended, or its jobs have not started" ;;
     # Through sh: the coordinator has no kill binary, only the shell's builtin
     # ("executable file not found" on 2026-11-06, when the run went on).
     1) if "$DOCKER" exec "$CONTAINER" sh -c 'kill -INT "$1"' sh "$pids"; then

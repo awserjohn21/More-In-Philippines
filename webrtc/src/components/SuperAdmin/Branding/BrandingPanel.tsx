@@ -1,9 +1,12 @@
 // Branding: the Host sets this deployment's name, welcome line, colours and brand mark. When it
 // goes wrong the Host sees a preview that doesn't match the saved app, colours that didn't stick
-// after "Save for everyone", or a logo refused as too large or the wrong type.
+// after "Save for everyone", a logo refused as too large or the wrong type, or an uploaded icon
+// refused for not being transparent, or a "bad design" warning on an icon. An uploaded logo is
+// shown as is, unless "Recolour as an icon" is on: then an SVG or transparent PNG gets its colour
+// on light and on dark surfaces, and the one logo shown outside the app is previewed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, CircularProgress, Collapse, Stack, TextField, ToggleButton,
+  Alert, Box, Button, Card, CircularProgress, Collapse, FormControlLabel, Stack, Switch, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
 import { ThemeProvider, alpha, getContrastRatio } from "@mui/material/styles";
@@ -23,6 +26,11 @@ import { HostPageHeader, SaveBar, StatusPill } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
+import {
+  ICON_NOT_TRANSPARENT, pngHasTransparentBackground, svgFileToPngDataUrl,
+  type IconInkToken, type TileBgToken, type TileInkChoice,
+} from "../../Utils/brandIcon";
+import IconLogoColours from "./IconLogoColours";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 import BrandingHelper from "./BrandingHelper";
 import BrandLogoImage from "../../Misc/BrandLogoImage";
@@ -218,6 +226,11 @@ interface BrandingFields {
   privacyOrgAddress: string;
   privacyContactName: string;
   privacyContactEmail: string;
+  logoKind: "image" | "icon";
+  iconTileBg: TileBgToken | "";
+  iconTileInk: TileInkChoice | "";
+  iconInkLight: IconInkToken | "";
+  iconInkDark: IconInkToken | "";
 }
 
 const fieldsOf = (b: HostBranding): BrandingFields => ({
@@ -233,7 +246,22 @@ const fieldsOf = (b: HostBranding): BrandingFields => ({
   privacyOrgAddress: b.privacy_org_address ?? "",
   privacyContactName: b.privacy_contact_name ?? "",
   privacyContactEmail: b.privacy_contact_email ?? "",
+  logoKind: b.logo_data_url && b.logo_kind === "icon" ? "icon" : "image",
+  iconTileBg: b.icon_tile_bg ?? "",
+  iconTileInk: b.icon_tile_ink ?? "",
+  iconInkLight: b.icon_ink_light ?? "",
+  iconInkDark: b.icon_ink_dark ?? "",
 });
+
+const readAsDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("unreadable")));
+    reader.onerror = () => reject(new Error("unreadable"));
+    reader.readAsDataURL(file);
+  });
+
+const dataUrlBytes = (url: string) => Math.floor(((url.length - url.indexOf(",") - 1) * 3) / 4);
 
 /** Same shape the server enforces: one '@', a local part, a dotted domain, no whitespace. */
 const PRIVACY_EMAIL = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
@@ -264,6 +292,14 @@ function BrandingPanel() {
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
   const [bannerImage, setBannerImage] = useState<string | null>(null);
+  /** Whether the uploaded logo is a recolourable icon (stored as a PNG) rather than a picture. */
+  const [logoAsIcon, setLogoAsIcon] = useState(false);
+  /** The upload as it was before "Recolour as an icon" turned it into a PNG, to switch back to. */
+  const [logoBeforeIcon, setLogoBeforeIcon] = useState<string | null>(null);
+  const [iconTileBg, setIconTileBg] = useState<TileBgToken | "">("");
+  const [iconTileInk, setIconTileInk] = useState<TileInkChoice | "">("");
+  const [iconInkLight, setIconInkLight] = useState<IconInkToken | "">("");
+  const [iconInkDark, setIconInkDark] = useState<IconInkToken | "">("");
   const [privacyOrgName, setPrivacyOrgName] = useState("");
   const [privacyOrgAddress, setPrivacyOrgAddress] = useState("");
   const [privacyContactName, setPrivacyContactName] = useState("");
@@ -287,6 +323,12 @@ function BrandingPanel() {
     setIconKey(f.iconKey);
     setLogo(f.logo);
     setBannerImage(f.bannerImage);
+    setLogoAsIcon(!!f.logo && f.logoKind === "icon");
+    setLogoBeforeIcon(null);
+    setIconTileBg(f.iconTileBg);
+    setIconTileInk(f.iconTileInk);
+    setIconInkLight(f.iconInkLight);
+    setIconInkDark(f.iconInkDark);
     setPrivacyOrgName(f.privacyOrgName);
     setPrivacyOrgAddress(f.privacyOrgAddress);
     setPrivacyContactName(f.privacyContactName);
@@ -320,14 +362,15 @@ function BrandingPanel() {
     return () => { cancelled = true; };
   }, [hydrate]);
 
-  const previewTheme = useMemo(
-    () => applyBranding(previewMode === "dark" ? darkTheme : lightTheme, {
-      accent_color: accent,
-      sidebar_color: sidebar,
-      highlight_color: highlight,
-    }),
-    [previewMode, accent, sidebar, highlight],
+  const lightPreviewTheme = useMemo(
+    () => applyBranding(lightTheme, { accent_color: accent, sidebar_color: sidebar, highlight_color: highlight }),
+    [accent, sidebar, highlight],
   );
+  const darkPreviewTheme = useMemo(
+    () => applyBranding(darkTheme, { accent_color: accent, sidebar_color: sidebar, highlight_color: highlight }),
+    [accent, sidebar, highlight],
+  );
+  const previewTheme = previewMode === "dark" ? darkPreviewTheme : lightPreviewTheme;
 
   const selection = { accent, sidebar, highlight };
   const activePalette = matchPalette(selection);
@@ -339,6 +382,8 @@ function BrandingPanel() {
   const current: BrandingFields = {
     productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
     privacyOrgName, privacyOrgAddress, privacyContactName, privacyContactEmail,
+    logoKind: logo && logoAsIcon ? "icon" : "image",
+    iconTileBg, iconTileInk, iconInkLight, iconInkDark,
   };
   const privacyEmailInvalid = privacyContactEmail.trim() !== "" && !PRIVACY_EMAIL.test(privacyContactEmail.trim());
   const dirty = saved !== null && (Object.keys(current) as (keyof BrandingFields)[]).some((k) => current[k] !== saved[k]);
@@ -346,7 +391,58 @@ function BrandingPanel() {
   const buttonRatio = getContrastRatio(previewTheme.palette.primary.main, previewTheme.palette.primary.contrastText);
   const readable = buttonRatio >= READABLE_RATIO;
 
+  /** An icon is stored as a PNG: an SVG is drawn to one here, and a PNG must have a clear canvas,
+   *  because the app recolours it through its transparency. */
+  const iconFromFile = async (file: File): Promise<string | null> => {
+    if (file.type !== "image/svg+xml" && file.type !== "image/png") {
+      showAlert("Only an SVG, or a PNG with a transparent background, can be recoloured.", "warning");
+      return null;
+    }
+    try {
+      let dataUrl: string;
+      if (file.type === "image/svg+xml") {
+        dataUrl = await svgFileToPngDataUrl(file);
+      } else {
+        dataUrl = await readAsDataUrl(file);
+        if (!(await pngHasTransparentBackground(dataUrl))) {
+          showAlert(ICON_NOT_TRANSPARENT, "warning");
+          return null;
+        }
+      }
+      if (dataUrlBytes(dataUrl) > MAX_LOGO_BYTES) {
+        showAlert(`The icon must be smaller than ${MAX_LOGO_BYTES / 1024} KB.`, "warning");
+        return null;
+      }
+      return dataUrl;
+    } catch (err) {
+      showAlert(err instanceof Error && err.message !== "unreadable" ? err.message : "That file could not be read.", "warning");
+      return null;
+    }
+  };
+
+  const setRecolour = async (on: boolean) => {
+    if (!on) {
+      if (logoBeforeIcon) setLogo(logoBeforeIcon);
+      setLogoBeforeIcon(null);
+      setLogoAsIcon(false);
+      return;
+    }
+    if (!logo) return;
+    const [head, payload = ""] = logo.split(",");
+    const type = /^data:([^;]+)/.exec(head)?.[1] ?? "";
+    const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+    const icon = await iconFromFile(new File([bytes], "logo", { type }));
+    if (!icon) return;
+    setLogoBeforeIcon(logo);
+    setLogo(icon);
+    setLogoAsIcon(true);
+  };
+
   const onPickLogo = (file: File) => {
+    if (logoAsIcon) {
+      void iconFromFile(file).then((icon) => { if (icon) { setLogoBeforeIcon(null); setLogo(icon); } });
+      return;
+    }
     if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
       showAlert("The logo must be a PNG, JPEG, WebP or SVG image.", "warning");
       return;
@@ -397,6 +493,11 @@ function BrandingPanel() {
         highlight_color: highlight,
         icon_key: iconKey,
         logo_data_url: logo ?? "",
+        logo_kind: current.logoKind,
+        icon_tile_bg: iconTileBg,
+        icon_tile_ink: iconTileInk,
+        icon_ink_light: iconInkLight,
+        icon_ink_dark: iconInkDark,
         banner_image_data_url: bannerImage,
         privacy_org_name: privacyOrgName,
         privacy_org_address: privacyOrgAddress,
@@ -434,6 +535,7 @@ function BrandingPanel() {
       const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
+        logo_kind: "", icon_tile_bg: "", icon_tile_ink: "", icon_ink_light: "", icon_ink_dark: "",
         banner_headline: null, banner_image_data_url: null,
       });
       hydrate(data);
@@ -637,9 +739,9 @@ function BrandingPanel() {
                     aria-checked={chosen}
                     aria-label={label}
                     tabIndex={0}
-                    onClick={() => { setLogo(null); setIconKey(chosen ? "" : key); }}
+                    onClick={() => { setLogo(null); setLogoAsIcon(false); setIconKey(chosen ? "" : key); }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setLogo(null); setIconKey(chosen ? "" : key); }
+                      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setLogo(null); setLogoAsIcon(false); setIconKey(chosen ? "" : key); }
                     }}
                     sx={{
                       position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5,
@@ -710,7 +812,15 @@ function BrandingPanel() {
                     </Box>
                   ))}
                 </Stack>
-                <Button size="small" color="inherit" onClick={() => setLogo(null)} sx={{ mt: 0.75, textTransform: "none" }}>
+                <FormControlLabel
+                  sx={{ display: "flex", mt: 0.5, mx: 0 }}
+                  control={<Switch size="small" checked={logoAsIcon} onChange={(e) => void setRecolour(e.target.checked)} />}
+                  label="Recolour as an icon"
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                  A white icon on a transparent background (SVG or PNG) works best. It is recoloured for the logo shown outside the app.
+                </Typography>
+                <Button size="small" color="inherit" onClick={() => { setLogo(null); setLogoAsIcon(false); setLogoBeforeIcon(null); }} sx={{ mt: 0.75, textTransform: "none" }}>
                   Remove logo, use an icon
                 </Button>
               </Box>
@@ -719,6 +829,22 @@ function BrandingPanel() {
               Pick an icon, or upload or drop your logo: PNG, JPEG, WebP or SVG, up to {MAX_LOGO_BYTES / 1024} KB.
               A white logo gets a dark backing in light mode, a black logo a light one in dark mode.
             </Typography>
+
+            {logoAsIcon && logo && (
+              <IconLogoColours
+                logo={logo}
+                lightTheme={lightPreviewTheme}
+                darkTheme={darkPreviewTheme}
+                inkLight={iconInkLight}
+                setInkLight={setIconInkLight}
+                inkDark={iconInkDark}
+                setInkDark={setIconInkDark}
+                tileBg={iconTileBg}
+                setTileBg={setIconTileBg}
+                tileInk={iconTileInk}
+                setTileInk={setIconTileInk}
+              />
+            )}
           </Card>
 
           <Card sx={{ p: 2.25 }}>
