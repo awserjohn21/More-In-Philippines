@@ -54,6 +54,9 @@ advance_base() {
 on_remote() { git -C "$T/remote.git" show-ref --verify -q "refs/heads/$1"; }
 remote_tip() { git -C "$T/remote.git" rev-parse "refs/heads/$1"; }
 reject() { echo "refs/heads/$1" >"$T/reject"; }
+# The id the stub origin hands out for every opened pull request.
+PR_ID=0000000000000000000000000000000000000000000000000000000000000001
+sent_revision() { grep -qF "send origin/main-dev..$1 --in-reply-to $2 --force-pr --defaults" "$T/ngit.log"; }
 
 t_push_refuses_on_a_pr_branch() {
   install_guard; w switch -q -c pr/x; commit
@@ -141,7 +144,56 @@ t_push_second_commit_updates_both() {
   own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
   commit; pr push || fail "$(cat "$T/out")"
   [[ "$(remote_tip dev4)" == "$(w rev-parse HEAD)" ]] || fail "own branch behind"
-  [[ "$(remote_tip pr/dev4-20261103)" == "$(w rev-parse HEAD)" ]] || fail "pr branch behind"
+  sent_revision pr/dev4-20261103 "$PR_ID" || fail "no revision sent: $(cat "$T/ngit.log")"
+}
+
+t_push_open_twin_sends_a_revision_not_a_push() {
+  own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
+  local first; first="$(remote_tip pr/dev4-20261103)"
+  commit; pr push || fail "$(cat "$T/out")"
+  [[ "$(remote_tip pr/dev4-20261103)" == "$first" ]] || fail "the twin was pushed, which lets ngit open a duplicate"
+  [[ "$(w rev-parse pr/dev4-20261103)" == "$(w rev-parse HEAD)" ]] || fail "local twin not at HEAD"
+}
+
+t_push_open_twin_without_saved_id_refuses() {
+  own; w branch pr/dev4; w push -q origin pr/dev4
+  local before; before="$(w rev-parse HEAD)"; commit
+  refused 1 push
+  grep -q "git config branch.pr/dev4.nostr-pr" "$T/out" || fail "no hint: $(cat "$T/out")"
+  [[ "$(remote_tip dev4 2>/dev/null)" != "$(w rev-parse HEAD)" ]] || fail "own branch pushed"
+  grep -q "^send" "$T/ngit.log" 2>/dev/null && fail "a revision was sent"
+  return 0
+}
+
+t_push_stops_when_a_duplicate_appears() {
+  own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
+  # The second listing, taken after the send, shows a pull request the first did not.
+  cat >"$T/ngit" <<STUB
+#!/bin/sh
+printf '%s\\n' "\$*" >>"$T/ngit.log"
+case "\$*" in "pr list"*)
+  n=\$(cat "$T/lists" 2>/dev/null || echo 0); echo \$((n + 1)) >"$T/lists"
+  [ "\$n" = 1 ] && echo '[{"id": "nevent1dupdupdup", "status": "open"}]' || echo '[]' ;;
+esac
+STUB
+  commit; refused 1 push
+  grep -qF 'ngit pr close nevent1dupdupdup --reason "duplicate of '"$PR_ID"'"' "$T/out" || fail "no close command: $(cat "$T/out")"
+  grep -q "^pr close" "$T/ngit.log" && fail "pr.sh closed a pull request itself"
+  return 0
+}
+
+t_push_ignores_a_relay_hint_that_changed() {
+  own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
+  local same="nevent1qqsqugshxf5wggwpxg72fr8phy8fzxtu08d7nxu0gh9ektqekhwfh"
+  cat >"$T/ngit" <<STUB
+#!/bin/sh
+printf '%s\\n' "\$*" >>"$T/ngit.log"
+case "\$*" in "pr list"*)
+  n=\$(cat "$T/lists" 2>/dev/null || echo 0); echo \$((n + 1)) >"$T/lists"
+  [ "\$n" = 1 ] && echo '[{"id": "${same}dqpzaaaa"}]' || echo '[{"id": "${same}dqpzbbbb"}]' ;;
+esac
+STUB
+  commit; pr push || fail "same pull request taken for a new one: $(cat "$T/out")"
 }
 
 t_push_sends_nothing_else() {
@@ -180,7 +232,7 @@ t_push_force_moves_both_branches() {
   w commit -q --amend --allow-empty -m "amended"
   pr push --force || fail "$(cat "$T/out")"
   [[ "$(remote_tip dev4)" == "$(w rev-parse HEAD)" ]] || fail "own branch did not move"
-  [[ "$(remote_tip pr/dev4-20261103)" == "$(w rev-parse HEAD)" ]] || fail "pr branch did not move"
+  sent_revision pr/dev4-20261103 "$PR_ID" || fail "no revision sent: $(cat "$T/ngit.log")"
 }
 
 t_push_force_refuses_when_remote_moved() {
@@ -201,7 +253,7 @@ local_branch() { w show-ref --verify -q "refs/heads/$1"; }
 t_push_keeps_an_open_pr_branch() {
   own; pr push "${OPEN[@]}" || fail "$(cat "$T/out")"
   commit; PR_TODAY=20261104 pr push || fail "$(cat "$T/out")"
-  [[ "$(remote_tip pr/dev4-20261103)" == "$(w rev-parse HEAD)" ]] || fail "open twin not updated"
+  sent_revision pr/dev4-20261103 "$PR_ID" || fail "open twin not updated: $(cat "$T/ngit.log")"
   on_remote pr/dev4-20261104 && fail "a second twin was made for an open pull request"
   return 0
 }
@@ -229,9 +281,9 @@ t_push_same_day_after_a_merge_adds_a_suffix() {
 }
 
 t_push_continues_an_open_undated_twin() {
-  own; w branch pr/dev4; w push -q origin pr/dev4
+  own; w branch pr/dev4; w push -q origin pr/dev4; w config branch.pr/dev4.nostr-pr abc
   commit; pr push || fail "$(cat "$T/out")"
-  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "undated twin not updated"
+  sent_revision pr/dev4 abc || fail "undated twin not updated: $(cat "$T/ngit.log")"
   on_remote pr/dev4-20261103 && fail "a dated twin was made for an open pull request"
   return 0
 }
