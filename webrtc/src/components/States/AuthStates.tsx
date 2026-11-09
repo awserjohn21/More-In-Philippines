@@ -4,6 +4,14 @@ import { LoginType, RegisterType, IdType, ProfileType, TokenType, AffidavitType,
 import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
 
+/** The signed-in user's own profile picture URL. The top bars live in a layout that mounts once and
+ * reads the profile only then, so Settings writes here after a save or the navbar would keep the
+ * old avatar until a reload. */
+export const useOwnPictureState = create<{ picture: string | null; setPicture: (picture: string | null) => void }>((set) => ({
+    picture: null,
+    setPicture: (picture) => set({ picture }),
+}))
+
 /** Zustand store for login form (email, password, nsec) and setters/clear. */
 export const useLoginState = create<LoginType>((set) => ({
     formData: {

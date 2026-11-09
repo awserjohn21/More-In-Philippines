@@ -23,7 +23,7 @@ import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
 import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../Utils/AuthContext";
-import { useLoginState, useTokenState } from "../../States/AuthStates";
+import { useLoginState, useOwnPictureState, useTokenState } from "../../States/AuthStates";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 import { clearChatCache } from "../../Utils/chatCache";
@@ -282,6 +282,7 @@ export default function AccountSettings({
 
       showAlert("Profile updated!", "success");
       setPicture(uploadedUrl || null);
+      useOwnPictureState.getState().setPicture(uploadedUrl || null);
       setBanner(uploadedBanner || null);
     } catch (err) {
       console.error(err);

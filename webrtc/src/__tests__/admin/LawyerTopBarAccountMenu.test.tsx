@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
 import LawyerTopBar from '../../components/Admin/LawyerTopBar';
 import api from '../../components/Utils/apiClient';
-import { useTokenState } from '../../components/States/AuthStates';
+import { useOwnPictureState, useTokenState } from '../../components/States/AuthStates';
 import { lightTheme } from '../../theme';
 
 jest.mock('../../components/Chat/chatLogoutGuard', () => ({ confirmLogoutClearsChat: jest.fn() }));
@@ -103,6 +103,44 @@ describe('LawyerTopBar account menu', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Privacy Notice' }));
 
       expect(mockNavigate).toHaveBeenCalledWith('/privacy');
+    });
+  });
+
+  describe('profile picture', () => {
+    const metadata = () => jest.requireMock('../../components/Utils/NostrUtilsGlobal').fetchMetadata as jest.Mock;
+    const avatarImg = () => screen.getByRole('button', { name: 'Lawyer Alice' }).querySelector('img');
+
+    afterEach(() => {
+      metadata().mockResolvedValue({ display_name: 'Lawyer Alice' });
+      useOwnPictureState.setState({ picture: null });
+    });
+
+    it('the top-bar avatar shows the saved profile picture', async () => {
+      metadata().mockResolvedValue({ display_name: 'Lawyer Alice', picture: 'https://x/p.png' });
+      renderTopBar();
+
+      await screen.findByRole('button', { name: 'Lawyer Alice' });
+      await waitFor(() => expect(avatarImg()).toHaveAttribute('src', 'https://x/p.png'));
+    });
+
+    it('the avatar updates when the picture changes after a save in Settings', async () => {
+      renderTopBar();
+      await screen.findByRole('button', { name: 'Lawyer Alice' });
+
+      act(() => useOwnPictureState.getState().setPicture('https://x/new.png'));
+
+      expect(avatarImg()).toHaveAttribute('src', 'https://x/new.png');
+    });
+
+    it('the open menu header shows the picture too', async () => {
+      metadata().mockResolvedValue({ display_name: 'Lawyer Alice', picture: 'https://x/p.png' });
+      renderTopBar();
+      fireEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+
+      await screen.findByText(/^Attorney ·/);
+
+      // One in the top-bar button, one in the open menu's header.
+      await waitFor(() => expect(document.querySelectorAll('img[src="https://x/p.png"]')).toHaveLength(2));
     });
   });
 });
