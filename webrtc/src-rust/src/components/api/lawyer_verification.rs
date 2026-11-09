@@ -3,7 +3,9 @@
 //! VD encrypts three files under one random key, uploads the ciphertext via presigned URLs,
 //! wraps the key to the service key, and has the lawyer sign a manifest (kind 4777, never put on
 //! a relay) naming the objects, their hashes and the wrapped key's hash. The signature ties the
-//! evidence to the lawyer's Nostr identity; this module checks it and every object.
+//! evidence to the lawyer's Nostr identity; this module checks it and every object. The
+//! manifest may also carry the phone's own screening result, which the Host list shows; only
+//! its shape is checked here, not whether it is true.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -98,6 +100,31 @@ pub struct ManifestObject {
     pub mime: String,
 }
 
+/// The phone's own screening of the affidavit. Signed with the manifest but never re-run
+/// here, so it is shown to the Host as reported and not relied on for any decision.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct ClientScreening {
+    label: String,
+    confidence: Option<f64>,
+}
+
+/// Must match the labels the phone sends: a label outside this list refuses the whole
+/// submission, so a phone that renames one fails every application until AD is updated.
+const SCREENING_LABELS: [&str; 4] = [
+    "affidavit_compliant",
+    "affidavit_non_compliant",
+    "affidavit_unreadable",
+    "stamp_recognised",
+];
+
+impl ClientScreening {
+    fn is_valid(&self) -> bool {
+        SCREENING_LABELS.contains(&self.label.as_str())
+            && self.confidence.is_none_or(|c| (0.0..=1.0).contains(&c))
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct ManifestContent {
@@ -110,6 +137,9 @@ struct ManifestContent {
     wrapped_file_key_sha256: String,
     wrap_pubkey: String,
     service_key_version: i64,
+    /// Absent from older phones, which must keep submitting.
+    #[serde(default)]
+    client_screening: Option<ClientScreening>,
 }
 
 /// Why a manifest was refused; the slug becomes `details.reason`.
@@ -197,6 +227,7 @@ pub fn verify_manifest(
         || !is_lower_hex64(&c.wrapped_file_key_sha256)
         || !is_lower_hex64(&c.wrap_pubkey)
         || PublicKey::from_hex(&c.wrap_pubkey).is_err()
+        || c.client_screening.as_ref().is_some_and(|s| !s.is_valid())
     {
         return Err(bad("bad_content"));
     }
@@ -1163,6 +1194,75 @@ mod tests {
         let mut c = content(default_objects());
         c["cipher"] = json!("AES-128-CBC");
         assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_cipher");
+    }
+
+    fn with_screening(screening: Value) -> Value {
+        let mut c = content(default_objects());
+        c["client_screening"] = screening;
+        c
+    }
+
+    fn sign_str(keys: &Keys, at: i64, content: &str) -> Value {
+        let ev = EventBuilder::new(Kind::Custom(4777), content, [])
+            .custom_created_at(Timestamp::from(at as u64))
+            .to_event(keys)
+            .unwrap();
+        serde_json::to_value(&ev).unwrap()
+    }
+
+    #[test]
+    fn client_screening_with_a_known_label_is_accepted() {
+        let k = Keys::generate();
+        for s in [
+            json!({"label": "affidavit_compliant", "confidence": 0.92}),
+            json!({"label": "affidavit_non_compliant", "confidence": 0}),
+            json!({"label": "affidavit_unreadable", "confidence": 1}),
+            json!({"label": "stamp_recognised"}),
+        ] {
+            let ev = sign(&k, 4777, NOW, &with_screening(s.clone()));
+            assert!(check(&ev, &k).is_ok(), "should accept {s}");
+        }
+    }
+
+    #[test]
+    fn client_screening_outside_the_allow_list_is_refused() {
+        let k = Keys::generate();
+        for s in [
+            json!({"label": "approved", "confidence": 0.5}),
+            json!({"label": "", "confidence": 0.5}),
+            json!({"confidence": 0.5}),
+        ] {
+            let ev = sign(&k, 4777, NOW, &with_screening(s.clone()));
+            assert_eq!(reason(check(&ev, &k)), "bad_content", "should refuse {s}");
+        }
+    }
+
+    #[test]
+    fn client_screening_confidence_out_of_range_is_refused() {
+        let k = Keys::generate();
+        for conf in [json!(1.5), json!(-0.1), json!("0.9")] {
+            let s = json!({"label": "affidavit_compliant", "confidence": conf});
+            let ev = sign(&k, 4777, NOW, &with_screening(s));
+            assert_eq!(
+                reason(check(&ev, &k)),
+                "bad_content",
+                "should refuse {conf}"
+            );
+        }
+        // serde_json cannot build a NaN Value, so the raw text is spliced in; the phone's
+        // JSON encoder could emit it and the parser must still turn it away.
+        let raw = with_screening(json!({"label": "affidavit_compliant", "confidence": "NAN"}))
+            .to_string()
+            .replace("\"NAN\"", "NaN");
+        assert_eq!(reason(check(&sign_str(&k, NOW, &raw), &k)), "bad_content");
+    }
+
+    #[test]
+    fn client_screening_unknown_field_is_refused() {
+        let k = Keys::generate();
+        let s = json!({"label": "affidavit_compliant", "confidence": 0.9, "model": "x"});
+        let ev = sign(&k, 4777, NOW, &with_screening(s));
+        assert_eq!(reason(check(&ev, &k)), "bad_content");
     }
 
     #[test]

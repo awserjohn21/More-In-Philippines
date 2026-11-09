@@ -52,6 +52,14 @@ describe("screening queue inside the app", () => {
     expect(screen.queryByRole("grid")).not.toBeInTheDocument();
   });
 
+  it("follows the phone app: a page title and status pills with their counts", async () => {
+    renderAt("/app/screening");
+    await screen.findByRole("button", { name: "Approve request #12" });
+    expect(screen.getByRole("heading", { level: 1, name: "Screening" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Pending \d+$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+  });
+
   it("outside the app still offers the way back and the desktop table", async () => {
     renderAt("/lawyer/screening");
     expect(await screen.findByRole("button", { name: "Back to Dashboard" })).toBeInTheDocument();

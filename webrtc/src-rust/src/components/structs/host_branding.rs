@@ -31,8 +31,8 @@ pub const MAX_PRIVACY_CONTACT_EMAIL_LEN: usize = 254;
 /// The banner is a large hero image, so it gets a bigger decoded cap than the logo.
 pub const MAX_BANNER_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
-/// Declared MIME paired with the magic bytes that must actually be present. No SVG: it can
-/// carry `<script>` and renders inline.
+/// Declared MIME paired with the magic bytes that must actually be present. No SVG here: it can
+/// carry `<script>`, so only the logo takes one, through `validate_svg_logo`.
 const ALLOWED_LOGO_TYPES: &[(&str, &[&[u8]])] = &[
     ("image/png", &[b"\x89PNG\r\n\x1a\n"]),
     ("image/jpeg", &[b"\xFF\xD8\xFF"]),
@@ -286,7 +286,93 @@ pub fn validate_icon_key(raw: Option<&String>) -> Result<FieldUpdate, String> {
 /// Decoded rather than trusted: the declared MIME is caller-supplied, so the magic-byte check
 /// is the one that matters.
 pub fn validate_logo_data_url(raw: Option<&String>) -> Result<FieldUpdate, String> {
-    validate_image_data_url(raw, "logo", MAX_LOGO_BYTES)
+    match raw.map(|r| r.trim()) {
+        Some(r) if r.starts_with("data:image/svg+xml;base64,") => validate_svg_logo(r),
+        _ => validate_image_data_url(raw, "logo", MAX_LOGO_BYTES),
+    }
+}
+
+/// SVG is allowed for the logo only, because a firm's logo is often a transparent vector. It is a
+/// document, not just an image: opened directly from `/api/host_branding/logo` it would run its
+/// scripts on our origin. So anything that can run code or load another resource is refused here,
+/// and the logo endpoint also serves it under a sandboxing policy (`served_logo_csp`).
+fn validate_svg_logo(data_url: &str) -> Result<FieldUpdate, String> {
+    use base64::Engine as _;
+    let payload = &data_url["data:image/svg+xml;base64,".len()..];
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|_| "The logo is not valid base64.".to_string())?;
+    if bytes.len() > MAX_LOGO_BYTES {
+        return Err(format!(
+            "The logo must be smaller than {} KB.",
+            MAX_LOGO_BYTES / 1024
+        ));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "That SVG is not readable text.".to_string())?
+        .to_ascii_lowercase();
+    if !text.contains("<svg") {
+        return Err("That file is not an SVG image.".into());
+    }
+    const REFUSED: &[&str] = &[
+        "<script",
+        "javascript:",
+        "<foreignobject",
+        "<iframe",
+        "<embed",
+        "<object",
+        "<!doctype",
+        "<!entity",
+        "@import",
+        "url(http",
+        "url(//",
+        "<?xml-stylesheet",
+    ];
+    if REFUSED.iter().any(|bad| text.contains(bad))
+        || has_event_handler(&text)
+        || has_outside_link(&text)
+    {
+        return Err(
+            "That SVG contains scripts or links to other files. Export it as a plain SVG, or upload a PNG."
+                .into(),
+        );
+    }
+    Ok(FieldUpdate::Set(data_url.to_string()))
+}
+
+/// Any `on…=` attribute (onload, onclick…), however it is spaced.
+fn has_event_handler(text: &str) -> bool {
+    let b = text.as_bytes();
+    (1..b.len().saturating_sub(2)).any(|i| {
+        b[i - 1].is_ascii_whitespace() && b[i] == b'o' && b[i + 1] == b'n' && {
+            let rest = &b[i + 2..];
+            let name = rest.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+            name > 0
+                && rest[name..]
+                    .iter()
+                    .find(|c| !c.is_ascii_whitespace())
+                    .is_some_and(|c| *c == b'=')
+        }
+    })
+}
+
+/// `href` (or `xlink:href`) pointing anywhere but an id inside this same file.
+fn has_outside_link(text: &str) -> bool {
+    text.match_indices("href").any(|(i, _)| {
+        let after = text[i + 4..].trim_start();
+        let Some(value) = after.strip_prefix('=') else {
+            return false;
+        };
+        let value = value.trim_start().trim_start_matches(['"', '\'']);
+        !value.starts_with('#')
+    })
+}
+
+/// The extra policy the logo endpoint sends with an SVG: no scripts, no loads, sandboxed even when
+/// someone opens the logo's address directly.
+pub fn served_logo_csp(mime: &str) -> Option<&'static str> {
+    (mime == "image/svg+xml")
+        .then_some("default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
 }
 
 /// Same checks as the logo with the banner's larger cap. Omitted leaves it, `null` clears it.
@@ -569,6 +655,56 @@ mod tests {
         );
         assert!(validate_icon_key(s("../../etc/passwd").as_ref()).is_err());
         assert!(validate_icon_key(s("<script>").as_ref()).is_err());
+    }
+
+    const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path fill="#fff" d="M0 0h10v10H0z"/></svg>"##;
+
+    #[test]
+    fn a_plain_svg_logo_is_accepted() {
+        assert!(matches!(
+            validate_logo_data_url(data_url("image/svg+xml", SVG.as_bytes()).as_ref()).unwrap(),
+            FieldUpdate::Set(_)
+        ));
+    }
+
+    #[test]
+    fn an_svg_that_can_run_code_or_load_things_is_refused() {
+        for bad in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect/></a></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><p>x</p></foreignObject></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><use xlink:href="https://evil.example/s.svg#a"/></svg>"#,
+            r#"<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(https://evil.example/a.css);</style></svg>"#,
+            "<html><body>not an svg</body></html>",
+        ] {
+            assert!(
+                validate_logo_data_url(data_url("image/svg+xml", bad.as_bytes()).as_ref()).is_err(),
+                "should refuse: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_svg_may_point_inside_itself() {
+        let ok = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><path id="a" d="M0 0"/></defs><use href="#a"/></svg>"##;
+        assert!(validate_logo_data_url(data_url("image/svg+xml", ok.as_bytes()).as_ref()).is_ok());
+    }
+
+    #[test]
+    fn the_top_bar_image_still_refuses_svg() {
+        let raw = data_url("image/svg+xml", SVG.as_bytes());
+        assert!(validate_banner_image(Some(&raw)).is_err());
+    }
+
+    #[test]
+    fn an_svg_logo_is_served_unable_to_run_anything() {
+        let csp = served_logo_csp("image/svg+xml").expect("svg gets a policy");
+        assert!(csp.contains("sandbox"));
+        assert!(csp.contains("default-src 'none'"));
+        assert_eq!(served_logo_csp("image/png"), None);
     }
 
     #[test]

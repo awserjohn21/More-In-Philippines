@@ -33,6 +33,7 @@ export default function ScheduleSidePanel({
   onEdit,
   onDelete,
   onActed,
+  flat = false,
 }: {
   event: CalendarEvent | null;
   kind: ScheduleKind | null;
@@ -45,9 +46,13 @@ export default function ScheduleSidePanel({
   onEdit: () => void;
   onDelete: () => void;
   onActed: () => void | Promise<void>;
+  flat?: boolean;
 }) {
   const theme = useTheme();
-  const card = { bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '8px', p: 1.75 } as const;
+  // `flat`: inside the app, a section under a heading like the phone app's, not a bordered box.
+  const card = flat
+    ? ({ pt: 1 } as const)
+    : ({ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '8px', p: 1.75 } as const);
 
   if (!event || !kind) {
     return (
@@ -107,7 +112,7 @@ export default function ScheduleSidePanel({
       <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: '96px 1fr', gap: '6px 10px', m: 0, pt: 1.25, borderTop: '1px solid', borderColor: 'divider', fontSize: 13.5 }}>
         {rows.map(({ k, v }) => (
           <Box key={k} sx={{ display: 'contents' }}>
-            <Box component="dt" sx={{ pt: '2px', fontFamily: MONO_FONT, fontSize: 11, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' }}>{k}</Box>
+            <Box component="dt" sx={flat ? { pt: '2px', fontSize: 13, color: 'text.secondary' } : { pt: '2px', fontFamily: MONO_FONT, fontSize: 11, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' }}>{k}</Box>
             <Box component="dd" sx={{ m: 0, minWidth: 0 }}>{v}</Box>
           </Box>
         ))}

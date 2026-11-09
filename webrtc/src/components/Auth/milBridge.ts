@@ -1,19 +1,19 @@
 /*
   Session handoff from MoreInLaw - Offline's embedded browser, so a lawyer or client
-  who is already signed in to VD does not have to paste their nsec a second
+  who is already signed in to the MoreInLaw app does not have to paste their nsec a second
   time to reach this portal.
 
-  THE PROBLEM THIS SOLVES. VD signs its users in against this same backend
-  already (challenge, sign, verify). But VD opens this app in an `<iframe>`,
+  THE PROBLEM THIS SOLVES. The MoreInLaw app signs its users in against this same backend
+  already (challenge, sign, verify). But the MoreInLaw app opens this app in an `<iframe>`,
   which is a separate origin with its own cookie jar and its own localStorage.
-  It cannot see VD's session, so this app asks the user to log in again, the
+  It cannot see the MoreInLaw app's session, so this app asks the user to log in again, the
   one time they would otherwise need to touch their nsec inside a web view at
   all.
 
   THE FIX DOES NOT ADD A NEW BACKEND ENDPOINT. It reuses
   `/api/login/verify_unified` exactly as `UnifiedLogin.tsx` calls it, so the
   server resolves the role: a lawyer opening the portal and a client opening
-  Browse attorneys to book a consultation go through the same code. VD, which
+  Browse attorneys to book a consultation go through the same code. The MoreInLaw app, which
   already holds the nsec in its own vault, signs one more NIP-01 login event
   and posts the finished `{npub, signature, event}` into this page with
   `postMessage`. The refresh cookie that comes back is
@@ -30,7 +30,7 @@
   standing in for.
 
   WHAT THIS DOES NOT DEFEND AGAINST, STATED PLAINLY. `postMessage`'s
-  `targetOrigin` argument, used on VD's side, prevents VD handing this payload
+  `targetOrigin` argument, used on the MoreInLaw app's side, prevents the MoreInLaw app handing this payload
   to the wrong destination. It says nothing about who sent a message THIS page
   receives, and a Tauri app's origin is not one fixed string across platforms
   to check against here. The actual boundary is downstream, at the server: a
@@ -42,9 +42,9 @@
   A SECOND DELIVERY PATH SHARES `completeBridgeLogin` BELOW. Tapping "open in
   the system browser" on a bridged page hands the same kind of signed event to
   a real OS browser instead of an iframe: a separate process with no shared
-  JavaScript context, so `postMessage` cannot reach it at all. VD instead
+  JavaScript context, so `postMessage` cannot reach it at all. The MoreInLaw app instead
   base64-encodes the payload into a `vdlogin` URL query parameter, and
-  `VdBridgeNavigator.tsx` reads it back out on that page's first render. Both
+  `MilBridgeNavigator.tsx` reads it back out on that page's first render. Both
   paths verify with the same backend call and set the same session state; only
   how the signed payload arrives differs.
 
@@ -53,13 +53,13 @@
   `vd-bridge-login-request` back to the app, which answers with a fresh `vd-bridge-login`. Only
   app builds that send `appRole` can answer, so the page offers those buttons only to them.
 
-  A FURTHER MESSAGE GOES THE OTHER WAY: VD's report button posts
+  A FURTHER MESSAGE GOES THE OTHER WAY: the MoreInLaw app's report button posts
   `vd-ad-errors-request` and this page answers with its recent error lines, so
   a report filed from inside the app carries them. Unlike login, nothing
   server-side protects that reply, and this app sends no X-Frame-Options, so any
   site can frame it. The paragraph above about origins is true of login only:
   here the origin allowlist IS the boundary, which is why it is an exact match
-  on VD's Tauri 2 origins and must not be loosened to make a device work.
+  on the MoreInLaw app's Tauri 2 origins and must not be loosened to make a device work.
 */
 
 import api from "../Utils/apiClient";
@@ -141,7 +141,7 @@ export function holdsAccount(pubkeyHex: string): boolean {
 
   shortcut: forgets the saved account only; the old role's refresh cookie stays until it expires.
   Nothing reaches it, because the active context is now the new role. Sign the old role out on the
-  server once VD tells this page about its own sign-out.
+  server once the MoreInLaw app tells this page about its own sign-out.
 */
 export function forgetOtherAccounts(pubkeyHex: string): void {
   for (const role of ROLES) {
@@ -156,7 +156,7 @@ export function forgetOtherAccounts(pubkeyHex: string): void {
  * bridge deliberately never sees: the nsec.
  *
  * Shared by both delivery paths (the iframe's `postMessage` listener below,
- * and `VdBridgeNavigator.tsx`'s `vdlogin` URL parameter for the system-browser
+ * and `MilBridgeNavigator.tsx`'s `vdlogin` URL parameter for the system-browser
  * path), so the verification and session-setting logic exists exactly once.
  * Returns the backend's response (`status` is `"ok"`, `"pending_approval"`, ...);
  * throws on a network or verification failure, for the caller to handle
@@ -191,7 +191,7 @@ export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<
   setActiveAuthContext(role);
 
   // No `window.location.assign(...)` here: a full reload wipes the token just
-  // set above. BridgePage navigates from inside `<Router>`; VdBridgeNavigator's
+  // set above. BridgePage navigates from inside `<Router>`; MilBridgeNavigator's
   // header comment has the device bug that taught this.
   return resp.data;
 }
@@ -203,7 +203,7 @@ let handling = false;
 /** Where the last sign-in came from, so a retry request goes back to that app and nowhere else. */
 let appOrigin: string | null = null;
 
-/** Set by VdBridgeNavigator: every sign-in from the app is asked about on /app/bridge. */
+/** Set by MilBridgeNavigator: every sign-in from the app is asked about on /app/bridge. */
 let onRequest: ((request: BridgeRequest) => void) | null = null;
 
 export function setBridgeHandler(handler: ((request: BridgeRequest) => void) | null): void {
@@ -220,10 +220,10 @@ export function requestFreshLogin(registerIfNew: boolean): boolean {
   return true;
 }
 
-const VD_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
+const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
 
-export function isVdOrigin(origin: string): boolean {
-  return VD_ORIGINS.has(origin);
+export function isAppOrigin(origin: string): boolean {
+  return APP_ORIGINS.has(origin);
 }
 
 // `ApiError` bodies are `{ error, code }`; reading only `message` lost the server's sentence and
@@ -246,9 +246,9 @@ export function errorsForVd(): string[] {
 // A bug report filed from the MoreInLaw app arrives without this page's recent
 // errors when this stays silent, which is also what an older build does, so
 // every refusal here must be a quiet `false`, never a reply.
-export function answerVdErrorRequest(ev: MessageEvent): boolean {
+export function answerAppErrorRequest(ev: MessageEvent): boolean {
   if (ev.data?.type !== "vd-ad-errors-request") return false;
-  if (ev.source !== window.parent || !isVdOrigin(ev.origin)) return false;
+  if (ev.source !== window.parent || !isAppOrigin(ev.origin)) return false;
 
   ev.source.postMessage({ type: "vd-ad-errors", errors: errorsForVd() }, {
     targetOrigin: ev.origin,
@@ -256,13 +256,14 @@ export function answerVdErrorRequest(ev: MessageEvent): boolean {
   return true;
 }
 
-export function installVdBridgeListener(): void {
+export function installMilBridgeListener(): void {
   // Only meaningful when this app is embedded. Cheap to check, not a security
   // boundary: it just skips adding a listener that would never fire standalone.
   if (window.self === window.top) return;
 
   window.addEventListener("message", (ev: MessageEvent) => {
-    if (answerVdErrorRequest(ev)) return;
+    if (answerAppErrorRequest(ev)) return;
+    // Wire contract with MoreInLaw - Offline and stored accounts: never rename the vd-bridge strings.
     if (ev.data?.type !== "vd-bridge-login" || handling) return;
     const payload = parseBridgePayload(ev.data);
     if (!payload) return;

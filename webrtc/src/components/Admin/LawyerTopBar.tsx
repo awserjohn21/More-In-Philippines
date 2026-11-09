@@ -241,7 +241,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         sx={{ bgcolor: 'brand.sidebar', color: 'brand.onDark', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
-          <BrandGlyph size={22} />
+          <BrandGlyph size={22} surface="dark" />
           {/* Shrinkable: an unshrinkable brand block plus the icon buttons beside it does not
               fit a 320px phone, and nothing clips horizontal overflow globally. */}
           <Box sx={{ minWidth: 0, lineHeight: 1 }}>
@@ -470,7 +470,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         <List sx={{ width: 250 }}>
           {/* Same mark and wordmark as the bar, so the drawer reads as the same product. */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 2, bgcolor: 'brand.sidebar', color: 'brand.onDark' }}>
-            <BrandGlyph size={22} />
+            <BrandGlyph size={22} surface="dark" />
             <Box sx={{ minWidth: 0, lineHeight: 1 }}>
               <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
                 {productName.toUpperCase()}

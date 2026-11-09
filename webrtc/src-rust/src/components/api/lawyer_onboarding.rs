@@ -205,11 +205,18 @@ pub async fn list_pending(
                 WHEN 'badge.requested' THEN 'pending'
                 WHEN 'badge.request_rejected' THEN 'rejected'
                 ELSE NULL
-            END AS badge_request_status
+            END AS badge_request_status,
+            s.screening ->> 'label' AS classification_label,
+            CASE WHEN jsonb_typeof(s.screening -> 'confidence') = 'number'
+                 THEN (s.screening ->> 'confidence')::float8 END AS classification_confidence
          FROM users u
          JOIN account_approval aa ON aa.user_id = u.id
          LEFT JOIN LATERAL (
-             SELECT id, full_name, country, lawyer_registry_website, created_at, status
+             SELECT id, full_name, country, lawyer_registry_website, created_at, status,
+                    -- The manifest event's content is a JSON string. The guard keeps one
+                    -- unparseable row from failing the whole list for every Host.
+                    CASE WHEN pg_input_is_valid(manifest ->> 'content', 'jsonb')
+                         THEN (manifest ->> 'content')::jsonb -> 'client_screening' END AS screening
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC

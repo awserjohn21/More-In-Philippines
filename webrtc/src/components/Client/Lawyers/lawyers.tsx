@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useIsEmbedded } from '../../../hooks/useAppNavigate';
+import { EmbedCardSkeletons } from "../../Routes/EmbedSkeletons";
+import { embedTitleSx } from "../../Routes/embedPatterns";
 import {
   Box,
+  Skeleton,
   Container,
   Typography,
   Grid,
@@ -574,7 +577,14 @@ const LawyersPage: React.FC = () => {
           )}
 
           {/* Loading */}
-          {isLoading && (
+          {isLoading && embedded && (
+            <Box sx={{ px: 0.5 }}>
+              <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Lawyers</Typography>
+              <Skeleton variant="text" width={150} sx={{ fontSize: 13, mb: 1 }} />
+              <EmbedCardSkeletons count={6} height={72} />
+            </Box>
+          )}
+          {isLoading && !embedded && (
             <Grid container spacing={3}>
               {Array.from({ length: 3 }).map((_, i) => (
                 <Grid key={i} size={{ xs: 12, sm: 6, lg: 4 }}>

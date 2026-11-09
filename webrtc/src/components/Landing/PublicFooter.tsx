@@ -38,7 +38,7 @@ export default function PublicFooter() {
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-            <Logomark color={onDark} />
+            <Logomark color={onDark} surface="dark" />
             <Typography variant="caption" sx={{ color: dim }}>
               © All rights reserved
             </Typography>

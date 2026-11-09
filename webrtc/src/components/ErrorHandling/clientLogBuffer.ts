@@ -1,6 +1,6 @@
 /** Module-level ring buffer of recent client-side log lines, buffered in-memory (not
  * persisted). Installed once at app root via `installGlobalErrorListeners()`. Read by
- * `vdBridge.ts` to answer the MoreInLaw app's error-lines request, and mirrors what
+ * `milBridge.ts` to answer the MoreInLaw app's error-lines request, and mirrors what
  * `services::log_ring_buffer` does on the backend for server logs.
  *
  * Replaces `errorRingBuffer.ts`: entries are now structured (`ClientLogEntry`) instead of bare

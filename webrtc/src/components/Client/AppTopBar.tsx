@@ -298,7 +298,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         sx={{ bgcolor: 'brand.sidebar', color: 'brand.onDark', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
-          <BrandGlyph size={22} />
+          <BrandGlyph size={22} surface="dark" />
           {/* Shrinkable, unlike the tab row and the icon buttons either side of it. An
               unshrinkable brand block plus two icon buttons does not fit a 320px phone, and
               nothing clips horizontal overflow globally, so the whole page scrolled sideways. */}
@@ -519,7 +519,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {/* Same mark and wordmark as the AppBar, so the drawer reads as the same product
               rather than an unlabelled list of links. */}
           <ListItem sx={{ gap: 1.5, bgcolor: 'brand.sidebar', color: 'brand.onDark', py: 2 }}>
-            <BrandGlyph size={22} />
+            <BrandGlyph size={22} surface="dark" />
             <Box sx={{ minWidth: 0, lineHeight: 1 }}>
               <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
                 {productName.toUpperCase()}

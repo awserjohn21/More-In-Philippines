@@ -66,16 +66,16 @@ function mount(path: string, bookings = [booking({})]) {
 beforeEach(() => { mockedGet.mockReset(); });
 
 describe('lawyer dashboard in the embed', () => {
-  it('shows count tiles and a card per request with a status pill', async () => {
+  it('shows one line of counts and a card per request with a status pill', async () => {
     mount('/app/admin/dashboard');
     const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
     expect(card).not.toBeNull();
     expect(within(card).getByText(/Unpaid wages/)).toBeInTheDocument();
     expect(within(card).getByText('Pending')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Decline' })).toBeInTheDocument();
-    const tiles = screen.getByTestId('count-tiles');
-    expect(within(tiles).getByText('Pending').previousSibling).toHaveTextContent('2');
-    await waitFor(() => expect(within(tiles).getByText('Notices').previousSibling).toHaveTextContent('1'));
+    const counts = screen.getByTestId('count-line');
+    expect(counts).toHaveTextContent('2 pending');
+    await waitFor(() => expect(counts).toHaveTextContent('1 notice'));
     expect(screen.getByText('Ben Cruz')).toBeInTheDocument();
     expect(screen.queryByText('Needs your decision')).not.toBeInTheDocument();
   });
@@ -126,10 +126,18 @@ describe('lawyer dashboard in the embed', () => {
     expect(screen.getAllByTestId('request-card')).toHaveLength(3);
   });
 
+  it('lists the room and the notices as rows under their headings', async () => {
+    mount('/app/admin/dashboard');
+    expect(await screen.findByRole('heading', { name: 'Your room' })).toBeInTheDocument();
+    expect(await screen.findByText('Room 1 is empty')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Notices' })).toBeInTheDocument();
+    expect(screen.getByText('Notice A')).toBeInTheDocument();
+  });
+
   it('keeps the desktop dashboard as it was', async () => {
     mount('/admin/dashboard');
     expect(await screen.findByText('Needs your decision')).toBeInTheDocument();
-    expect(screen.queryByTestId('count-tiles')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('count-line')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Calendar' })).not.toBeInTheDocument();
   });
 });

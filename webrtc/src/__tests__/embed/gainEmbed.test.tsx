@@ -35,17 +35,18 @@ describe("Gain tab in the embed", () => {
     const codes = await screen.findByText("codes for 3");
     const log = await screen.findByRole("region", { name: "Payment Log" });
     expect(codes.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(log).getByText("Latest 5")).toBeInTheDocument();
+    expect(within(log).getByRole("heading", { name: "Payment Log · latest 5" })).toBeInTheDocument();
     expect(await within(log).findByText("21,000 sats")).toBeInTheDocument();
     expect(within(log).getByText("4,500 sats")).toBeInTheDocument();
     expect(within(log).getByText("forwarded")).toBeInTheDocument();
     expect(screen.queryByText(/total earn/i)).not.toBeInTheDocument();
   });
 
-  it("leaves the page title to the embedding app", async () => {
+  it("titles the page as the phone app does, without the website heading", async () => {
     renderAt("/app/admin/gain");
     await screen.findByText("21,000 sats");
     expect(screen.queryByText("Payout & Pro Bono")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Gain" })).toBeInTheDocument();
   });
 
   it("keeps the payment log collapsed on the normal site", async () => {

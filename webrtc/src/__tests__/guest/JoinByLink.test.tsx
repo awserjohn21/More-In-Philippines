@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import JoinByLink from '../../components/Guest/JoinByLink';
 import api from '../../components/Utils/apiClient';
 import { useTokenState } from '../../components/States/AuthStates';
+import { getNamespacedAccountInfo } from '../../components/Utils/AuthContext';
+import { nip19 } from 'nostr-tools';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -76,6 +78,19 @@ describe('JoinByLink', () => {
     mount();
     await userEvent.click(screen.getAllByRole('button', { name: /join/i }).at(-1)!);
     expect(mockedApi.post.mock.calls[1][1].login.npub).toBe(first);
+  });
+
+  it('makes the throwaway key the session signer, so room chat can sign', async () => {
+    mockedApi.post.mockResolvedValue({ data: { token: 'jwt', room_id: 42, npub: 'npub1x', display_name: 'Ana' } });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: /join/i }));
+    await screen.findByText('In room');
+
+    const sent = mockedApi.post.mock.calls[0][1].login.npub as string;
+    const info = getNamespacedAccountInfo('client') as { nsec?: string; pubkey?: string; signerType?: string };
+    expect(info.signerType).toBe('nsec');
+    expect(info.nsec).toMatch(/^nsec1/);
+    expect(nip19.npubEncode(info.pubkey as string)).toBe(sent);
   });
 
   it('says plainly when the link was already used', async () => {

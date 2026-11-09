@@ -11,6 +11,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import api, { extractApiError } from "../Utils/apiClient";
 import { buildLoginEvent, fetchLoginChallenge, signerFromNsec } from "../Utils/nostrLogin";
 import { useTokenState } from "../States/AuthStates";
+import { setNamespacedAccountInfo } from "../Utils/AuthContext";
 import { writeStoredUserName } from "../Utils/SessionUserName";
 import { GUEST_SESSION_KEY } from "./guestSession";
 
@@ -70,6 +71,9 @@ export default function JoinByLink() {
       const state = useTokenState.getState();
       state.setAuthContext("client");
       state.setAccessToken(data.token);
+      // Room chat signs with the session's key, as after a pasted-nsec login. Without this a guest's
+      // chat reads "unavailable". The throwaway key still never leaves this browser.
+      setNamespacedAccountInfo("client", { pubkey: signer.pubkeyHex, signerType: "nsec", nsec: signer.nsec });
       writeStoredUserName(String(data.room_id), data.display_name);
       try { sessionStorage.setItem(GUEST_SESSION_KEY, String(data.room_id)); } catch { /* best effort */ }
       navigate(`/session/${data.room_id}`, { replace: true });
