@@ -61,6 +61,7 @@ interface UnreadRow {
   unread_count: number;
   peer_user_id: number;
   peer_npub: string;
+  silenced?: boolean;
 }
 
 function readCache(cacheKey: string): number {
@@ -93,7 +94,8 @@ export function useUnreadMessages(cacheKey: string) {
       try {
         const { data } = await api.get<{ conversations: UnreadRow[] }>('/api/chat/conversations');
         if (!active) return;
-        const rows = data.conversations ?? [];
+        // A silenced pro bono client's messages raise no count (`chatGate.ts`).
+        const rows = (data.conversations ?? []).filter((r) => !r.silenced);
         // Same MLS blind spot chatCache.ts/chatLastRead.ts fix for the sidebars: a conversation's
         // messages never reach the backend in the end-to-end modes, so serverChatSummary drops
         // the server's count there and what this device's local cache knows decides.

@@ -8,8 +8,11 @@ import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, Alert, Skeleton,
-  useTheme, useMediaQuery, Tooltip, Badge,
+  useTheme, useMediaQuery, Tooltip, Badge, Menu, MenuItem, ListItemText,
 } from "@mui/material";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import { rememberSilencedPeers, useChatGate } from "../../Chat/chatGate";
+import { ChatGateStatus, LawyerSilencedBanner } from "../../Chat/ChatGateNotices";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -87,6 +90,8 @@ interface ConversationApiRow {
   last_message_body: string | null;
   last_message_sender_user_id: number | null;
   unread_count: number;
+  /** A pro bono client this lawyer hasn't let write: no unread count. */
+  silenced?: boolean;
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -185,6 +190,18 @@ export default function LawyerMessages() {
   // discarding any attachment and never firing onReconnected to retry it.
   const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open";
 
+  const { gate, setAllowed } = useChatGate(activeConv && !activeConv.peerIsLawyer ? selectedNpub : null);
+  const [gateMenuAnchor, setGateMenuAnchor] = useState<HTMLElement | null>(null);
+  // Close chat from the chat's menu: the client can then only read.
+  const closeChat = async () => {
+    setGateMenuAnchor(null);
+    try {
+      await setAllowed(false);
+    } catch {
+      showAlert("Couldn't close chat. Check your connection and try again.", "error");
+    }
+  };
+
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -212,6 +229,8 @@ export default function LawyerMessages() {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
+      rememberSilencedPeers(resp.data.conversations);
+      const silenced = new Set(resp.data.conversations.filter((r) => r.silenced).map((r) => r.peer_npub));
       let convs = resp.data.conversations.map(mapConversation);
 
       // Merge in the locally-cached activity per peer (see chatCache.ts's doc comment): under
@@ -247,6 +266,7 @@ export default function LawyerMessages() {
               lastMessageIsMine: !peerIdentifiers.includes(peerActivity.latest.senderUserId),
             };
           }
+          if (silenced.has(c.peerNpub)) return { ...next, unread: 0 };
           return { ...next, unread: Math.max(next.unread, unreadCounts.get(c.peerNpub) ?? 0) };
         });
 
@@ -821,8 +841,31 @@ export default function LawyerMessages() {
                 </Badge>
               </IconButton>
             </Tooltip>
+            {gate?.can_change && !gate.silenced && (
+              <>
+                <IconButton
+                  size="small"
+                  aria-label="Chat options"
+                  onClick={(e) => setGateMenuAnchor(e.currentTarget)}
+                >
+                  <MoreVertIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+                <Menu anchorEl={gateMenuAnchor} open={!!gateMenuAnchor} onClose={() => setGateMenuAnchor(null)}>
+                  <MenuItem onClick={() => void closeChat()} sx={{ minHeight: 48 }}>
+                    <ListItemText primary="Close chat" secondary="They can read your messages but can't reply" />
+                  </MenuItem>
+                </Menu>
+              </>
+            )}
           </Stack>
         </Box>
+
+        <ChatGateStatus gate={gate} />
+        {gate?.silenced && (
+          <Box sx={{ mx: { xs: 2, sm: 3 }, mt: 1.5 }}>
+            <LawyerSilencedBanner onAllow={() => setAllowed(true)} />
+          </Box>
+        )}
 
         {CHAT_TRANSPORT === "mls" ? (
           <Box sx={{ mx: { xs: 2, sm: 3 }, mt: 1.5, "&:empty": { display: "none" } }}>

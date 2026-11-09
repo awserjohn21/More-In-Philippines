@@ -30,6 +30,7 @@ use tracing::{error, info, warn};
 use sqlx::PgPool;
 
 use crate::components::api::chat::get_or_create_conversation;
+use crate::components::api::chat_gate;
 use crate::components::authentication::chat_auth::{chat_access_allowed, resolve_chat_peer};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::errors::ApiError;
@@ -324,6 +325,9 @@ impl ChatSession {
         let session_id = self.session_id;
 
         let fut = async move {
+            if chat_gate::client_send_refused(&pool, sender, recipient).await? {
+                return Ok(None);
+            }
             let rec = sqlx::query!(
                 r#"
                 INSERT INTO chat_messages
@@ -350,11 +354,14 @@ impl ChatSession {
             .execute(&pool)
             .await?;
 
-            Ok::<(i64, chrono::DateTime<chrono::Utc>), sqlx::Error>((rec.id, rec.created_at))
+            Ok::<_, sqlx::Error>(Some((rec.id, rec.created_at)))
         }
         .into_actor(self)
         .map(move |res, act, ctx| match res {
-            Ok((id, created_at)) => {
+            Ok(None) => {
+                ctx.text(json!({ "type": "error", "code": "CHAT_GATED" }).to_string());
+            }
+            Ok(Some((id, created_at))) => {
                 let payload = json!({
                     "type": "message",
                     "id": id,

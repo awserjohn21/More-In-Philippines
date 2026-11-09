@@ -25,6 +25,8 @@ import {
 import { alpha, useTheme } from "@mui/material/styles";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import {
   DataGrid,
   GridColDef,
@@ -54,6 +56,7 @@ import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./qu
 import { ScreeningStatus } from "./types";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { sendDecisionMessage, type DecisionMessage } from "./decisionMessage";
+import { setChatAllowed } from "../Chat/chatGate";
 
 type QueueFilter = ScreeningStatus | "all";
 
@@ -89,6 +92,25 @@ function ClientMessageStatus({ entry, onRetry }: { entry: ClientMessage; onRetry
     >
       {entry.message.status === "approved" ? "Approved" : "Rejected"}, but the client wasn’t messaged.
     </Alert>
+  );
+}
+
+/** Allow chat / Close chat for one client: a pro bono client only reads until the lawyer allows it. */
+function ChatGateRow({ allowed, busy, onToggle }: { allowed: boolean; busy: boolean; onToggle: () => void }) {
+  return (
+    <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", minHeight: 44 }}>
+      {allowed ? (
+        <ChatOutlinedIcon color="success" sx={{ fontSize: 18 }} />
+      ) : (
+        <LockOutlinedIcon sx={{ fontSize: 18, color: "text.secondary" }} />
+      )}
+      <Typography variant="body2" sx={{ flex: 1 }}>
+        {allowed ? "Client can message you" : "Client can't message you"}
+      </Typography>
+      <Button color="inherit" size="small" disabled={busy} onClick={onToggle} sx={{ whiteSpace: "nowrap", minHeight: 44 }}>
+        {allowed ? "Close chat" : "Allow chat"}
+      </Button>
+    </Stack>
   );
 }
 
@@ -209,6 +231,26 @@ export default function LawyerScreeningQueuePage() {
     void sendDecisionMessage(message).then((ok) =>
       setMessageByKey((prev) => ({ ...prev, [key]: { state: ok ? "sent" : "failed", message } })),
     );
+  };
+
+  // Per client, not per row: several requests from one client share one chat.
+  const [chatAllowedByNpub, setChatAllowedByNpub] = useState<Record<string, boolean>>({});
+  const [chatBusyNpub, setChatBusyNpub] = useState<string | null>(null);
+  const chatAllowedFor = (row: QueueRow) => chatAllowedByNpub[row.clientNpub ?? ""] ?? row.chatAllowed;
+
+  // The lawyer's Allow chat / Close chat on a request's row.
+  const toggleChat = async (row: QueueRow) => {
+    if (!row.clientNpub) return;
+    const npub = row.clientNpub;
+    setChatBusyNpub(npub);
+    try {
+      const gate = await setChatAllowed(npub, !chatAllowedFor(row));
+      setChatAllowedByNpub((prev) => ({ ...prev, [npub]: !gate.silenced }));
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setChatBusyNpub(null);
+    }
   };
 
   const sendingAny = Object.values(messageByKey).some((m) => m.state === "sending");
@@ -642,8 +684,15 @@ export default function LawyerScreeningQueuePage() {
           const sent = messageByKey[row.key];
 
           return (
-            <Stack spacing={0.75} sx={{ width: "100%", py: sent ? 0.75 : 0 }}>
+            <Stack spacing={0.75} sx={{ width: "100%", py: sent || row.clientNpub ? 0.75 : 0 }}>
             {sent && <ClientMessageStatus entry={sent} onRetry={() => messageClient(row.key, sent.message)} />}
+            {row.clientNpub && (
+              <ChatGateRow
+                allowed={chatAllowedFor(row)}
+                busy={chatBusyNpub === row.clientNpub}
+                onToggle={() => void toggleChat(row)}
+              />
+            )}
             <Stack direction={isMobile ? "column" : "row"} spacing={0.75} sx={{ width: "100%" }}>
               {row.status === "pending" ? (
                 <>
@@ -686,7 +735,7 @@ export default function LawyerScreeningQueuePage() {
     ],
     // `messageClient` is recreated each render but only sets state, so a stale one is harmless.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, messageByKey],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, messageByKey, chatAllowedByNpub, chatBusyNpub],
   );
 
   return (
@@ -929,6 +978,14 @@ export default function LawyerScreeningQueuePage() {
                       >
                         View application
                       </Link>
+
+                      {item.clientNpub && (
+                        <ChatGateRow
+                          allowed={chatAllowedFor(item)}
+                          busy={chatBusyNpub === item.clientNpub}
+                          onToggle={() => void toggleChat(item)}
+                        />
+                      )}
 
                       {messageByKey[item.key] && (
                         <ClientMessageStatus

@@ -28,6 +28,8 @@ export interface ScreeningSubmission {
   location_check?: LocationCheck | null;
   /** Why the client asks; given instead of a certificate outside the Philippines. */
   reason?: string | null;
+  /** Whether the lawyer lets this client message them (Allow chat). */
+  chat_allowed?: boolean;
 }
 
 /** Whether the client's device was in the Philippines when asking; never a position. */
