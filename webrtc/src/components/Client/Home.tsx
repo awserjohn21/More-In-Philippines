@@ -67,6 +67,7 @@ import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Ut
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
+import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
 import { usePageTitle } from '../Chat/unreadTitle';
 
@@ -1075,6 +1076,7 @@ export function ConsultationCard({
           onClose={() => setRescheduleOpen(false)}
           slotId={consultation.slotId}
           lawyerId={Number(consultation.lawyerId)}
+          current={currentBookingWindow(consultation.startTime, consultation.duration, consultation.lawyerName)}
           onSubmitted={() => onChanged?.()}
         />
       )}

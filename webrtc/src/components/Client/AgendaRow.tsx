@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Box, Typography, Button } from '@mui/material';
 import { STATUS_META, type Consultation } from './Home';
 import RescheduleDialog from './Calendar/RescheduleDialog';
+import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -128,6 +129,7 @@ export default function AgendaRow({
           onClose={() => setRescheduleOpen(false)}
           slotId={consultation.slotId}
           lawyerId={Number(consultation.lawyerId)}
+          current={currentBookingWindow(consultation.startTime, consultation.duration, consultation.lawyerName)}
           onSubmitted={() => onChanged?.()}
         />
       )}

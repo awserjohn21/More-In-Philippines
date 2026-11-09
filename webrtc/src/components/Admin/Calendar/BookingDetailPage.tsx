@@ -230,6 +230,7 @@ export default function BookingDetailPage() {
           onClose={() => setRescheduleOpen(false)}
           slotId={booking.id}
           lawyerId={lawyerId}
+          current={{ start: new Date(booking.start_time), end: new Date(booking.end_time) }}
           onSubmitted={load}
           asLawyer
         />
