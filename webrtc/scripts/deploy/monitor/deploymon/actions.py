@@ -81,12 +81,34 @@ class Actions:
         # run id -> who pressed Cancel, since ngit-ci shows a cancelled run only as failed.
         # In memory: a monitor restart forgets it, and the board keeps only two days anyway.
         self._cancelled = {}
+        # run id -> {"request", "sent_at", "act"}: kept until the run ends, because a press
+        # before ngit-ci starts the run's act finds nothing to stop (2026-11-06).
+        self._pending = {}
 
     def enabled(self):
         return (self.spool / "ci").is_dir() and (self.spool / "deploy").is_dir()
 
     def cancelled(self):
         return dict(self._cancelled)
+
+    def waiting(self, started):
+        """Cancelled runs whose act has not started yet, so nothing could be stopped."""
+        with self.lock:
+            return [run_id for run_id in self._pending if started(run_id) is None]
+
+    def resend_cancels(self, running, started):
+        """Sends a pending cancel again for each act started since it was sent; the run ids sent."""
+        sent = []
+        with self.lock:
+            self._pending = {r: p for r, p in self._pending.items() if r in running}
+            for run_id, p in self._pending.items():
+                s = started(run_id)
+                if s is None or s < p["sent_at"] or s == p["act"]:
+                    continue
+                p["act"] = s
+                self._spool("ci", f"resend-{run_id[:16]}-{s}", {**p["request"], "runs": [run_id], "at": int(self.now())})
+                sent.append(run_id)
+        return sent
 
     def handle(self, name, header, url, body):
         handlers = {"cancel": self.cancel, "cancel-all": self.cancel_all, "deploy-test": self.deploy_test}
@@ -126,13 +148,19 @@ class Actions:
         eid = event.get("id") or ""
         if not EVENT_ID.match(eid):
             raise Refused(401, "auth_malformed", "The signature could not be read.")
-        folder = self.spool / kind
-        # Written aside and renamed: the path unit's *.json glob must never see half a file.
-        tmp = folder / f".{eid}.tmp"
-        tmp.write_text(json.dumps(request))
-        os.replace(tmp, folder / f"{eid}.json")
+        self._spool(kind, eid, request)
         if request["action"] == "cancel":
             self._cancelled = {**self._cancelled, **{r: name for r in request["runs"]}}
+            with self.lock:
+                for r in request["runs"]:
+                    self._pending[r] = {"request": request, "sent_at": request["at"], "act": None}
+
+    def _spool(self, kind, stem, request):
+        folder = self.spool / kind
+        # Written aside and renamed: the path unit's *.json glob must never see half a file.
+        tmp = folder / f".{stem}.tmp"
+        tmp.write_text(json.dumps(request))
+        os.replace(tmp, folder / f"{stem}.json")
 
     def cancel(self, event, payload):
         run_id = payload.get("run")
@@ -160,9 +188,12 @@ class Actions:
         sha = payload.get("sha")
         if not isinstance(sha, str) or not SHA.match(sha):
             raise Refused(400, "bad_request", "A commit id is 40 hex characters.")
+        skip_ci = payload.get("skip_ci", False)
+        if not isinstance(skip_ci, bool):
+            raise Refused(400, "bad_request", "skip_ci is true or false.")
         if not self._maintains(event["pubkey"], self.online_repo):
             raise Refused(403, "not_maintainer", f"Only a maintainer of {self.online_repo} can deploy.")
         if not self.world.has_commit(sha):
             raise Refused(409, "unknown_commit", "That commit is not in the repository.")
-        self._write("deploy", event, {"action": "deploy-test", "sha": sha})
-        return {"sha": sha}
+        self._write("deploy", event, {"action": "deploy-test", "sha": sha, "skip_ci": skip_ci})
+        return {"sha": sha, "skip_ci": skip_ci}

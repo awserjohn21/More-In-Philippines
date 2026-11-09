@@ -177,9 +177,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.refused("cancel-all", {}).code, "not_maintainer")
 
     def test_an_online_maintainer_deploys_a_known_commit_to_test(self):
-        self.assertEqual(self.call("deploy-test", {"sha": SHA}), {"sha": SHA})
+        self.assertEqual(self.call("deploy-test", {"sha": SHA}), {"sha": SHA, "skip_ci": False})
         [req] = self.requests("deploy")
         self.assertEqual((req["action"], req["sha"]), ("deploy-test", SHA))
+
+    def test_deploy_carries_the_skip_ci_choice(self):
+        self.call("deploy-test", {"sha": SHA, "skip_ci": True})
+        self.assertIs(self.requests("deploy")[0]["skip_ci"], True)
+
+    def test_deploy_keeps_the_ci_check_by_default(self):
+        self.call("deploy-test", {"sha": SHA})
+        self.assertIs(self.requests("deploy")[0]["skip_ci"], False)
+
+    def test_skip_ci_must_be_true_or_false(self):
+        self.assertEqual(self.refused("deploy-test", {"sha": SHA, "skip_ci": "yes"}).code, "bad_request")
 
     def test_deploy_refuses_a_non_maintainer_a_bad_or_unknown_commit(self):
         self.world.maint["MoreInLaw-Online"] = {STRANGER}
@@ -198,6 +209,41 @@ class ActionsTest(unittest.TestCase):
         with self.assertRaises(Refused) as cm:
             actions.handle("cancel", auth(body, url=URL), URL, body)
         self.assertEqual((cm.exception.status, cm.exception.code), (503, "actions_off"))
+
+    # A run is "running" for minutes before ngit-ci starts its act (8 on 2026-11-06),
+    # and ci-cancel.sh can stop only act.
+    def resend(self, started, running=(RUN, OTHER_RUN)):
+        return self.actions.resend_cancels(set(running), started.get)
+
+    def test_a_cancel_sent_before_act_starts_is_sent_again_once_act_starts(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({}), [])
+        self.assertEqual(self.actions.waiting({}.get), [RUN])
+        self.actions.now = lambda: NOW + 200
+        self.assertEqual(self.resend({RUN: NOW + 190}), [RUN])
+        first, again = sorted(self.requests("ci"), key=lambda r: r["at"])
+        self.assertEqual((again["action"], again["runs"], again["by"], again["name"]),
+                         ("cancel", [RUN], ME, first["name"]))
+        self.assertEqual(self.actions.waiting({RUN: NOW + 190}.get), [])
+
+    def test_it_is_sent_again_only_once_per_act_start(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({RUN: NOW + 5}), [RUN])
+        self.assertEqual(self.resend({RUN: NOW + 5}), [])
+        self.assertEqual(self.resend({RUN: NOW + 60}), [RUN])
+        self.assertEqual(len(self.requests("ci")), 3)
+
+    def test_an_act_that_was_already_running_gets_no_second_request(self):
+        self.call("cancel", {"run": RUN})
+        self.assertEqual(self.resend({RUN: NOW - 300}), [])
+        self.assertEqual(len(self.requests("ci")), 1)
+
+    def test_a_run_that_ended_is_forgotten(self):
+        self.call("cancel", {"run": RUN})
+        self.resend({}, running=())
+        self.assertEqual(self.resend({RUN: NOW + 5}), [])
+        self.assertEqual(self.actions.waiting({}.get), [])
+        self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
 
 
 if __name__ == "__main__":

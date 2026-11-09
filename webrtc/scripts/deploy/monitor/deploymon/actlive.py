@@ -8,6 +8,7 @@ event, to <dir>/<UTC start>-<slot>-<run id>.out as the run goes; the monitor rea
 
 import json
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -97,6 +98,17 @@ class ActLogs:
         with self.lock:
             run_ids = list(self.runs)
         return {run_id: self.jobs(run_id) for run_id in run_ids}
+
+    def started(self, run_id):
+        """When act started on the run (UTC epoch seconds, from its newest file's name), or None."""
+        path = self._file(run_id)
+        if path is None:
+            return None
+        try:
+            return int(datetime.strptime(path.name.split("-", 1)[0], "%Y%m%dT%H%M%SZ")
+                       .replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            return None
 
     def slot(self, run_id):
         path = self._file(run_id)
