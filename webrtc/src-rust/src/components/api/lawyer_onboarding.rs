@@ -1706,6 +1706,24 @@ pub async fn delete_lawyer(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
+/// The parts a reviewer may ask a rejected lawyer to change; the phone app resumes at the first.
+const REJECTION_PARTS: [&str; 3] = ["affidavit", "id_card", "details"];
+
+/// Checks the reviewer's parts against `REJECTION_PARTS`, dropping repeats, so the database
+/// constraint is never what refuses them.
+fn rejection_parts(parts: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut kept: Vec<String> = Vec::new();
+    for p in parts {
+        if !REJECTION_PARTS.contains(&p.as_str()) {
+            return Err(ApiError::BadRequest(format!("Unknown part to change: {p}")));
+        }
+        if !kept.contains(p) {
+            kept.push(p.clone());
+        }
+    }
+    Ok(kept)
+}
+
 /// POST /api/host/lawyers/{npub}/reject
 pub async fn reject_lawyer(
     _req: HttpRequest,
@@ -1718,6 +1736,7 @@ pub async fn reject_lawyer(
         .as_deref()
         .and_then(|b| b.feedback.as_deref())
         .unwrap_or("");
+    let parts = rejection_parts(body.as_deref().map_or(&[][..], |b| &b.parts))?;
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "DB error starting transaction");
@@ -1771,6 +1790,17 @@ pub async fn reject_lawyer(
         Some(r) => r.id,
         None => return Err(ApiError::NotFound("User not found".into())),
     };
+    // Runtime query, so the `.sqlx` cache needs no new entry. Every rejection writes it, so an
+    // earlier rejection's parts never show.
+    sqlx::query("UPDATE lawyer_approval_requests SET rejection_parts = $2 WHERE user_id = $1")
+        .bind(user_id)
+        .bind(&parts)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "DB error storing the parts to change");
+            ApiError::Db(e)
+        })?;
 
     let submission_id = match &body {
         Some(b) => b.submission_id,
@@ -1979,6 +2009,28 @@ pub async fn reject_badge_request(
         "status": "ok",
         "message": "Badge request rejected"
     })))
+}
+
+#[cfg(test)]
+mod rejection_parts_tests {
+    use super::*;
+
+    fn owned(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn known_parts_are_kept_once_in_order() {
+        let kept = rejection_parts(&owned(&["id_card", "affidavit", "id_card"])).unwrap();
+        assert_eq!(kept, owned(&["id_card", "affidavit"]));
+        assert!(rejection_parts(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_part_is_refused() {
+        assert!(rejection_parts(&owned(&["affidavit", "selfie"])).is_err());
+        assert!(rejection_parts(&owned(&["Affidavit"])).is_err());
+    }
 }
 
 #[cfg(test)]

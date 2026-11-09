@@ -8,7 +8,7 @@ import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, Alert,
   Grid, Dialog, DialogContent, DialogTitle, DialogActions, IconButton, Slider, Skeleton, List,
-  MenuItem, useMediaQuery,
+  MenuItem, useMediaQuery, Checkbox, FormControl, FormControlLabel, FormGroup, FormLabel,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import type { Theme } from "@mui/material/styles";
@@ -28,6 +28,14 @@ import { showAlert } from "../../Utils/AlertContext";
 import { copyTextToClipboard } from "../../Utils/clipboard";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader } from "../hostChrome";
+import { MAX_AFFIDAVIT_ATTEMPTS } from "../../Screening/affidavitApi";
+
+// What a rejected lawyer may be asked to change; the phone app resumes at the first one.
+const REJECT_PARTS = [
+  { key: "affidavit", label: "Affidavit" },
+  { key: "id_card", label: "ID card" },
+  { key: "details", label: "Details (name, country, address)" },
+] as const;
 import { EvidenceViewer } from "./EvidenceViewer";
 import { ReviewChecklistPanel } from "./ReviewChecklistPanel";
 import { buildReviewChecks, summarise, FACE_MATCH_THRESHOLD } from "./reviewChecklist";
@@ -319,6 +327,7 @@ function LawyerReviewDetail() {
   const dragRef = useRef({ active: false, startX: 0, startY: 0 });
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectFeedback, setRejectFeedback] = useState("");
+  const [rejectParts, setRejectParts] = useState<string[]>([]);
   const [acting, setActing] = useState(false);
   // Bumped after a revoke/reopen so the page re-reads without flashing the skeleton.
   const [reloadKey, setReloadKey] = useState(0);
@@ -430,6 +439,7 @@ function LawyerReviewDetail() {
       await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/reject`, {
         feedback: rejectFeedback.trim(),
         submission_id: lawyer.submission_id,
+        parts: lastAttempt ? [] : rejectParts,
       });
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       setRejectOpen(false);
@@ -551,6 +561,14 @@ function LawyerReviewDetail() {
   }
 
   const isPending = lawyer.approval_status === "pending";
+  // Counted as the server's cap counts them: submissions since the last approval.
+  const sinceApproval = lawyer.submissions.findIndex((s) => s.status === "approved");
+  const attempt = sinceApproval === -1 ? lawyer.submissions.length : sinceApproval;
+  const lastAttempt = attempt >= MAX_AFFIDAVIT_ATTEMPTS;
+  const timesLeft = MAX_AFFIDAVIT_ATTEMPTS - attempt;
+  const toggleRejectPart = (key: string) =>
+    setRejectParts((ps) => (ps.includes(key) ? ps.filter((p) => p !== key) : [...ps, key]));
+
   const isApproved = lawyer.approval_status === "approved";
   const isCompromised = lawyer.verification_status === "compromised";
   const isRevoked = lawyer.verification_status === "revoked";
@@ -1186,6 +1204,38 @@ function LawyerReviewDetail() {
       <Dialog open={rejectOpen} onClose={() => !acting && setRejectOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>Reject application</DialogTitle>
         <DialogContent>
+          {lastAttempt ? (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              This is their last attempt ({attempt} of {MAX_AFFIDAVIT_ATTEMPTS}). Rejecting ends self-service
+              resubmission; they would have to contact support.
+            </Alert>
+          ) : attempt > 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              This is attempt {attempt} of {MAX_AFFIDAVIT_ATTEMPTS}. They can resubmit {timesLeft} more{" "}
+              {timesLeft === 1 ? "time" : "times"}.
+            </Typography>
+          )}
+          <FormControl component="fieldset" disabled={lastAttempt} sx={{ mb: 2 }}>
+            <FormLabel component="legend" sx={{ fontSize: 14 }}>
+              {lastAttempt
+                ? "What must they change? Not asked: they have no attempts left to resubmit with."
+                : "What must they change? Pick at least one."}
+            </FormLabel>
+            <FormGroup>
+              {REJECT_PARTS.map((p) => (
+                <FormControlLabel
+                  key={p.key}
+                  label={p.label}
+                  control={
+                    <Checkbox
+                      checked={!lastAttempt && rejectParts.includes(p.key)}
+                      onChange={() => toggleRejectPart(p.key)}
+                    />
+                  }
+                />
+              ))}
+            </FormGroup>
+          </FormControl>
           <TextField
             autoFocus
             fullWidth
@@ -1204,7 +1254,7 @@ function LawyerReviewDetail() {
             variant="contained"
             color="error"
             onClick={handleReject}
-            disabled={acting || !rejectFeedback.trim()}
+            disabled={acting || !rejectFeedback.trim() || (!lastAttempt && rejectParts.length === 0)}
             sx={{ textTransform: "none" }}
           >
             {acting ? "Rejecting…" : "Confirm rejection"}

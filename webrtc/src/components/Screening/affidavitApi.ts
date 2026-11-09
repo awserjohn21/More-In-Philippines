@@ -41,9 +41,33 @@ export async function getAffidavitSubmission(id: number): Promise<AffidavitScree
   return response.data;
 }
 
+/** Must match MAX_AFFIDAVIT_ATTEMPTS in affidavit_screening.rs — server-side is the
+ * real enforcement; this only drives the client-side messaging. The parity test compares it
+ * against the Rust source directly. */
+export const MAX_AFFIDAVIT_ATTEMPTS = 5;
+
+const PART_WORDS: Record<string, string> = {
+  affidavit: "your affidavit",
+  id_card: "your ID card",
+  details: "your details",
+};
+
+/** "Change: your affidavit and ID card", or null when the reviewer named no part. */
+export function changeLine(parts: string[] | null | undefined): string | null {
+  const words = (parts ?? []).map((p) => PART_WORDS[p]).filter(Boolean);
+  if (words.length === 0) return null;
+  // "your affidavit and your ID card" reads as two owners; keep the first "your" only.
+  const rest = words.slice(1).map((w) => w.replace(/^your /, ""));
+  const all = [words[0], ...rest];
+  const joined = all.length === 1 ? all[0] : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
+  return `Change: ${joined}`;
+}
+
 export interface LawyerApprovalStatus {
   approval_status: string;
   rejection_feedback: string | null;
+  /** What the reviewer asked to change; set only while rejected, absent from older servers. */
+  resubmit_parts?: string[] | null;
 }
 
 /** Fetches the caller's own human review decision (source of truth — distinct from

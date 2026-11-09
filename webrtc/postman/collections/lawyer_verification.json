@@ -4371,12 +4371,97 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"feedback\": \"Missing bar registration number\"\n}",
+          "raw": "{\n    \"feedback\": \"Missing bar registration number\",\n    \"parts\": [\n        \"id_card\",\n        \"affidavit\"\n    ]\n}",
           "options": {
             "raw": {
               "language": "json"
             }
           }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - rejected lawyer reads the parts to change and attempts left",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1disposablewithdraw0000000000000000000000000000000000000',",
+              "        user_id: Number(pm.collectionVariables.get('withdrawUserId')),",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "// The phone app resumes the resubmission at these parts, in the order the reviewer ticked them.",
+              "pm.test(\"Body names the parts to change\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql(\"rejected\");",
+              "    pm.expect(body.resubmit_parts).to.eql([\"id_card\", \"affidavit\"]);",
+              "});",
+              "pm.test(\"Nothing submitted yet leaves every attempt\", function () {",
+              "    pm.expect(pm.response.json().attempts_left).to.eql(5);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/lawyer_verification/status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "lawyer_verification",
+            "status"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
         }
       },
       "response": []

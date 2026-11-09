@@ -6761,3 +6761,18 @@ ALTER TABLE public.btcpay_onchain_payments
 ALTER TABLE public.btcpay_onchain_payments
     ADD CONSTRAINT btcpay_onchain_payments_watch_status_check
         CHECK (watch_status IN ('awaiting', 'seen', 'confirmed', 'expired', 'cancelled'));
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/128_rejection_parts.sql. The parts a reviewer asks a rejected
+-- lawyer to change, so the phone app resumes the resubmission there.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.lawyer_approval_requests
+    ADD COLUMN IF NOT EXISTS rejection_parts text[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE public.lawyer_approval_requests
+    DROP CONSTRAINT IF EXISTS lawyer_approval_requests_rejection_parts_check;
+
+ALTER TABLE public.lawyer_approval_requests
+    ADD CONSTRAINT lawyer_approval_requests_rejection_parts_check
+        CHECK (rejection_parts <@ ARRAY['affidavit', 'id_card', 'details']::text[]);

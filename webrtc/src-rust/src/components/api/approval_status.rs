@@ -61,10 +61,28 @@ pub async fn get_my_approval_status(
     .fetch_optional(pool.get_ref())
     .await
     {
-        Ok(Some(row)) => Ok(HttpResponse::Ok().json(serde_json::json!({
-            "approval_status": row.approval_status,
-            "rejection_feedback": row.rejection_feedback,
-        }))),
+        Ok(Some(row)) => {
+            // Only a rejection asks for changes; a later decision leaves the old parts in place.
+            let resubmit_parts: Option<Vec<String>> = if row.approval_status == "rejected" {
+                sqlx::query_scalar(
+                    "SELECT rejection_parts FROM lawyer_approval_requests WHERE user_id = $1",
+                )
+                .bind(claims.user_id)
+                .fetch_optional(pool.get_ref())
+                .await
+                .map_err(|e| {
+                    error!(error = ?e, user_id = claims.user_id, "DB error fetching the parts to change");
+                    ApiError::Db(e)
+                })?
+            } else {
+                None
+            };
+            Ok(HttpResponse::Ok().json(serde_json::json!({
+                "approval_status": row.approval_status,
+                "rejection_feedback": row.rejection_feedback,
+                "resubmit_parts": resubmit_parts,
+            })))
+        }
         Ok(None) => Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "DB error fetching own approval status");

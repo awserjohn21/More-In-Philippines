@@ -12,6 +12,7 @@ import { publishMetadataExtension } from '../../components/Utils/NostrUtilsExt';
 import { SignupProps, SignupFaceProps } from '../../components/Props/SignupProps';
 
 jest.mock('../../components/Screening/affidavitApi', () => ({
+  ...jest.requireActual('../../components/Screening/affidavitApi'),
   listAffidavitSubmissions: jest.fn(),
   getLawyerApprovalStatus: jest.fn(),
 }));
