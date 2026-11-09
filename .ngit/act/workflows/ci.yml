@@ -4,8 +4,9 @@
 # CD (deploys run by hand, AD.1), no secrets (a stranger's pull request gets none), no `services:`, no
 # folder mounts, and the jobs run one at a time.
 #
-# No actions/checkout: act copies the pull request's files into every job before its first step. Every
-# other `uses:` is fetched from GitHub on each run unless the coordinator keeps a copy (NGIT_CI.md,
+# actions/checkout must stay in every job: act handles it locally, never fetching it from GitHub, and it
+# is the step that copies the pull request's files in (without it: path "webrtc" not found, 2026-11-09).
+# Every other `uses:` is fetched from GitHub on each run unless the coordinator keeps a copy (NGIT_CI.md,
 # "Kept actions"), so a new action or ref needs one stored there.
 name: CI
 
@@ -30,6 +31,9 @@ jobs:
   build-backend:
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       # buildx's usual builder runs privileged, which the coordinator's Docker guard refuses.
       - name: Set up Docker
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -92,6 +96,9 @@ jobs:
           - tab_permissions.json
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       - name: Check this run's backend image is present
         run: |
           docker image inspect "$BACKEND_IMAGE" > /dev/null 2>&1 || {
@@ -156,6 +163,9 @@ jobs:
       # The team repository, whose main is the single commit from migration day on.
       BASE_REPO_URL: https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       # The script reads the base from git. main is fetched into a repository of its own whose
       # work tree is the checkout, leaving alone whatever .git ngit-ci's checkout carries (it
       # had one on 2026-10-21, with an origin), so the script checks the files against main.
@@ -195,6 +205,9 @@ jobs:
       PGPORT: "5432"
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       # In place of GitHub's services:, which the coordinator refuses. On dind's own network, as
       # act runs the job: through a published port, sqlx got "unexpected response from
       # SSLRequest: 0x00" (2026-10-21). pg_isready over TCP, because the entrypoint's first,
@@ -341,6 +354,9 @@ jobs:
     env:
       CARGO_TARGET_DIR: /root/ad-wasm-target
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       # The wasm build compiles C for wasm32 with clang, which GitHub's runner PC has.
       - name: Install build dependencies
         run: |
