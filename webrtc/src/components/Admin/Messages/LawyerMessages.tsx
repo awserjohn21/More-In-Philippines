@@ -198,7 +198,7 @@ export default function LawyerMessages() {
     try {
       await setAllowed(false);
     } catch {
-      showAlert("Couldn't close chat. Check your connection and try again.", "error");
+      showAlert("Couldn't close chat. Check your connection and try again.", "danger");
     }
   };
 
