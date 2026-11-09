@@ -1,4 +1,7 @@
-// src/main.rs
+//! Starts the payment server that handles consultation payments, invoices and pro bono codes.
+//! If it fails to start, every payment page errors. This runs when the server is deployed or
+//! restarted, and clients then report payments unavailable, bookings stuck unpaid, or payments
+//! made but never marked paid.
 mod auth;
 mod config;
 mod database;
@@ -78,34 +81,10 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    // The forwarders move paid bookings' money through BTCPay and read its settings themselves
-    // (panicking without them), so they only run when BTCPay is configured. Without it payments
-    // are off (Config::from_env enforces that), and there is nothing to forward.
-    if config.btcpay_configured {
-        // On-chain payment forwarder
-        let db_clone = db.pool.clone();
-        tokio::spawn(async move {
-            loop {
-                eprintln!("[onchain forwarder] task started");
-                services::forwarder::onchain_payment_forwarder(db_clone.clone()).await;
-                eprintln!("[onchain forwarder] task exited unexpectedly — restarting in 5s");
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            }
-        });
-
-        // Lightning payment forwarder (retryable — mirrors the on-chain forwarder)
-        let db_clone = db.pool.clone();
-        tokio::spawn(async move {
-            loop {
-                eprintln!("[lightning forwarder] task started");
-                services::forwarder::lightning_payment_forwarder(db_clone.clone()).await;
-                eprintln!("[lightning forwarder] task exited unexpectedly — restarting in 5s");
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            }
-        });
-    } else {
-        eprintln!("[forwarders] not started: BTCPay isn't configured and payments are off");
-    }
+    // The custodial forwarders (platform receives, then pays the lawyer) no longer start:
+    // XBTPay only receives, straight into each lawyer's own store, so there is nothing to
+    // forward. Their tables stay until a later deploy, so a rollback still runs.
+    tracing::info!("payment forwarders retired: lawyers are paid directly by their own stores");
 
     // Static-address on-chain watcher. Reads the private Electrum server and only touches rows
     // with watch_status set, so it runs independently of BTCPay and does nothing until the new
@@ -190,6 +169,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(btcpay_onchain::get_user_onchain_payments)
         .service(btcpay_onchain::get_client_payments)
         .service(btcpay_onchain::probe_btcpay)
+        .service(btcpay_onchain::get_onchain_options)
         // Refund endpoints (cancelled paid bookings)
         .service(refund::mint_refund)
         .service(refund::check_refund)

@@ -1,4 +1,6 @@
-// src/handlers/btcpay_onchain.rs  (replaces handlers/ldk_onchain.rs)
+//! Offers a client the Bitcoin ways to pay a lawyer and shows the payment's progress. If it fails,
+//! no Bitcoin option appears or a payment never turns paid. This runs when a client opens or waits
+//! on the payment screen, and when a lawyer's wallet details are checked on saving in the "Wallet" tab.
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
@@ -9,7 +11,7 @@ use crate::database::Database;
 use crate::encrypt;
 use crate::services::btcpay::{
     create_btcpay_onchain_payment, get_btcpay_onchain_payment, update_btcpay_onchain_received,
-    BtcPayClient, BtcPayOnchainPayment,
+    BtcPayClient, BtcPayOnchainPayment, StoreAsset,
 };
 use crate::services::electrum;
 use crate::services::onchain_watcher::{self, CreateRequestError, NewRequest, OnchainSettings};
@@ -408,6 +410,166 @@ pub(crate) async fn lawyer_btcpay_client(
     Ok(BtcPayClient::new(url, api_key, store_id))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OnchainMethod {
+    Static,
+    Store,
+}
+
+/// The client's pick on the payment screen. Older clients send none and get the server's
+/// ONCHAIN_PAYMENT_MODE, so this can deploy before the screen that sends it.
+pub(crate) fn choose_method(
+    requested: Option<&str>,
+    onchain_static: bool,
+) -> Result<OnchainMethod, ()> {
+    match requested {
+        None if onchain_static => Ok(OnchainMethod::Static),
+        None => Ok(OnchainMethod::Store),
+        Some("static") => Ok(OnchainMethod::Static),
+        Some("xbtpay") => Ok(OnchainMethod::Store),
+        Some(_) => Err(()),
+    }
+}
+
+/// The payment screen's status for a store invoice. Expiry wins: a payment arriving after it
+/// is not matched to the booking.
+pub(crate) fn store_status(invoice_status: &str, settled: bool, expired: bool) -> &'static str {
+    if expired || matches!(invoice_status, "Expired" | "Invalid") {
+        "expired"
+    } else if settled || invoice_status == "Settled" {
+        "paid"
+    } else if invoice_status == "Processing" {
+        "confirming"
+    } else {
+        "waiting"
+    }
+}
+
+/// Which options the payment screen may offer for one lawyer: (XBTPay store, static address).
+pub(crate) fn onchain_options(
+    has_store: bool,
+    xbtpay_configured: bool,
+    has_address: bool,
+    electrum_configured: bool,
+) -> (bool, bool) {
+    (
+        has_store && xbtpay_configured,
+        has_address && electrum_configured,
+    )
+}
+
+/// The lawyer's store for on-chain invoices. With XBTPAY_URL set, every store is on the
+/// platform's XBTPay whatever URL the lawyer once saved; without it, their own BTCPay.
+pub(crate) async fn lawyer_store_client(
+    db: &Database,
+    config: &Config,
+    lawyer_id: i64,
+) -> Result<BtcPayClient, HttpResponse> {
+    let Some(xbtpay_url) = &config.xbtpay_url else {
+        return lawyer_btcpay_client(db, lawyer_id).await;
+    };
+    let row = sqlx::query(
+        "SELECT btcpay_store_id, btcpay_api_key_enc FROM lawyer_payment_methods WHERE user_id = $1",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, lawyer_id, "loading an XBTPay store failed");
+        HttpResponse::InternalServerError()
+            .json(json!({"error": "Database error", "code": "DB_ERROR", "details": null}))
+    })?;
+    let store_id = row
+        .as_ref()
+        .and_then(|r| {
+            r.try_get::<Option<String>, _>("btcpay_store_id")
+                .ok()
+                .flatten()
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let key_enc = row
+        .as_ref()
+        .and_then(|r| {
+            r.try_get::<Option<Vec<u8>>, _>("btcpay_api_key_enc")
+                .ok()
+                .flatten()
+        })
+        .filter(|k| !k.is_empty());
+    let (Some(store_id), Some(key_enc)) = (store_id, key_enc) else {
+        return Err(HttpResponse::BadRequest().json(json!({
+            "error": "This lawyer hasn't connected an XBTPay store yet.",
+            "code": "XBTPAY_NOT_CONFIGURED",
+            "details": null
+        })));
+    };
+    let crypto_failed = |e: String| {
+        tracing::error!(error = %e, lawyer_id, "reading a stored XBTPay key failed");
+        HttpResponse::InternalServerError().json(json!({
+            "error": "Could not read the lawyer's XBTPay credentials.",
+            "code": "CRYPTO_DECRYPT_FAILED",
+            "details": null
+        }))
+    };
+    let enc_key = encrypt::load_key().map_err(|e| crypto_failed(e.to_string()))?;
+    let api_key =
+        encrypt::decrypt_api_key(&enc_key, &key_enc).map_err(|e| crypto_failed(e.to_string()))?;
+    // The operator set this URL, so the SSRF check meant for user-entered URLs doesn't apply.
+    Ok(BtcPayClient::new(xbtpay_url.clone(), api_key, store_id).with_asset(StoreAsset::Xbt))
+}
+
+/// GET /onchain-options/{lawyer_id} — which on-chain options the payment screen may show for
+/// this lawyer. Yes/no answers only, so nothing about the store or the address leaks.
+#[get("/onchain-options/{lawyer_id}")]
+pub async fn get_onchain_options(
+    req: HttpRequest,
+    db: web::Data<Database>,
+    config: web::Data<Config>,
+    path: web::Path<i64>,
+) -> impl Responder {
+    if let Err(e) = crate::auth::check_auth_bearer(&req) {
+        return e.error_response();
+    }
+    if !crate::payments_gate::payments_enabled() {
+        return HttpResponse::Ok().json(json!({"xbtpay": false, "static": false}));
+    }
+    let row = match sqlx::query(
+        "SELECT btcpay_store_id, btcpay_api_key_enc, onchain_address \
+         FROM lawyer_payment_methods WHERE user_id = $1",
+    )
+    .bind(path.into_inner())
+    .fetch_optional(&db.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, "loading on-chain options failed");
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Database error", "code": "DB_ERROR", "details": null}));
+        }
+    };
+    let has_text = |col: &str| {
+        row.as_ref()
+            .and_then(|r| r.try_get::<Option<String>, _>(col).ok().flatten())
+            .is_some_and(|v| !v.trim().is_empty())
+    };
+    let has_key = row
+        .as_ref()
+        .and_then(|r| {
+            r.try_get::<Option<Vec<u8>>, _>("btcpay_api_key_enc")
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|k| !k.is_empty());
+    let (xbtpay, static_address) = onchain_options(
+        has_text("btcpay_store_id") && has_key,
+        config.xbtpay_url.is_some(),
+        has_text("onchain_address"),
+        config.onchain.is_some(),
+    );
+    HttpResponse::Ok().json(json!({"xbtpay": xbtpay, "static": static_address}))
+}
+
 #[post("/generate-onchain-payment")]
 pub async fn generate_onchain_payment(
     req: HttpRequest,
@@ -431,17 +593,32 @@ pub async fn generate_onchain_payment(
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
     };
 
-    // ONCHAIN_PAYMENT_MODE=static: pay the lawyer's static profile address instead of
-    // creating an invoice on their BTCPay store. onchain_static is only ever true with the
-    // watcher configured, so `onchain` is always Some here.
-    if config.onchain_static {
-        if let Some(onchain) = &config.onchain {
-            let slot_id = query
-                .get("slot_id")
-                .and_then(|v| v.as_i64())
-                .filter(|id| *id > 0);
-            return generate_static_payment(&db, onchain, client_id, lawyer_id, slot_id).await;
+    let method = match choose_method(
+        query.get("method").and_then(|v| v.as_str()),
+        config.onchain_static,
+    ) {
+        Ok(m) => m,
+        Err(()) => {
+            return HttpResponse::BadRequest().json(json!({
+                "error": "Unknown on-chain payment method.",
+                "code": "INVALID_METHOD",
+                "details": null
+            }))
         }
+    };
+    if method == OnchainMethod::Static {
+        let Some(onchain) = &config.onchain else {
+            return HttpResponse::Conflict().json(json!({
+                "error": "Paying a lawyer's Bitcoin address isn't available on this server.",
+                "code": "ONCHAIN_UNAVAILABLE",
+                "details": null
+            }));
+        };
+        let slot_id = query
+            .get("slot_id")
+            .and_then(|v| v.as_i64())
+            .filter(|id| *id > 0);
+        return generate_static_payment(&db, onchain, client_id, lawyer_id, slot_id).await;
     }
 
     // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
@@ -474,7 +651,7 @@ pub async fn generate_onchain_payment(
         .map(|s| s.to_string());
 
     // Invoice is created on the LAWYER'S OWN store — funds go directly to them.
-    let btcpay = match lawyer_btcpay_client(&db, lawyer_id).await {
+    let btcpay = match lawyer_store_client(&db, &config, lawyer_id).await {
         Ok(client) => client,
         Err(resp) => return resp,
     };
@@ -522,15 +699,20 @@ pub async fn generate_onchain_payment(
     //
     // BIP21 rather than a bare address, matching the Lightning path: a wallet scanning this
     // gets the amount too, instead of the payer typing it and getting it wrong.
-    let amount_btc = consultation_fee_sats as f64 / 100_000_000.0;
-    let uri = format!("bitcoin:{}?amount={:.8}", address, amount_btc);
+    let amount_btc = btc_amount(consultation_fee_sats as i64);
+    let uri = format!("bitcoin:{}?amount={}", address, amount_btc);
     let qr_svg = QrCode::new(uri.as_bytes())
         .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
         .unwrap_or_default();
 
     HttpResponse::Ok().json(json!({
         "id": payment_id,
+        "mode": if btcpay.asset == StoreAsset::Xbt { "xbtpay" } else { "btcpay" },
         "address": address,
+        "amount_sats": consultation_fee_sats,
+        "amount_btc": amount_btc,
+        "fee_sats": consultation_fee_sats,
+        "bip21": uri,
         "qr_svg": qr_svg,
         "checkout_url": checkout_link,
         "message": "Complete your payment in the secure checkout.",
@@ -542,6 +724,7 @@ pub async fn generate_onchain_payment(
 pub async fn check_onchain_payment(
     req: HttpRequest,
     db: web::Data<Database>,
+    config: web::Data<Config>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&req) {
@@ -585,7 +768,7 @@ pub async fn check_onchain_payment(
 
     // The invoice lives on the LAWYER'S OWN store, so poll their instance (not the
     // platform's) using their stored credentials.
-    let btcpay = match lawyer_btcpay_client(&db, payment.lawyer_id as i64).await {
+    let btcpay = match lawyer_store_client(&db, &config, payment.lawyer_id as i64).await {
         Ok(client) => client,
         Err(resp) => return resp,
     };
@@ -679,12 +862,11 @@ pub async fn check_onchain_payment(
                     }
                 }
 
-                let payment_status = if expired || status.invoice_status == "Expired" {
-                    "expired"
-                } else if is_settled {
-                    "paid"
-                } else {
-                    "confirming"
+                // A transaction is in hand here, so the payment is at least confirming.
+                let payment_status = match store_status(&status.invoice_status, is_settled, expired)
+                {
+                    "waiting" => "confirming",
+                    other => other,
                 };
 
                 return HttpResponse::Ok().json(json!({
@@ -705,11 +887,7 @@ pub async fn check_onchain_payment(
             }
 
             // No transaction yet
-            let payment_status = if expired || status.invoice_status == "Expired" {
-                "expired"
-            } else {
-                "waiting"
-            };
+            let payment_status = store_status(&status.invoice_status, false, expired);
 
             HttpResponse::Ok().json(json!({
                 "payment_id": payment.id,
@@ -847,7 +1025,11 @@ pub async fn get_user_onchain_payments(
 /// Always responds 200 with `{ reachable: bool, reason? }` — like `/probe-lnurl`, it warns
 /// non-blockingly so a save is never blocked by a probe failure.
 #[post("/probe-btcpay")]
-pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) -> impl Responder {
+pub async fn probe_btcpay(
+    req: HttpRequest,
+    config: web::Data<Config>,
+    body: web::Json<serde_json::Value>,
+) -> impl Responder {
     if let Err(e) = crate::auth::check_auth_bearer(&req) {
         return e.error_response();
     }
@@ -871,6 +1053,10 @@ pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) 
         .trim()
         .to_string();
 
+    if let Some(xbtpay_url) = &config.xbtpay_url {
+        return probe_xbtpay_store(xbtpay_url, store_id, api_key).await;
+    }
+
     if url.is_empty() || store_id.is_empty() || api_key.is_empty() {
         return HttpResponse::Ok().json(json!({
             "reachable": false,
@@ -885,6 +1071,35 @@ pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) 
     match client.test_connection().await {
         Ok(()) => HttpResponse::Ok().json(json!({ "reachable": true })),
         Err(reason) => HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason })),
+    }
+}
+
+/// The Wallet page's check of a lawyer's XBTPay store: the key works, can do no more than
+/// MoreInLaw needs, and the store takes on-chain XBT. A submitted URL is ignored.
+async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String) -> HttpResponse {
+    if store_id.is_empty() || api_key.is_empty() {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false,
+            "reason": "The XBTPay store ID and API key are both required.",
+            "code": "XBTPAY_NOT_CONFIGURED"
+        }));
+    }
+    let client =
+        BtcPayClient::new(xbtpay_url.to_string(), api_key, store_id).with_asset(StoreAsset::Xbt);
+    if let Err(reason) = client.test_connection().await {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false, "reason": reason, "code": "XBTPAY_UNREACHABLE"
+        }));
+    }
+    let checks = async {
+        client.check_key_permissions().await?;
+        client.check_store_has_xbt_chain().await
+    };
+    match checks.await {
+        Ok(()) => HttpResponse::Ok().json(json!({ "reachable": true })),
+        Err(e) => HttpResponse::Ok().json(json!({
+            "reachable": false, "reason": e.message, "code": e.code
+        })),
     }
 }
 
@@ -987,5 +1202,45 @@ mod tests {
             bip21("bcrt1qexample", 49_999),
             "bitcoin:bcrt1qexample?amount=0.00049999"
         );
+    }
+}
+
+#[cfg(test)]
+mod xbtpay_choice_tests {
+    use super::*;
+
+    #[test]
+    fn store_status_maps_each_state() {
+        assert_eq!(store_status("New", false, false), "waiting");
+        assert_eq!(store_status("Processing", false, false), "confirming");
+        assert_eq!(store_status("Settled", true, false), "paid");
+        assert_eq!(store_status("Processing", true, false), "paid");
+        assert_eq!(store_status("Expired", false, false), "expired");
+        assert_eq!(store_status("Invalid", false, false), "expired");
+        assert_eq!(store_status("Settled", true, true), "expired");
+    }
+
+    #[test]
+    fn method_choice_falls_back_to_mode_when_missing() {
+        assert_eq!(choose_method(None, true), Ok(OnchainMethod::Static));
+        assert_eq!(choose_method(None, false), Ok(OnchainMethod::Store));
+        assert_eq!(
+            choose_method(Some("static"), false),
+            Ok(OnchainMethod::Static)
+        );
+        assert_eq!(
+            choose_method(Some("xbtpay"), true),
+            Ok(OnchainMethod::Store)
+        );
+        assert!(choose_method(Some("lightning"), true).is_err());
+    }
+
+    #[test]
+    fn options_reflect_store_and_address() {
+        assert_eq!(onchain_options(true, true, true, true), (true, true));
+        assert_eq!(onchain_options(false, true, true, true), (false, true));
+        assert_eq!(onchain_options(true, false, true, true), (false, true));
+        assert_eq!(onchain_options(true, true, false, true), (true, false));
+        assert_eq!(onchain_options(true, true, true, false), (true, false));
     }
 }

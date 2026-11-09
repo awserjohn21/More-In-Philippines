@@ -1,4 +1,6 @@
-// src/services/btcpay.rs
+//! Creates the Bitcoin invoice a client pays and reads back whether it was paid. If it fails, the
+//! client sees "payment unavailable" or a payment stuck at waiting. This runs when a client opens
+//! or waits on the Bitcoin payment screen, and when a lawyer saves a store in the "Wallet" tab.
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -25,7 +27,7 @@ pub struct BtcPayLightningInvoice {
 /// hostnames/IPs read fresh from `BTCPAY_SSRF_ALLOW_HOSTS` on every call — this must
 /// only ever be set in `.env`/`.env.test`/dev compose files, NEVER in production config,
 /// since any host listed here bypasses SSRF protection entirely for that exact host.
-fn ssrf_allow_listed_hosts() -> Vec<String> {
+pub(crate) fn ssrf_allow_listed_hosts() -> Vec<String> {
     std::env::var("BTCPAY_SSRF_ALLOW_HOSTS")
         .unwrap_or_default()
         .split(',')
@@ -152,6 +154,120 @@ pub struct BtcPayClient {
     pub base_url: String,
     pub api_key: String,
     pub store_id: String,
+    pub asset: StoreAsset,
+}
+
+/// Which chain a store's on-chain invoices are for. XBTPay stores take `XBT-CHAIN` priced in
+/// whole sats; `Btc` is a pre-fork BTCPay store. There is deliberately no fallback from one to
+/// the other: an XBTPay store asked for `BTC-CHAIN` must fail, not bill on the wrong chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreAsset {
+    Xbt,
+    Btc,
+}
+
+/// Why an XBTPay store or key was refused, with the error `code` the API returns for it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PermissionProblem {
+    TooPowerful(Vec<String>),
+    Missing(Vec<String>),
+}
+
+impl PermissionProblem {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::TooPowerful(_) => "XBTPAY_KEY_TOO_POWERFUL",
+            Self::Missing(_) => "XBTPAY_KEY_MISSING_PERMISSION",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::TooPowerful(extra) => format!(
+                "This API key can do more than MoreInLaw needs. Create a key with only \
+                 Create invoice, View invoices and View store settings. Remove: {}",
+                extra.join(", ")
+            ),
+            Self::Missing(missing) => format!(
+                "This API key is missing a permission MoreInLaw needs: {}",
+                missing.join(", ")
+            ),
+        }
+    }
+}
+
+/// Only these three, unscoped or scoped to the lawyer's own store. An allowlist rather than a
+/// list of things to refuse, so permissions this code has never heard of are refused too.
+const XBTPAY_KEY_PERMISSIONS: [&str; 3] = [
+    "btcpay.store.cancreateinvoice",
+    "btcpay.store.canviewinvoices",
+    "btcpay.store.canviewstoresettings",
+];
+
+pub(crate) fn permissions_problem(granted: &[String], store_id: &str) -> Option<PermissionProblem> {
+    let allowed = |p: &str| match p.split_once(':') {
+        Some((base, scope)) => scope == store_id && XBTPAY_KEY_PERMISSIONS.contains(&base),
+        None => XBTPAY_KEY_PERMISSIONS.contains(&p),
+    };
+    let extra: Vec<String> = granted.iter().filter(|p| !allowed(p)).cloned().collect();
+    if !extra.is_empty() {
+        return Some(PermissionProblem::TooPowerful(extra));
+    }
+    let missing: Vec<String> = XBTPAY_KEY_PERMISSIONS
+        .iter()
+        .filter(|need| !granted.iter().any(|p| p.split(':').next() == Some(**need)))
+        .map(|need| need.to_string())
+        .collect();
+    (!missing.is_empty()).then_some(PermissionProblem::Missing(missing))
+}
+
+/// BTCPay 2.x lists a store's methods by `paymentMethodId`; older builds by `cryptoCode`.
+pub(crate) fn store_has_xbt_chain(methods: &serde_json::Value) -> bool {
+    methods.as_array().is_some_and(|list| {
+        list.iter().any(|m| {
+            let enabled = m["enabled"].as_bool().unwrap_or(false);
+            let xbt = m["paymentMethodId"].as_str() == Some("XBT-CHAIN")
+                || m["cryptoCode"].as_str() == Some("XBT");
+            enabled && xbt
+        })
+    })
+}
+
+/// Legacy `BTC-CHAIN`/`BTC` stay readable so invoices created before XBTPay still resolve.
+pub(crate) fn is_onchain_method(id: &str) -> bool {
+    matches!(id, "XBT-CHAIN" | "BTC-CHAIN" | "BTC")
+}
+
+/// XBTSATS takes a whole number of sats, so no float conversion can round the amount.
+pub(crate) fn invoice_body(
+    asset: StoreAsset,
+    amount_sats: i32,
+    redirect_url: Option<&str>,
+) -> serde_json::Value {
+    let (method, amount, currency) = match asset {
+        StoreAsset::Xbt => ("XBT-CHAIN", amount_sats.to_string(), "XBTSATS"),
+        StoreAsset::Btc => (
+            "BTC-CHAIN",
+            format!("{:.8}", amount_sats as f64 / 100_000_000.0),
+            "BTC",
+        ),
+    };
+    let mut checkout = json!({
+        "paymentMethods": [method],
+        "expirationMinutes": 1440,
+        "redirectAutomatically": true
+    });
+    if let Some(r) = redirect_url {
+        checkout["redirectURL"] = json!(r);
+    }
+    json!({ "amount": amount, "currency": currency, "checkout": checkout })
+}
+
+/// A refused XBTPay check, carrying the `code` the probe and payment endpoints return.
+#[derive(Debug)]
+pub struct StoreCheckError {
+    pub code: &'static str,
+    pub message: String,
 }
 
 impl BtcPayClient {
@@ -166,7 +282,85 @@ impl BtcPayClient {
             base_url,
             api_key,
             store_id,
+            asset: StoreAsset::Btc,
         }
+    }
+
+    pub fn with_asset(mut self, asset: StoreAsset) -> Self {
+        self.asset = asset;
+        self
+    }
+
+    /// Refuses a key that can do anything beyond creating and reading this store's invoices,
+    /// so a leaked key can't change the store, see its wallet or move money.
+    pub async fn check_key_permissions(&self) -> Result<(), StoreCheckError> {
+        let url = format!("{}/api/v1/api-keys/current", self.base_url);
+        let body: serde_json::Value =
+            self.get_json(&url)
+                .await
+                .map_err(|message| StoreCheckError {
+                    code: "XBTPAY_UNREACHABLE",
+                    message,
+                })?;
+        let granted: Vec<String> = body["permissions"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| p.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        match permissions_problem(&granted, &self.store_id) {
+            None => Ok(()),
+            Some(problem) => Err(StoreCheckError {
+                code: problem.code(),
+                message: problem.message(),
+            }),
+        }
+    }
+
+    pub async fn check_store_has_xbt_chain(&self) -> Result<(), StoreCheckError> {
+        let url = format!(
+            "{}/api/v1/stores/{}/payment-methods",
+            self.base_url, self.store_id
+        );
+        let methods = self
+            .get_json(&url)
+            .await
+            .map_err(|message| StoreCheckError {
+                code: "XBTPAY_UNREACHABLE",
+                message,
+            })?;
+        if store_has_xbt_chain(&methods) {
+            Ok(())
+        } else {
+            Err(StoreCheckError {
+                code: "XBTPAY_NO_XBT_CHAIN",
+                message:
+                    "This store doesn't accept on-chain XBT yet. In XBTPay, set up its wallet \
+                          and turn on-chain on under Integrations, then XBTPay."
+                        .to_string(),
+            })
+        }
+    }
+
+    async fn get_json(&self, url: &str) -> Result<serde_json::Value, String> {
+        let response = self
+            .http_client
+            .get(url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach the store server: {e}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            tracing::warn!(%status, %url, "store server refused a read");
+            return Err(format!("The store server answered HTTP {status}."));
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("The store server sent an unreadable answer: {e}"))
     }
 
     fn auth_header(&self) -> String {
@@ -385,27 +579,13 @@ impl BtcPayClient {
         redirect_url: Option<&str>,
     ) -> Result<(String, String, String), String> {
         let url = format!("{}/api/v1/stores/{}/invoices", self.base_url, self.store_id);
-        let amount_btc = amount_sats as f64 / 100_000_000.0;
-
-        let mut checkout = json!({
-            "paymentMethods": ["BTC-CHAIN"],
-            "expirationMinutes": 1440, //24 hours
-            "redirectAutomatically": true
-        });
-        if let Some(r) = redirect_url {
-            checkout["redirectURL"] = json!(r);
-        }
 
         let response = self
             .http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
-            .json(&json!({
-                "amount": format!("{:.8}", amount_btc),
-                "currency": "BTC",
-                "checkout": checkout
-            }))
+            .json(&invoice_body(self.asset, amount_sats, redirect_url))
             .send()
             .await
             .map_err(|e| format!("Failed to create on-chain invoice: {}", e))?;
@@ -468,10 +648,8 @@ impl BtcPayClient {
 
         let chain_method = methods
             .into_iter()
-            .find(|m| m.payment_method_id == "BTC-CHAIN" || m.payment_method_id == "BTC")
-            .ok_or_else(|| {
-                "No on-chain payment method found (tried BTC-CHAIN and BTC)".to_string()
-            })?;
+            .find(|m| is_onchain_method(&m.payment_method_id))
+            .ok_or_else(|| "No on-chain payment method found on this invoice".to_string())?;
 
         Ok(chain_method.destination)
     }
@@ -537,7 +715,7 @@ impl BtcPayClient {
 
         let chain_method = methods
             .into_iter()
-            .find(|m| m.payment_method_id == "BTC-CHAIN" || m.payment_method_id == "BTC");
+            .find(|m| is_onchain_method(&m.payment_method_id));
 
         if let Some(method) = chain_method {
             if let Some(payment) = method.payments.first() {
@@ -1531,5 +1709,132 @@ mod tests {
     #[test]
     fn test_invalid_format() {
         assert!(resolve_lnurl_endpoint("not-valid").is_err());
+    }
+}
+
+#[cfg(test)]
+mod xbtpay_tests {
+    use super::*;
+
+    fn perms(list: &[&str]) -> Vec<String> {
+        list.iter().map(|p| p.to_string()).collect()
+    }
+
+    const EXACT: &[&str] = &[
+        "btcpay.store.cancreateinvoice:STORE",
+        "btcpay.store.canviewinvoices:STORE",
+        "btcpay.store.canviewstoresettings:STORE",
+    ];
+
+    #[test]
+    fn xbt_invoice_body_uses_xbt_chain_and_whole_sats() {
+        let body = invoice_body(StoreAsset::Xbt, 1000, None);
+        assert_eq!(body["amount"], "1000");
+        assert_eq!(body["currency"], "XBTSATS");
+        assert_eq!(
+            body["checkout"]["paymentMethods"],
+            serde_json::json!(["XBT-CHAIN"])
+        );
+        assert_eq!(body["checkout"]["expirationMinutes"], 1440);
+    }
+
+    #[test]
+    fn btc_invoice_body_unchanged() {
+        let body = invoice_body(StoreAsset::Btc, 1000, Some("https://app/return"));
+        assert_eq!(body["amount"], "0.00001000");
+        assert_eq!(body["currency"], "BTC");
+        assert_eq!(
+            body["checkout"]["paymentMethods"],
+            serde_json::json!(["BTC-CHAIN"])
+        );
+        assert_eq!(body["checkout"]["redirectURL"], "https://app/return");
+    }
+
+    #[test]
+    fn reading_accepts_xbt_and_legacy_btc_method_ids() {
+        for id in ["XBT-CHAIN", "BTC-CHAIN", "BTC"] {
+            assert!(is_onchain_method(id), "{id}");
+        }
+        assert!(!is_onchain_method("XBT-LN"));
+    }
+
+    #[test]
+    fn permissions_exact_set_is_accepted() {
+        assert_eq!(permissions_problem(&perms(EXACT), "STORE"), None);
+    }
+
+    #[test]
+    fn permissions_unscoped_set_is_accepted() {
+        let granted = perms(&[
+            "btcpay.store.cancreateinvoice",
+            "btcpay.store.canviewinvoices",
+            "btcpay.store.canviewstoresettings",
+        ]);
+        assert_eq!(permissions_problem(&granted, "STORE"), None);
+    }
+
+    #[test]
+    fn permissions_extra_store_management_rejected() {
+        let mut granted = perms(EXACT);
+        granted.push("btcpay.store.canmodifystoresettings:STORE".into());
+        let problem = permissions_problem(&granted, "STORE").unwrap();
+        assert_eq!(problem.code(), "XBTPAY_KEY_TOO_POWERFUL");
+        assert!(problem
+            .message()
+            .contains("btcpay.store.canmodifystoresettings"));
+    }
+
+    #[test]
+    fn permissions_unrestricted_server_and_wallet_rejected() {
+        for extra in [
+            "unrestricted",
+            "btcpay.server.canmodifyserversettings",
+            "btcpay.store.cansigntransactions:STORE",
+            "btcpay.store.canmanagepayouts:STORE",
+        ] {
+            let mut granted = perms(EXACT);
+            granted.push(extra.into());
+            let problem = permissions_problem(&granted, "STORE").unwrap();
+            assert_eq!(problem.code(), "XBTPAY_KEY_TOO_POWERFUL", "{extra}");
+        }
+    }
+
+    #[test]
+    fn permissions_scoped_to_another_store_rejected() {
+        let granted = perms(&[
+            "btcpay.store.cancreateinvoice:OTHER",
+            "btcpay.store.canviewinvoices:STORE",
+            "btcpay.store.canviewstoresettings:STORE",
+        ]);
+        let problem = permissions_problem(&granted, "STORE").unwrap();
+        assert_eq!(problem.code(), "XBTPAY_KEY_TOO_POWERFUL");
+    }
+
+    #[test]
+    fn permissions_missing_view_invoices_named() {
+        let granted = perms(&[
+            "btcpay.store.cancreateinvoice:STORE",
+            "btcpay.store.canviewstoresettings:STORE",
+        ]);
+        let problem = permissions_problem(&granted, "STORE").unwrap();
+        assert_eq!(problem.code(), "XBTPAY_KEY_MISSING_PERMISSION");
+        assert!(problem.message().contains("btcpay.store.canviewinvoices"));
+    }
+
+    #[test]
+    fn xbt_chain_is_found_by_payment_method_id_or_crypto_code() {
+        let by_id = serde_json::json!([{"paymentMethodId": "XBT-CHAIN", "enabled": true}]);
+        let by_code = serde_json::json!([{"cryptoCode": "XBT", "enabled": true}]);
+        assert!(store_has_xbt_chain(&by_id));
+        assert!(store_has_xbt_chain(&by_code));
+    }
+
+    #[test]
+    fn xbt_chain_disabled_or_absent_is_not_found() {
+        let disabled = serde_json::json!([{"paymentMethodId": "XBT-CHAIN", "enabled": false}]);
+        let btc_only = serde_json::json!([{"paymentMethodId": "BTC-CHAIN", "enabled": true}]);
+        assert!(!store_has_xbt_chain(&disabled));
+        assert!(!store_has_xbt_chain(&btc_only));
+        assert!(!store_has_xbt_chain(&serde_json::json!({})));
     }
 }

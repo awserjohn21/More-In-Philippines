@@ -2,6 +2,11 @@
 // src/services/forwarder.rs  (BTCPay version)
 // ============================================================
 // Replaces LDK-based forwarder. Uses BTCPay to forward on-chain.
+//
+// Not started since XBTPay: clients now pay into the lawyer's own store or address, so the
+// platform holds nothing to forward. Kept until no platform-custodial invoices are left
+// unforwarded; delete this file then.
+#![allow(dead_code)]
 
 use crate::services::btcpay::{
     attempts_exhausted, forward_lightning_to_lawyer, forward_onchain_to_lawyer,
