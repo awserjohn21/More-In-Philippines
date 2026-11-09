@@ -165,6 +165,15 @@ holds the same files for ngit-ci's integration tests. A migration's mirror
 goes into both `dump.sql` files; a Postman change goes into both folders.
 `check-migrations.sh` fails while they differ.
 
+**Regenerate `schema.sql`.** CI rebuilds `webrtc/db/schema.sql` from
+`dump.sql` and fails when the committed copy differs:
+
+```bash
+cd webrtc/src-rust && python3 ../scripts/make-schema.py
+```
+
+Commit `webrtc/db/schema.sql` if it changed.
+
 **Point the push guard at the real data**, if you have a private copy of it.
 Without these, the guard compares against `webrtc/db/dump.sql`, which is
 made-up, and can report made-up values as real:
