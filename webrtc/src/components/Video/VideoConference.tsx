@@ -132,7 +132,11 @@ import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
 import { changedDevices, openCamera, openMicrophone } from "./switchDevices";
 import {
   buildVideoConstraint,
+  buildScreenShareConstraint,
   describeCaptureSettings,
+  SCREEN_CAPTURE_WIDTH,
+  SCREEN_CAPTURE_HEIGHT,
+  SCREEN_CAPTURE_FRAME_RATE,
   CAPTURE_WIDTH,
   CAPTURE_HEIGHT,
   CAPTURE_FRAME_RATE,
@@ -2248,6 +2252,10 @@ const buildDspChainSafe = async (
     return true;
   };
 
+  // Starts sharing the user's screen with everyone in the call, from the share-screen button
+  // choices "Screen only" and "Screen + audio". It fails when the browser cannot capture a
+  // screen or permission is refused, and the user reports that sharing does not start, or
+  // that the shared screen looks blurry or unreadable to others.
   const startScreenShare = async (withAudio: boolean) => {
     if (!canCaptureDisplay()) {
       showAlert("This browser cannot share a screen. Present a document instead.", "warning");
@@ -2255,16 +2263,18 @@ const buildDspChainSafe = async (
     }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        // Same capture budget as the camera (see buildVideoConstraint.ts) -- lowered from
-        // 1920x1080 after real testing showed the old cap plus "maintain-resolution" (see
-        // videoEncodingProfile.ts's screen-share profile) produced visible stuttering.
-        video: {
-          width: { ideal: CAPTURE_WIDTH, max: CAPTURE_WIDTH },
-          height: { ideal: CAPTURE_HEIGHT, max: CAPTURE_HEIGHT },
-          frameRate: { ideal: CAPTURE_FRAME_RATE, max: CAPTURE_FRAME_RATE },
-        },
+        // Its own budget, not the camera's: at 640x360 a shared document was unreadable. See
+        // buildScreenShareConstraint for why 15 fps keeps the larger size from stuttering.
+        video: buildScreenShareConstraint(),
         audio: withAudio,
       });
+      const captureSettings = describeCaptureSettings(displayStream);
+      if (captureSettings) {
+        recordDiag("media", "screen-capture-settings", undefined, {
+          ...captureSettings,
+          requested: `${SCREEN_CAPTURE_WIDTH}x${SCREEN_CAPTURE_HEIGHT}@${SCREEN_CAPTURE_FRAME_RATE}`,
+        });
+      }
       const screenTrack = displayStream.getVideoTracks()[0];
       // Tells the encoder this is a still document, not a moving face — the opposite hint from
       // the camera's "motion" (see applyVideoQualityCapToPc for the matching bitrate/degradation
