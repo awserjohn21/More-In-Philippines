@@ -1,4 +1,4 @@
-import { completeBridgeLogin, forgetOtherAccounts, holdsAccount } from "../../components/Auth/vdBridge";
+import { completeBridgeLogin, forgetOtherAccounts, holdsAccount } from "../../components/Auth/milBridge";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,

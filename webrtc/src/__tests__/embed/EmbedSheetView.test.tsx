@@ -2,6 +2,7 @@ import { MemoryRouter } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import EmbedSheetView from "../../components/Routes/EmbedSheetView";
 
+jest.mock("../../components/Routes/EmbedOrgHeader", () => ({ __esModule: true, default: () => <div>org-header</div> }));
 jest.mock("../../components/Routes/embedGuards", () => {
   const { useLocation, useParams } = jest.requireActual("react-router-dom");
   const { useAppNavigate } = jest.requireActual("../../hooks/useAppNavigate");
@@ -62,6 +63,11 @@ describe("EmbedSheetView", () => {
     expect(screen.getByText("book:7")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Previous step"));
     expect(screen.getByText("calendar:Atty. Teresa Villanueva")).toBeInTheDocument();
+  });
+
+  it("has the sheet's own title row, not the organization header", () => {
+    open();
+    expect(screen.queryByText("org-header")).not.toBeInTheDocument();
   });
 
   it("has no previous-step button on the first step", () => {

@@ -40,6 +40,8 @@ export const DEFAULT_PRODUCT_NAME = "MoreInLaw";
 
 interface BrandingStore {
   branding: HostBranding;
+  /** The organization's name in the directory (`HOST_ORG_NAME`); null on a site not registered. */
+  orgName: string | null;
   loaded: boolean;
   load: () => Promise<void>;
   /** Applied after a successful save so the whole app rebrands without a reload. */
@@ -55,13 +57,19 @@ interface BrandingStore {
  */
 export const useBrandingState = create<BrandingStore>((set, get) => ({
   branding: EMPTY_BRANDING,
+  orgName: null,
   loaded: false,
 
   load: async () => {
     if (get().loaded) return;
+    // Separate requests: a site with no Host identity (local dev, not yet registered) answers
+    // 503 there, and that must not cost it its branding.
+    const identity = api
+      .get<{ name?: string | null }>("/api/host_identity")
+      .then(({ data }) => data.name?.trim() || null, () => null);
     try {
       const { data } = await api.get<HostBranding>("/api/host_branding");
-      set({ branding: { ...EMPTY_BRANDING, ...data }, loaded: true });
+      set({ branding: { ...EMPTY_BRANDING, ...data }, orgName: await identity, loaded: true });
     } catch {
       // Branding is decoration: an instance that cannot reach this endpoint should still
       // render, under the built-in defaults, rather than block on it. `loaded` stays false
@@ -71,6 +79,13 @@ export const useBrandingState = create<BrandingStore>((set, get) => ({
 
   set: (branding) => set({ branding, loaded: true }),
 }));
+
+/** Which organization's site this is: its directory name, else its branding name, else ours. */
+export function useOrgName(): string {
+  const orgName = useBrandingState((s) => s.orgName);
+  const productName = useProductName();
+  return orgName || productName;
+}
 
 /** The product name to display, falling back to the built-in one. */
 export function useProductName(): string {

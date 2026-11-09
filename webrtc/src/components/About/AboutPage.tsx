@@ -8,6 +8,7 @@ import { ANDROID_ROBOT_CC_NOTICE, ANDROID_TRADEMARK_NOTICE } from '../../config/
 import { notices, texts, projectLicense } from 'virtual:oss-notices';
 import PublicPageShell from '../Landing/PublicPageShell';
 import { useBrandingState, useProductName } from '../States/BrandingState';
+import BrandLogoImage from '../Misc/BrandLogoImage';
 
 const SOFTWARE = 'MoreInLaw';
 
@@ -95,7 +96,7 @@ export default function AboutPage() {
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
               {logo && (
-                <Box component="img" src={logo} alt="" sx={{ maxHeight: 48, maxWidth: 160, objectFit: 'contain' }} />
+                <BrandLogoImage src={logo} height={48} maxWidth={160} />
               )}
               <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                 {productName}

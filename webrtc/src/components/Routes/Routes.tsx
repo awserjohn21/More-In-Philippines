@@ -12,6 +12,7 @@ import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import JoinByLink from '../Guest/JoinByLink';
+import LawyerPresencePing from '../Admin/LawyerPresencePing';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
 import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
@@ -31,7 +32,7 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
-import VdBridgeNavigator, { BRIDGE_PATH } from '../Auth/VdBridgeNavigator';
+import MilBridgeNavigator, { BRIDGE_PATH } from '../Auth/MilBridgeNavigator';
 import BridgePage from '../Auth/BridgePage';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
@@ -98,6 +99,7 @@ function LawyerLayout() {
   return (
     <>
       <LawyerTopBar activeTab={activeTab} />
+      <LawyerPresencePing />
       <ProBonoDownloadReminder />
       <NewMessageCard messagesPath="/admin/messages" />
       <Outlet />
@@ -153,7 +155,7 @@ const guarded = {
 function Main() {
   return (
     <Router>
-      <VdBridgeNavigator />
+      <MilBridgeNavigator />
       <Routes>
         <Route path="/" element={<App />} />
         {/* Public and unauthenticated on purpose: a privacy notice nobody can read

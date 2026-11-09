@@ -184,10 +184,11 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.getByRole('button', { name: 'Not yet time' })).toBeDisabled();
   });
 
-  it('leaves the title to the embedding app and shows no stat tiles or section headings', async () => {
+  it('titles the page as the phone app does, with no stat tiles or section headings', async () => {
     renderPage();
     await screen.findByRole('button', { name: /npub1mic…helle/ });
     expect(screen.queryByText('Your Consultations.')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Consultations' })).toBeInTheDocument();
     expect(screen.queryByText('Consult hours')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /^Scheduled/ })).not.toBeInTheDocument();
   });

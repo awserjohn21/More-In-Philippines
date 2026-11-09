@@ -21,16 +21,16 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
   const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
 
   return (
-    <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+    <Box sx={{ bgcolor: 'background.paper', borderRadius: '18px' }}>
       <ButtonBase
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`${consultation.lawyerName}, ${consultation.date} ${consultation.time}`}
-        sx={{ display: 'flex', width: '100%', textAlign: 'left', gap: 1.5, p: 1.75, alignItems: 'center', minHeight: 44 }}
+        sx={{ display: 'flex', width: '100%', textAlign: 'left', gap: 1.5, p: 2, alignItems: 'center', minHeight: 44, borderRadius: '18px' }}
       >
         <InitialsAvatar name={consultation.lawyerName} size={38} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 19, fontWeight: 600, lineHeight: 1.15 }} noWrap>
+          <Typography sx={{ fontSize: 15, fontWeight: 600 }} noWrap>
             {consultation.lawyerName}
           </Typography>
           <Typography variant="body2" color="text.secondary">{consultation.date} · {consultation.time}</Typography>
@@ -40,12 +40,11 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
           size="small"
           variant="outlined"
           color={meta.color === 'default' ? undefined : meta.color}
-          sx={{ fontFamily: '"DM Mono", monospace', fontSize: 11 }}
         />
       </ButtonBase>
 
       <Collapse in={open} unmountOnExit>
-        <Box sx={{ display: 'grid', gap: 1.25, px: 1.75, pb: 1.75, pt: 0.5 }}>
+        <Box sx={{ display: 'grid', gap: 1.25, px: 2, pb: 2, pt: 0.5 }}>
           {consultation.matter && <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>}
           {(consultation.pendingReschedule || consultation.pendingRefund) && (
             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>

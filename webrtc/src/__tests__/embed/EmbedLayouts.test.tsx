@@ -9,6 +9,10 @@ jest.mock("../../components/Screening/ProBonoDownloadReminder", () => ({
   __esModule: true,
   default: () => <div>probono-reminder</div>,
 }));
+jest.mock("../../components/Routes/EmbedOrgHeader", () => ({
+  __esModule: true,
+  default: () => <div>org-header</div>,
+}));
 jest.mock("../../components/Admin/LawyerTopBar", () => ({
   __esModule: true,
   default: () => <div>lawyer-top-bar</div>,
@@ -34,6 +38,16 @@ function renderLayout(layout: ReactElement) {
 }
 
 describe("embed layouts", () => {
+  it("both layouts open with the organization header, above the pro bono warning", () => {
+    const { unmount } = renderLayout(<EmbedLawyerLayout />);
+    const header = screen.getByText("org-header");
+    expect(header.compareDocumentPosition(screen.getByText("probono-reminder")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(header.compareDocumentPosition(screen.getByText("page-body")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    unmount();
+    renderLayout(<EmbedClientLayout />);
+    expect(screen.getByText("org-header")).toBeInTheDocument();
+  });
+
   it("lawyer layout renders the page and the pro bono warning, with no bar or message card", () => {
     renderLayout(<EmbedLawyerLayout />);
     expect(screen.getByText("page-body")).toBeInTheDocument();

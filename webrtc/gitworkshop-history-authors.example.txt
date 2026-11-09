@@ -1,0 +1,20 @@
+# Who is which npub in the old GitHub history, for
+# webrtc/scripts/gitworkshop/import-history.sh (GD.2 reversed, 2026-11-06).
+#
+# Copy this file to gitworkshop-history-authors.txt (gitignored) and list real
+# people there, never here: this file is committed and published.
+#
+# One line per email that appears as an author or committer anywhere in the old
+# history, matched without regard to case:
+#   <email>  <npub>   (NEEDS_NPUB in place of the npub means not filled in yet)
+# Every email must be listed, or the run stops and names the ones missing. That
+# includes the non-people: GitHub's web-flow committer (noreply@github.com), bots
+# (noreply@anthropic.com), placeholders (your_email@example.com). Several emails
+# of one person share one npub. An identity that is already an npub needs no line.
+# List what is in an archive clone with:
+#   git log --format='%ae%n%ce' <old-tip> | sort -u
+# Lines starting with # are ignored.
+
+octocat@laptop.example                    npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
+12345678+octocat@users.noreply.github.com npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
+noreply@github.com                        npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v

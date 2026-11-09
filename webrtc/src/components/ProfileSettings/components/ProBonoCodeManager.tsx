@@ -26,6 +26,7 @@ import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import EditIcon from "@mui/icons-material/Edit";
 import axios from "axios";
 import api from "../../Utils/apiClient";
+import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
@@ -69,6 +70,7 @@ const MONTHS = [
 
 /** Monthly Pro Bono codes tab: generate form with the active-code count, plus available/history lists. */
 export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }: ProBonoManagerProps) {
+  const embedded = useIsEmbedded();
   const [codes, setCodes] = useState<MonthlyProBonoCode[]>([]);
   const [settings, setSettings] = useState<ProBonoSettings | null>(null);
   const [loading, setLoading] = useState(false);
@@ -254,9 +256,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
 
   return (
     <Stack spacing={3}>
-      {/* Ambient info notice */}
+      {/* Ambient info notice. Inside the app plain grey text: the phone app has no side stripes. */}
       <Box
-        sx={{
+        sx={embedded ? undefined : {
           borderLeft: "3px solid",
           borderColor: "primary.light",
           pl: 1.5,
@@ -273,7 +275,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
 
       {/* Annual limit card */}
       {settings && (
-        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, p: 2 }}>
+        <Box sx={embedded ? undefined : { border: 1, borderColor: "divider", borderRadius: 2, p: 2 }}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1 }}>
             <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>
               {settings.generated_count} / {settings.annual_limit} codes used in {settings.valid_year}
@@ -338,7 +340,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         </Box>
       ) : (
         <Box
-          sx={{
+          sx={embedded ? { borderTop: 1, borderColor: "divider", pt: 2.25 } : {
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 2,
@@ -437,9 +439,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             sx={{
               textAlign: "center",
               py: 3,
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 1,
+              ...(!embedded && { border: 1, borderColor: "divider", borderRadius: 1 }),
             }}
           >
             <InboxIcon sx={{ fontSize: 32, color: "text.disabled", mb: 0.5 }} />
@@ -448,7 +448,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             </Typography>
           </Box>
         ) : (
-          <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          <List disablePadding sx={embedded ? undefined : { border: 1, borderColor: "divider", borderRadius: 1 }}>
             {availableCodes.map((code, index) => (
               <ListItem
                 key={code.id}
@@ -498,9 +498,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             sx={{
               textAlign: "center",
               py: 3,
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 1,
+              ...(!embedded && { border: 1, borderColor: "divider", borderRadius: 1 }),
             }}
           >
             <InboxIcon sx={{ fontSize: 32, color: "text.disabled", mb: 0.5 }} />
@@ -509,7 +507,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             </Typography>
           </Box>
         ) : (
-          <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          <List disablePadding sx={embedded ? undefined : { border: 1, borderColor: "divider", borderRadius: 1 }}>
             {historyCodes.map((code, index) => (
               <ListItem
                 key={code.id}

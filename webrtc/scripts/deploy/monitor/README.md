@@ -1,8 +1,10 @@
 # Deploy monitor
 
-A read-only page on the mini PC (`serverlan`) that shows where a deploy stands,
-what each server runs and how healthy it is, and what ngit-ci is running for
-MoreInLaw - Online and Offline: **http://serverlan.local:8787**. For scripts:
+A page on the mini PC (`serverlan`) that shows where a deploy stands, what
+each server runs and how healthy it is, and what ngit-ci is running for
+MoreInLaw - Online and Offline: **http://serverlan.local:8787**. A maintainer
+can also cancel CI runs and deploy to the test server from it (see
+[Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
 CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
 servers' health checks with 90 days of history at `/api/health`.
@@ -74,6 +76,8 @@ localhost, so not over plain `http://serverlan.local`).
 | Offline's `main` | `git ls-remote` |
 | Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
+| Deploys made with the Deploy button | the same journal, for `autodeploy-manual.service` |
+| Who asked to cancel a run | the monitor's memory of each signed Cancel, lost on restart |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
 | Health | each server's public `/backend/api/status`: its parts and their 90 days |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
@@ -81,7 +85,53 @@ localhost, so not over plain `http://serverlan.local`).
 
 The container runs as an unprivileged user in the host's `systemd-journal`
 group. It has a read-only root filesystem, no capabilities and no Docker
-socket. It shows only the `==>` step lines, never the raw deploy logs.
+socket. It shows only the `==>` step lines, never the raw deploy logs. Its one
+writable way out is the buttons' request folder, below.
+
+## Buttons
+
+- **Cancel**, on a running run (in the list and on its page), and **Cancel
+  all running**, beside the runner line. The pull request then shows the run as
+  failed, since ngit-ci has no cancelled state. Queued runs stay, and the next
+  one starts at once. Cancel all takes only the runs of repositories the
+  signer maintains.
+- **Deploy to test**, on `main` and on every commit in the version history:
+  builds that commit and rolls it out as the auto deploy does. An older commit
+  takes the test server back until the next new commit on `main`.
+- **Deploy to production** only shows the `deploy-production.sh` command for
+  the commit the test server runs, to run from a maintainer's own computer.
+  The mini PC holds no production key (AD.1 in
+  `webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md`).
+
+A press needs a Nostr browser extension (nos2x, Alby) signed in with a key
+the repository's announcement lists as a maintainer. The page asks it to sign
+a NIP-98 event for that URL and body; the monitor checks it with `nak`, takes
+it only within a minute of signing and only once, then writes a JSON file to
+`/var/lib/deploymon/requests/{ci,deploy}/`. Two systemd path units on the host
+start the helper for each, as `autodeploy`, which already holds
+test-deployer's key and is in the `docker` group:
+
+| Request | Unit | Helper |
+|---|---|---|
+| Cancel, Cancel all | `deploymon-ci.path` → `.service` | `ci-cancel.sh`: SIGINT to the run's `act` in the coordinator, only when exactly one matches |
+| Deploy to test | `autodeploy-manual.path` → `.service` | `manual-deploy-test.sh`: `deploy-test.sh` under the timer's lock |
+
+Install once on the mini PC, from a checkout of this repository (needs sudo):
+
+```bash
+cd webrtc/scripts/deploy
+sudo install -d -o 10001 -g autodeploy -m 2770 /var/lib/deploymon/requests \
+  /var/lib/deploymon/requests/ci /var/lib/deploymon/requests/deploy
+sudo install -o autodeploy -g autodeploy -m 755 ci-cancel.sh manual-deploy-test.sh /home/autodeploy/deploy/
+sudo install -m 644 systemd/deploymon-ci.{path,service} systemd/autodeploy-manual.{path,service} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now deploymon-ci.path autodeploy-manual.path
+```
+
+Then rebuild the monitor (below). The buttons appear once both request
+folders exist. The folder is owned by the container's user (10001) and group
+`autodeploy` with setgid, so the helpers can read and delete each request.
+What happened shows in `journalctl -u deploymon-ci -u autodeploy-manual`.
 
 ## Run or update it
 
@@ -98,6 +148,7 @@ the `deploy-monitor_data` volume.
 
 ```bash
 python3 -m unittest discover -s tests -t .
+bash ../tests/ci-cancel.test.sh && bash ../tests/manual-deploy-test.test.sh
 ```
 
 The fixtures are a real `autodeploy.service` journal (2026-10-23 to

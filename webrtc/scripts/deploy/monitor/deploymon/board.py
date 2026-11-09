@@ -337,6 +337,12 @@ class Board:
         with self.lock:
             return {r.id for r in self._runs(datetime.now().timestamp()).values() if not r.finished_at}
 
+    def running(self):
+        """Each running run as {id, owner, repo, state}, for the Cancel buttons' checks."""
+        with self.lock:
+            runs = self._runs(datetime.now().timestamp()).values()
+        return [{"id": r.id, "owner": r.owner, "repo": r.repo, "state": r.state} for r in runs if r.state == "running"]
+
     def build(self, now, heads, tz, shutdown_at, prs, names, authors=None, renames=None, live=None):
         """`live` is what act has written for each running run so far, from `ActLogs.live()`."""
         with self.lock:

@@ -137,6 +137,8 @@ export default function BookingPage() {
   const location = useLocation();
   const navigate = useAppNavigate();
   const embedded = useIsEmbedded();
+  // The phone app labels sections in plain 13px grey, not spaced capitals.
+  const inAppLabelSx = { display: 'block', fontSize: 13, fontWeight: 600, letterSpacing: 0, textTransform: 'none', color: 'text.secondary', lineHeight: 1.6 } as const;
   /**
    * The lawyer normally arrives in `location.state` from whichever card was clicked, which
    * is why this page never fetched one. But any entry point that isn't a card click has only
@@ -535,7 +537,7 @@ export default function BookingPage() {
           enough that `overflowWrap: anywhere` below stacks it a few characters per line.
           Claiming a basis makes the trailing icons wrap to their own line instead. */}
       <Box sx={{ flexGrow: 1, flexBasis: { xs: 180, sm: 'auto' }, minWidth: 0 }}>
-        <Typography variant="overline" color="primary.main">
+        <Typography variant="overline" color="primary.main" sx={embedded ? inAppLabelSx : undefined}>
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
           {step === 'success' && 'Booking Confirmed'}
@@ -554,7 +556,7 @@ export default function BookingPage() {
       </Box>
       {lawyerBadged && (
         <Button
-          variant="contained"
+          variant={embedded ? "outlined" : "contained"}
           onClick={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
           startIcon={
             <CardGiftcardIcon
@@ -566,7 +568,8 @@ export default function BookingPage() {
                 }),
               }}
             />}
-          sx={{
+          // Inside the app the phone app's outline button on its own row, not a grey pill.
+          sx={embedded ? { order: 1, flexBasis: '100%', minHeight: 48, textTransform: 'none', fontWeight: 600 } : {
             backgroundColor: "text.secondary",
             borderRadius: 999,
             textTransform: 'none',
@@ -627,7 +630,7 @@ export default function BookingPage() {
                 }}
               >
                 <Box>
-                  <Typography variant="overline" color="text.secondary">Select a date</Typography>
+                  <Typography variant="overline" color="text.secondary" sx={embedded ? inAppLabelSx : undefined}>Select a date</Typography>
                   <MiniCalendar
                     selectedDate={selectedDate}
                     getDayAvailability={(date: Date) => getAvailabilityIndicator(date, unavailableSlots, holidays)}
@@ -638,7 +641,7 @@ export default function BookingPage() {
                   />
                 </Box>
                 <Box>
-                  <Typography variant="overline" color="text.secondary">
+                  <Typography variant="overline" color="text.secondary" sx={embedded ? inAppLabelSx : undefined}>
                     Select a time
                   </Typography>
                   {selectedDate && (
@@ -687,7 +690,7 @@ export default function BookingPage() {
                       )}
                     </Box>
                   )}
-                  <Typography variant="overline" color="text.secondary">Notes for counsel — optional</Typography>
+                  <Typography variant="overline" color="text.secondary" sx={embedded ? inAppLabelSx : undefined}>Notes for counsel — optional</Typography>
                   <TextField
                     placeholder="Briefly, what would you like to discuss?"
                     multiline

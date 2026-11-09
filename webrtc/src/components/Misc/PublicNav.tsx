@@ -82,7 +82,7 @@ export default function PublicNav() {
         <Container maxWidth="lg">
           <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
             <Box sx={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
-              <Logomark color={ink} />
+              <Logomark color={ink} surface={bannerImage ? "dark" : undefined} />
             </Box>
 
             {isMobile ? (

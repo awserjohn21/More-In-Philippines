@@ -23,6 +23,7 @@ import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
+import { embedCardSx, embedEmptySx, embedFilterSx, embedMedallionSx, embedPillSx, embedRowSx, embedRowsSx, embedSectionSx, embedSubSx, embedTitleSx } from "../Routes/embedPatterns"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
 // export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
 // badge pages and apiClient itself narrow errors.
@@ -52,6 +53,7 @@ import { PhonePager } from "../SuperAdmin/hostChrome";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
 import GuestLinkDialog from "./GuestLinkDialog";
+import { EmbedCardSkeletons, EmbedRowSkeletons } from "../Routes/EmbedSkeletons"
 
 // Five cards fit a phone screen; more turns the list into a long scroll.
 const EMBED_PAGE_SIZE = 5
@@ -352,20 +354,16 @@ const AdminMain = () => {
         fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "text.secondary",
     } as const
 
-    const roomCard = () => {
-        if (roomLoading) return <Skeleton variant="rounded" height={76} sx={{ borderRadius: "12px" }} />
+    // Inside the app the room is a row under its heading, like the phone app's lists; the website
+    // keeps its tinted card.
+    const roomCard = (flat = false) => {
+        if (roomLoading) return flat ? <EmbedRowSkeletons count={1} /> : <Skeleton variant="rounded" height={76} sx={{ borderRadius: "12px" }} />
         if (!room || roomMode === "none") return null
         const occupied = roomMode === "occupied"
         const title = roomMode === "full" ? `Room ${room.room_id} is full`
             : occupied ? `A client is in Room ${room.room_id}`
             : `Room ${room.room_id} is empty`
-        return (
-            <Box sx={(t) => ({
-                display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, px: 2, py: 1.75, borderRadius: "12px",
-                border: "1px solid",
-                bgcolor: occupied ? alpha(t.palette.success.main, 0.12) : "background.paper",
-                borderColor: occupied ? alpha(t.palette.success.main, 0.5) : "divider",
-            })}>
+        const dot = (
                 <Box sx={(t) => ({
                     width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
                     bgcolor: occupied ? "success.main" : "text.secondary",
@@ -378,6 +376,17 @@ const AdminMain = () => {
                         animation: "livePulse 1.8s ease-out infinite",
                     }),
                 })} />
+        )
+        return (
+            <Box sx={flat
+                ? { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, minHeight: 56, py: 1 }
+                : (t) => ({
+                    display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, px: 2, py: 1.75, borderRadius: "12px",
+                    border: "1px solid",
+                    bgcolor: occupied ? alpha(t.palette.success.main, 0.12) : "background.paper",
+                    borderColor: occupied ? alpha(t.palette.success.main, 0.5) : "divider",
+                })}>
+                {flat ? <Box sx={embedMedallionSx}>{dot}</Box> : dot}
                 <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
                     <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
@@ -490,9 +499,7 @@ const AdminMain = () => {
     }
 
     const embedPill = (label: string, tone: "warning.main" | "error.main" | "info.main") => (
-        <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: tone, fontFamily: '"DM Mono", monospace', fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
-            {label}
-        </Box>
+        <Box component="span" sx={embedPillSx(tone)}>{label}</Box>
     )
 
     const embedRequestCard = (item: RequestItem, passed: boolean) => {
@@ -506,15 +513,15 @@ const AdminMain = () => {
             <>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, width: "100%" }}>
                     <Box sx={{ flex: 1, minWidth: 0, textAlign: "left" }}>
-                        <Typography sx={{ ...sectionHeading, fontSize: "1.15rem", fontWeight: 600, overflowWrap: "anywhere" }}>{label}</Typography>
-                        <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 13, color: "text.secondary" }}>
+                        <Typography sx={{ fontSize: 15, fontWeight: 600, overflowWrap: "anywhere" }}>{label}</Typography>
+                        <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
                             {isBooking ? "" : "Move to "}{when.day} · {when.time}
                         </Typography>
                     </Box>
                     {passed ? embedPill("Date passed", "error.main") : isBooking ? embedPill("Pending", "warning.main") : embedPill("Reschedule", "info.main")}
                 </Box>
                 {d.reason && (
-                    <Typography variant="body2" sx={{ textAlign: "left", overflowWrap: "anywhere" }}>{d.reason}</Typography>
+                    <Typography sx={{ fontSize: 14, textAlign: "left", overflowWrap: "anywhere" }}>{d.reason}</Typography>
                 )}
             </>
         )
@@ -522,12 +529,12 @@ const AdminMain = () => {
             <Box
                 key={`${item.kind}-${d.id}`}
                 data-testid="request-card"
-                sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1.25 }}
+                sx={[embedCardSx, { display: "grid", gap: 1.5 }]}
             >
                 {item.kind === "booking" ? (
                     <ButtonBase
                         onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                        sx={{ display: "grid", gap: 1.25, width: "100%", justifyItems: "stretch", textAlign: "left" }}
+                        sx={{ display: "grid", gap: 1.25, width: "100%", justifyContent: "stretch", justifyItems: "stretch", textAlign: "left" }}
                     >
                         {head}
                     </ButtonBase>
@@ -556,39 +563,24 @@ const AdminMain = () => {
         const requestPages = Math.max(1, Math.ceil(cards.length / EMBED_PAGE_SIZE))
         // Accepting or declining shrinks the list and can leave the page past the end.
         const requestPage = Math.min(embedRequestPage, requestPages - 1)
-        const tiles: [string, number][] = [["Pending", counts.all], ["Today", bookedToday.length], ["Notices", data?.length ?? 0]]
+        const noticeCount = data?.length ?? 0
+        const countLine = `${counts.all} pending · ${bookedToday.length} today · ${noticeCount} ${noticeCount === 1 ? "notice" : "notices"}`
         return (
             <Box sx={{ bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-                <Box sx={{ p: 2, pb: 5, display: "grid", gap: 1.75 }}>
+                <Box sx={{ px: 2.5, pt: 2, pb: 5, display: "grid", gap: 2 }}>
                     <Box>
-                        <Typography sx={overline}>
+                        <Typography sx={[embedSubSx, { mt: 0 }]}>
                             {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
                         </Typography>
-                        <Typography sx={{ ...sectionHeading, fontSize: "1.9rem", fontWeight: 600, overflowWrap: "anywhere" }}>
+                        <Typography component="h1" sx={[embedTitleSx, { mt: 0.5 }]}>
                             {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
                         </Typography>
+                        <Typography data-testid="count-line" sx={embedSubSx}>{countLine}</Typography>
                     </Box>
 
-                    <Box data-testid="count-tiles" sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1 }}>
-                        {tiles.map(([label, n]) => (
-                            <Box key={label} sx={{ ...panelSx, p: 1.5, display: "grid", gap: 0.25 }}>
-                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 30, fontWeight: 600, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{n}</Typography>
-                                <Typography sx={{ ...overline, fontSize: 10 }}>{label}</Typography>
-                            </Box>
-                        ))}
-                    </Box>
-
-                    <Box role="group" aria-label="Show" sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.5, p: 0.5, borderRadius: "8px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
+                    <Box role="group" aria-label="Show" sx={{ display: "flex", gap: 1 }}>
                         {([["requests", "Requests"], ["calendar", "Calendar"]] as const).map(([key, label]) => (
-                            <Button
-                                key={key}
-                                aria-pressed={embedTab === key}
-                                onClick={() => setEmbedTab(key)}
-                                sx={{
-                                    minHeight: 44, borderRadius: "6px", textTransform: "none", fontWeight: 600, color: "text.primary",
-                                    bgcolor: embedTab === key ? "brand.surface2" : "transparent",
-                                }}
-                            >
+                            <Button key={key} aria-pressed={embedTab === key} onClick={() => setEmbedTab(key)} sx={embedFilterSx(embedTab === key)}>
                                 {label}
                             </Button>
                         ))}
@@ -599,11 +591,9 @@ const AdminMain = () => {
                             <EmbedWeekCalendar weekEvents={weekEvents} requests={requests} clientNames={clientNames} />
                         </Suspense>
                     ) : requestsLoading ? (
-                        <Skeleton variant="rounded" height={120} sx={{ borderRadius: "12px" }} />
+                        <EmbedCardSkeletons count={2} height={152} />
                     ) : cards.length === 0 ? (
-                        <Box sx={{ textAlign: "center", py: 2.75, border: "1px dashed", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: 14 }}>
-                            You&apos;re all caught up.
-                        </Box>
+                        <Box sx={embedEmptySx}>You&apos;re all caught up.</Box>
                     ) : (
                         <>
                             {cards.slice(requestPage * EMBED_PAGE_SIZE, (requestPage + 1) * EMBED_PAGE_SIZE)}
@@ -611,19 +601,25 @@ const AdminMain = () => {
                         </>
                     )}
 
-                    {roomCard()}
+                    <Box component="section">
+                        <Typography component="h2" sx={embedSectionSx}>Your room</Typography>
+                        {roomCard(true)}
+                        {!roomLoading && !room && <Typography sx={{ fontSize: 13, color: "text.secondary", py: 1 }}>No room assigned yet.</Typography>}
+                    </Box>
 
                     {!dataLoading && data && data.length > 0 && (
-                        <Box sx={{ display: "grid", gap: 1 }}>
-                            <Typography sx={overline}>Notices</Typography>
-                            {data.map((item, index) => (
-                                <Box key={index} sx={{ ...panelSx, p: 1.75 }}>
-                                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.ticket_number}</Typography>
-                                    <Typography variant="body2" color="text.secondary">{item.name}</Typography>
-                                    <Typography variant="body2" color="text.secondary">{item.description}</Typography>
-                                    <Typography variant="caption" color="text.secondary">{item.created_at}</Typography>
-                                </Box>
-                            ))}
+                        <Box component="section">
+                            <Typography component="h2" sx={embedSectionSx}>Notices</Typography>
+                            <Box sx={embedRowsSx}>
+                                {data.map((item, index) => (
+                                    <Box key={index} sx={[embedRowSx, { display: "block" }]}>
+                                        <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{item.ticket_number}</Typography>
+                                        <Typography sx={{ fontSize: 13, color: "text.secondary" }}>{item.name}</Typography>
+                                        <Typography sx={{ fontSize: 13, color: "text.secondary" }}>{item.description}</Typography>
+                                        <Typography sx={{ fontSize: 13, color: "text.secondary" }}>{item.created_at}</Typography>
+                                    </Box>
+                                ))}
+                            </Box>
                         </Box>
                     )}
 
@@ -636,7 +632,6 @@ const AdminMain = () => {
                             onClose={() => setPreviewOpen(false)}
                         />
                     )}
-                    {!roomLoading && !room && <Alert severity="info">No room assigned yet.</Alert>}
                 </Box>
                 {sheet.element}
             </Box>

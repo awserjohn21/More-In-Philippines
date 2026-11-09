@@ -3549,6 +3549,17 @@ const buildDspChainSafe = async (
         lobbyStateRef.current = "admitted";
         setLobbyState("admitted");
         trySendJoin();
+        // The video link was refused while they waited (not admitted yet) and may sit in a long
+        // backoff. Reconnect now; the short delay lets the admission reach the database first.
+        window.setTimeout(() => {
+          const peer = peerRef.current;
+          // Only a link that was already refused or dropped: one still opening normally is left
+          // alone rather than torn down and restarted.
+          const refused = peerRetriesRef.current > 0 || !peer || peer.disconnected || peer.destroyed;
+          if (lobbyStateRef.current === "admitted" && !peer?.open && refused) {
+            retryMediaLinkRef.current?.();
+          }
+        }, 1500);
         return;
       }
 

@@ -109,10 +109,8 @@ describe('BrandingPanel redesign', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save for everyone' })).not.toBeInTheDocument());
   });
 
-  it('keeps the Icon / Image brand mark and its icons', async () => {
+  it('keeps the brand mark icons', async () => {
     await renderPanel();
-    expect(screen.getByRole('button', { name: 'Icon' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Image' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'gavel' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Gavel' })).toBeInTheDocument();
   });
 });

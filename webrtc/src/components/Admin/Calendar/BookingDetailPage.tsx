@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { useAppNavigate } from "../../../hooks/useAppNavigate";
+import { useAppNavigate, useIsEmbedded } from "../../../hooks/useAppNavigate";
+import { embedRowSx, embedRowsSx } from "../../Routes/embedPatterns";
 import { usePageTitle } from "../../Chat/unreadTitle";
 import {
   Box,
@@ -48,6 +49,7 @@ export function fmt(dt: string): string {
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
 
   const [booking, setBooking] = useState<LawyerBooking | null>(null);
   const [loading, setLoading] = useState(true);
@@ -116,6 +118,8 @@ export default function BookingDetailPage() {
 
   return (
     <Container maxWidth="sm" sx={{ py: 4 }}>
+      {/* In the app this opens in a sheet, whose own Close is the way back. */}
+      {!embedded && (
       <Button
         startIcon={<ArrowBackIcon />}
         onClick={() => navigate("/admin/dashboard")}
@@ -123,12 +127,13 @@ export default function BookingDetailPage() {
       >
         Back to Dashboard
       </Button>
+      )}
 
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
-        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
+        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: embedded ? 22 : "1.3rem", fontWeight: embedded ? 600 : 500 }}>
           Booking Submission{id ? ` #${id}` : ""}
         </Typography>
-        <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+        {!embedded && <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />}
       </Box>
 
       {loading && (
@@ -145,8 +150,17 @@ export default function BookingDetailPage() {
       )}
 
       {!loading && booking && (
-        <AccentCard accentPosition="left">
-          <CardContent>
+        <BookingShell embedded={embedded}>
+            {embedded ? (
+              <Box sx={[embedRowsSx, { mb: 2 }]}>
+                {([["From", fmt(booking.start_time)], ["To", fmt(booking.end_time)], ...(booking.reason ? [["Reason", booking.reason]] : [])] as const).map(([k, v]) => (
+                  <Box key={k} sx={[embedRowSx, { minHeight: 44 }]}>
+                    <Typography sx={{ width: 72, flexShrink: 0, fontSize: 13, color: "text.secondary" }}>{k}</Typography>
+                    <Typography sx={{ flex: 1, minWidth: 0, fontSize: 15, overflowWrap: "anywhere" }}>{v}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            ) : (
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
               <Box>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
@@ -161,10 +175,10 @@ export default function BookingDetailPage() {
                 <Chip label="Confirmed" color="success" size="small" />
               )}
             </Box>
-
+            )}
             {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
               <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{embedded ? "" : "⚠️ "}Self-reported payment — verify before confirming</Typography>
                 <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
                 </Typography>
@@ -175,7 +189,7 @@ export default function BookingDetailPage() {
             )}
             {booking.payment_proof_key && (
               <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{embedded ? "" : "⚠️ "}Self-reported payment — review the screenshot before confirming</Typography>
                 {proofLoading && (
                   <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
                     <CircularProgress size={14} sx={{ mr: 1 }} />
@@ -208,8 +222,7 @@ export default function BookingDetailPage() {
                 </Button>
               </Box>
             )}
-          </CardContent>
-        </AccentCard>
+        </BookingShell>
       )}
       {booking && lawyerId !== null && (
         <RescheduleDialog
@@ -223,4 +236,10 @@ export default function BookingDetailPage() {
       )}
     </Container>
   );
+}
+
+// The website's booking sits on an accent card; in the app's sheet it is plain, as the phone app
+// has no side stripes or boxed sections.
+function BookingShell({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+  return embedded ? <Box>{children}</Box> : <AccentCard accentPosition="left"><CardContent>{children}</CardContent></AccentCard>;
 }
