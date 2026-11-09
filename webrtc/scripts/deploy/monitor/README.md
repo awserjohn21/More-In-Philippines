@@ -7,15 +7,16 @@ can also cancel CI runs and deploy to the test server from it (see
 [Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
 CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
-servers' health checks with 90 days of history at `/api/health`.
+servers' health checks with 90 days of history at `/api/health`, and seven days
+of connection speeds at `/api/connection`.
 
 The page is live: it holds `/api/stream` open and redraws on every change,
 with no refresh. CI follows the relays as events arrive; the deploy sources
 are checked every 10 seconds.
 
-Four tabs sit in a sidebar (across the top on a phone), each with its status
-beside it. Links open a tab (`#overview`, `#servers`, `#health`, `#ci`,
-`#ci-online`, `#ci-offline`) or a CI run (`#run-` and the run's first 8 hex
+Five tabs sit in a sidebar (across the top on a phone, as icons below 480px),
+each with its status beside it. Links open a tab (`#overview`, `#servers`,
+`#health`, `#ci`, `#ci-online`, `#ci-offline`, `#connection`) or a CI run (`#run-` and the run's first 8 hex
 characters). Night mode, at the foot of the sidebar, switches between Auto (the
 device's setting), Light and Dark, remembered per browser. The finer facts
 (check interval, typical times, coordinator heartbeat, audit log) sit behind
@@ -47,6 +48,18 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   refreshed every 5 seconds. A published log can be only the end of a long
   log, shown as "Earlier output".
 
+- **Connection**: the mini PC's internet, which is the CI coordinator's, since
+  both run there: download, upload and response time from a speed test (10 MB
+  down, 2 MB up from Cloudflare, every 30 minutes, about 250 MB a working day),
+  and each relay's and git server's response time every 5 minutes. Each shows
+  its normal (the middle value of the last 7 days) and usual range, with 7
+  days charted; nights the mini PC is off show as gaps. The speed test waits
+  while CI or a deploy runs, so it neither slows them nor records a falsely
+  slow line. A test that runs out of time still counts what it moved; a
+  failure is kept as a failure, not a zero, and left out of normal. Normal
+  appears after 6 measurements. The git servers' speed is of their branch
+  list, which is small, so it is rough.
+
 The expected finish adds CI time left, the wait for the next timer check and
 the deploy, each the median of the last five runs (CI times the monitor has
 seen, deploy step times from the journal); until there are any, 15 min for CI
@@ -59,7 +72,9 @@ part-way; a deploy or run should end after the mini PC's usual 5:04 PM
 shutdown; the auto deploy counts a commit as done although the test server
 runs something else (with the command that clears it); a server is not
 answering; the CI coordinator's heartbeat has stopped; the relays are
-unreachable; more runs report running than there are runners.
+unreachable; more runs report running than there are runners; the internet is
+below half its normal speed; relays answer at over twice their normal time;
+a relay or git server failed two checks in a row.
 
 A pop-up appears when a `main`'s CI ends or the test server's version changes
 (a desktop notification too, where the browser allows one: it needs HTTPS or
@@ -81,6 +96,8 @@ localhost, so not over plain `http://serverlan.local`).
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
 | Health | each server's public `/backend/api/status`: its parts and their 90 days |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
+| Internet speed | `curl` against `SPEEDTEST_DOWN_URL`/`SPEEDTEST_UP_URL` (Cloudflare's speed test by default), kept 30 days in `/data/connection.json` |
+| Relay and git server speed | `curl` of each relay's NIP-11 document and each git server's `info/refs`, same file |
 | Who deployed by hand (optional) | Google Cloud's audit log, below |
 
 The container runs as an unprivileged user in the host's `systemd-journal`

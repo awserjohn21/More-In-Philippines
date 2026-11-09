@@ -74,6 +74,9 @@ class FakeMonitor:
     def health(self):
         return {"test": [{"key": "api"}], "production": None}
 
+    def connection_series(self):
+        return {"since": "2026-11-02T10:00:00+08:00", "series": {"down": [["2026-11-09T09:00:00+08:00", 7.5]]}}
+
 
 class Endpoints(unittest.TestCase):
     def setUp(self):
@@ -111,6 +114,9 @@ class Endpoints(unittest.TestCase):
 
     def test_health_returns_both_servers_parts(self):
         self.assertEqual(self.get_json("/api/health"), {"test": [{"key": "api"}], "production": None})
+
+    def test_connection_returns_the_seven_day_series(self):
+        self.assertEqual(self.get_json("/api/connection")["series"]["down"], [["2026-11-09T09:00:00+08:00", 7.5]])
 
     def post(self, path, body, headers=None):
         req = urllib.request.Request(f"{self.base}{path}", data=body, method="POST", headers=headers or {})
