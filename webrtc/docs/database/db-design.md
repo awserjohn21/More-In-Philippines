@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-05, after `db/migrations/126_room_guest_links.sql`.
+2026-11-06, after `db/migrations/130_host_branding_icon_tile.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -463,6 +463,13 @@ icon/logo), editable by the Host from the dashboard.
 | privacy_org_address | text | | |
 | privacy_contact_name | text | | |
 | privacy_contact_email | text | | |
+| logo_kind | text | NOT NULL | 'image' |
+| icon_bg_light | text | | |
+| icon_bg_dark | text | | |
+| icon_ink_light | text | | |
+| icon_ink_dark | text | | |
+| icon_tile_bg | text | | |
+| icon_tile_ink | text | | |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -475,6 +482,14 @@ icon/logo), editable by the Host from the dashboard.
   char_length <= 2800000)
 - CHECK: privacy_org_name, privacy_org_address, privacy_contact_name, privacy_contact_email each NULL or
   1–120 / 1–400 / 1–120 / 1–254 characters (migration 121; shown on the public Privacy Notice)
+- CHECK: logo_kind IN ('image', 'icon') (migration 128)
+- CHECK: icon_bg_light, icon_bg_dark each NULL or one of 'accent', 'sidebar', 'highlight', 'black',
+  'white' (migration 128)
+- CHECK: icon_ink_light, icon_ink_dark each NULL or one of 'auto', 'accent', 'sidebar', 'highlight',
+  'black', 'white' (migration 129)
+- CHECK: icon_tile_bg NULL or one of 'accent', 'sidebar', 'highlight', their dark-mode shades
+  'accent_dark', 'sidebar_dark', 'highlight_dark', 'black', 'white'; icon_tile_ink NULL or one of
+  'light', 'dark' (migration 130)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
@@ -488,6 +503,21 @@ icon/logo), editable by the Host from the dashboard.
 > `icon_key` is one of an allow-listed set of bundled icons, never a path or URL; `logo_data_url` is
 > an optional uploaded `data:image/...;base64,...` string (same storage pattern as badges and
 > `profile_pic_url`) and takes precedence over `icon_key` when present.
+>
+> `logo_kind` says how to draw `logo_data_url`: `image` shows it as uploaded, `icon` treats it as a
+> white, transparent-background PNG that is recoloured on a brand-colour tile. `icon_bg_light` and
+> `icon_bg_dark` pick that tile's colour per theme as a palette token, not a hex value, so the icon
+> follows later palette edits; NULL means `accent`. `icon_ink_light` and `icon_ink_dark` pick the
+> icon's own colour the same way; NULL or `auto` means white or black, whichever contrasts better with
+> the tile. All four are ignored while `logo_kind` is `image`.
+>
+> `icon_tile_bg` and `icon_tile_ink` define the one logo shown outside the app (relay picture, mobile
+> app, stamped documents): the icon on a palette-colour tile, drawn in the light-surface or dark-surface
+> icon colour. NULL means an accent tile and the dark-surface colour. A `_dark` background is the
+> dark-mode shade of that palette colour, which differs from the light one only where the colour is
+> left at its built-in default. `icon_bg_light` and
+> `icon_bg_dark` (migration 128) are **unused since migration 130** and kept until a later migration
+> drops them, one deploy after the last code that read them.
 >
 > `welcome_line`, `banner_headline` and `banner_image_data_url` are the landing-page greeting and
 > hero banner. NULL means none is shown. The banner image is capped at about 2 MB decoded
