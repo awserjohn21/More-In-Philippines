@@ -1,7 +1,7 @@
 // Lists every lawyer application with its status and the AI result the phone reported.
-// The Host reviews, approves or rejects from here. If the list fails to load, it shows an
-// error and an empty table. This runs when the Host opens Lawyer onboarding and reports a
-// missing application, a wrong status or a blank AI screening column.
+// The Host reviews, approves or rejects from here, and deletes only rejected or never-submitted
+// ones. This runs when the Host opens Lawyer onboarding and reports a missing application, a
+// wrong status, an empty table or a blank AI screening column.
 
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -552,6 +552,10 @@ function PendingLawyersList() {
   const reviewHref = (npub: string) => `/host/lawyers/${encodeURIComponent(npub)}`;
   const displayName = (l: LawyerApplication) => l.full_name ?? LEGACY_NAME;
   const isLegacy = (l: LawyerApplication) => l.submission_id === null;
+  // Mirrors `refuse_delete` on the server. Deleting an approved lawyer or one under review makes
+  // the phone's next sign-in re-create them as a client, which reads as a rejection nobody gave.
+  const mayDelete = (l: LawyerApplication) =>
+    l.approval_status === "rejected" || (l.approval_status === "pending" && isLegacy(l));
 
   // The old one-line summary, now only in the name's tooltip: the columns carry the rest.
   const metaSegments = (l: LawyerApplication): string[] =>
@@ -1116,6 +1120,7 @@ function PendingLawyersList() {
             <ContentCopyIcon sx={{ fontSize: 16, mr: 1.25 }} />
             Copy npub
           </MenuItem>,
+          ...(mayDelete(actionsFor.lawyer) ? [
           <Divider key="divider-bottom" />,
           // The description is aria-describedby, not part of the name, so the item is still
           // announced and found as "Delete application…".
@@ -1133,6 +1138,7 @@ function PendingLawyersList() {
               </Typography>
             </Box>
           </MenuItem>,
+          ] : []),
         ]}
       </Menu>
 
@@ -1203,6 +1209,8 @@ function PendingLawyersList() {
             >
               Copy npub
             </Button>
+            {mayDelete(actionsFor.lawyer) && (
+            <>
             <Divider />
             <Button
               fullWidth
@@ -1219,6 +1227,8 @@ function PendingLawyersList() {
                 </Typography>
               </Box>
             </Button>
+            </>
+            )}
           </>
         )}
         <Button fullWidth onClick={() => setActionsFor(null)} sx={{ minHeight: 52, textTransform: "none", fontSize: "0.9rem", color: "text.secondary" }}>

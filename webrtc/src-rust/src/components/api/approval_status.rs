@@ -1,3 +1,7 @@
+//! Tells the phone whether a lawyer is approved yet. It goes wrong as a lawyer stuck on the
+//! waiting screen, or a removed lawyer let in as approved. This runs when the phone checks a
+//! lawyer's approval at launch, after sign-in, and while it waits for a review.
+
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
@@ -19,12 +23,16 @@ pub struct ApprovalStatusQuery {
 /// npubs (the same anti-pattern `list_affidavit_submissions` in affidavit_screening.rs
 /// explicitly rejects). See `get_my_approval_status` for the authenticated equivalent that
 /// includes it.
+///
+/// Only a lawyer's own status is passed on; any other account reads "rejected". A removed lawyer
+/// who signs in on the phone again is re-created as a client, and the phone would otherwise read
+/// that client as an approved lawyer. An npub with no account stays a 404.
 pub async fn get_approval_status(
     pool: web::Data<PgPool>,
     query: web::Query<ApprovalStatusQuery>,
 ) -> Result<HttpResponse, ApiError> {
     match sqlx::query!(
-        "SELECT aa.approval_status AS \"approval_status!\"
+        "SELECT u.role, aa.approval_status AS \"approval_status!\"
          FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
         query.npub
     )
@@ -32,7 +40,7 @@ pub async fn get_approval_status(
     .await
     {
         Ok(Some(row)) => Ok(HttpResponse::Ok().json(serde_json::json!({
-            "approval_status": row.approval_status,
+            "approval_status": public_approval_status(&row.role, &row.approval_status),
         }))),
         Ok(None) => Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
@@ -69,6 +77,40 @@ pub async fn get_my_approval_status(
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "DB error fetching own approval status");
             Err(ApiError::Db(e))
+        }
+    }
+}
+
+/// What the public check says for an account. Anyone who is not a lawyer reads "rejected": the
+/// view's 'approved' default for clients made a deleted lawyer, re-created as a client by the
+/// phone's next sign-in, read as approved and unlocked the phone as a verified lawyer.
+fn public_approval_status<'a>(role: &str, approval: &'a str) -> &'a str {
+    if role == "lawyer" {
+        approval
+    } else {
+        "rejected"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_non_lawyer_reads_rejected() {
+        for role in ["client", "host", "guest", "paralegal"] {
+            assert_eq!(
+                public_approval_status(role, "approved"),
+                "rejected",
+                "{role}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lawyer_reads_its_own_status() {
+        for status in ["pending", "approved", "rejected"] {
+            assert_eq!(public_approval_status("lawyer", status), status);
         }
     }
 }
