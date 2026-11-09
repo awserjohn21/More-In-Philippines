@@ -1,10 +1,13 @@
-# The Nostr CI (ngit-ci) port of .github/workflows/ci.yaml, run by MoreInLaw - Offline's coordinator on
-# serverlan. What each job checks, and why, is explained in that file. Keep the commands the same:
-# webrtc/scripts/gitworkshop/test_ci_workflows.py fails when the two drift apart, and runs first
-# here. What differs, and why, is AD.2 in webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md:
-# no `changes` job (no .git to diff), no CD (deploys run by hand, AD.1), no secrets (a stranger's
-# pull request gets none), no `services:`, no folder mounts, and the jobs run one at a time.
-
+# CI for pull requests on gitworkshop, run by ngit-ci on MoreInLaw - Offline's coordinator on serverlan.
+# Written from .github/workflows/ci.yaml, which no longer runs. What differs from it, and why, is AD.2 in
+# webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md: no `changes` job (no .git to diff), no
+# CD (deploys run by hand, AD.1), no secrets (a stranger's pull request gets none), no `services:`, no
+# folder mounts, and the jobs run one at a time.
+#
+# actions/checkout must stay in every job: act handles it locally, never fetching it from GitHub, and it
+# is the step that copies the pull request's files in (without it: path "webrtc" not found, 2026-11-09).
+# Every other `uses:` is fetched from GitHub on each run unless the coordinator keeps a copy (NGIT_CI.md,
+# "Kept actions"), so a new action or ref needs one stored there.
 name: CI
 
 on:
@@ -30,14 +33,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Check this workflow still matches GitHub's
-        run: |
-          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
-          if ! python3 -c 'import yaml' 2> /dev/null; then
-            $sudo apt-get update -qq && $sudo apt-get install -y -qq python3-yaml
-          fi
-          python3 -B webrtc/scripts/gitworkshop/test_ci_workflows.py
 
       # buildx's usual builder runs privileged, which the coordinator's Docker guard refuses.
       - name: Set up Docker
