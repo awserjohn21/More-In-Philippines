@@ -13,7 +13,7 @@
 // carousel or the grid pages not moving, or a consultation card with the wrong status (Ready,
 // Upcoming, Completed, Cancelled).
 
-import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useId, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { embedSectionSx, embedTitleSx } from '../Routes/embedPatterns';
@@ -53,6 +53,8 @@ import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import ViewCarouselOutlinedIcon from '@mui/icons-material/ViewCarouselOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
+import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import HighlightOffOutlinedIcon from '@mui/icons-material/HighlightOffOutlined';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
@@ -354,6 +356,7 @@ const TOOLBAR_RADIUS = '16px';
 const TOOLBAR_CONTROL_HEIGHT = { xs: 44, sm: 36 } as const;
 /** An `xl` screen has room for a fifth column, so the page grows past the 1200px container. */
 const DASHBOARD_WIDTH_SX = { maxWidth: { xl: 1536 } } as const;
+const ACTION_BAR_BUTTON_SX = { textTransform: 'none', fontWeight: 600, fontSize: '0.85rem', minHeight: 48, lineHeight: 1.2 } as const;
 const VISUALLY_HIDDEN = {
   // '1px', never the number 1: in `sx` that is 100%, a window-tall box that clipped away but still
   // stretched the page with a screenful of blank scroll.
@@ -799,28 +802,29 @@ function useTickingNow(active: boolean): Date {
   return now;
 }
 
-function ConsultationFact({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function ConsultationFact({ icon, label, value, bg }: { icon: React.ReactNode; label: string; value: string; bg: string }) {
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: '12px', minWidth: 0 }}>
-      <Box aria-hidden sx={{ width: 34, height: 34, borderRadius: '9px', bgcolor: 'brand.band', color: 'primary.main', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.125, px: 1.5, py: 1.125, bgcolor: bg, minWidth: 0 }}>
+      <Box aria-hidden sx={{ width: 26, height: 26, borderRadius: '8px', bgcolor: 'brand.band', color: 'primary.main', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
         {icon}
       </Box>
       <Box sx={{ minWidth: 0 }}>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3 }}>{label}</Typography>
-        <Typography variant="body2" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.25, fontSize: '0.6875rem' }}>{label}</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 600, fontSize: '0.78rem', lineHeight: 1.3, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</Typography>
       </Box>
     </Box>
   );
 }
 
 /** Consultation card — the lawyer cards' branded band carrying the status and day, avatar
- *  overlapping it, then time and channel, the Join button, and Reschedule / Cancel booking.
+ *  overlapping it, then time and channel, the Join button, and a Reschedule | Cancel bar.
  *  `onChanged` is called after a reschedule request or cancellation succeeds, so the caller
  *  can refetch the real list (see useMyConsultations' `refetch`). */
 // Shows one consultation with its status, how long until it starts, and the action that fits:
-// "Join opens at …" before the window, Join now once ready. This runs when the client opens the
-// dashboard. A wrong label, a countdown that never moves, or Join staying grey at the start time
-// means the booking's times or status were read wrongly.
+// "Join opens at …" before the window, Join now once ready, with Reschedule and Cancel along the
+// bottom. This runs when the client opens the dashboard. A wrong label, a countdown that never
+// moves, Join staying grey at the start time, or a Reschedule or Cancel that is missing or does
+// nothing means the booking's times or status were read wrongly.
 export function ConsultationCard({
   consultation,
   onChanged,
@@ -832,6 +836,7 @@ export function ConsultationCard({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const joinHintId = useId();
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const rescheduleRequested = canManage && Boolean(consultation.pendingReschedule);
@@ -853,6 +858,9 @@ export function ConsultationCard({
         : consultation.status === 'pending_verification' ? 'Awaiting confirmation'
           : 'Cancelled';
   const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
+  const joinHint = consultation.status === 'upcoming' && start
+    ? `You can join from ${READY_WINDOW_MS / 60_000} minutes before the start.`
+    : undefined;
 
   const pillSx = rescheduleRequested
     // Solid, not the translucent `warning.light`: on the band a tint would show the gradient
@@ -888,9 +896,9 @@ export function ConsultationCard({
           alignItems: banded ? 'flex-start' : 'center',
           flexWrap: 'wrap',
           gap: 1,
-          px: banded ? 2.5 : 2,
-          pt: 2,
-          pb: banded ? 5.5 : 0,
+          px: 2,
+          pt: banded ? '14px' : 2,
+          pb: banded ? 3.5 : 0,
           ...(banded && { background: cardBand }),
         }}
       >
@@ -939,14 +947,14 @@ export function ConsultationCard({
         </Typography>
       </Box>
 
-      <Box sx={{ px: banded ? 2.5 : 2, pt: banded ? 0 : 1.5, pb: 2, display: 'grid', gap: 2, flexGrow: 1, alignContent: 'start' }}>
+      <Box sx={{ px: 2, pt: banded ? 0 : 1.5, pb: 2, display: 'grid', gap: '13px', flexGrow: 1, alignContent: 'start' }}>
         <Box sx={{ display: 'flex', alignItems: banded ? 'flex-start' : 'center', gap: 1.5, minWidth: 0 }}>
           <Avatar
             sx={{
-              width: banded ? 64 : 44,
-              height: banded ? 64 : 44,
-              mt: banded ? '-32px' : 0,
-              fontSize: banded ? '1.2rem' : '0.9rem',
+              width: 44,
+              height: 44,
+              mt: banded ? '-22px' : 0,
+              fontSize: '0.9rem',
               fontWeight: 700,
               bgcolor: 'brand.band',
               color: 'primary.main',
@@ -956,8 +964,8 @@ export function ConsultationCard({
           >
             {initials}
           </Avatar>
-          <Box sx={{ minWidth: 0, pt: banded ? 1 : 0 }}>
-            <Typography component="h3" sx={{ fontSize: '1.05rem', fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
+          <Box sx={{ minWidth: 0, pt: banded ? '11px' : 0 }}>
+            <Typography component="h3" sx={{ fontSize: '0.95rem', fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
               {consultation.lawyerName}
             </Typography>
             {/* Text colour, not the accent: a Host's dark accent on the dark card would vanish. */}
@@ -979,15 +987,17 @@ export function ConsultationCard({
           </Box>
         )}
 
-        {/* Stacks below two 200px columns rather than breaking "12:00 – 12:50 PM" across lines,
-            which it did at the dashboard's three-across width. */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 1.25 }}>
+        {/* One strip, its divider drawn by the 1px gap over the border colour so it stays
+            right when the cells stack. Stacks below two 150px columns rather than breaking
+            "12:00 – 12:50 PM" across lines, which it did at the dashboard's three-across width. */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1px', bgcolor: 'divider', border: '1px solid', borderColor: 'divider', borderRadius: '10px', overflow: 'hidden' }}>
           <ConsultationFact
-            icon={<AccessTimeOutlinedIcon fontSize="small" />}
+            bg={banded ? 'brand.card' : 'background.paper'}
+            icon={<AccessTimeOutlinedIcon sx={{ fontSize: 16 }} />}
             label="Time"
             value={start ? formatTimeRange(start, consultation.duration) : `${consultation.time} · ${consultation.duration}m`}
           />
-          <ConsultationFact icon={<VideocamOutlinedIcon fontSize="small" />} label="Channel" value="Virtual Room" />
+          <ConsultationFact bg={banded ? 'brand.card' : 'background.paper'} icon={<VideocamOutlinedIcon sx={{ fontSize: 16 }} />} label="Channel" value="Virtual Room" />
         </Box>
 
         {/* A finished consultation gets no actions. "View summary" is not in the disabled
@@ -996,18 +1006,23 @@ export function ConsultationCard({
             control and nothing else. The card still carries the date, lawyer and matter,
             which is the whole record there is. */}
         {consultation.status !== 'completed' && (
-          <Box sx={{ display: 'grid', gap: 0.75 }}>
+          // The title covers a mouse (a disabled button gets no hover of its own) and the hidden
+          // text covers a screen reader; the line used to sit under the button taking a row.
+          <Box title={joinHint}>
+            {joinHint && <Box component="span" id={joinHintId} sx={VISUALLY_HIDDEN}>{joinHint}</Box>}
             <Button
               variant="contained"
               fullWidth
+              aria-describedby={joinHint ? joinHintId : undefined}
               disabled={!canJoin}
               startIcon={canJoin ? <VideocamOutlinedIcon /> : consultation.status === 'upcoming' && start ? <AccessTimeOutlinedIcon /> : undefined}
               onClick={() => { if (canJoin) setPreviewOpen(true); }}
               sx={{
                 textTransform: 'none',
                 fontWeight: 600,
-                minHeight: 48,
-                borderRadius: '12px',
+                minHeight: 40,
+                fontSize: '0.85rem',
+                borderRadius: '10px',
                 // MUI's default disabled ink is too faint to read, and this label is the one
                 // thing telling the client when they can get in.
                 '&.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.hover', border: '1px dashed', borderColor: 'divider' },
@@ -1015,34 +1030,32 @@ export function ConsultationCard({
             >
               {joinLabel}
             </Button>
-            {consultation.status === 'upcoming' && start && (
-              <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
-                You can join from {READY_WINDOW_MS / 60_000} minutes before the start.
-              </Typography>
-            )}
           </Box>
         )}
       </Box>
 
       {canManage && (
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, px: 1.5, py: 0.75, borderTop: '1px solid', borderColor: 'divider' }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1px solid', borderColor: 'divider', bgcolor: (t: Theme) => alpha(t.palette.brand.band, 0.4) }}>
           <Button
             variant="text"
-            sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+            startIcon={<CalendarMonthOutlinedIcon />}
+            sx={{ ...ACTION_BAR_BUTTON_SX, borderRadius: 0 }}
             disabled={!!consultation.pendingReschedule}
             onClick={() => setRescheduleOpen(true)}
           >
             {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
           </Button>
-          {/* Text weight, apart from the safe actions: it was an outlined button beside
-              Reschedule at the same size, an easy mis-tap for something that ends the booking. */}
+          {/* Same weight as Reschedule now that they share a bar, but the red ink and the divider
+              keep them apart. It was an outlined button beside Reschedule at the same size, an
+              easy mis-tap for something that ends the booking. */}
           <Button
             variant="text"
             color="error"
-            sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+            startIcon={<HighlightOffOutlinedIcon />}
+            sx={{ ...ACTION_BAR_BUTTON_SX, borderRadius: 0, borderLeft: '1px solid', borderColor: 'divider' }}
             onClick={() => setCancelOpen(true)}
           >
-            Cancel booking
+            Cancel
           </Button>
         </Box>
       )}
@@ -1901,7 +1914,11 @@ function CHome() {
               // Consultations page rather than by dragging this row.
               <Box sx={{
                 display: 'grid',
-                gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: `repeat(${DASHBOARD_CONSULTATIONS}, 1fr)` },
+                // Tracks stop growing at 370px and sit at the start. With 1fr columns two cards on
+                // a wide screen stretched to ~600px each and read as long, empty slabs. The 330px
+                // floor keeps the time and channel cells side by side.
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(330px, 370px))' },
+                justifyContent: 'start',
                 gap: 2,
               }}>
                 {shown.map(cons => (

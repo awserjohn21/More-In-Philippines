@@ -62,7 +62,16 @@ describe('ConsultationCard', () => {
     renderCard();
     expect(screen.getByRole('button', { name: /Join opens at 11:55\s?AM/ })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Not yet time' })).not.toBeInTheDocument();
-    expect(screen.getByText('You can join from 5 minutes before the start.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Join opens at/ })).toHaveAccessibleDescription(
+      'You can join from 5 minutes before the start.',
+    );
+  });
+
+  it('labels the time and channel facts', () => {
+    renderCard();
+    expect(screen.getByText('Time')).toBeInTheDocument();
+    expect(screen.getByText('Channel')).toBeInTheDocument();
+    expect(screen.getByText('Virtual Room')).toBeInTheDocument();
   });
 
   it('shows a countdown, a readable day and the time as a range', () => {
@@ -92,10 +101,10 @@ describe('ConsultationCard', () => {
     expect(screen.getByRole('button', { name: 'Join now' })).toBeDisabled();
   });
 
-  it('offers Reschedule and a separate Cancel booking while the booking can change', () => {
+  it('offers Reschedule and a separate Cancel while the booking can change', () => {
     renderCard();
     expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Cancel booking' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
 
   it('locks Reschedule while a request is waiting on the lawyer', () => {
