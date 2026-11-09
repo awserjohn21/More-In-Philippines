@@ -8,6 +8,7 @@ import {
   updateScreeningDecision,
 } from "../../components/Screening/screeningApi";
 import { showAlert } from "../../components/Utils/AlertContext";
+import { sendDecisionMessage } from "../../components/Screening/decisionMessage";
 
 jest.mock("../../components/Screening/screeningApi", () => ({
   __esModule: true,
@@ -34,6 +35,11 @@ jest.mock("../../components/Utils/documentViewer", () => ({
   resolveDocumentUrl: jest.fn(() => Promise.resolve("https://example.test/doc")),
 }));
 
+jest.mock("../../components/Screening/decisionMessage", () => ({
+  __esModule: true,
+  sendDecisionMessage: jest.fn(),
+}));
+
 const mockApiPost = jest.fn();
 jest.mock("../../components/Utils/apiClient", () => ({
   ...jest.requireActual("../../components/Utils/apiClient"),
@@ -45,6 +51,7 @@ const mockedList = listScreeningSubmissions as jest.Mock;
 const mockedLegacy = listLegacyApprovals as jest.Mock;
 const mockedDecide = updateScreeningDecision as jest.Mock;
 const mockedAlert = showAlert as jest.Mock;
+const mockedSend = sendDecisionMessage as jest.Mock;
 
 const SUBMISSION = {
   id: 12,
@@ -111,6 +118,8 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     // `clearMocks` resets calls but not implementations, so a test that makes the DM reject
     // would otherwise leak that into every test after it.
     mockApiPost.mockReset();
+    mockedSend.mockReset();
+    mockedSend.mockResolvedValue(true);
 
     // jsdom reports 0px, so every `useMediaQuery` breakpoint has to be answered explicitly.
     // Matching everything puts the page on its phone card path, which renders the same
@@ -175,22 +184,58 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     expect(await screen.findByText("Gain page")).toBeInTheDocument();
   });
 
-  it("records an approval without writing a chat message; the server's notification tells the applicant", async () => {
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved", client_npub: SUBMISSION.client_npub });
+  it("messages the client once the approval is saved, as the lawyer the server recorded", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved" });
     renderQueue();
     await approve();
 
-    await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
+    await waitFor(() =>
+      expect(mockedSend).toHaveBeenCalledWith({
+        clientNpub: SUBMISSION.client_npub,
+        status: "approved",
+        lawyerId: 3,
+        notes: null,
+      }),
+    );
+    expect(await screen.findByText("Client messaged")).toBeInTheDocument();
+    // The chat message is signed in the browser, never handed to the server to post.
     expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
-  it("writes no chat message on a rejection either", async () => {
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "rejected" });
+  it("sends the reviewer's notes with a rejection", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "rejected", reviewer_notes: "Income above the limit." });
     renderQueue();
 
     fireEvent.click(await screen.findByRole("button", { name: "Deny request #12" }));
-    await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
+    await waitFor(() =>
+      expect(mockedSend).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "rejected", notes: "Income above the limit." }),
+      ),
+    );
+  });
+
+  it("never messages the client about a decision that failed to save", async () => {
+    mockedDecide.mockRejectedValue(noCodeError());
+    renderQueue();
+    await approve();
+
+    await screen.findByText(/The request is still pending/);
+    expect(mockedSend).not.toHaveBeenCalled();
+  });
+
+  it("says when the client was not messaged and resends on Message client", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved" });
+    mockedSend.mockResolvedValueOnce(false);
+    renderQueue();
+    await approve();
+
+    expect(await screen.findByText(/Approved, but the client wasn’t messaged\./)).toBeInTheDocument();
+    // Approving opens the downloads dialog over the queue; the row is behind it.
+    fireEvent.click(screen.getByRole("button", { name: "Message client", hidden: true }));
+
+    await waitFor(() => expect(mockedSend).toHaveBeenCalledTimes(2));
+    expect(mockedSend.mock.calls[1][0]).toEqual(mockedSend.mock.calls[0][0]);
+    expect(await screen.findByText("Client messaged")).toBeInTheDocument();
   });
 
   it("shows no banner for an unrelated failure", async () => {
