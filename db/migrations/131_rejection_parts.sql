@@ -1,4 +1,4 @@
--- 128_rejection_parts.sql
+-- 131_rejection_parts.sql
 --
 -- The parts a reviewer asks a rejected lawyer to change: their affidavit, ID card or details. The
 -- phone app opens the resubmission at the first of them and keeps everything else, so a lawyer

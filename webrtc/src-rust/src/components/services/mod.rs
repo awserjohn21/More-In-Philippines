@@ -8,6 +8,7 @@ pub mod badge_issuance;
 pub mod badge_request;
 pub mod blossom_store;
 pub mod booking_reminder;
+pub mod brand_icon;
 pub mod bug_log;
 pub mod challenge_sweeper;
 pub mod chunk_store;
