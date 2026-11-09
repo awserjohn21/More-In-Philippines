@@ -451,6 +451,307 @@
         "auth": { "type": "noauth" }
       },
       "response": []
+    },
+    {
+      "name": "401 - no token on mark all read",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/notifications/read_all",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "read_all"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client marks all notifications read",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
+              "        user_id: 30,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Body reports how many rows changed\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property('updated');",
+              "    pm.expect(body.updated).to.be.a('number');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/notifications/read_all",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "read_all"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - unread_count is 0 after mark all",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
+              "        user_id: 30,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Nothing is unread after mark all\", function () {",
+              "    pm.expect(pm.response.json().count).to.eql(0);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/notifications/unread_count",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "unread_count"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - mark all again changes nothing",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
+              "        user_id: 30,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"A second call updates no rows\", function () {",
+              "    pm.expect(pm.response.json().updated).to.eql(0);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/notifications/read_all",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "read_all"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
     }
   ]
 }

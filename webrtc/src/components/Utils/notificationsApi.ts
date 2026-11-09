@@ -111,3 +111,9 @@ export async function fetchUnreadCount(): Promise<number> {
 export async function markNotificationRead(id: number): Promise<void> {
   await api.post(`/api/notifications/${id}/read`);
 }
+
+/** Marks every unread notification of the caller's as read, returning how many changed. */
+export async function markAllNotificationsRead(): Promise<number> {
+  const response = await api.post<{ updated: number }>('/api/notifications/read_all');
+  return response.data.updated;
+}

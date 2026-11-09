@@ -183,6 +183,42 @@ describe('AppTopBar notifications bell', () => {
     expect(screen.queryByText('1')).not.toBeInTheDocument();
   });
 
+  it('marks everything read from Mark all as read and clears the badge', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    expect(await screen.findByText('1')).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/read_all'));
+    expect(screen.queryByText('1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
+    // Already read locally, so a later row click must not send a second request.
+    mockedApi.post.mockClear();
+    await user.click(screen.getByText('Pro bono request approved'));
+    expect(mockedApi.post).not.toHaveBeenCalledWith('/api/notifications/1/read');
+  });
+
+  it('resyncs the badge and list when mark all fails', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockedApi.post.mockRejectedValue(new Error('boom'));
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    const listCalls = () => mockedApi.get.mock.calls.filter(([url]) => url === '/api/notifications').length;
+    await waitFor(() => expect(listCalls()).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByText('1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark all as read' })).toBeInTheDocument();
+    warn.mockRestore();
+  });
+
   it('navigates to consultations when a payment_verified notification is clicked', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderTopBar();

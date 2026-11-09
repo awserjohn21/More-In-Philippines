@@ -2,6 +2,8 @@
 //! Every route is scoped strictly to `claims.user_id`; there is no path/query parameter
 //! naming another user, so there is no IDOR surface. Gated by `bearer_auth_middleware`
 //! only (no extra role guard needed), same shape as `GET /api/account/badge`.
+//! A user who cannot clear the bell's badge, or sees it return after marking all read, is
+//! reporting a failure of `mark_all_notifications_read` below.
 
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
@@ -103,4 +105,28 @@ pub async fn mark_notification_read(
     }
 
     Ok(HttpResponse::Ok().finish())
+}
+
+/// POST /api/notifications/read_all -> { "updated": n }
+///
+/// Marks every unread notification of the caller's as read, so the bell's badge can be cleared
+/// in one request instead of one per row.
+pub async fn mark_all_notifications_read(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let result = sqlx::query(
+        "UPDATE notifications
+         SET read_at = CURRENT_TIMESTAMP
+         WHERE recipient_user_id = $1 AND read_at IS NULL",
+    )
+    .bind(claims.user_id)
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id = claims.user_id, "failed to mark all notifications read");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "updated": result.rows_affected() })))
 }

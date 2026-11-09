@@ -1,7 +1,9 @@
 // The bar across the top of every lawyer page, with the Dashboard, Schedule, Clients, Chat,
 // Counsel and Gain tabs. When it misbehaves, the highlighted tab sits on the wrong page or a
 // count is missing. This runs when the lawyer switches tabs, opens alerts or the account
-// menu; they would report the highlight not moving or a missing chat or referral badge.
+// menu; they would report the highlight not moving or a missing chat or referral badge. The
+// alerts menu lists what waits on the lawyer, with times and a link to each; they would report
+// an alert with no time or a link that opens the wrong page.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -43,6 +45,8 @@ import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
 import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
+import { lawyerActivityRow } from './lawyerActivity';
+import ActivityPanel from '../Client/ActivityPanel';
 import { useLoginState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
@@ -410,53 +414,11 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
-          <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
-          </Box>
-          {notifications.total === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">
-                {notifications.loading ? 'Checking…' : 'Nothing needs your decision.'}
-              </Typography>
-            </Box>
-          ) : (
-            notifications.items.map((n) => (
-              <Box
-                key={n.id}
-                onClick={() => handleNotificationClick(n)}
-                sx={{
-                  display: 'flex', gap: 1.25, px: 2, py: 1.5, cursor: 'pointer',
-                  minHeight: { xs: 56, md: 0 },
-                  borderBottom: '1px solid', borderColor: 'divider',
-                  '&:hover': { bgcolor: 'action.hover' },
-                }}
-              >
-                <Box
-                  sx={{
-                    width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0,
-                    bgcolor: n.kind === 'booking' ? 'primary.main'
-                      : n.kind === 'referral' ? 'warning.main'
-                      : n.kind === 'cancellation' || n.kind === 'refund' ? 'error.main'
-                      : n.kind === 'reschedule' ? 'info.main'
-                      : 'success.main',
-                  }}
-                />
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{n.title}</Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                    {n.detail}
-                  </Typography>
-                  {n.at && (
-                    <Typography variant="caption" color="text.disabled">
-                      {n.at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            ))
-          )}
-        </Box>
+        <ActivityPanel
+          width={400}
+          rows={notifications.items.map((n) => lawyerActivityRow(n, () => handleNotificationClick(n)))}
+          emptyText={notifications.loading ? 'Checking…' : 'Nothing needs your decision.'}
+        />
       </Popover>
 
       {/* Above the AppBar, which sits at `drawer + 1` — right for a permanent drawer, wrong for

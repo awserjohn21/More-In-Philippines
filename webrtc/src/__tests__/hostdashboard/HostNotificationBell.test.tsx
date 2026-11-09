@@ -72,4 +72,32 @@ describe('HostNotificationBell', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/host/lawyers/lost-keys/42');
     expect(await screen.findByText('2')).toBeInTheDocument();
   });
+
+  it('shows Review report on a lost-key report', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <HostNotificationBell />
+      </MemoryRouter>
+    );
+    await screen.findByText('3');
+    await user.click(screen.getByLabelText('Notifications'));
+    expect(await screen.findByText('Review report')).toBeInTheDocument();
+  });
+
+  it('marks everything read from Mark all as read', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <HostNotificationBell />
+      </MemoryRouter>
+    );
+    await screen.findByText('3');
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/read_all'));
+    expect(screen.queryByText('3')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
+  });
 });
