@@ -1,0 +1,124 @@
+import { act, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
+import { ConsultationCard, type Consultation } from '../../components/Client/Home';
+import { lightTheme } from '../../theme';
+
+jest.mock('nostr-tools', () => ({
+  SimplePool: jest.fn().mockImplementation(() => ({ subscribeMany: jest.fn(), close: jest.fn() })),
+  nip19: { decode: jest.fn(() => ({ type: 'npub', data: 'pk' })) },
+}));
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  DEFAULT_RELAYS: [],
+  fetchMetadataMany: jest.fn(() => new Promise(() => {})),
+}));
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn() },
+}));
+// config/api.ts reads import.meta.env, which ts-jest cannot transform.
+jest.mock('../../config/api', () => ({ PAYWALL_SERVER_URL: 'http://localhost:8084' }));
+// @event-calendar/core is Svelte ESM that Jest cannot parse.
+jest.mock('../../components/Calendar/AppCalendar', () => ({ __esModule: true, default: () => null }));
+// Pulls in an AudioWorklet noise suppressor that jsdom lacks.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({ __esModule: true, default: () => null }));
+
+const NOW = new Date(2026, 10, 9, 11, 20);
+const START = new Date(2026, 10, 9, 12, 0);
+
+const base: Consultation = {
+  id: 'b1',
+  slotId: 1,
+  lawyerId: '7',
+  lawyerNpub: null,
+  lawyerName: 'Saul Goodman',
+  date: '11/09/2026',
+  time: '12:00 PM',
+  startTime: START.toISOString(),
+  duration: 50,
+  status: 'upcoming',
+  room: 'room-1',
+};
+
+const renderCard = (overrides: Partial<Consultation> = {}) =>
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={lightTheme}>
+        <ConsultationCard consultation={{ ...base, ...overrides }} />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+describe('ConsultationCard', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('says when Join unlocks instead of a bare "Not yet time"', () => {
+    renderCard();
+    expect(screen.getByRole('button', { name: /Join opens at 11:55\s?AM/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Not yet time' })).not.toBeInTheDocument();
+    expect(screen.getByText('You can join from 5 minutes before the start.')).toBeInTheDocument();
+  });
+
+  it('shows a countdown, a readable day and the time as a range', () => {
+    renderCard();
+    expect(screen.getByRole('status')).toHaveTextContent('Starts in 40 min');
+    expect(screen.getByText('Today')).toBeInTheDocument();
+    expect(screen.getByText('Mon, Nov 9')).toBeInTheDocument();
+    expect(screen.getByText(/^12:00\s?(PM\s?)?–\s?12:50\s?PM$/)).toBeInTheDocument();
+    expect(screen.queryByText('11/09/2026')).not.toBeInTheDocument();
+  });
+
+  it('keeps the countdown current as time passes', () => {
+    renderCard();
+    act(() => { jest.advanceTimersByTime(10 * 60 * 1000); });
+    expect(screen.getByRole('status')).toHaveTextContent('Starts in 30 min');
+  });
+
+  it('enables Join now when the session is ready and has a room', () => {
+    jest.setSystemTime(new Date(2026, 10, 9, 11, 56));
+    renderCard({ status: 'ready' });
+    expect(screen.getByRole('button', { name: 'Join now' })).toBeEnabled();
+    expect(screen.getByText('Ready to join')).toBeInTheDocument();
+  });
+
+  it('keeps Join off for a ready session with no room yet', () => {
+    renderCard({ status: 'ready', room: undefined });
+    expect(screen.getByRole('button', { name: 'Join now' })).toBeDisabled();
+  });
+
+  it('offers Reschedule and a separate Cancel booking while the booking can change', () => {
+    renderCard();
+    expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel booking' })).toBeEnabled();
+  });
+
+  it('locks Reschedule while a request is waiting on the lawyer', () => {
+    renderCard({ pendingReschedule: { id: 5, requestedStartTime: START.toISOString(), requestedEndTime: START.toISOString() } });
+    expect(screen.getByRole('button', { name: 'Reschedule pending' })).toBeDisabled();
+    expect(screen.getByText('Reschedule requested')).toBeInTheDocument();
+  });
+
+  it('falls back to "Not yet time" and the stored date when the start instant is missing', () => {
+    renderCard({ startTime: undefined });
+    expect(screen.getByRole('button', { name: 'Not yet time' })).toBeDisabled();
+    expect(screen.getByText('11/09/2026')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('shows no actions on a completed consultation', () => {
+    renderCard({ status: 'completed' });
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(within(document.body).getByText('Saul Goodman')).toBeInTheDocument();
+  });
+
+  it('labels a booking still waiting on the lawyer', () => {
+    renderCard({ status: 'pending_verification' });
+    expect(screen.getByRole('button', { name: 'Awaiting confirmation' })).toBeDisabled();
+  });
+});

@@ -22,7 +22,6 @@ import {
   Container,
   Typography,
   Card,
-  CardContent,
   Button,
   ButtonBase,
   Avatar,
@@ -52,12 +51,15 @@ import SearchIcon from '@mui/icons-material/Search';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import ViewCarouselOutlinedIcon from '@mui/icons-material/ViewCarouselOutlined';
+import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
+import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation, type GeolocationStatus } from '../Utils/useGeolocation';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { Pager } from '../SuperAdmin/hostChrome';
+import { READY_WINDOW_MS, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -784,12 +786,41 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
   cancelled: { label: 'Cancelled', color: 'default' },
 };
 
-/** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion.
+/** Re-renders every 30 s while `active`, so a countdown on screen never goes stale between
+ *  the bookings poll (30 s too, but only when the tab is fetching). */
+function useTickingNow(active: boolean): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!active) return;
+    setNow(new Date());
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+function ConsultationFact({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: '12px', minWidth: 0 }}>
+      <Box aria-hidden sx={{ width: 34, height: 34, borderRadius: '9px', bgcolor: 'brand.band', color: 'primary.main', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        {icon}
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3 }}>{label}</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+/** Consultation card — the lawyer cards' branded band carrying the status and day, avatar
+ *  overlapping it, then time and channel, the Join button, and Reschedule / Cancel booking.
  *  `onChanged` is called after a reschedule request or cancellation succeeds, so the caller
  *  can refetch the real list (see useMyConsultations' `refetch`). */
-// Shows one consultation with its status label and the action that fits it, such as Join now when
-// the session is ready. A wrong or missing label means the booking's times or status were read
-// wrongly.
+// Shows one consultation with its status, how long until it starts, and the action that fits:
+// "Join opens at …" before the window, Join now once ready. This runs when the client opens the
+// dashboard. A wrong label, a countdown that never moves, or Join staying grey at the start time
+// means the booking's times or status were read wrongly.
 export function ConsultationCard({
   consultation,
   onChanged,
@@ -803,84 +834,160 @@ export function ConsultationCard({
   const [cancelOpen, setCancelOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
-  const accentSx = meta.color === 'default'
-    ? { borderTopColor: 'text.disabled' }
-    : { borderTopColor: `${meta.color}.main` };
+  const rescheduleRequested = canManage && Boolean(consultation.pendingReschedule);
+
+  const parsedStart = consultation.startTime ? new Date(consultation.startTime) : null;
+  const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
+  const now = useTickingNow(start !== null && canManage);
+  const day = start ? formatCardDay(start, now) : null;
+  const startsIn = start && canManage ? formatStartsIn(start, now) : null;
+
+  // Inside the phone app an item card without the band: the app's own chrome carries the
+  // brand there, and the status pill already says the state.
+  const banded = !embedded;
+  const initials = consultation.lawyerName.split(' ').map(n => n[0]).join('');
+
+  const joinLabel =
+    consultation.status === 'ready' ? 'Join now'
+      : consultation.status === 'upcoming' ? (start ? formatJoinOpensAt(start) : 'Not yet time')
+        : consultation.status === 'pending_verification' ? 'Awaiting confirmation'
+          : 'Cancelled';
+  const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
+
+  const pillSx = rescheduleRequested
+    // Solid, not the translucent `warning.light`: on the band a tint would show the gradient
+    // through it and lose the amber.
+    ? { bgcolor: 'warning.main', color: 'warning.contrastText' }
+    : banded
+      // `onDark` is derived from the sidebar colour, which is where the pill sits on the band.
+      ? { bgcolor: (t: Theme) => alpha(t.palette.brand.onDark, 0.16), color: 'brand.onDark' }
+      : meta.color === 'default'
+        ? { bgcolor: 'action.hover', color: 'text.secondary' }
+        : { bgcolor: `${meta.color}.light`, color: `${meta.color}.dark` };
 
   return (
-    // Inside the app an item card without the coloured edge: the status pill already says it.
-    <Card sx={embedded ? { mb: 1.25 } : { mb: 2, borderTop: '4px solid', ...accentSx }}>
-      <CardContent>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
-          <Box
+    <Card
+      sx={{
+        mb: embedded ? 1.25 : 2,
+        display: 'flex',
+        flexDirection: 'column',
+        ...(banded && {
+          overflow: 'hidden',
+          border: '1px solid',
+          borderColor: 'divider',
+          borderRadius: 4,
+          bgcolor: 'brand.card',
+          boxShadow: restingShadow,
+        }),
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: banded ? 'flex-start' : 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+          px: banded ? 2.5 : 2,
+          pt: 2,
+          pb: banded ? 5.5 : 0,
+          ...(banded && { background: cardBand }),
+        }}
+      >
+        <Box
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.75,
+            px: 1.25,
+            py: 0.25,
+            borderRadius: 999,
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+            ...pillSx,
+          }}
+        >
+          {consultation.status === 'ready' && !rescheduleRequested && (
+            <Box
+              aria-hidden
+              sx={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                bgcolor: 'currentColor',
+                '@keyframes cardPulse': {
+                  '0%': { opacity: 1 },
+                  '50%': { opacity: 0.3 },
+                  '100%': { opacity: 1 },
+                },
+                animation: 'cardPulse 1.4s ease-in-out infinite',
+                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+              }}
+            />
+          )}
+          {rescheduleRequested ? 'Reschedule requested' : meta.label}
+        </Box>
+        {/* The band ends in the accent on this side, so the date takes the accent's own ink. */}
+        <Typography variant="body2" sx={{ color: banded ? 'primary.contrastText' : 'text.secondary' }}>
+          {day ? (
+            <>
+              {day.relative && <><Box component="strong" sx={{ fontWeight: 700 }}>{day.relative}</Box>{' · '}</>}
+              <span>{day.date}</span>
+            </>
+          ) : consultation.date}
+        </Typography>
+      </Box>
+
+      <Box sx={{ px: banded ? 2.5 : 2, pt: banded ? 0 : 1.5, pb: 2, display: 'grid', gap: 2, flexGrow: 1, alignContent: 'start' }}>
+        <Box sx={{ display: 'flex', alignItems: banded ? 'flex-start' : 'center', gap: 1.5, minWidth: 0 }}>
+          <Avatar
             sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 0.75,
-              px: 1.25,
-              py: 0.25,
-              borderRadius: 999,
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              ...(meta.color === 'default'
-                ? { bgcolor: 'action.hover', color: 'text.secondary' }
-                : { bgcolor: `${meta.color}.light`, color: `${meta.color}.dark` }),
+              width: banded ? 64 : 44,
+              height: banded ? 64 : 44,
+              mt: banded ? '-32px' : 0,
+              fontSize: banded ? '1.2rem' : '0.9rem',
+              fontWeight: 700,
+              bgcolor: 'brand.band',
+              color: 'primary.main',
+              flexShrink: 0,
+              ...(banded && { border: '3px solid', borderColor: 'brand.card' }),
             }}
           >
-            {consultation.status === 'ready' && (
-              <Box
-                sx={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: '50%',
-                  bgcolor: 'primary.main',
-                  '@keyframes cardPulse': {
-                    '0%': { opacity: 1 },
-                    '50%': { opacity: 0.3 },
-                    '100%': { opacity: 1 },
-                  },
-                  animation: 'cardPulse 1.4s ease-in-out infinite',
-                }}
-              />
-            )}
-            {meta.label}
-          </Box>
-          <Typography variant="caption" color="text.secondary">{consultation.date}</Typography>
-        </Box>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1 }}>
-          <Avatar sx={{ width: 40, height: 40, fontSize: '0.85rem' }}>
-            {consultation.lawyerName.split(' ').map(n => n[0]).join('')}
+            {initials}
           </Avatar>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{consultation.lawyerName}</Typography>
+          <Box sx={{ minWidth: 0, pt: banded ? 1 : 0 }}>
+            <Typography component="h3" sx={{ fontSize: '1.05rem', fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
+              {consultation.lawyerName}
+            </Typography>
+            {/* Text colour, not the accent: a Host's dark accent on the dark card would vanish. */}
+            {startsIn && (
+              <Typography role="status" aria-atomic="true" variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
+                {startsIn}
+              </Typography>
+            )}
+          </Box>
         </Box>
 
         {consultation.matter && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            § {consultation.matter}
-          </Typography>
+          <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>
         )}
 
-        {(consultation.pendingReschedule || consultation.pendingRefund) && (
-          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mb: 1.5 }}>
-            {consultation.pendingReschedule && (
-              <Chip size="small" color="warning" label="Reschedule requested" />
-            )}
-            {consultation.pendingRefund && (
-              <Chip size="small" color="info" label="Refund pending" />
-            )}
+        {consultation.pendingRefund && (
+          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+            <Chip size="small" color="info" label="Refund pending" />
           </Box>
         )}
 
-        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 2 }}>
-          <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Time · Duration</Typography>
-            <Typography variant="body2">{consultation.time} · {consultation.duration}m</Typography>
-          </Box>
-          <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Channel</Typography>
-            <Typography variant="body2">Virtual Room</Typography>
-          </Box>
+        {/* Stacks below two 200px columns rather than breaking "12:00 – 12:50 PM" across lines,
+            which it did at the dashboard's three-across width. */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 1.25 }}>
+          <ConsultationFact
+            icon={<AccessTimeOutlinedIcon fontSize="small" />}
+            label="Time"
+            value={start ? formatTimeRange(start, consultation.duration) : `${consultation.time} · ${consultation.duration}m`}
+          />
+          <ConsultationFact icon={<VideocamOutlinedIcon fontSize="small" />} label="Channel" value="Virtual Room" />
         </Box>
 
         {/* A finished consultation gets no actions. "View summary" is not in the disabled
@@ -888,48 +995,57 @@ export function ConsultationCard({
             Reschedule and Cancel off a completed booking — so the row would hold one dead
             control and nothing else. The card still carries the date, lawyer and matter,
             which is the whole record there is. */}
-        <Box sx={{ display: consultation.status === 'completed' ? 'none' : 'flex', gap: 1, flexWrap: 'wrap' }}>
+        {consultation.status !== 'completed' && (
+          <Box sx={{ display: 'grid', gap: 0.75 }}>
+            <Button
+              variant="contained"
+              fullWidth
+              disabled={!canJoin}
+              startIcon={canJoin ? <VideocamOutlinedIcon /> : consultation.status === 'upcoming' && start ? <AccessTimeOutlinedIcon /> : undefined}
+              onClick={() => { if (canJoin) setPreviewOpen(true); }}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 600,
+                minHeight: 48,
+                borderRadius: '12px',
+                // MUI's default disabled ink is too faint to read, and this label is the one
+                // thing telling the client when they can get in.
+                '&.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.hover', border: '1px dashed', borderColor: 'divider' },
+              }}
+            >
+              {joinLabel}
+            </Button>
+            {consultation.status === 'upcoming' && start && (
+              <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
+                You can join from {READY_WINDOW_MS / 60_000} minutes before the start.
+              </Typography>
+            )}
+          </Box>
+        )}
+      </Box>
+
+      {canManage && (
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, px: 1.5, py: 0.75, borderTop: '1px solid', borderColor: 'divider' }}>
           <Button
-            variant="contained"
-            size="small"
-            disabled={consultation.status === 'upcoming' || consultation.status === 'pending_verification' || consultation.status === 'cancelled' || (consultation.status === 'ready' && !consultation.room)}
-            sx={{ textTransform: 'none', fontWeight: 600 }}
-            onClick={() => {
-              if (consultation.status === 'ready' && consultation.room) {
-                setPreviewOpen(true);
-              }
-            }}
+            variant="text"
+            sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+            disabled={!!consultation.pendingReschedule}
+            onClick={() => setRescheduleOpen(true)}
           >
-            {consultation.status === 'ready' && 'Join now'}
-            {consultation.status === 'upcoming' && 'Not yet time'}
-            {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
-            {consultation.status === 'completed' && 'View summary'}
-            {consultation.status === 'cancelled' && 'Cancelled'}
+            {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
           </Button>
-          {canManage && (
-            <>
-              <Button
-                variant="outlined"
-                size="small"
-                sx={{ textTransform: 'none' }}
-                disabled={!!consultation.pendingReschedule}
-                onClick={() => setRescheduleOpen(true)}
-              >
-                {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
-              </Button>
-              <Button
-                variant="outlined"
-                color="error"
-                size="small"
-                sx={{ textTransform: 'none' }}
-                onClick={() => setCancelOpen(true)}
-              >
-                Cancel
-              </Button>
-            </>
-          )}
+          {/* Text weight, apart from the safe actions: it was an outlined button beside
+              Reschedule at the same size, an easy mis-tap for something that ends the booking. */}
+          <Button
+            variant="text"
+            color="error"
+            sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+            onClick={() => setCancelOpen(true)}
+          >
+            Cancel booking
+          </Button>
         </Box>
-      </CardContent>
+      )}
       {consultation.room && (
         <JoinSessionPreview
           open={previewOpen}

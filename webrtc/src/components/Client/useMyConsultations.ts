@@ -14,6 +14,7 @@ import api from '../Utils/apiClient';
 import { fetchMetadataMany } from '../Utils/NostrUtilsGlobal';
 import { shortNpub } from '../Utils/npubDisplay';
 import type { Consultation } from './Home';
+import { READY_WINDOW_MS } from './consultationCardTime';
 
 /** Real shape of a row from GET /db_api/my_client_bookings — mirrors the backend's
  *  ClientBookingWithLawyerNpub (structs/database.rs), no camelCase rename applied there. */
@@ -44,7 +45,6 @@ const HISTORY_PAGE = 20;
 /** "Ready to join" means the session has started (or starts within a few minutes)
  *  and hasn't ended — not simply "some day in the future." Everything else before
  *  the window is 'upcoming', everything after end_time is 'completed'. */
-const READY_WINDOW_MS = 5 * 60 * 1000;
 
 function classifyStatus(start: Date, end: Date, now: Date): Consultation['status'] {
   if (now.getTime() >= start.getTime() - READY_WINDOW_MS && now < end) return 'ready';
