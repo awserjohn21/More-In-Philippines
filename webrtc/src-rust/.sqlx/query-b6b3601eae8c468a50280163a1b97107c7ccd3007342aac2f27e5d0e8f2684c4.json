@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE public.booking_reschedule_requests r\n         SET status = 'declined', decided_at = now(), updated_at = now()\n         FROM public.lawyer_time_slots s\n         WHERE r.slot_id = s.id AND r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending'\n           AND s.status = 'booked'\n         RETURNING r.slot_id, s.client_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "b6b3601eae8c468a50280163a1b97107c7ccd3007342aac2f27e5d0e8f2684c4"
+}
