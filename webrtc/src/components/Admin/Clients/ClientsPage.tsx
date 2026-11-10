@@ -1,13 +1,15 @@
 // The lawyer's Clients tab: their open matters ten at a time, beside one client's file -- the
 // client's name, consultation counts, the bookings waiting on the lawyer (with payment proof,
-// Verify and Reject), their sessions past and upcoming, and a Message button that opens Chat.
+// Verify and Reject), their reschedule requests (Accept and Decline), their sessions past and
+// upcoming (each with its time range, today's marked "Today"), and a Message button that opens Chat.
 //
 // This runs when a lawyer opens the Clients tab, changes page or filter (All, To verify, Booked)
 // or picks a client. It goes wrong as: "Could not load your clients." (the page request failed),
 // "No matters yet" shown to a lawyer who has clients, a client shown by a short key instead of a
 // name (no profile could be found), "Could not load this client's sessions.", "View payment
 // proof" reporting "That proof is no longer stored.", a request that stays after Verify or Reject,
-// or the buttons staying greyed out while the answer is sent.
+// a client's reschedule request missing from their file, or the buttons staying greyed out while
+// the answer is sent.
 
 import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
@@ -21,6 +23,9 @@ import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
+import HighlightOffOutlinedIcon from "@mui/icons-material/HighlightOffOutlined";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { embedFilterSx, embedMedallionSx, embedRowSx, embedTitleSx } from "../../Routes/embedPatterns";
 import api from "../../Utils/apiClient";
@@ -43,6 +48,10 @@ import {
   type MatterPage,
 } from "./clientRoster";
 import { EmbedRowSkeletons } from "../../Routes/EmbedSkeletons";
+import { formatCardDay, formatTimeRange } from "../../Client/consultationCardTime";
+import SlotMove from "../SlotMove";
+import RescheduleActionButtons from "../Calendar/RescheduleActionButtons";
+import type { RescheduleRequest } from "../dashboardRequests";
 
 const PAGE_SIZE = 10;
 const SESSIONS_SHOWN = 5;
@@ -57,15 +66,60 @@ const FILTERS: { key: MatterFilter; label: string }[] = [
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
-const whenFmt = new Intl.DateTimeFormat(undefined, {
-  weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
-});
 const monthFmt = new Intl.DateTimeFormat(undefined, { month: "short" });
-const weekdayTimeFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" });
+const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 
 const srOnly = {
   position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
 } as const;
+
+// Same look as the client's My Consultations rows, so one booking reads alike on both sides.
+const ACTION_SX = {
+  textTransform: "none", fontWeight: 600, fontSize: "0.85rem", minHeight: 40, px: 1.75,
+  "@media (pointer: coarse)": { minHeight: 44 },
+} as const;
+
+const PILL_SX = {
+  display: "inline-flex", alignItems: "center", gap: 0.75, minHeight: 24, px: 1.25,
+  border: "1px dashed", borderColor: "divider", borderRadius: 999,
+  fontSize: "0.72rem", fontWeight: 600, color: "text.secondary", whiteSpace: "nowrap", fontFamily: "inherit",
+} as const;
+
+/** The start-to-end range, or the start alone when the end is missing or not after it. */
+function sessionTimes(b: LawyerBooking) {
+  const start = new Date(b.start_time);
+  const minutes = Math.round((new Date(b.end_time).getTime() - start.getTime()) / 60_000);
+  return minutes > 0
+    ? formatTimeRange(start, minutes)
+    : start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function TimeLine({ booking }: { booking: LawyerBooking }) {
+  return (
+    <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+      <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>{sessionTimes(booking)}</Box>
+      {" · Virtual Room"}{booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
+    </Typography>
+  );
+}
+
+/** Month, day and weekday; filled and reading "Today" on the day itself so it stands out in the list. */
+function SessionDate({ start, now }: { start: Date; now: number }) {
+  const nowDate = new Date(now);
+  const isToday = formatCardDay(start, nowDate).relative === "Today";
+  const third = isToday
+    ? "Today"
+    : start.getFullYear() !== nowDate.getFullYear() ? String(start.getFullYear()) : weekdayFmt.format(start);
+  const caption = { display: "block", lineHeight: 1.4, color: isToday ? "inherit" : "text.secondary", opacity: isToday ? 0.8 : 1 } as const;
+  return (
+    <Box sx={{ width: 52, flexShrink: 0, textAlign: "center", py: 0.75, borderRadius: "12px", ...(isToday && { bgcolor: "primary.main", color: "primary.contrastText" }) }}>
+      <Typography variant="caption" sx={{ ...caption, textTransform: "uppercase", letterSpacing: "0.08em" }}>{monthFmt.format(start)}</Typography>
+      <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", lineHeight: 1 }}>{start.getDate()}</Typography>
+      <Typography variant="caption" sx={caption}>{third}</Typography>
+    </Box>
+  );
+}
 
 /** How a client is shown: their profile name once looked up, otherwise a short key. */
 function clientLabel(m: Matter, names: Map<string, string>) {
@@ -131,37 +185,54 @@ function PendingRequest({
   };
 
   return (
-    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) } : { border: "1px solid", borderColor: "warning.main" }), borderRadius: "8px", p: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) } : { bgcolor: "brand.card", border: 1, borderColor: "divider" }), borderRadius: "12px", px: 2.25, py: 1.75, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2.25 }}>
+      <SessionDate start={new Date(booking.start_time)} now={Date.now()} />
       <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
-        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
-          <Typography sx={{ fontWeight: 600 }}>
-            {whenFmt.format(new Date(booking.start_time))}
-            {booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
-          </Typography>
-          {showPassedTag && <Chip size="small" color="error" variant="outlined" label="Date passed" />}
-        </Box>
+        <Typography sx={{ fontWeight: 600 }}>Consultation</Typography>
+        <TimeLine booking={booking} />
         {booking.reason && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{booking.reason}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>{booking.reason}</Typography>
         )}
-        {booking.payment_proof_key ? (
-          !proofUrl && (
-            <Button size="small" onClick={showProof} disabled={loadingProof} sx={{ textTransform: "none", px: 0 }}>
-              {loadingProof ? "Loading proof…" : "View payment proof"}
-            </Button>
-          )
-        ) : (
-          <Typography variant="body2" color="text.secondary">No payment proof attached</Typography>
-        )}
+        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.25, mt: 0.75 }}>
+          <Chip size="small" label="To verify" sx={{ bgcolor: "warning.light", color: "warning.main", fontWeight: 600 }} />
+          {showPassedTag && <Chip size="small" color="error" variant="outlined" label="Date passed" />}
+          {booking.payment_proof_key ? (
+            !proofUrl && (
+              <ButtonBase onClick={showProof} disabled={loadingProof} sx={PILL_SX}>
+                <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
+                {loadingProof ? "Loading proof…" : "View payment proof"}
+              </ButtonBase>
+            )
+          ) : (
+            <Box component="span" sx={PILL_SX}>
+              <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
+              No payment proof attached
+            </Box>
+          )}
+        </Box>
         {proofUrl && (
           <Box component="img" src={proofUrl} alt="Payment proof" sx={{ display: "block", mt: 1, maxWidth: "100%", borderRadius: 1, ...(!embedded && { border: "1px solid", borderColor: "divider" }) }} />
         )}
         {proofError && <Alert severity="warning" sx={{ py: 0, mt: 1 }}>{proofError}</Alert>}
       </Box>
-      <Box sx={{ display: "flex", gap: 1, flex: { xs: "1 1 100%", sm: "0 0 auto" } }}>
-        <Button variant="contained" disabled={busy} onClick={() => onDecide(booking.id, "confirm")} sx={{ textTransform: "none", flex: { xs: 1, sm: "none" }, minHeight: 40 }}>
+      <Box sx={{ display: "flex", flex: { xs: "1 1 100%", sm: "0 0 auto" } }}>
+        <Button
+          variant="text"
+          disabled={busy}
+          startIcon={<CheckCircleOutlineIcon />}
+          onClick={() => onDecide(booking.id, "confirm")}
+          sx={{ ...ACTION_SX, flex: { xs: 1, sm: "none" }, borderRadius: "8px 0 0 8px" }}
+        >
           Verify
         </Button>
-        <Button variant="outlined" color="error" disabled={busy} onClick={() => onDecide(booking.id, "decline")} sx={{ textTransform: "none", flex: { xs: 1, sm: "none" }, minHeight: 40 }}>
+        <Button
+          variant="text"
+          color="error"
+          disabled={busy}
+          startIcon={<HighlightOffOutlinedIcon />}
+          onClick={() => onDecide(booking.id, "decline")}
+          sx={{ ...ACTION_SX, flex: { xs: 1, sm: "none" }, borderRadius: "0 8px 8px 0", borderLeft: "1px solid", borderColor: "divider" }}
+        >
           Reject
         </Button>
       </Box>
@@ -169,29 +240,58 @@ function PendingRequest({
   );
 }
 
-function SessionRow({ booking, status, now }: { booking: LawyerBooking; status: "Upcoming" | "Done"; now: number }) {
-  const start = new Date(booking.start_time);
-  const otherYear = start.getFullYear() !== new Date(now).getFullYear();
+/** `movingTo` is the start the client asked to move this session to, while that request is waiting. */
+function SessionRow({ booking, status, now, movingTo }: { booking: LawyerBooking; status: "Upcoming" | "Completed"; now: number; movingTo?: string }) {
+  const embedded = useIsEmbedded();
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 2, px: 2, py: 1.5, "& + &": { borderTop: 1, borderColor: "divider" } }}>
-      <Box sx={{ width: 44, flexShrink: 0, textAlign: "center" }}>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.08em", lineHeight: 1.4 }}>
-          {monthFmt.format(start)}
-        </Typography>
-        <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", lineHeight: 1 }}>{start.getDate()}</Typography>
-        {otherYear && <Typography variant="caption" color="text.secondary">{start.getFullYear()}</Typography>}
-      </Box>
+    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.text.primary, 0.06) } : { bgcolor: "brand.card", border: 1, borderColor: "divider" }), borderRadius: "12px", display: "flex", alignItems: "center", gap: 2.25, px: 2.25, py: 1.75 }}>
+      <SessionDate start={new Date(booking.start_time)} now={now} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 500 }}>Consultation</Typography>
-        <Typography variant="body2" color="text.secondary">{weekdayTimeFmt.format(start)}</Typography>
+        <Typography sx={{ fontWeight: 600 }}>Consultation</Typography>
+        <TimeLine booking={booking} />
+        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.25, mt: 0.75 }}>
+          <Chip
+            size="small"
+            label={movingTo ? "Reschedule requested" : status}
+            sx={{
+              fontWeight: 600,
+              ...(movingTo
+                ? { bgcolor: "warning.light", color: "warning.main" }
+                : status === "Upcoming"
+                  ? { bgcolor: "success.light", color: "success.main" }
+                  : { bgcolor: "action.selected", color: "text.secondary" }),
+            }}
+          />
+          {movingTo && (
+            <Box component="span" sx={PILL_SX}>
+              <AccessTimeIcon sx={{ fontSize: 13 }} />
+              Moving to {monthDayFmt.format(new Date(movingTo))}
+            </Box>
+          )}
+        </Box>
       </Box>
-      <Chip
-        size="small"
-        label={status}
-        sx={status === "Upcoming"
-          ? { bgcolor: "success.light", color: "success.main", fontWeight: 600 }
-          : { bgcolor: "action.selected", color: "text.secondary", fontWeight: 600 }}
-      />
+    </Box>
+  );
+}
+
+function RescheduleRow({ request, isPhone, onActed }: { request: RescheduleRequest; isPhone: boolean; onActed: () => void }) {
+  const embedded = useIsEmbedded();
+  return (
+    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.text.primary, 0.06) } : { bgcolor: "brand.card", border: 1, borderColor: "divider" }), borderRadius: "12px", px: 2.25, py: 1.75, display: "flex", flexWrap: { xs: "wrap", sm: "nowrap" }, alignItems: "center", gap: 2.25 }}>
+      <Box sx={{ flex: "1 1 auto", minWidth: 0 }}>
+        <SlotMove
+          from={{ start: request.current_start_time, end: request.current_end_time }}
+          to={{ start: request.requested_start_time, end: request.requested_end_time }}
+        />
+        {request.reason && (
+          <Typography sx={{ mt: 1.5, fontFamily: SERIF, fontStyle: "italic", fontSize: "1.05rem", lineHeight: 1.3, color: "text.secondary", overflowWrap: "anywhere" }}>
+            “{request.reason}”
+          </Typography>
+        )}
+      </Box>
+      <Box sx={{ display: "flex", flex: { xs: "1 1 100%", sm: "0 0 auto" } }}>
+        <RescheduleActionButtons requestId={request.id} quiet stretch={isPhone} onActed={onActed} />
+      </Box>
     </Box>
   );
 }
@@ -223,23 +323,37 @@ function ClientFile({
   onBack: () => void;
   onAnswered: () => void;
 }) {
-  const embedded = useIsEmbedded();
   const [bookings, setBookings] = useState<LawyerBooking[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   /** The slot currently being decided, so only its own buttons disable. */
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [requests, setRequests] = useState<RescheduleRequest[]>([]);
+  /** Bumped after a reschedule answer so the file loads again with the new times. */
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let live = true;
-    api.get<LawyerBooking[]>("/db_api/lawyer_bookings", { params: { matter_id: matter.id } })
-      .then(({ data }) => { if (live) setBookings(data ?? []); })
+    Promise.all([
+      api.get<LawyerBooking[]>("/db_api/lawyer_bookings", { params: { matter_id: matter.id } }),
+      // Every pending request the lawyer has, narrowed to this client's slots below. A failure here
+      // must not hide the sessions, so it answers with an empty list.
+      Promise.resolve(api.get<RescheduleRequest[]>("/db_api/lawyer_bookings/reschedule_requests")).catch((err) => {
+        console.warn("Could not load reschedule requests", err);
+        return { data: [] as RescheduleRequest[] };
+      }),
+    ])
+      .then(([{ data: loaded }, { data: asked }]) => {
+        if (!live) return;
+        setBookings(loaded ?? []);
+        setRequests(Array.isArray(asked) ? asked : []);
+      })
       .catch((err) => {
         if (!live) return;
         console.warn("Could not load this client's bookings", err);
         setLoadError(true);
       });
     return () => { live = false; };
-  }, [matter.id]);
+  }, [matter.id, reload]);
 
   const decide = async (slotId: number, action: "confirm" | "decline") => {
     setBusyId(slotId);
@@ -266,10 +380,13 @@ function ClientFile({
   const sessions = split
     ? [
       ...split.upcoming.map((b) => ({ b, status: "Upcoming" as const })),
-      ...split.past.map((b) => ({ b, status: "Done" as const })),
+      ...split.past.map((b) => ({ b, status: "Completed" as const })),
     ]
     : [];
   const earlier = sessions.length - SESSIONS_SHOWN;
+  const slotIds = new Set((bookings ?? []).map((b) => b.id));
+  const mine = requests.filter((r) => slotIds.has(r.slot_id));
+  const movingBySlot = new Map(mine.map((r) => [r.slot_id, r.requested_start_time]));
 
   return (
     <Box
@@ -351,22 +468,35 @@ function ClientFile({
         </Box>
       )}
 
+      {split && mine.length > 0 && (
+        <Box sx={{ mt: 3.5 }}>
+          <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, mb: 1.25 }}>
+            Reschedule requests · {mine.length}
+          </Typography>
+          <Box sx={{ display: "grid", gap: 1 }}>
+            {mine.map((r) => (
+              <RescheduleRow key={r.id} request={r} isPhone={isPhone} onActed={() => { setReload((n) => n + 1); onAnswered(); }} />
+            ))}
+          </Box>
+        </Box>
+      )}
+
       {split && (
         <Box sx={{ mt: 3.5 }}>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, mb: 1.25 }}>
             Sessions
           </Typography>
-          <Box sx={{ ...(!embedded && { border: 1, borderColor: "divider" }), borderRadius: "8px", overflow: "hidden" }}>
+          <Box sx={{ display: "grid", gap: 1 }}>
             {sessions.slice(0, SESSIONS_SHOWN).map(({ b, status }) => (
-              <SessionRow key={b.id} booking={b} status={status} now={now} />
+              <SessionRow key={b.id} booking={b} status={status} now={now} movingTo={movingBySlot.get(b.id)} />
             ))}
             {earlier > 0 && (
-              <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.25, borderTop: 1, borderColor: "divider" }}>
+              <Typography variant="body2" color="text.secondary" sx={{ px: 0.5 }}>
                 + {earlier} earlier {earlier === 1 ? "session" : "sessions"}
               </Typography>
             )}
             {sessions.length === 0 && (
-              <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.5 }}>No other sessions yet.</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ px: 0.5 }}>No other sessions yet.</Typography>
             )}
           </Box>
         </Box>

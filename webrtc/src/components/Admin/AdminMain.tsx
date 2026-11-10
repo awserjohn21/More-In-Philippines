@@ -3,6 +3,7 @@
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
 // and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
+// A reschedule request shows its current and requested slot side by side.
 //
 // This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
 // or cancels while it stays open.
@@ -38,6 +39,7 @@ import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
+import SlotMove from "./SlotMove"
 // Lazy: the @event-calendar library is ESM-only and only the embedded Calendar switch needs it.
 const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
@@ -439,7 +441,7 @@ const AdminMain = () => {
         return (
             <Box
                 key={`${item.kind}-${d.id}`}
-                sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 16px", px: 2.25, py: 1.75, borderTop: "1px solid", borderColor: "divider" }}
+                sx={{ display: "flex", flexWrap: item.kind === "reschedule" ? { xs: "wrap", md: "nowrap" } : "wrap", alignItems: "center", gap: "12px 16px", px: 2.25, py: 1.75, borderTop: "1px solid", borderColor: "divider" }}
             >
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: "1 1 220px", minWidth: 0 }}>
                     {named
@@ -466,12 +468,12 @@ const AdminMain = () => {
                         )}
                     </Box>
                 </Box>
-                <Box sx={{ display: { xs: "none", md: "block" }, flex: "1 1 200px", minWidth: 0 }}>
-                    {moved ? (
-                        <Typography variant="body2">
-                            <Box component="span" sx={{ textDecoration: "line-through", color: "text.secondary" }}>{first.day} · {first.time}</Box>
-                            {" → "}<strong>{moved.day} · {moved.time}</strong>
-                        </Typography>
+                <Box sx={{ display: { xs: "none", md: "block" }, flex: item.kind === "reschedule" ? "0 0 auto" : "1 1 200px", minWidth: 0 }}>
+                    {item.kind === "reschedule" ? (
+                        <SlotMove
+                            from={{ start: item.data.current_start_time, end: item.data.current_end_time }}
+                            to={{ start: item.data.requested_start_time, end: item.data.requested_end_time }}
+                        />
                     ) : (
                         <>
                             <Typography variant="body2" sx={{ fontWeight: 600, color: passed ? "error.main" : "text.primary" }}>{first.day}</Typography>
@@ -499,6 +501,7 @@ const AdminMain = () => {
                     ) : (
                         <RescheduleActionButtons
                             requestId={item.data.id}
+                            quiet
                             stretch={isMobile}
                             onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
                         />
