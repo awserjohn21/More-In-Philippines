@@ -3,11 +3,11 @@
 // refused. This runs when the user opens Profile, then Wallet, and saves.
 import { useEffect, useState } from "react";
 import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
-import BoltIcon from "@mui/icons-material/Bolt";
+//import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import LinkIcon from "@mui/icons-material/Link";
 import KeyIcon from "@mui/icons-material/Key";
-import HubIcon from "@mui/icons-material/Hub";
+//import HubIcon from "@mui/icons-material/Hub";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
@@ -45,7 +45,7 @@ interface Props {
 export default function WalletSettings({
   npub,
   lnUrl,
-  setLnUrl,
+  //setLnUrl,
   isLawyer,
   consultationFee,
   setConsultationFee,
@@ -54,9 +54,9 @@ export default function WalletSettings({
   btcpayStoreId,
   setBtcpayStoreId,
   btcpayConfigured,
-  nwcConfigured,
+  //nwcConfigured,
   bolt12Offer,
-  setBolt12Offer,
+  //setBolt12Offer,
   onchainAddress,
 }: Props) {
   const [saving, setSaving] = useState(false);
@@ -69,8 +69,8 @@ export default function WalletSettings({
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
   // Same write-only convention as btcpayApiKey.
-  const [nwcConnection, setNwcConnection] = useState("");
-  const [testingWallet, setTestingWallet] = useState(false);
+  //const [nwcConnection, setNwcConnection] = useState("");
+  //const [testingWallet, setTestingWallet] = useState(false);
   // Drives the "Checking lightning address connection…" caption under the Save button
   // while the non-blocking probes below run — separate from `saving`, which now resets
   // as soon as the actual save completes (see handleSave).
@@ -82,7 +82,8 @@ export default function WalletSettings({
   // if not, either they're different wallets or the check itself was inconclusive
   // (relay hiccup, wrong NWC scope) — either way this only ever warns, never blocks
   // saving, since the two failure modes can't be told apart.
-  const testWalletMatch = async () => {
+
+  /*const testWalletMatch = async () => {
     setTestingWallet(true);
     try {
       const res = await paywallFetch(`/probe-wallet-match`, {
@@ -105,7 +106,7 @@ export default function WalletSettings({
     } finally {
       setTestingWallet(false);
     }
-  };
+  };*/
 
   const handleSave = async () => {
     setSaving(true);
@@ -138,14 +139,14 @@ export default function WalletSettings({
       // On-chain address is DB-only (no Nostr equivalent).
       if (isLawyer) {
         const trimmedKey = btcpayApiKey.trim();
-        const trimmedNwc = nwcConnection.trim();
+        //const trimmedNwc = nwcConnection.trim();
         await api.patch("/db_api/user/payment_settings", {
           lightning_contact: address,
           consultation_fee_sats: consultationFee ?? undefined,
           btcpay_url: btcpayUrl.trim() || undefined,
           btcpay_store_id: btcpayStoreId.trim() || undefined,
           btcpay_api_key: trimmedKey || undefined,
-          nwc_connection: trimmedNwc || undefined,
+          //nwc_connection: trimmedNwc || undefined,
           bolt12_offer: bolt12Offer.trim() || undefined,
           // Empty leaves the saved address as it is (the backend COALESCEs it), so clearing
           // the field never wipes it by accident. The backend checks it's a real address.
@@ -229,7 +230,7 @@ export default function WalletSettings({
 
         // Non-blocking NWC probe (lawyers only): only when a connection string was
         // entered this session (write-only, same reasoning as the BTCPay API key probe).
-        if (isLawyer && nwcConnection.trim()) {
+        {/*if (isLawyer && nwcConnection.trim()) {
           try {
             const res = await paywallFetch(`/probe-nwc`, {
               method: "POST",
@@ -251,7 +252,7 @@ export default function WalletSettings({
           } catch {
             // Best-effort only; a probe failure must never affect the save.
           }
-        }
+        }*/}
       } finally {
         // Runs once all three probes above have settled, regardless of whether any of
         // them raised a warning — this is what makes the "Checking…" caption disappear.
@@ -275,7 +276,7 @@ export default function WalletSettings({
           color: "text.primary",
           display: "block",
       }}>Wallet</Typography>
-      <Box
+      {/*<Box
         sx={{
           borderLeft: "3px solid",
           borderColor: "primary.light",
@@ -293,10 +294,11 @@ export default function WalletSettings({
             ? "These wallets receive clients' booking payments — directly to you, never through MoreInLaw. Lightning is used for instant payments when your wallet supports it; otherwise (and whenever a client pays on-chain directly) it settles as an on-chain invoice on your own BTCPay store. Set your consultation fee below."
             : "A Lightning address (lud16) lets others send you Bitcoin — e.g. tips or zaps. This is optional; leave it empty if you don't use Lightning."}
         </Typography>
-      </Box>
+      </Box>*/}
 
       <Stack spacing={2.5}>
-        <TextField
+
+        {/* <TextField
           label="Lightning address (lud16)"
           placeholder="you@walletofsatoshi.com"
           helperText="Self-hosted LNURL server? Paste the full URL instead, e.g. http://192.168.1.50/.well-known/lnurlp/username"
@@ -313,7 +315,7 @@ export default function WalletSettings({
               ),
             },
           }}
-        />
+        /> */}
 
         {isLawyer && (
           <>
@@ -421,7 +423,7 @@ export default function WalletSettings({
           </>
         )}
 
-        {isLawyer && (
+        {/* {isLawyer && (
           <>
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
@@ -507,7 +509,7 @@ export default function WalletSettings({
               }}
             />
           </>
-        )}
+        )} */}
 
         {isLawyer && (
           <>
