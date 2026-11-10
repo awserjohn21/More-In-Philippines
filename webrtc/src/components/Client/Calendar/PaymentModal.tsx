@@ -1,4 +1,6 @@
-//PaymentModal.tsx
+// Lets a client pay for a consultation with a pro bono code or with Bitcoin, by QR code or
+// checkout. When it fails, the client sees an error instead of the QR, or the slot isn't
+// booked after paying. This runs when the user picks a time and continues to payment.
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import {

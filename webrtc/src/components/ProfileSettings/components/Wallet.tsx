@@ -1,3 +1,6 @@
+// Where a lawyer sets how clients pay them, including the Bitcoin address clients pay
+// directly. When it fails, saving shows an error, or an address for the wrong network is
+// refused. This runs when the user opens Profile, then Wallet, and saves.
 import { useEffect, useState } from "react";
 import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
 import BoltIcon from "@mui/icons-material/Bolt";

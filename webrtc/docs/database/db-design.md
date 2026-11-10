@@ -1281,13 +1281,13 @@ a fact about any individual invoice.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
-## **`btcpay_onchain_payments`** — BTCPay on-chain payment tracking.
+## **`btcpay_onchain_payments`** — on-chain payments: lawyers' BTCPay invoices and static-address requests.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
 | id | integer | NOT NULL | |
 | lawyer_id | integer | NOT NULL | |
-| btcpay_invoice_id | text | NOT NULL | |
+| btcpay_invoice_id | text | | |
 | address | text | NOT NULL | |
 | txid | text | | |
 | amount_received_sats | bigint | | |
@@ -1304,11 +1304,30 @@ a fact about any individual invoice.
 | forwarded_at | timestamptz | | |
 | expires_at | timestamptz | NOT NULL | |
 | client_id | bigint | | |
+| expected_amount_sats | bigint | | |
+| vout | integer | | |
+| confirmations | integer | NOT NULL | 0 |
+| created_height | integer | | |
+| slot_id | bigint | | |
+| watch_status | text | | |
 
 - PRIMARY KEY (id)
-- UNIQUE (address)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
+  'confirmed', 'expired', 'cancelled')
+- CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
+  expected_amount_sats and created_height, and forwarded = TRUE
+- UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
+- UNIQUE INDEX `ux_btcpay_onchain_payments_open_address_amount` on (address,
+  expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
+
+> Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
+> (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
+> address by its exact expected_amount_sats, so open requests to one address never share an
+> amount, and one output can fund only one request. forwarded = TRUE keeps the custodial
+> forwarder from paying them out, since the money already went to the lawyer. Migration 127
+> adds 'cancelled': a client releasing their hold frees the amount at once.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.

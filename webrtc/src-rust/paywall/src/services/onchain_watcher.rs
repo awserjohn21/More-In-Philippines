@@ -1,4 +1,6 @@
-// src/services/onchain_watcher.rs
+//! Moves a client's Bitcoin payment from waiting to detected to confirmed, and keeps their slot.
+//! When it stops, the payment screen stays on waiting and the lawyer's booking never confirms.
+//! This runs when the user pays a lawyer's Bitcoin address and keeps the payment screen open.
 //
 // Confirms on-chain payments to lawyers' static addresses. Every few seconds it reads the open
 // requests (watch_status 'awaiting' or 'seen') from btcpay_onchain_payments, asks the private
