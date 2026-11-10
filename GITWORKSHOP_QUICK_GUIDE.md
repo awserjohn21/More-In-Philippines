@@ -69,6 +69,13 @@ git switch -c <your-name>         # for example: git switch -c alice
 merge the next push makes a new dated twin, because pushing again to the name of a
 merged pull request would only add a revision to that merged one.
 
+While the pull request is open, each later `pr.sh push` sends your new commits
+as a revision of it (`ngit send --in-reply-to`), using the id the first push
+saved in `branch.<twin>.nostr-pr`. If a push stops because that id is missing,
+copy the id from `ngit pr list` into the `git config` line it prints. If one
+stops because a new pull request appeared, check it is yours before running
+the `ngit pr close` line it prints.
+
 ## How do I change to another branch?
 
 Commit your work first, then:
