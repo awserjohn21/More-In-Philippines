@@ -101,7 +101,7 @@ describe('LawyerReviewDetail decision rail', () => {
     );
   });
 
-  it('reject opens a dialog that needs a reason', async () => {
+  it('reject opens a dialog that needs a reason and a part to change', async () => {
     mockedApi.post.mockResolvedValue({ data: {} });
     renderPage(detail());
     fireEvent.click(await screen.findByRole('button', { name: 'Reject application' }));
@@ -113,6 +113,9 @@ describe('LawyerReviewDetail decision rail', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: /Reason \(required\)/ }), {
       target: { value: 'Documents unreadable' },
     });
+    // The phone app resumes at the parts sent here, so a rejection must name one.
+    expect(confirm).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Affidavit' }));
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
 
@@ -120,6 +123,7 @@ describe('LawyerReviewDetail decision rail', () => {
       expect(mockedApi.post).toHaveBeenCalledWith('/api/host/lawyers/npub1lawyer/reject', {
         feedback: 'Documents unreadable',
         submission_id: 7,
+        parts: ['affidavit'],
       }),
     );
   });

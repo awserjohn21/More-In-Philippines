@@ -21,6 +21,7 @@ import { showAlert } from "../Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { isChatOpenWith } from "./openChats";
 import { announceNewMessage } from "./newMessageNotice";
+import { isSilencedPeer } from "./chatGate";
 import { createDmCatchUp, type DmCatchUp } from "./dmCatchUp";
 import { adoptConversation, resetConversationAdoption } from "./conversationAdoption";
 import api from "../Utils/apiClient";
@@ -197,7 +198,8 @@ export default function MlsPresence() {
         // No pop-up for the chat already on screen: the message shows there itself. The
         // card in the client/lawyer layouts can open the chat; a page without one gets the
         // plain alert, so no message goes unannounced.
-        if (createdAtMs >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex)) {
+        // A pro bono client the lawyer hasn't let write: listed, but no alert (`chatGate.ts`).
+        if (createdAtMs >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex) && !isSilencedPeer(peerNpub)) {
           if (!announceNewMessage({ peerHex, peerNpub })) {
             toastNewMessage();
           }

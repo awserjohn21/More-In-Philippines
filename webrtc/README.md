@@ -513,7 +513,7 @@ Two status columns are easy to confuse. `processing_state` is the worker's
 (`queued`, `running`, `completed`, `failed`); `status` is the human decision
 (`pending`, `approved`, `rejected`).
 
-A rejected lawyer may resubmit an affidavit at most **three** times, enforced on the server under
+A rejected lawyer may resubmit an affidavit at most **five** times, enforced on the server under
 a database advisory lock so two quick resubmissions cannot both pass the cap.
 
 When an application is approved the client gets a pro bono code. Tapping that notification goes

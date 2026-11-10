@@ -17,7 +17,13 @@ import {
 import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadIcon from "@mui/icons-material/Download";
 
-import { getLawyerApprovalStatus, listAffidavitSubmissions, LawyerApprovalStatus } from "../../Screening/affidavitApi";
+import {
+  changeLine,
+  getLawyerApprovalStatus,
+  listAffidavitSubmissions,
+  LawyerApprovalStatus,
+  MAX_AFFIDAVIT_ATTEMPTS,
+} from "../../Screening/affidavitApi";
 import { AffidavitScreeningSubmission, AffidavitStatus as SubmissionStatus } from "../../Screening/affidavitTypes";
 import { useAffidavitState, useIdState } from "../../States/AuthStates";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
@@ -55,10 +61,7 @@ const STATUS_LABEL: Partial<Record<SubmissionStatus, string>> = {
   rejected: "Rejected",
 };
 
-/** Must match MAX_AFFIDAVIT_ATTEMPTS in affidavit_screening.rs — server-side is the
- * real enforcement; this only drives the client-side CTA/messaging. Exported so the
- * parity test can compare it against the Rust source directly. */
-export const MAX_AFFIDAVIT_ATTEMPTS = 3;
+export { MAX_AFFIDAVIT_ATTEMPTS };
 
 /** Derives a download file extension from a `data:<mime>;base64,...` URL. The affidavit
  * key is always `data:image/jpeg` while S3 is disabled — `compressImage` re-encodes every
@@ -416,6 +419,11 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
             {approvalStatus?.approval_status === "rejected" && approvalStatus.rejection_feedback && (
               <Alert severity="error" sx={{ mb: 2 }}>
                 {approvalStatus.rejection_feedback}
+                {changeLine(approvalStatus.resubmit_parts) && (
+                  <Box component="strong" sx={{ display: "block", mt: 0.5, fontWeight: 600 }}>
+                    {changeLine(approvalStatus.resubmit_parts)}
+                  </Box>
+                )}
               </Alert>
             )}
 

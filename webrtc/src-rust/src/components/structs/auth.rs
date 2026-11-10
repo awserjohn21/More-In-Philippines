@@ -202,6 +202,10 @@ pub struct ReviewLawyerRequest {
     /// whose current submission predates per-submission decision tracking.
     #[serde(default)]
     pub submission_id: Option<i64>,
+    /// Reject only: what the lawyer must change (`affidavit`, `id_card`, `details`). Empty from
+    /// older callers and on a last attempt, when there is nothing left to resubmit.
+    #[serde(default)]
+    pub parts: Vec<String>,
 }
 
 /// One row in the Super Admin lawyer applications list.
