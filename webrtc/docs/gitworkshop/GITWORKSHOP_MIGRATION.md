@@ -263,18 +263,18 @@ readable on private GitHub today, and stays so on the archived repository.
 10. **CI on gitworkshop pull requests (AD.2, GD.10).** MoreInLaw - Offline's
     coordinator and its `NGIT_CI.md`, with Docker given to jobs behind a
     guard. In order: the guard and its escape tests on a scratch copy of the
-    coordinator, then the live one; MoreInLaw - Online's `.ngit/act/workflows/ci.yml`
-    with a drift test against `ci.yaml`; one maintainer-triggered run on
-    `autodrafter-test`, timed; then the standing request. The workflow and
-    its drift test (`webrtc/scripts/gitworkshop/test_ci_workflows.py`, which
-    the workflow runs first) were written on 2026-10-21; integration legs
+    coordinator, then the live one; MoreInLaw - Online's `.ngit/act/workflows/ci.yml`;
+    one maintainer-triggered run on `autodrafter-test`, timed; then the
+    standing request. The workflow was written on 2026-10-21 (with a drift
+    test against GitHub's `ci.yaml`, removed 2026-11-09 once GitHub's CI no
+    longer ran); integration legs
     build the fixture into their images through
     `webrtc/ci/ngit/docker-compose.ngit.yaml`, since the guard refuses folder
     mounts. Not yet run on the coordinator. On 2026-10-27 a saved cargo
     target went corrupt and failed every later `code-quality` run (rustc
     E0786), so that job now builds once right after restoring its cache and
     deletes a corrupt target first (`discard-corrupt-target.sh`, tested in
-    `tests/` and by the drift test). Clearing a cache by hand is in
+    `tests/`). Clearing a cache by hand is in
     `MIGRATION_GUIDE.md`, "When something goes wrong".
 11. **The push guard (GD.11).** MoreInLaw - Offline's GD.14. Built 2026-10-20:
     `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's

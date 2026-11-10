@@ -54,7 +54,7 @@
     "jwt-decode": "^4.0.0",
     "lib0": "^0.2.117",
     "ngeohash": "^0.6.3",
-    "nostr-tools": "^2.18.2",
+    "nostr-tools": "^2.25.5",
     "peer": "^1.0.2",
     "peerjs": "^1.5.4",
     "quill": "^2.0.2",
