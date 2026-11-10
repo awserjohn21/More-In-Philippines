@@ -797,6 +797,7 @@ export default function BookingPage() {
             slotEndTime={selectedSlot?.endTime ?? null}
             resume={resumePayment}
             autoProBonoCode={autoProBonoCode}
+            onProBonoCodeRefused={() => setAutoProBonoCode(null)}
             phoneChoice={embedded}
             onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
             onPaymentSuccess={async () => {
