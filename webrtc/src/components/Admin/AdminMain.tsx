@@ -4,7 +4,8 @@
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
 // and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
 //
-// This runs when a lawyer opens the home dashboard, and again every 30 seconds while it stays open.
+// This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
+// or cancels while it stays open.
 // It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
 // client booked (the booking list failed to load and the failure was only logged), a request that
 // stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
@@ -52,6 +53,7 @@ import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
+import { useBookingRevision } from "../Utils/realtime/useLiveRevision";
 import GuestLinkDialog from "./GuestLinkDialog";
 import { EmbedCardSkeletons, EmbedRowSkeletons } from "../Routes/EmbedSkeletons"
 
@@ -136,7 +138,14 @@ const AdminMain = () => {
         return () => clearInterval(tick)
     }, [])
 
-    /** Fetches user, user room, data, week events, and pending booking requests; polls requests every 30s. */
+    // Set by the load effect below, whose fetchers close over its `mounted` flag.
+    const reloadBookingsRef = useRef<() => void>(() => {})
+    const bookingRevision = useBookingRevision()
+    useEffect(() => {
+        if (bookingRevision > 0) reloadBookingsRef.current()
+    }, [bookingRevision])
+
+    /** Fetches user, user room, data, week events, and pending booking requests; booking data reloads on live changes. */
     useEffect(() => {
         let mounted = true
 
@@ -214,7 +223,6 @@ const AdminMain = () => {
 
         fetchRequests()
         fetchRescheduleRequests()
-        const interval = setInterval(() => { fetchRequests(); fetchRescheduleRequests() }, 30000)
 
         const fetchUser = async () => {
             try {
@@ -286,16 +294,18 @@ const AdminMain = () => {
         fetchUser()
         fetchWeekEvents()
         const roomInterval = setInterval(fetchUserRoom, 5000)
-        // Without this, a booking cancelled by the client after the Home tab loaded stays
-        // stuck showing "Upcoming" here forever — weekEvents was only ever fetched once on
-        // mount. Same 30s cadence as fetchRequests/fetchRescheduleRequests below.
-        const weekEventsInterval = setInterval(fetchWeekEvents, 30000)
+        // A booking the client cancels after this tab loaded must leave "Upcoming"; the
+        // week events once loaded only on mount and stayed stale forever.
+        reloadBookingsRef.current = () => {
+            fetchRequests()
+            fetchRescheduleRequests()
+            fetchWeekEvents()
+        }
 
         return () => {
             mounted = false
-            clearInterval(interval)
+            reloadBookingsRef.current = () => {}
             clearInterval(roomInterval)
-            clearInterval(weekEventsInterval)
         }
     }, [])
 

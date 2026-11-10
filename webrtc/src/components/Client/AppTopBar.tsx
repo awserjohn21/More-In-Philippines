@@ -2,8 +2,9 @@
 // Messages tabs. When it misbehaves, the highlighted tab lags behind a click or sits on the
 // wrong page. This runs when the user switches tabs, opens alerts or the account menu; they
 // would report the highlight not moving, text flickering, or a missing unread badge. The
-// alerts menu lists updates by day with their times and has a Mark all as read button; a user
-// would report an alert with no time, or a badge that does not clear after marking all read.
+// alerts menu lists updates by day with their times and has a Mark all as read button, and a new
+// alert shows at once; a user would report an alert with no time, a new alert that only appears
+// after a reload, or a badge that does not clear after marking all read.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -52,6 +53,7 @@ import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+import { useActivityRevision } from '../Utils/realtime/useLiveRevision';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import {
   fetchNotifications,
@@ -177,20 +179,30 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     return () => { mounted = false; };
   }, []);
 
+  // Read through a ref so opening and closing the menu does not refetch the count.
+  const notifMenuOpen = useRef(false);
+  useEffect(() => { notifMenuOpen.current = notifAnchor !== null; }, [notifAnchor]);
+  const activityRevision = useActivityRevision();
   useEffect(() => {
     let mounted = true;
-    const pollUnreadCount = async () => {
+    const refresh = async () => {
       try {
         const count = await fetchUnreadCount();
         if (mounted) setUnreadNotifications(count);
       } catch (err) {
         console.warn('Could not fetch unread notification count', err);
       }
+      if (activityRevision === 0 || !notifMenuOpen.current) return;
+      try {
+        const list = await fetchNotifications();
+        if (mounted) setNotifications(list);
+      } catch (err) {
+        console.warn('Could not fetch notifications', err);
+      }
     };
-    pollUnreadCount();
-    const interval = setInterval(pollUnreadCount, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
+    refresh();
+    return () => { mounted = false; };
+  }, [activityRevision]);
 
   const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
     setNotifAnchor(e.currentTarget);

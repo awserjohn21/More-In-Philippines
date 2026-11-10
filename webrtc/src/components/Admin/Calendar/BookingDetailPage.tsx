@@ -1,3 +1,8 @@
+// Shows a lawyer one booking: its time, reason, payment proof, and the buttons to confirm, decline
+// or reschedule it. It updates by itself when the client changes the booking. This runs when the
+// lawyer opens "View submission" from Home; they would report "Booking not found", a proof that
+// will not load, or a status that only changes after a reload.
+
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../../hooks/useAppNavigate";
@@ -20,6 +25,7 @@ import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
 import BookingActionButtons from "./BookingActionButtons";
 import RescheduleDialog from "../../Client/Calendar/RescheduleDialog";
+import { useBookingRevision } from "../../Utils/realtime/useLiveRevision";
 
 /** A single lawyer's booking, as returned by GET /db_api/lawyer_bookings[/:id]. */
 export interface LawyerBooking {
@@ -69,8 +75,9 @@ export default function BookingDetailPage() {
       .catch(() => setLawyerId(null));
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // `quiet` keeps the page on screen during a live refresh instead of swapping it for the spinner.
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const { data } = await api.get<LawyerBooking>(`/db_api/lawyer_bookings/${id}`);
@@ -86,6 +93,11 @@ export default function BookingDetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const bookingRevision = useBookingRevision(Number(id));
+  useEffect(() => {
+    if (bookingRevision > 0) void load(true);
+  }, [bookingRevision, load]);
 
   // Resolve the proof screenshot's viewable URL once the booking (and its key) is known.
   useEffect(() => {

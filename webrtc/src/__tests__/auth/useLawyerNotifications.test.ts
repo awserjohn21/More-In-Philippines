@@ -1,4 +1,5 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { useRealtimeStore, COALESCE_MS } from '../../components/States/RealtimeStore';
 
 import api from '../../components/Utils/apiClient';
 import { useLawyerNotifications } from '../../components/Admin/useLawyerNotifications';
@@ -227,5 +228,49 @@ describe('useLawyerNotifications', () => {
       'booking-1',  // 10 Aug
       'approval-8', // undated
     ]);
+  });
+});
+
+describe('useLawyerNotifications live updates', () => {
+  const bookingListCalls = () => mockedGet.mock.calls.filter(([url]) => String(url).includes('lawyer_bookings')).length;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockedGet.mockReset();
+    respond([], []);
+  });
+  afterEach(() => {
+    useRealtimeStore.getState().reset();
+    jest.useRealTimers();
+  });
+
+  const fire = (fn: () => void) =>
+    act(async () => {
+      fn();
+      jest.advanceTimersByTime(COALESCE_MS);
+    });
+
+  it('reloads when anything the bell shows changes', async () => {
+    renderHook(() => useLawyerNotifications());
+    await waitFor(() => expect(bookingListCalls()).toBe(1));
+
+    await fire(() => useRealtimeStore.getState().activityChanged());
+    await waitFor(() => expect(bookingListCalls()).toBe(2));
+  });
+
+  it('reloads when a booking changes, since it lists bookings awaiting a decision', async () => {
+    renderHook(() => useLawyerNotifications());
+    await waitFor(() => expect(bookingListCalls()).toBe(1));
+
+    await fire(() => useRealtimeStore.getState().bookingChanged(3));
+    await waitFor(() => expect(bookingListCalls()).toBe(2));
+  });
+
+  it('makes no requests over five minutes without a change', async () => {
+    renderHook(() => useLawyerNotifications());
+    await waitFor(() => expect(bookingListCalls()).toBe(1));
+
+    await act(async () => { jest.advanceTimersByTime(5 * 60_000); });
+    expect(bookingListCalls()).toBe(1);
   });
 });

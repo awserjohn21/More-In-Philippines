@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO UPDATE\n         SET read_at = NULL, created_at = now(), title = EXCLUDED.title, body = EXCLUDED.body",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "69849baef3cc8bf39febc3823091f0111b3fe252f1f85d617db6a246b98e10be"
+}

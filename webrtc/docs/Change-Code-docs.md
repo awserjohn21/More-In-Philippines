@@ -211,8 +211,11 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `128` | dev5 | `128_host_branding_icon.sql` — `host_branding.logo_kind` (`image`/`icon`, NOT NULL, default `image`), `icon_bg_light`, `icon_bg_dark` (palette token or NULL): a Host's recolourable organisation icon and which brand colour it sits on in light and dark mode. Additive only. |
 | `129` | dev5 | `129_host_branding_icon_ink.sql` — `host_branding.icon_ink_light`, `icon_ink_dark` (palette token or NULL): the colour a Host's icon is drawn in per theme, beside 128's tile colour. NULL means white or black by contrast. Additive only. |
 | `130` | dev5 | `130_host_branding_icon_tile.sql` — `host_branding.icon_tile_bg` (palette token or NULL), `icon_tile_ink` (`light`/`dark` or NULL): the one logo shown outside the app, the icon on a palette tile in the light- or dark-surface icon colour. Replaces 128's `icon_bg_light`/`icon_bg_dark`, which stay unused until a later migration drops them. Additive only. |
+| `131` | dev4 | Taken: `131_rejection_parts.sql` exists on `origin/dev4` (seen 2026-11-10); not yet recorded here by its branch. |
+| `132` | dev4 | Taken: `132_chat_gates.sql` exists on `origin/dev4` (seen 2026-11-10); not yet recorded here by its branch. |
+| `133` | dev6 | `133_live_app_events.sql` — function `notify_app_event` and `AFTER` row triggers on `lawyer_time_slots`, `booking_reschedule_requests`, `refund_requests`, `notifications`, `probono_requests`, `screening_submissions` and `referrals` that `pg_notify('app_events', …)` naming the affected users; the backend forwards them over SSE (`GET /api/events`) so booking screens and bells update live. Additive only. |
 
-Next free number: **131**.
+Next free number: **134**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

@@ -1,6 +1,11 @@
+// The lawyer's bell: bookings, pro bono requests, screenings and referrals waiting on them, plus
+// unread alerts. It updates the moment one arrives or is settled. This runs when the lawyer opens
+// any page with the top bar; they would report a badge that never clears or a new request missing.
+
 import { useCallback, useEffect, useState } from "react";
 import api from "../Utils/apiClient";
 import { fetchNotifications, markNotificationRead, type NotificationItem } from "../Utils/notificationsApi";
+import { useActivityRevision, useBookingRevision } from "../Utils/realtime/useLiveRevision";
 
 /**
  * The lawyer's actionable inbox: things waiting on a decision from them.
@@ -86,17 +91,14 @@ const asDate = (v: string | null): Date | null => {
   return isNaN(d.getTime()) ? null : d;
 };
 
-/** How often the bar re-checks. Matches the existing approvals poll it replaces. */
-const POLL_MS = 60_000;
-
 export function useLawyerNotifications() {
   const [items, setItems] = useState<LawyerNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
-    // Each source is asked server-side for only what the bell can show: this runs every minute
-    // on every lawyer page, and whole histories were being downloaded to be discarded here.
+    // Each source is asked server-side for only what the bell can show: this runs on every
+    // change on every lawyer page, and whole histories were being downloaded to be discarded here.
     // The per-source checks below stay as a second guard.
     const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
       await Promise.allSettled([
@@ -283,16 +285,12 @@ export function useLawyerNotifications() {
     void load();
   }, [load]);
 
+  // Bookings count too: a booking waiting on the lawyer is a bell item but announces as a booking.
+  const activityRevision = useActivityRevision();
+  const bookingRevision = useBookingRevision();
   useEffect(() => {
-    let alive = true;
-    const run = () => { if (alive) void load(); };
-    run();
-    const timer = window.setInterval(run, POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [load]);
+    void load();
+  }, [load, activityRevision, bookingRevision]);
 
   return {
     items,
