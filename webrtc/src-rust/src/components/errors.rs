@@ -119,6 +119,15 @@ pub fn ensure_web_lawyer_signup() -> Result<(), ApiError> {
 }
 
 impl ApiError {
+    /// 403 — a pro bono client writing to a lawyer who hasn't opened chat (`chat_gate`).
+    pub fn chat_gated() -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "CHAT_GATED",
+            message: "This lawyer hasn't opened chat with you yet.".into(),
+        }
+    }
+
     /// 410 — the web lawyer signup is switched off (`WEB_LAWYER_SIGNUP`); VD does it now.
     pub fn web_signup_retired() -> Self {
         ApiError::Coded {

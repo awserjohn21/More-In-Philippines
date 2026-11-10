@@ -15,7 +15,36 @@ fn is_valid_status(status: &str) -> bool {
 
 /// Total submission attempts (initial + resubmissions) allowed per lawyer before
 /// self-service resubmission locks out and they must go through support instead.
-const MAX_AFFIDAVIT_ATTEMPTS: i64 = 3;
+const MAX_AFFIDAVIT_ATTEMPTS: i64 = 5;
+
+/// Submissions since the lawyer's last approval: what the cap counts, so verifying again after an
+/// approval starts afresh.
+pub(crate) async fn attempts_since_approval<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    id: i32,
+) -> Result<i64, ApiError> {
+    let (attempts,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM affidavit_screening_submissions
+          WHERE lawyer_id = $1
+            AND created_at > COALESCE(
+                (SELECT max(created_at) FROM affidavit_screening_submissions
+                  WHERE lawyer_id = $1 AND status = 'approved'),
+                '-infinity')",
+    )
+    .bind(id)
+    .fetch_one(executor)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error counting affidavit submissions");
+        ApiError::Db(e)
+    })?;
+    Ok(attempts)
+}
+
+/// How many more times a lawyer may submit before only support can review them.
+pub(crate) fn attempts_left(attempts: i64) -> i64 {
+    (MAX_AFFIDAVIT_ATTEMPTS - attempts).max(0)
+}
 
 /// How long after creation an *unlinked* (anonymous signup) submission may still have its
 /// selfie key set. Long enough to finish face verification on a slow connection; short
@@ -78,21 +107,7 @@ pub(crate) async fn begin_linked_attempt(
         ApiError::Db(e)
     })?;
 
-    let (attempts,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM affidavit_screening_submissions
-          WHERE lawyer_id = $1
-            AND created_at > COALESCE(
-                (SELECT max(created_at) FROM affidavit_screening_submissions
-                  WHERE lawyer_id = $1 AND status = 'approved'),
-                '-infinity')",
-    )
-    .bind(id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "DB error counting affidavit submissions");
-        ApiError::Db(e)
-    })?;
+    let attempts = attempts_since_approval(&mut **tx, id).await?;
 
     if attempts >= MAX_AFFIDAVIT_ATTEMPTS {
         return Err(ApiError::ConflictWithCode(
@@ -582,6 +597,15 @@ pub async fn update_selfie_key(
 #[cfg(test)]
 mod insert_tests {
     use super::*;
+
+    #[test]
+    fn attempts_left_counts_down_to_zero_and_stays_there() {
+        assert_eq!(attempts_left(0), MAX_AFFIDAVIT_ATTEMPTS);
+        assert_eq!(attempts_left(MAX_AFFIDAVIT_ATTEMPTS - 1), 1);
+        assert_eq!(attempts_left(MAX_AFFIDAVIT_ATTEMPTS), 0);
+        // Lawyers submitted before the cap was raised can sit above it.
+        assert_eq!(attempts_left(MAX_AFFIDAVIT_ATTEMPTS + 2), 0);
+    }
 
     /// A mismatch between the column list and VALUES is a runtime SQL error that `cargo check`
     /// cannot see, which is how a leftover from the removed AI columns once shipped.

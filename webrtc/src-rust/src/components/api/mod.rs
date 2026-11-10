@@ -13,6 +13,7 @@ pub mod badge;
 pub mod blossom;
 pub mod bug_testing;
 pub mod chat;
+pub mod chat_gate;
 pub mod guest_links;
 #[cfg(test)]
 mod guest_links_db_tests;
