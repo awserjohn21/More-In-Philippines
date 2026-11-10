@@ -29,7 +29,7 @@ const summary = (orgs: unknown[], name: string | null = 'main-dev Law') => ({
 beforeEach(() => mockedApi.get.mockReset());
 
 describe('OrganizationShowcase', () => {
-  it('features verified-by-us orgs once, and lists the rest sorted by verifications then name', async () => {
+  it('lists every organization at the top and the verified ones again as a short list below', async () => {
     mockedApi.get.mockResolvedValue(
       summary([
         org({ coord: 'c1', name: 'Zed Org' }),
@@ -38,18 +38,19 @@ describe('OrganizationShowcase', () => {
       ]),
     );
     render(<OrganizationShowcase />);
-    const verified = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
-    expect(within(verified).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(verified).getByText('Popular Org')).toBeInTheDocument();
-    expect(within(verified).getByText('✓ Verified by 3 firms')).toBeInTheDocument();
-    expect(within(verified).getByRole('link', { name: 'Visit portal →' })).toHaveAttribute('href', 'https://org.test/');
-
-    const all = screen.getByRole('list', { name: 'All organizations' });
+    const all = await screen.findByRole('list', { name: 'All organizations' });
     const names = within(all).getAllByRole('listitem').map((n) => n.textContent ?? '');
-    expect(names).toHaveLength(2);
-    expect(names[0]).toContain('Alpha Org');
-    expect(names[1]).toContain('Zed Org');
-    expect(within(all).queryByText('Popular Org')).not.toBeInTheDocument();
+    expect(names).toHaveLength(3);
+    expect(names[0]).toContain('Popular Org');
+    expect(names[1]).toContain('Alpha Org');
+    expect(names[2]).toContain('Zed Org');
+
+    const verified = screen.getByRole('list', { name: 'Verified by main-dev Law' });
+    const rows = within(verified).getAllByRole('listitem');
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByText('Popular Org')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('Vouched for by 3 firms')).toBeInTheDocument();
+    expect(within(rows[0]).getByRole('link', { name: /Visit portal/ })).toHaveAttribute('href', 'https://org.test/');
   });
 
   it('explains what verified means', async () => {
@@ -95,7 +96,7 @@ describe('OrganizationShowcase', () => {
     expect(screen.getByText(/has not verified any organization yet/)).toBeInTheDocument();
   });
 
-  it('summarises the directory in a stat strip', async () => {
+  it('sums the directory up at a glance, with the share verified by this firm', async () => {
     mockedApi.get.mockResolvedValue(
       summary([
         org({ coord: 'c1', name: 'A', verified_by_us: true, verified_by_count: 2 }),
@@ -104,10 +105,12 @@ describe('OrganizationShowcase', () => {
       ]),
     );
     render(<OrganizationShowcase />);
-    const strip = await screen.findByRole('group', { name: 'Directory summary' });
-    expect(within(strip).getByText('Listed').previousSibling).toHaveTextContent('3');
-    expect(within(strip).getByText('Verified by us').previousSibling).toHaveTextContent('1');
-    expect(within(strip).getByText('Vouched for by a firm').previousSibling).toHaveTextContent('2');
+    const glance = await screen.findByRole('group', { name: 'Directory summary' });
+    const value = (label: string) => within(glance).getByText(label).closest('li')?.querySelector('[data-stat-value]');
+    expect(value('Listed')).toHaveTextContent('3');
+    expect(value('Verified by us')).toHaveTextContent('1');
+    expect(value('Vouched for by a firm')).toHaveTextContent('2');
+    expect(within(glance).getByRole('progressbar', { name: '1 of 3 verified by us' })).toBeInTheDocument();
   });
 
   it('puts a gold seal on each featured organization', async () => {
