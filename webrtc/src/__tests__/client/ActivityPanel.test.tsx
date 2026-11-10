@@ -1,8 +1,10 @@
 // Tests for the shared Activity panel behind the client, Host and lawyer bells. If these
 // fail, a user would report a "Mark all as read" button on a list that cannot be marked read,
-// a future booking listed under the wrong day heading, or update text that looks unstyled.
+// a future booking listed under the wrong day heading, update text that looks unstyled, or an
+// update that disappears when opened instead of when dismissed.
 
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material';
 import EventOutlinedIcon from '@mui/icons-material/EventOutlined';
 
@@ -52,6 +54,36 @@ describe('ActivityPanel', () => {
     renderPanel({ rows: [row({ key: 'b', title: 'Booking next week', at: later }), row()] });
     const headings = screen.getAllByText(/^(Upcoming|Today)$/).map((h) => h.textContent);
     expect(headings).toEqual(['Upcoming', 'Today']);
+  });
+
+  it('shows a dismiss button only on rows given onDismiss, and clicking it does not open the row', async () => {
+    const onClick = jest.fn();
+    const onDismiss = jest.fn();
+    renderPanel({
+      rows: [
+        row({ key: 'a', title: 'Reschedule requested', onClick, onDismiss }),
+        row({ key: 'b', title: 'Booking needs verification' }),
+      ],
+    });
+
+    expect(screen.getAllByRole('button', { name: /^Dismiss / })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Reschedule requested' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('shows Clear updates only when onDismissAll is given and a row can be dismissed', async () => {
+    const onDismissAll = jest.fn();
+    const { rerender } = renderPanel({ rows: [row({ onDismiss: jest.fn() })], onDismissAll });
+    await userEvent.click(screen.getByRole('button', { name: 'Clear updates' }));
+    expect(onDismissAll).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ThemeProvider theme={lightTheme}>
+        <ActivityPanel rows={[row()]} width={400} emptyText="Nothing here." onDismissAll={onDismissAll} />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'Clear updates' })).not.toBeInTheDocument();
   });
 
   it('shows the empty text when there are no rows', () => {

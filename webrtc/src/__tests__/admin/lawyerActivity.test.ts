@@ -1,6 +1,7 @@
 // Tests for how a lawyer's to-do alerts become rows of the Activity menu. If these fail, a
 // lawyer would report an alert with the wrong colour or icon, or a link under it ("View
-// booking", "Open Counsel") that names a page the click does not open.
+// booking", "Open Counsel") that names a page the click does not open, or a × on a booking
+// that cannot be dismissed.
 
 import {
   LAWYER_KIND_ICON,
@@ -56,5 +57,15 @@ describe('lawyer activity helpers', () => {
     expect(row.tone).toBe(LAWYER_KIND_TONE.room);
     row.onClick();
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a dismiss action only to rows backed by a notification', () => {
+    const onDismiss = jest.fn();
+    const alert = lawyerActivityRow(notification({ sourceNotificationId: 7 }), jest.fn(), onDismiss);
+    alert.onDismiss?.();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    const decision = lawyerActivityRow(notification({ id: 'booking-9', kind: 'booking' }), jest.fn(), onDismiss);
+    expect(decision.onDismiss).toBeUndefined();
   });
 });

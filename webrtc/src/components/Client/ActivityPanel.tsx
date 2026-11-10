@@ -1,13 +1,15 @@
 // The Activity list inside the bell menu, shared by the client, Host and lawyer bells. It shows
 // each update with a coloured icon, its time, a dot while it is unread, a day heading, and a
-// small link saying where a click goes, plus Mark all as read when the list can be marked read.
-// This runs when the user opens the bell; they would report missing times, no sign of what is
-// new, a link under an update that does nothing, or a Mark all button that does not clear it.
+// small link saying where a click goes, plus Mark all as read when the list can be marked read,
+// and a × per update with Clear updates where updates can be removed. This runs when the user
+// opens the bell; they would report missing times, no sign of what is new, a link under an
+// update that does nothing, a Mark all button that does not clear it, or a × that opens it.
 
 import type { ReactNode } from 'react';
-import { Box, Button, List, ListItemButton, Typography } from '@mui/material';
+import { Box, Button, IconButton, List, ListItem, ListItemButton, Typography } from '@mui/material';
 import type { SvgIconComponent } from '@mui/icons-material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import CloseIcon from '@mui/icons-material/Close';
 import { NotificationTone, formatNotificationTime, groupByDay } from './notificationPresentation';
 
 export interface ActivityRowModel {
@@ -22,6 +24,8 @@ export interface ActivityRowModel {
   /** Text of the link under the row, or null for a row whose click goes nowhere. */
   action: string | null;
   onClick: () => void;
+  /** Shows a × that removes the row without opening it; omitted for a row that is not deletable. */
+  onDismiss?: () => void;
 }
 
 interface ActivityPanelProps {
@@ -30,12 +34,15 @@ interface ActivityPanelProps {
   width: number;
   /** Omitted for a list with no read state (the lawyer's to-do list), which hides the button. */
   onMarkAllRead?: () => void;
+  /** Removes every row that has a ×. Named apart from Mark all as read: these rows leave the list. */
+  onDismissAll?: () => void;
   emptyText: string;
 }
 
-export default function ActivityPanel({ rows, width, onMarkAllRead, emptyText }: ActivityPanelProps) {
+export default function ActivityPanel({ rows, width, onMarkAllRead, onDismissAll, emptyText }: ActivityPanelProps) {
   const groups = groupByDay(rows, (r) => r.at);
   const showMarkAll = Boolean(onMarkAllRead) && rows.some((r) => r.unread);
+  const showClear = Boolean(onDismissAll) && rows.some((r) => r.onDismiss);
 
   return (
     // Tall enough to read as a list of updates rather than a small box, but never taller than
@@ -57,6 +64,11 @@ export default function ActivityPanel({ rows, width, onMarkAllRead, emptyText }:
         {showMarkAll ? (
           <Button size="small" onClick={onMarkAllRead} sx={{ textTransform: 'none', fontWeight: 600, whiteSpace: 'nowrap' }}>
             Mark all as read
+          </Button>
+        ) : null}
+        {showClear ? (
+          <Button size="small" onClick={onDismissAll} sx={{ textTransform: 'none', fontWeight: 600, whiteSpace: 'nowrap' }}>
+            Clear updates
           </Button>
         ) : null}
       </Box>
@@ -103,13 +115,15 @@ export default function ActivityPanel({ rows, width, onMarkAllRead, emptyText }:
 }
 
 function ActivityRow({ row }: { row: ActivityRowModel }) {
-  const { Icon, tone, unread, action } = row;
+  const { Icon, tone, unread, action, onDismiss } = row;
 
-  return (
+  const content = (
     <ListItemButton
       onClick={row.onClick}
       sx={{
-        px: 2,
+        pl: 2,
+        // Room for the × beside the time, which would otherwise sit under it.
+        pr: onDismiss ? 6 : 2,
         py: 2,
         gap: 1.5,
         alignItems: 'flex-start',
@@ -184,5 +198,23 @@ function ActivityRow({ row }: { row: ActivityRowModel }) {
         ) : null}
       </Box>
     </ListItemButton>
+  );
+
+  if (!onDismiss) return content;
+
+  // The × is a sibling of the row button, never inside it: a button within a button is
+  // invalid HTML and clicking it would also open the row.
+  return (
+    <ListItem
+      disablePadding
+      secondaryAction={
+        <IconButton size="small" edge="end" aria-label={`Dismiss ${row.title}`} onClick={onDismiss}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      }
+      sx={{ '& .MuiListItemSecondaryAction-root': { top: 14, transform: 'none' } }}
+    >
+      {content}
+    </ListItem>
   );
 }

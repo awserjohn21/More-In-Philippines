@@ -6,10 +6,11 @@ import { useLawyerNotifications } from '../../components/Admin/useLawyerNotifica
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
-  default: { get: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn() },
 }));
 
 const mockedGet = (api as unknown as { get: jest.Mock }).get;
+const mockedPost = (api as unknown as { post: jest.Mock }).post;
 
 /** Routes each endpoint to its own payload, so a test can fail one independently. */
 function respond(
@@ -209,6 +210,68 @@ describe('useLawyerNotifications', () => {
         detail: 'Ana is waiting in your room.', href: '/admin/dashboard', sourceNotificationId: 61,
       }),
     ]);
+  });
+
+  describe('dismissing', () => {
+    const unread = (id: number, notif_type = 'room_knock') => ({
+      id, notif_type, title: 't', body: '{"client_name":"Ana"}',
+      reference_id: 9, created_at: '2026-11-04T07:10:00Z', read_at: null,
+    });
+
+    /** The server forgets a notification once it is marked read, as the real list does. */
+    const serverThatRetiresReadRows = (rows: ReturnType<typeof unread>[], bookings: unknown[] = []) => {
+      respond(bookings, [], [], [], rows);
+      mockedPost.mockImplementation((url: string) => {
+        const id = Number(/\/api\/notifications\/(\d+)\/read/.exec(url)?.[1]);
+        const at = rows.findIndex((r) => r.id === id);
+        if (at >= 0) rows.splice(at, 1);
+        return Promise.resolve({ data: {} });
+      });
+    };
+
+    beforeEach(() => mockedPost.mockReset());
+
+    it('removes the item at once and marks its notification read', async () => {
+      serverThatRetiresReadRows([unread(61)]);
+      const { result } = renderHook(() => useLawyerNotifications());
+      await waitFor(() => expect(result.current.total).toBe(1));
+
+      await act(async () => {
+        await result.current.dismiss(result.current.items[0]);
+      });
+
+      expect(mockedPost).toHaveBeenCalledWith('/api/notifications/61/read');
+      expect(result.current.items).toEqual([]);
+    });
+
+    it('marks every notification-backed item read and leaves the decision items', async () => {
+      serverThatRetiresReadRows([unread(61), unread(62, 'booking_cancelled')], [booking({ id: 5 })]);
+      const { result } = renderHook(() => useLawyerNotifications());
+      await waitFor(() => expect(result.current.total).toBe(3));
+
+      await act(async () => {
+        await result.current.dismissAll();
+      });
+
+      expect(mockedPost.mock.calls.map(([url]) => url).sort()).toEqual([
+        '/api/notifications/61/read',
+        '/api/notifications/62/read',
+      ]);
+      expect(result.current.items.map((i) => i.id)).toEqual(['booking-5']);
+    });
+
+    it('brings the item back when marking it read fails', async () => {
+      respond([], [], [], [], [unread(61)]);
+      mockedPost.mockRejectedValue(new Error('offline'));
+      const { result } = renderHook(() => useLawyerNotifications());
+      await waitFor(() => expect(result.current.total).toBe(1));
+
+      await act(async () => {
+        await result.current.dismiss(result.current.items[0]);
+      });
+
+      expect(result.current.items.map((i) => i.id)).toEqual(['notification-61']);
+    });
   });
 
   it('orders newest first and sorts undated items last', async () => {

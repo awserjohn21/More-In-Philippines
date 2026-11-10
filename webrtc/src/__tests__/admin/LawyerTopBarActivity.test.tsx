@@ -1,6 +1,7 @@
 // Tests for the lawyer bell's Activity menu. If these fail, a lawyer would report alerts
 // with no times or links, a future booking under the wrong day heading, an alert that opens
-// the wrong page, or a "Mark all as read" button that makes no sense on a to-do list.
+// the wrong page, a "Mark all as read" button that makes no sense on a to-do list, or an alert
+// that vanishes when opened instead of when dismissed.
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -32,6 +33,7 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
 }));
 
 const mockDismiss = jest.fn();
+const mockDismissAll = jest.fn();
 let mockItems: LawyerNotification[] = [];
 let mockLoading = false;
 jest.mock('../../components/Admin/useLawyerNotifications', () => ({
@@ -44,6 +46,7 @@ jest.mock('../../components/Admin/useLawyerNotifications', () => ({
     referrals: 0,
     refresh: jest.fn(),
     dismiss: mockDismiss,
+    dismissAll: mockDismissAll,
   }),
 }));
 
@@ -84,6 +87,7 @@ describe('LawyerTopBar activity menu', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     mockDismiss.mockReset();
+    mockDismissAll.mockReset();
     mockedApi.get.mockReset();
     mockedApi.post.mockReset();
     mockedApi.get.mockImplementation((url: string) => {
@@ -121,14 +125,34 @@ describe('LawyerTopBar activity menu', () => {
     expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument();
   });
 
-  it("navigates to the item's page and dismisses it when a row is clicked", async () => {
+  it("navigates to the item's page without dismissing it when a row is clicked", async () => {
     const user = userEvent.setup();
     renderTopBar();
     await user.click(screen.getByLabelText('Notifications'));
     await user.click(await screen.findByText('A client is waiting in your room'));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/admin/dashboard'));
+    expect(mockDismiss).not.toHaveBeenCalled();
+  });
+
+  it('dismisses an update with its × without opening it', async () => {
+    const user = userEvent.setup();
+    renderTopBar();
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Dismiss A client is waiting in your room' }));
+
     expect(mockDismiss).toHaveBeenCalledWith(expect.objectContaining({ id: 'notification-1' }));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Dismiss Booking needs verification' })).not.toBeInTheDocument();
+  });
+
+  it('clears every dismissable update from Clear updates', async () => {
+    const user = userEvent.setup();
+    renderTopBar();
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Clear updates' }));
+
+    expect(mockDismissAll).toHaveBeenCalledTimes(1);
   });
 
   it('shows "Nothing needs your decision." when empty', async () => {

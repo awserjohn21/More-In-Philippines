@@ -57,8 +57,13 @@ export function lawyerNotificationAction(href: string): string | null {
   return null;
 }
 
-/** Never unread: these are things waiting on the lawyer, and each leaves once handled. */
-export function lawyerActivityRow(n: LawyerNotification, onClick: () => void): ActivityRowModel {
+/** Never unread: these are things waiting on the lawyer. A decision item leaves once handled;
+ *  an alert backed by a notification row stays until dismissed, so only it gets a ×. */
+export function lawyerActivityRow(
+  n: LawyerNotification,
+  onClick: () => void,
+  onDismiss?: () => void,
+): ActivityRowModel {
   return {
     key: n.id,
     title: n.title,
@@ -69,5 +74,6 @@ export function lawyerActivityRow(n: LawyerNotification, onClick: () => void): A
     unread: false,
     action: lawyerNotificationAction(n.href),
     onClick,
+    onDismiss: n.sourceNotificationId != null ? onDismiss : undefined,
   };
 }

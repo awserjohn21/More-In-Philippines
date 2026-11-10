@@ -3,7 +3,8 @@
 // count is missing. This runs when the lawyer switches tabs, opens alerts or the account
 // menu; they would report the highlight not moving or a missing chat or referral badge. The
 // alerts menu lists what waits on the lawyer, with times and a link to each; they would report
-// an alert with no time or a link that opens the wrong page.
+// an alert with no time or a link that opens the wrong page. An alert stays until the lawyer
+// dismisses it with its × or Clear updates; opening it does not remove it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -196,7 +197,6 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
   const handleNotificationClick = (n: LawyerNotification) => {
     setNotifAnchor(null);
-    void notifications.dismiss(n);
     navigate(n.href);
   };
 
@@ -416,7 +416,10 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       >
         <ActivityPanel
           width={400}
-          rows={notifications.items.map((n) => lawyerActivityRow(n, () => handleNotificationClick(n)))}
+          rows={notifications.items.map((n) =>
+            lawyerActivityRow(n, () => handleNotificationClick(n), () => void notifications.dismiss(n)),
+          )}
+          onDismissAll={() => void notifications.dismissAll()}
           emptyText={notifications.loading ? 'Checking…' : 'Nothing needs your decision.'}
         />
       </Popover>

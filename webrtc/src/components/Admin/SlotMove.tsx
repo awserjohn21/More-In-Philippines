@@ -35,28 +35,28 @@ function SlotCard({ slot, requested = false }: { slot: Slot; requested?: boolean
       sx={(t) => ({
         display: "grid",
         justifyItems: "center",
-        gap: 0.25,
-        px: 2.5,
-        py: 0.875,
+        gap: 0.1875,
+        px: 2.125,
+        py: 0.75,
         borderRadius: "12px",
         ...(requested
           ? { bgcolor: alpha(t.palette.primary.main, 0.09), border: "1px solid", borderColor: alpha(t.palette.primary.main, 0.45) }
           : { border: "1px dashed", borderColor: alpha(t.palette.text.primary, 0.4) }),
       })}
     >
-      <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.25 }}>
-        <Typography component="span" sx={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.16em", textTransform: "uppercase" }}>
+      <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
+        <Typography component="span" sx={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.15em", textTransform: "uppercase" }}>
           {monthFmt.format(d)}
         </Typography>
-        <Typography component="span" sx={{ fontFamily: SERIF, fontSize: "1.9rem", fontWeight: 700, lineHeight: 1 }}>
+        <Typography component="span" sx={{ fontFamily: SERIF, fontSize: "1.7rem", fontWeight: 700, lineHeight: 1 }}>
           {d.getDate()}
         </Typography>
-        <Typography component="span" sx={{ fontSize: 14, fontWeight: 600 }}>{weekdayFmt.format(d)}</Typography>
+        <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>{weekdayFmt.format(d)}</Typography>
       </Box>
       <Typography
         component="span"
         sx={{
-          fontSize: 12.5,
+          fontSize: 12,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
           fontWeight: requested ? 700 : 500,
@@ -74,10 +74,10 @@ export default function SlotMove({ from, to }: { from: Slot; to: Slot }) {
     <Box
       role="group"
       aria-label={`From ${spoken(from)} to ${spoken(to)}`}
-      sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}
+      sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}
     >
       <SlotCard slot={from} />
-      <ArrowForwardIcon aria-hidden sx={{ fontSize: 16, color: "text.secondary" }} />
+      <ArrowForwardIcon aria-hidden sx={{ fontSize: 15, color: "text.secondary" }} />
       <SlotCard slot={to} requested />
     </Box>
   );
