@@ -453,7 +453,7 @@
       "response": []
     },
     {
-      "name": "401 - no token on mark all read",
+      "name": "401 - no token on read_all",
       "event": [
         {
           "listen": "prerequest",
@@ -506,17 +506,19 @@
       "response": []
     },
     {
-      "name": "200 - client marks all notifications read",
+      "name": "200 - client marks all own notifications read",
       "event": [
         {
           "listen": "prerequest",
           "script": {
             "exec": [
+              "// user 31 and user 29 each have one unread row seeded in dump.sql. The two requests",
+              "// after this one prove read_all cleared 31's and left 29's alone.",
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
-              "        user_id: 30,",
+              "        sub: 'npub1etnp8j8936ayvyqz8neaz8znanvs57yk78paqmggx95kfl6gul6qjnpvsw',",
+              "        user_id: 31,",
               "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
@@ -557,10 +559,8 @@
               "    pm.response.to.have.status(200);",
               "});",
               "",
-              "pm.test(\"Body reports how many rows changed\", function () {",
-              "    const body = pm.response.json();",
-              "    pm.expect(body).to.have.property('updated');",
-              "    pm.expect(body.updated).to.be.a('number');",
+              "pm.test(\"Body has a numeric count\", function () {",
+              "    pm.expect(pm.response.json().count).to.be.a(\"number\");",
               "});"
             ],
             "type": "text/javascript",
@@ -590,7 +590,7 @@
       "response": []
     },
     {
-      "name": "200 - unread_count is 0 after mark all",
+      "name": "200 - read_all left the caller with nothing unread",
       "event": [
         {
           "listen": "prerequest",
@@ -599,8 +599,8 @@
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
-              "        user_id: 30,",
+              "        sub: 'npub1etnp8j8936ayvyqz8neaz8znanvs57yk78paqmggx95kfl6gul6qjnpvsw',",
+              "        user_id: 31,",
               "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
@@ -637,11 +637,8 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 200\", function () {",
+              "pm.test(\"Caller has no unread notifications\", function () {",
               "    pm.response.to.have.status(200);",
-              "});",
-              "",
-              "pm.test(\"Nothing is unread after mark all\", function () {",
               "    pm.expect(pm.response.json().count).to.eql(0);",
               "});"
             ],
@@ -672,7 +669,7 @@
       "response": []
     },
     {
-      "name": "200 - mark all again changes nothing",
+      "name": "200 - read_all did not touch another user's notifications",
       "event": [
         {
           "listen": "prerequest",
@@ -681,8 +678,8 @@
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf',",
-              "        user_id: 30,",
+              "        sub: 'npub1hz3kjwwew84svehymwphv7dcjhjynarnv0a5xhz6xxgv73q684jqs6ttzh',",
+              "        user_id: 29,",
               "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
@@ -719,12 +716,9 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 200\", function () {",
+              "pm.test(\"Another user still has an unread notification\", function () {",
               "    pm.response.to.have.status(200);",
-              "});",
-              "",
-              "pm.test(\"A second call updates no rows\", function () {",
-              "    pm.expect(pm.response.json().updated).to.eql(0);",
+              "    pm.expect(pm.response.json().count).to.be.at.least(1);",
               "});"
             ],
             "type": "text/javascript",
@@ -734,17 +728,17 @@
         }
       ],
       "request": {
-        "method": "POST",
+        "method": "GET",
         "header": [],
         "url": {
-          "raw": "{{baseUrl}}/api/notifications/read_all",
+          "raw": "{{baseUrl}}/api/notifications/unread_count",
           "host": [
             "{{baseUrl}}"
           ],
           "path": [
             "api",
             "notifications",
-            "read_all"
+            "unread_count"
           ]
         },
         "auth": {

@@ -80,6 +80,29 @@ pub async fn get_unread_count(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
 }
 
+/// POST /api/notifications/read_all -> { "count": n }
+///
+/// The phone's "Mark all as read", one call instead of one per unread row.
+pub async fn mark_all_notifications_read(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let result = sqlx::query(
+        "UPDATE notifications
+         SET read_at = CURRENT_TIMESTAMP
+         WHERE recipient_user_id = $1 AND read_at IS NULL",
+    )
+    .bind(claims.user_id)
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id = claims.user_id, "failed to mark all notifications read");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "count": result.rows_affected() })))
+}
+
 /// POST /api/notifications/{id}/read
 pub async fn mark_notification_read(
     claims: Claims,
@@ -105,28 +128,4 @@ pub async fn mark_notification_read(
     }
 
     Ok(HttpResponse::Ok().finish())
-}
-
-/// POST /api/notifications/read_all -> { "updated": n }
-///
-/// Marks every unread notification of the caller's as read, so the bell's badge can be cleared
-/// in one request instead of one per row.
-pub async fn mark_all_notifications_read(
-    claims: Claims,
-    pool: web::Data<PgPool>,
-) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query(
-        "UPDATE notifications
-         SET read_at = CURRENT_TIMESTAMP
-         WHERE recipient_user_id = $1 AND read_at IS NULL",
-    )
-    .bind(claims.user_id)
-    .execute(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id = claims.user_id, "failed to mark all notifications read");
-        ApiError::Db(e)
-    })?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "updated": result.rows_affected() })))
 }

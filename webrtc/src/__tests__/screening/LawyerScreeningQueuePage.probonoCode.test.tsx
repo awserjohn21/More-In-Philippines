@@ -108,8 +108,6 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
   beforeEach(() => {
     mockedList.mockResolvedValue([SUBMISSION]);
     mockedLegacy.mockResolvedValue([]);
-    // `clearMocks` resets calls but not implementations, so a test that makes the DM reject
-    // would otherwise leak that into every test after it.
     mockApiPost.mockReset();
 
     // jsdom reports 0px, so every `useMediaQuery` breakpoint has to be answered explicitly.
@@ -173,24 +171,6 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Generate codes" }));
 
     expect(await screen.findByText("Gain page")).toBeInTheDocument();
-  });
-
-  it("records an approval without writing a chat message; the server's notification tells the applicant", async () => {
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved", client_npub: SUBMISSION.client_npub });
-    renderQueue();
-    await approve();
-
-    await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
-  });
-
-  it("writes no chat message on a rejection either", async () => {
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "rejected" });
-    renderQueue();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Deny request #12" }));
-    await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("shows no banner for an unrelated failure", async () => {

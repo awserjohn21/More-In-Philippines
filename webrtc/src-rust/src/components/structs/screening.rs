@@ -72,4 +72,7 @@ pub struct ScreeningSubmission {
     pub client_country: Option<String>,
     pub location_check: Option<String>,
     pub reason: Option<String>,
+    /// Whether the lawyer let this client message them (migration 132). The queue's Allow chat.
+    #[serde(default)]
+    pub chat_allowed: bool,
 }

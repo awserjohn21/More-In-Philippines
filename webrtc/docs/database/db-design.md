@@ -151,12 +151,14 @@ org-federation docs say "there is no central maintainer here": every instance ru
 | revoked_reason | character varying(20) | | |
 | revoked_note | text | | |
 | revoked_at | timestamptz | | |
+| rejection_parts | text[] | NOT NULL | '{}' |
 
 - PRIMARY KEY (id);
 - UNIQUE (user_id)
 - CHECK: approval_status IN ('pending','approved','rejected')
 - CHECK: verification_status IN ('active','revoked','compromised')
 - CHECK: revoked_reason IN ('inactive','host_revoked','lost_device')
+- CHECK: rejection_parts <@ ARRAY['affidavit','id_card','details']
 - FOREIGN KEY (user_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - INDEX on (approval_status)
 
@@ -177,6 +179,12 @@ org-federation docs say "there is no central maintainer here": every instance ru
 > was reported lost or stolen (see `lost_key_reports`), and that key can never be verified again.
 > `revoked_reason`, `revoked_note` and `revoked_at` say why a verification was revoked, so the
 > lawyer's own status endpoint can show it. A fresh approval starts a new window and clears them.
+
+> Note: `rejection_parts` names what a reviewer asked a rejected lawyer to change: the affidavit,
+> the ID card or the details. The phone app opens the resubmission at the first of them and keeps
+> everything else, so a lawyer does not redo, and the on-device AI does not recheck, what the
+> reviewer had no problem with. It is read only while the lawyer is rejected. Every rejection
+> overwrites it, so nothing clears it.
 
 ## **`account_approval`** (view) — every account's effective approval state
 
@@ -1308,13 +1316,13 @@ a fact about any individual invoice.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
-## **`btcpay_onchain_payments`** — BTCPay on-chain payment tracking.
+## **`btcpay_onchain_payments`** — on-chain payments: lawyers' BTCPay invoices and static-address requests.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
 | id | integer | NOT NULL | |
 | lawyer_id | integer | NOT NULL | |
-| btcpay_invoice_id | text | NOT NULL | |
+| btcpay_invoice_id | text | | |
 | address | text | NOT NULL | |
 | txid | text | | |
 | amount_received_sats | bigint | | |
@@ -1331,11 +1339,30 @@ a fact about any individual invoice.
 | forwarded_at | timestamptz | | |
 | expires_at | timestamptz | NOT NULL | |
 | client_id | bigint | | |
+| expected_amount_sats | bigint | | |
+| vout | integer | | |
+| confirmations | integer | NOT NULL | 0 |
+| created_height | integer | | |
+| slot_id | bigint | | |
+| watch_status | text | | |
 
 - PRIMARY KEY (id)
-- UNIQUE (address)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
+  'confirmed', 'expired', 'cancelled')
+- CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
+  expected_amount_sats and created_height, and forwarded = TRUE
+- UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
+- UNIQUE INDEX `ux_btcpay_onchain_payments_open_address_amount` on (address,
+  expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
+
+> Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
+> (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
+> address by its exact expected_amount_sats, so open requests to one address never share an
+> amount, and one output can fund only one request. forwarded = TRUE keeps the custodial
+> forwarder from paying them out, since the money already went to the lawyer. Migration 127
+> adds 'cancelled': a client releasing their hold frees the amount at once.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.
@@ -1443,6 +1470,26 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (conversation_id) → conversations(id) ON DELETE CASCADE
 - FOREIGN KEY (sender_user_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
+
+## **`chat_gates`** — whether a lawyer lets a pro bono client message them.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| client_id | integer | NOT NULL | |
+| allowed | boolean | NOT NULL | |
+| updated_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id, client_id)
+- FOREIGN KEY (lawyer_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
+
+> Note: a client with a pro bono request to a lawyer can only read that lawyer's messages until the
+> lawyer taps Allow chat. No row means not allowed. A pair with no request is never gated, so the
+> table holds only the lawyer's choices, not one row per pair. The request's status and any booking
+> never open the gate: the lawyer decides. Messages travel over Nostr relays, which the server
+> cannot stop, so the apps enforce this and the server only answers what the gate is
+> (`api/chat_gate.rs`).
 
 ## **`blobs`** — chat attachment metadata (Blossom protocol), lifecycle-tracked.
 

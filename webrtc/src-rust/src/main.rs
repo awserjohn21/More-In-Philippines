@@ -672,6 +672,14 @@ async fn main() -> std::io::Result<()> {
                             .route("/conversations", web::get().to(list_conversations))
                             .route("/send", web::post().to(send_message))
                             .route(
+                                "/gate/{peer_npub}",
+                                web::get().to(components::api::chat_gate::get_chat_gate),
+                            )
+                            .route(
+                                "/gate/{peer_npub}",
+                                web::put().to(components::api::chat_gate::set_chat_gate),
+                            )
+                            .route(
                                 "/conversations/with/{peer_npub}",
                                 web::get().to(conversation_with),
                             )
