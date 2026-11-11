@@ -153,9 +153,10 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
 
     await approve();
 
-    // A refused approval must not cost the reviewer their work: the row stays actionable and
-    // the note survives, so retrying after generating a code is one click.
-    expect(await screen.findByRole("button", { name: "Approve request #12" })).toBeEnabled();
+    // A refused approval must not cost the reviewer their work: the note survives, and Approve
+    // waits with the reason beside it until a code is free (the page checks again on return).
+    expect(await screen.findByRole("button", { name: "Approve request #12" })).toBeDisabled();
+    expect(screen.getByText(/No free code left for/)).toBeInTheDocument();
     expect(notesInput(12)).toHaveValue("Interviewed 2026-09-02, qualifies.");
     expect(mockedDecide).toHaveBeenCalledWith(12, {
       status: "approved",

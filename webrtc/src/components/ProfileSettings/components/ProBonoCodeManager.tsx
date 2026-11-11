@@ -28,6 +28,8 @@ import axios from "axios";
 import api from "../../Utils/apiClient";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { paywallFetch } from "../../Utils/paywallClient";
+import { copyTextToClipboard } from "../../Utils/clipboard";
+import { useLawyerDisplayName } from "../../Client/useLawyerDisplayName";
 
 interface MonthlyProBonoCode {
   id: number;
@@ -43,6 +45,13 @@ interface MonthlyProBonoCode {
   used_at: string | null;
   /** False for a code given to a client outside the Philippines; optional for an older paywall. */
   counts_toward_limit?: boolean;
+  /** Set while the code is held for a client the lawyer approved; optional for an older paywall. */
+  reserved_client_npub?: string | null;
+}
+
+function GivenTo({ npub }: { npub: string }) {
+  const name = useLawyerDisplayName(npub);
+  return <>Given to {name ?? "a client you approved"}</>;
 }
 
 interface ProBonoSettings {
@@ -79,6 +88,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState<string | null>(null);
   const [editingLimit, setEditingLimit] = useState(false);
   const [limitInput, setLimitInput] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
@@ -139,9 +149,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         throw new Error(errorData.error || "Failed to generate code");
       }
       const data = await response.json();
-      setSuccessMessage(`Code generated for ${data.valid_period}. Copied to clipboard.`);
-      navigator.clipboard.writeText(data.code);
-      setCopiedCode(data.code);
+      const copied = await copyTextToClipboard(data.code);
+      setSuccessMessage(`Code generated for ${data.valid_period}.${copied ? " Copied to clipboard." : ""}`);
+      if (copied) setCopiedCode(data.code);
       setDescription("");
       fetchCodes();
       fetchSettings();
@@ -180,12 +190,34 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     }
   };
 
-  const copyToClipboard = (code: string | null) => {
+  const copyToClipboard = async (code: string | null) => {
     if (!code) return;
-    navigator.clipboard.writeText(code);
-    setCopiedCode(code);
-    setTimeout(() => setCopiedCode(null), 2000);
+    const copied = await copyTextToClipboard(code);
+    if (copied) setCopiedCode(code);
+    else setCopyFailed(code);
+    setTimeout(() => (copied ? setCopiedCode(null) : setCopyFailed(null)), 2500);
   };
+
+  const copyButton = (code: MonthlyProBonoCode) => (
+    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+      <Typography role="status" variant="body2" sx={{ fontWeight: 600, color: copyFailed === code.code ? "error.main" : "success.main" }}>
+        {copiedCode === code.code ? "Copied" : copyFailed === code.code ? "Couldn't copy" : ""}
+      </Typography>
+      <IconButton
+        aria-label={code.code ? `Copy code ${code.code}` : "Code unavailable"}
+        disabled={!code.code}
+        onClick={() => void copyToClipboard(code.code)}
+        sx={{
+          width: 44,
+          height: 44,
+          color: copiedCode === code.code ? "success.main" : "text.secondary",
+          transition: "color 200ms",
+        }}
+      >
+        {copiedCode === code.code ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
+      </IconButton>
+    </Stack>
+  );
 
   const isCodeExpired = (code: MonthlyProBonoCode) => {
     const currentMonth = now.getMonth() + 1;
@@ -250,7 +282,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   // server leaves reserved codes out of the 10, so the count does too.
   const activeCount = codes.filter((c) => !c.is_used && !isCodeExpired(c) && isCounted(c)).length;
   const activeLimitReached = activeCount >= MAX_ACTIVE_CODES;
-  const availableCodes = codes.filter((c) => !c.is_used);
+  // A held code is not the lawyer's to give again: approval needs one that is free.
+  const availableCodes = codes.filter((c) => !c.is_used && !c.reserved_client_npub);
+  const givenCodes = codes.filter((c) => !c.is_used && !!c.reserved_client_npub);
   const historyCodes = codes.filter((c) => c.is_used);
   const limitReached = settings != null && settings.remaining <= 0;
 
@@ -430,8 +464,11 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
 
       {/* Available — unused, currently redeemable/scheduled codes */}
       <Box>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
           Available ({availableCodes.length})
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+          Ready for your next approval.
         </Typography>
 
         {availableCodes.length === 0 ? (
@@ -453,21 +490,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
               <ListItem
                 key={code.id}
                 divider={index < availableCodes.length - 1}
-                secondaryAction={
-                  <IconButton
-                    size="small"
-                    disabled={!code.code}
-                    onClick={() => copyToClipboard(code.code)}
-                    sx={{
-                      color: copiedCode === code.code ? "success.main" : "text.secondary",
-                      transition: "color 200ms",
-                    }}
-                  >
-                    {copiedCode === code.code
-                      ? <CheckIcon fontSize="small" />
-                      : <ContentCopyIcon fontSize="small" />}
-                  </IconButton>
-                }
+                secondaryAction={copyButton(code)}
               >
                 <ListItemText
                   primary={
@@ -486,6 +509,35 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           </List>
         )}
       </Box>
+
+      {givenCodes.length > 0 && (
+        <Box>
+          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+            Given to clients ({givenCodes.length})
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Held for a client you approved until they book.
+          </Typography>
+          <List disablePadding sx={embedded ? undefined : { border: 1, borderColor: "divider", borderRadius: 1 }}>
+            {givenCodes.map((code, index) => (
+              <ListItem key={code.id} divider={index < givenCodes.length - 1} secondaryAction={copyButton(code)}>
+                <ListItemText
+                  primary={
+                    <Typography variant="body2" sx={{ fontFamily: "monospace", fontWeight: 600 }}>
+                      {code.code ?? "Unavailable"}
+                    </Typography>
+                  }
+                  secondary={
+                    <>
+                      <GivenTo npub={code.reserved_client_npub!} /> · {code.valid_period}
+                    </>
+                  }
+                />
+              </ListItem>
+            ))}
+          </List>
+        </Box>
+      )}
 
       {/* History — compact list of used codes */}
       <Box>
@@ -512,21 +564,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
               <ListItem
                 key={code.id}
                 divider={index < historyCodes.length - 1}
-                secondaryAction={
-                  <IconButton
-                    size="small"
-                    disabled={!code.code}
-                    onClick={() => copyToClipboard(code.code)}
-                    sx={{
-                      color: copiedCode === code.code ? "success.main" : "text.secondary",
-                      transition: "color 200ms",
-                    }}
-                  >
-                    {copiedCode === code.code
-                      ? <CheckIcon fontSize="small" />
-                      : <ContentCopyIcon fontSize="small" />}
-                  </IconButton>
-                }
+                secondaryAction={copyButton(code)}
               >
                 <ListItemText
                   primary={

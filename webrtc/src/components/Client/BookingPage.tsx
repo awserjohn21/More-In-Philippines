@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
+import { bookedMessage } from '../Routes/bookedMessage';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -808,7 +809,7 @@ export default function BookingPage() {
                 navigate('/booking-done', {
                   state: {
                     title: "You're booked",
-                    message: 'A receipt has been sent and your consultation is on the calendar.',
+                    message: selectedDate && selectedSlot ? bookedMessage(selectedDate, selectedSlot.display, lawyer.name) : undefined,
                     notice: "You're booked.",
                   },
                 });
