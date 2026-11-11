@@ -22,9 +22,8 @@ use super::host_registration::{
 };
 use super::host_registry_intake::{decide, verify_host_identity, IngestDecision};
 use super::nostr_keys::maintainer_keys;
-use super::nostr_org_directory::{
-    build_directory_event, build_withdrawal, publish_events, registry_relays, EntryStatus,
-};
+use super::nostr_org_directory::{build_directory_event, build_withdrawal, EntryStatus};
+use super::org_relays::{publish_events, registry_relays};
 use super::site_identity::allow_private_urls;
 use crate::components::errors::ApiError;
 use crate::components::structs::host_organizations::{

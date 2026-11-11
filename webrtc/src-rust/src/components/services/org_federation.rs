@@ -23,7 +23,7 @@ use super::host_registration::{
     HostRegistration, DISCOVERY_TAG, REGISTRATION_KIND,
 };
 use super::nostr_keys::host_operator_keys;
-use super::nostr_org_directory::{publish_events, registry_relays};
+use super::org_relays::{publish_events, registry_relays};
 use super::site_identity::{allow_private_urls, guarded_get, verify_site_identity};
 use crate::components::errors::ApiError;
 use crate::components::structs::host_identity::HostIdentityResponse;
