@@ -38,9 +38,9 @@ jest.mock("../../components/Screening/declarationForm", () => ({
 }));
 
 const PENDING = {
-  title: "Pending review",
-  message: "Certificate submitted. Status is now Pending review.",
-  notice: "Certificate submitted. Status is now Pending review.",
+  title: "Request sent",
+  message: expect.stringContaining("You'll get a notification with the answer."),
+  notice: "Request sent.",
 };
 
 function renderAt(path: string) {

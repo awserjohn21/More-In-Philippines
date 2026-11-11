@@ -1,4 +1,4 @@
-import { EMBED_PREFIX, isEmbedPath, toAppPath } from "../../components/Routes/embedRoutes";
+import { EMBED_PATHS, EMBED_PREFIX, EMBED_ROUTES, isEmbedPath, toAppPath } from "../../components/Routes/embedRoutes";
 
 describe("embedRoutes", () => {
   it("uses /app as the prefix", () => {
@@ -50,5 +50,11 @@ describe("embedRoutes", () => {
     it("leaves relative targets alone", () => {
       expect(toAppPath("/app/home", "consultations")).toBe("consultations");
     });
+  });
+
+  // /booking-done was listed with no route, so every full-screen booking ended on a 404.
+  it.each(EMBED_PATHS)("mounts %s under the prefix", (path) => {
+    const mounted: readonly string[] = Object.values(EMBED_ROUTES).flat();
+    expect(mounted).toContain(path.slice(1));
   });
 });

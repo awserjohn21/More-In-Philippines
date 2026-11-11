@@ -239,13 +239,14 @@ export default function CertificateScreeningPage() {
     downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
   };
 
-  // The phone shows the result in its own sheet; Done there hands the same text to the list as a toast.
+  // The phone shows the result in its own sheet, saying what happens next; Done there leaves a
+  // short toast on the list.
   const showPendingInSheet = () =>
     navigate("/booking-done", {
       state: {
-        title: "Pending review",
-        message: "Certificate submitted. Status is now Pending review.",
-        notice: "Certificate submitted. Status is now Pending review.",
+        title: "Request sent",
+        message: `${chosenLawyer ? `Atty. ${lawyerLabel(chosenLawyer)}` : "The lawyer"} will review it. You'll get a notification with the answer.\n\nIf it's approved, you choose a time then. Your request stays in Consultations until it's booked.`,
+        notice: "Request sent.",
       },
     });
 
@@ -302,8 +303,9 @@ export default function CertificateScreeningPage() {
       setLawyerId("");
       setDeclaration(EMPTY_DECLARATION);
       setSignedDeclaration(null);
-      showAlert("Certificate submitted. Status is now Pending review.", "success");
+      // In the phone app the sheet says it; a toast on top repeated the same sentence.
       if (embedded) showPendingInSheet();
+      else showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
       // The country changed elsewhere since this page loaded: show the form it now needs.

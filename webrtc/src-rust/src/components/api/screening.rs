@@ -140,7 +140,10 @@ const SUBMISSION_COLUMNS: &str = "
     s.reason,
     EXISTS (SELECT 1 FROM chat_gates g
              WHERE g.lawyer_id = s.lawyer_id AND g.client_id = s.client_id AND g.allowed)
-        AS chat_allowed
+        AS chat_allowed,
+    EXISTS (SELECT 1 FROM pro_bono_codes c
+             WHERE c.screening_submission_id = s.id AND c.is_used)
+        AS code_used
     ";
 
 /// A key `pro_bono_upload` issued to this user: `pro-bono-uploads/<user_id>/<name>`.
@@ -317,6 +320,10 @@ pub async fn create_screening_submission(
     // runtime with ColumnNotFound.
     let query = insert_submission_sql();
 
+    // One transaction with the lawyer's notification: a request the lawyer never hears of sat
+    // unseen until they happened to open Screening.
+    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
+
     let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
         .bind(claims.user_id)
         .bind(payload.lawyer_id)
@@ -329,13 +336,27 @@ pub async fn create_screening_submission(
             payload.location_check.as_deref(),
         ))
         .bind(reason)
-        .fetch_one(pool.get_ref())
+        .fetch_one(&mut *tx)
         .await;
 
     let submission = result.map_err(|e| {
         error!(error = ?e, "failed to create screening submission");
         ApiError::Db(e)
     })?;
+
+    let body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+    create_notification(
+        &mut *tx,
+        CreateNotificationParams {
+            recipient_user_id: submission.lawyer_id,
+            notif_type: NotifType::ProBonoRequested,
+            body: Some(&body),
+            reference_id: Some(submission.id),
+        },
+    )
+    .await
+    .map_err(ApiError::Db)?;
+    tx.commit().await.map_err(ApiError::Db)?;
 
     Ok(HttpResponse::Ok().json(submission))
 }

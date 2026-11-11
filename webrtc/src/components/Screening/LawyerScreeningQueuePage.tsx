@@ -1,7 +1,7 @@
 // The lawyer's list of pro bono and indigency requests to approve or deny, with each applicant's
 // form and documents. This runs when the user opens Eligibility Review, or Screening in the app. If a
 // request is missing, a document will not open, or Approve does nothing, look here.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
 import { embedEmptySx, embedFilterSx, embedTitleSx } from "../Routes/embedPatterns";
@@ -25,6 +25,7 @@ import {
 import { alpha, useTheme } from "@mui/material/styles";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import WarningRoundedIcon from "@mui/icons-material/WarningRounded";
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import {
   DataGrid,
@@ -33,9 +34,11 @@ import {
   GridPaginationModel,
   GridRenderCellParams,
 } from "@mui/x-data-grid";
-import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import api, { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import { paywallFetch } from "../Utils/paywallClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
-import { resolveDocumentUrl } from "../Utils/documentViewer";
+import { fetchDocumentBlob, fileNameFor } from "../Utils/documentViewer";
+import DocumentViewerDialog, { type ViewedFile } from "./DocumentViewerDialog";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
 import {
@@ -51,7 +54,7 @@ import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
 import { savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
-import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
+import { abroadWording, approveConfirmMessage, buildQueue, needsMonthlyCode, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { setChatAllowed } from "../Chat/chatGate";
@@ -172,8 +175,11 @@ export default function LawyerScreeningQueuePage() {
   // Set only by a 409 NO_PROBONO_CODE_AVAILABLE — a blocked approval the lawyer can unblock
   // themselves, so it gets a persistent banner rather than a toast that scrolls away.
   const [codeShortage, setCodeShortage] = useState<string | null>(null);
+  // Whether a free code is left this month. null = unknown: Approve stays live and the server decides.
+  const [hasFreeCode, setHasFreeCode] = useState<boolean | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [openingKey, setOpeningKey] = useState<string | null>(null);
+  const [viewed, setViewed] = useState<ViewedFile | null>(null);
   // The row whose application form is open for reading. Held by key, not by value, so a
   // refresh behind the dialog shows the reloaded row instead of a stale copy of it.
   const [formKey, setFormKey] = useState<string | null>(null);
@@ -322,12 +328,19 @@ export default function LawyerScreeningQueuePage() {
   const openDocument = async (row: QueueRow, fileKey: string) => {
     setOpeningKey(row.key);
     try {
-      const url = await resolveDocumentUrl(fileKey);
-      if (!url) {
+      const blob = await fetchDocumentBlob(fileKey);
+      if (!blob) {
         showAlert("Unable to fetch document preview URL.", "danger");
         return;
       }
-      window.open(url, "_blank", "noopener,noreferrer");
+      const label = savableFiles(row).find((f) => f.key === fileKey)?.label ?? "document";
+      const title = label.replace(/-/g, " ");
+      setViewed({
+        blob,
+        title: label === "certificate" ? "Certificate of Indigency" : title.charAt(0).toUpperCase() + title.slice(1),
+        subtitle: `${applicantLabel(row, namesByNpub)} · request #${row.id}`,
+        fileName: fileNameFor(blob, `request-${row.id}-${label}`),
+      });
     } catch (err) {
       const message = extractApiError(err);
       showAlert(message, "danger");
@@ -388,6 +401,50 @@ export default function LawyerScreeningQueuePage() {
     }
   };
 
+  const checkFreeCode = useCallback(async () => {
+    try {
+      const { data } = await api.get("/db_api/user");
+      const res = await paywallFetch(`/lawyer-monthly-probono-codes/${data.user.id}`);
+      if (!res.ok) return;
+      const codes = (await res.json()) as {
+        is_used: boolean;
+        reserved_client_npub?: string | null;
+        valid_month: number;
+        valid_year: number;
+      }[];
+      const now = new Date();
+      setHasFreeCode(
+        codes.some(
+          (c) =>
+            !c.is_used &&
+            !c.reserved_client_npub &&
+            c.valid_month === now.getMonth() + 1 &&
+            c.valid_year === now.getFullYear(),
+        ),
+      );
+    } catch (err) {
+      console.warn("[LawyerScreeningQueuePage] could not check for a free code:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkFreeCode();
+  }, [checkFreeCode]);
+
+  const approveBlocked = (row: QueueRow) => hasFreeCode === false && needsMonthlyCode(row);
+
+  const noCodeReason = (
+    <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start", bgcolor: alpha(theme.palette.warning.main, 0.1), borderRadius: 2, px: 1.5, py: 1.25 }}>
+      <WarningRoundedIcon sx={{ color: "warning.main", fontSize: 20, mt: 0.25 }} />
+      <Typography variant="body2" sx={{ color: "text.primary" }}>
+        No free code left for {new Date().toLocaleDateString(undefined, { month: "long" })}. Approving gives this client one of your codes.{" "}
+        <Link component="button" type="button" onClick={() => navigate("/admin/gain")} sx={{ verticalAlign: "baseline" }}>
+          Generate a code
+        </Link>
+      </Typography>
+    </Stack>
+  );
+
   const decide = async (row: QueueRow, status: "approved" | "rejected", reviewerNotes: string) => {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
     const confirmed = await showConfirm(
@@ -432,6 +489,7 @@ export default function LawyerScreeningQueuePage() {
       }
 
       setCodeShortage(null);
+      if (status === "approved") void checkFreeCode();
       showAlert(`Request ${status} successfully.`, "success");
     } catch (err) {
       const message = extractApiError(err);
@@ -443,6 +501,7 @@ export default function LawyerScreeningQueuePage() {
       // deliberately left untouched, so notes typed before the failed approve survive it.
       if (extractApiErrorCode(err) === "NO_PROBONO_CODE_AVAILABLE") {
         setCodeShortage(message);
+        setHasFreeCode(false);
         showAlert(message, "warning");
         return;
       }
@@ -620,6 +679,7 @@ export default function LawyerScreeningQueuePage() {
                 onToggle={() => void toggleChat(row)}
               />
             )}
+            {row.status === "pending" && approveBlocked(row) && noCodeReason}
             <Stack direction={isMobile ? "column" : "row"} spacing={0.75} sx={{ width: "100%" }}>
               {row.status === "pending" ? (
                 <>
@@ -628,7 +688,7 @@ export default function LawyerScreeningQueuePage() {
                     color="success"
                     variant="contained"
                     onClick={() => decide(row, "approved", notes)}
-                    disabled={isProcessing || isOpening}
+                    disabled={isProcessing || isOpening || approveBlocked(row)}
                     aria-label={`Approve request #${row.id}`}
                   >
                     {isProcessing ? "Saving..." : "Approve"}
@@ -661,7 +721,7 @@ export default function LawyerScreeningQueuePage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, chatAllowedByNpub, chatBusyNpub],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, chatAllowedByNpub, chatBusyNpub, hasFreeCode],
   );
 
   return (
@@ -913,6 +973,7 @@ export default function LawyerScreeningQueuePage() {
                         />
                       )}
 
+                      {item.status === "pending" && approveBlocked(item) && noCodeReason}
                       <Stack spacing={0.75} direction={embedded ? "row" : "column"} sx={embedded ? { "& > *": { flex: 1, minHeight: 48 } } : undefined}>
                         {item.status === "pending" ? (
                           <>
@@ -921,7 +982,7 @@ export default function LawyerScreeningQueuePage() {
                               color={embedded ? "primary" : "success"}
                               variant="contained"
                               onClick={() => decide(item, "approved", noteValue)}
-                              disabled={isProcessing || isOpening}
+                              disabled={isProcessing || isOpening || approveBlocked(item)}
                               aria-label={`Approve request #${item.id}`}
                               fullWidth
                             >
@@ -1031,6 +1092,7 @@ export default function LawyerScreeningQueuePage() {
         onDownloadForm={downloadForm}
         onDownloadFiles={downloadFiles}
       />
+      <DocumentViewerDialog file={viewed} onClose={() => setViewed(null)} />
     </Container>
   );
 }

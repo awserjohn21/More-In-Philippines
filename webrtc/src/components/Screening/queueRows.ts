@@ -209,3 +209,9 @@ export function approveConfirmMessage(row: QueueRow): string {
     ? `${base} Approving gives this client a new Pro Bono code. It does not count toward your 60.`
     : base;
 }
+
+/** Approving takes one of the lawyer's free monthly codes, except for a client outside the
+ *  Philippines, who gets a code of their own (`counts_toward_limit` in screening.rs). */
+export function needsMonthlyCode(row: QueueRow): boolean {
+  return row.source === "submission" && (row.clientCountry === null || row.clientCountry === "PH");
+}
