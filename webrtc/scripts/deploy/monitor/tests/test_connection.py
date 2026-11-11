@@ -168,16 +168,21 @@ class FakeCurl:
         return subprocess.CompletedProcess(args, 7, "000 0 0 0 0 0 0", "curl: (7) Failed to connect")
 
 
+REGISTRY = "https://registry.example/v2/"
+GIT = "https://relay.ngit.dev/npub1x/MoreInLaw-Online.git"
+
+
 def connection(tmp, run):
     return Connection(Path(tmp) / "connection.json", relays=["wss://relay.ngit.dev", "wss://nos.lol/"],
-                      git_urls=["https://relay.ngit.dev/npub1x/MoreInLaw-Online.git"],
-                      down_url="https://speed.example/__down?bytes=10000000", up_url="https://speed.example/__up",
-                      up_bytes=2000000, speedtest_every=1800, run=run)
+                      git_urls=[GIT], down_url="https://speed.example/__down?bytes=10000000",
+                      up_url="https://speed.example/__up", up_bytes=2000000, speedtest_every=1800, run=run,
+                      ci_relays=["wss://relay.ngit.dev"], registry_url=REGISTRY, live_every=30)
 
 
 OK_RELAY = ("200 0.010 0.200 0.400 0.401 800 0", 0)
 OK_DOWN = ("200 0.010 0.200 0.300 10.300 10000000 0", 0)
 OK_UP = ("200 0.010 0.200 4.200 4.210 0 2000000", 0)
+REGISTRY_401 = ("401 0.010 0.200 0.400 0.401 120 0", 0)
 
 
 class ConnectionRoundTest(unittest.TestCase):
@@ -187,8 +192,8 @@ class ConnectionRoundTest(unittest.TestCase):
             c = connection(tmp, curl)
             c.round(NOW, busy=False)
             targets = {s["target"] for s in c.log.samples}
-            self.assertEqual(targets, {"relay:wss://relay.ngit.dev", "relay:wss://nos.lol/",
-                                       "git:https://relay.ngit.dev/npub1x/MoreInLaw-Online.git", "down", "up"})
+            self.assertEqual(targets, {"relay:wss://relay.ngit.dev", "relay:wss://nos.lol/", f"git:{GIT}",
+                                       f"registry:{REGISTRY}", "down", "up"})
             self.assertTrue((Path(tmp) / "connection.json").exists())
 
     def test_a_busy_round_skips_the_speedtest_but_still_probes_relays(self):
@@ -308,6 +313,84 @@ class SummaryTest(unittest.TestCase):
             c.log.add(sample("down", 30, ok=False, error="x"))
             series = c.series(NOW)["series"]["down"]
             self.assertEqual([p[1] for p in series], [5.0, None])
+
+
+class LiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.curl = FakeCurl({"relay.ngit.dev": OK_RELAY, "nos.lol": OK_RELAY, "registry.example": REGISTRY_401,
+                              "__down": OK_DOWN, "__up": OK_UP})
+        self.c = connection(self.tmp.name, self.curl)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_live_checks_at_most_once_every_30_seconds(self):
+        self.c.live(NOW)
+        calls = len(self.curl.calls)
+        self.c.live(NOW + timedelta(seconds=20))
+        self.assertEqual(len(self.curl.calls), calls)
+        self.c.live(NOW + timedelta(seconds=31))
+        self.assertEqual(len(self.curl.calls), calls * 2)
+
+    def test_live_checks_relays_git_and_registry_but_never_the_speed_test(self):
+        self.c.live(NOW)
+        self.assertFalse(any("speed.example" in u for u in self.curl.calls))
+        self.assertTrue(any("registry.example" in u for u in self.curl.calls))
+        self.assertTrue(any("nos.lol" in u for u in self.curl.calls))
+        self.assertTrue(any("info/refs" in u for u in self.curl.calls))
+
+    def test_live_does_not_write_history(self):
+        self.c.live(NOW)
+        self.assertEqual(self.c.log.samples, [])
+        self.assertFalse((Path(self.tmp.name) / "connection.json").exists())
+
+    def test_a_live_answer_is_newer_than_the_last_round(self):
+        self.c.log.add(sample("relay:wss://nos.lol/", 4, ms=900))
+        s = self.c.live(NOW)
+        nos = next(r for r in s["relays"] if r["target"] == "relay:wss://nos.lol/")
+        self.assertEqual(nos["latest"]["ms"], 390)
+        self.assertEqual(nos["latest"]["at"], NOW.isoformat())
+
+    def test_one_live_miss_keeps_the_answer_before_it_and_two_are_down(self):
+        self.c.live(NOW)
+        self.curl.answers["nos.lol"] = ("000 0 0 0 0 0 0", 7)
+        s = self.c.live(NOW + timedelta(seconds=30))
+        self.assertEqual(next(r for r in s["relays"] if r["name"] == "nos.lol")["status"], "new")
+        s = self.c.live(NOW + timedelta(seconds=60))
+        self.assertEqual(next(r for r in s["relays"] if r["name"] == "nos.lol")["status"], "down")
+
+    def test_the_registrys_401_counts_as_an_answer(self):
+        s = self.c.live(NOW)
+        self.assertTrue(s["registry"]["latest"]["ok"])
+        self.assertEqual(s["registry"]["name"], "registry.example")
+        self.assertEqual(s["registry"]["metric"], "ms")
+
+    def test_any_other_registry_error_is_a_failure(self):
+        self.curl.answers["registry.example"] = ("503 0.010 0.100 0.200 0.200 20 0", 0)
+        self.assertFalse(self.c.live(NOW)["registry"]["latest"]["ok"])
+
+    def test_the_summary_says_when_the_live_check_ran(self):
+        self.assertIsNone(self.c.summary(NOW)["live_at"])
+        self.assertEqual(self.c.live(NOW)["live_at"], NOW.isoformat())
+        self.assertEqual(self.c.summary(NOW)["live_every"], 30)
+
+
+class PathsTest(unittest.TestCase):
+    def test_ci_and_deploy_list_what_each_reaches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = connection(tmp, FakeCurl({})).summary(NOW)["paths"]
+            self.assertEqual(paths["ci"], ["down", "up", "relay:wss://relay.ngit.dev", f"git:{GIT}"])
+            self.assertEqual(paths["deploy"], ["up", "down", f"registry:{REGISTRY}", f"git:{GIT}",
+                                               "relay:wss://relay.ngit.dev"])
+
+    def test_an_unreachable_registry_warns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = connection(tmp, FakeCurl({}))
+            c.log.add(sample(f"registry:{REGISTRY}", 5, ok=False, error="timed out"))
+            c.log.add(sample(f"registry:{REGISTRY}", 0, ok=False, error="timed out"))
+            text = " ".join(w["text"] for w in c.summary(NOW)["warnings"])
+            self.assertIn("registry.example (timed out)", text)
 
 
 if __name__ == "__main__":

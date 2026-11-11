@@ -95,6 +95,10 @@ class Config:
         self.speedtest_every = int(env("SPEEDTEST_EVERY", "1800"))
         self.relay_probe_every = int(env("RELAY_PROBE_EVERY", "300"))
         self.git_servers = env("GIT_SERVERS", "relay.ngit.dev,gitnostr.com").split(",")
+        # deploy-lib.sh's AR_HOST: where a deploy pushes its four images.
+        self.registry_url = env("REGISTRY_URL", "https://asia-southeast1-docker.pkg.dev/v2/")
+        # Rechecked this often only while the Connection tab is open; the history keeps relay_probe_every.
+        self.live_every = int(env("CONNECTION_LIVE_EVERY", "30"))
 
 
 class CiWatcher(threading.Thread):
@@ -189,7 +193,9 @@ class Monitor:
         self.connection = Connection(cfg.data / "connection.json", relays=[*cfg.ci_relays, *cfg.lookup_relays],
                                      git_urls=[f"https://{host}/{repo_path}" for host in cfg.git_servers],
                                      down_url=cfg.speedtest_down, up_url=cfg.speedtest_up,
-                                     up_bytes=cfg.speedtest_up_bytes, speedtest_every=cfg.speedtest_every)
+                                     up_bytes=cfg.speedtest_up_bytes, speedtest_every=cfg.speedtest_every,
+                                     ci_relays=cfg.ci_relays, registry_url=cfg.registry_url or None,
+                                     live_every=cfg.live_every)
         self.connection_state = self.connection.summary(datetime.now(cfg.tz))
         self.audit = None
         if cfg.audit_key.is_file():
@@ -242,6 +248,11 @@ class Monitor:
 
     def connection_series(self):
         return self.connection.series(datetime.now(self.cfg.tz))
+
+    def connection_live(self):
+        self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
+        self.dirty.set()
+        return self.connection_state
 
     def busy(self):
         return bool(self.board.running()) or self.state.get("pipeline", {}).get("state") in ("deploying", "retrying")
@@ -512,6 +523,8 @@ def handler_for(monitor):
                 self.send(200, json.dumps(monitor.health()).encode(), "application/json")
             elif path == "/api/connection":
                 self.send(200, json.dumps(monitor.connection_series()).encode(), "application/json")
+            elif path == "/api/connection/live":
+                self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:

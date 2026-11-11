@@ -7,8 +7,9 @@ can also cancel CI runs and deploy to the test server from it (see
 [Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
 CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
-servers' health checks with 90 days of history at `/api/health`, and seven days
-of connection speeds at `/api/connection`.
+servers' health checks with 90 days of history at `/api/health`, seven days
+of connection speeds at `/api/connection`, and the connection checked again
+now at `/api/connection/live` (at most every 30 seconds, however often asked).
 
 The page is live: it holds `/api/stream` open and redraws on every change,
 with no refresh. CI follows the relays as events arrive; the deploy sources
@@ -48,8 +49,17 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   refreshed every 5 seconds. A published log can be only the end of a long
   log, shown as "Earlier output".
 
-- **Connection**: the mini PC's internet, which is the CI coordinator's, since
-  both run there: download, upload and response time from a speed test (10 MB
+- **Connection**: first, two columns, **CI** and **Deployment**, each listing
+  what it reaches over the line and how fast: internet download and upload in
+  Mbps, the CI relays' response time, the git servers' Mbps and response time,
+  and for a deploy the image registry (`REGISTRY_URL`, where it pushes its four
+  images; its 401 to anyone not signed in counts as an answer). Upload leads
+  the Deployment column, as pushing the images is a deploy's longest step.
+  While the tab is open the relays, git servers and registry are checked again
+  every 30 seconds (`CONNECTION_LIVE_EVERY`); those checks are not saved, so the
+  history below keeps one sample per 5 minutes. The internet's Mbps stays the
+  30-minute speed test's, as testing it more often would slow CI. Below them,
+  the mini PC's internet, which is the CI coordinator's, since both run there: download, upload and response time from a speed test (10 MB
   down, 2 MB up from Cloudflare, every 30 minutes, about 250 MB a working day),
   and each relay's and git server's response time every 5 minutes. Each shows
   its normal (the middle value of the last 7 days) and usual range, with 7
@@ -97,7 +107,7 @@ localhost, so not over plain `http://serverlan.local`).
 | Health | each server's public `/backend/api/status`: its parts and their 90 days |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
 | Internet speed | `curl` against `SPEEDTEST_DOWN_URL`/`SPEEDTEST_UP_URL` (Cloudflare's speed test by default), kept 30 days in `/data/connection.json` |
-| Relay and git server speed | `curl` of each relay's NIP-11 document and each git server's `info/refs`, same file |
+| Relay, git server and registry speed | `curl` of each relay's NIP-11 document, each git server's `info/refs` and the registry's `/v2/`, same file |
 | Who deployed by hand (optional) | Google Cloud's audit log, below |
 
 The container runs as an unprivileged user in the host's `systemd-journal`

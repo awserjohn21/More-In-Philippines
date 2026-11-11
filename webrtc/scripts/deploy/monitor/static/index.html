@@ -305,6 +305,10 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .spark .band { fill: var(--accent); opacity: .12; }
 .probe-grid { grid-template-columns: 16px minmax(0, 1fr) auto 120px; align-items: center; }
 .probe-grid .row-side { min-width: 120px; }
+.path-busy { display: flex; align-items: center; gap: 8px; }
+.path-grid { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; }
+.path-grid .row-side { font-size: 13px; color: var(--fg); font-variant-numeric: tabular-nums; }
+.path-grid .row-side span + span { font-size: 12px; color: var(--fg-muted); }
 
 @container (max-width: 860px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -850,12 +854,22 @@ function renderHealth() {
 
 // The mini PC's line is the CI coordinator's line: both run there. Seven days of
 // samples come from /api/connection, fetched only while this tab is open.
-let connData = null, connTimer = null;
+let connData = null, connTimer = null, liveTimer = null;
 const charts = new Map();
 async function loadConnection() {
   try {
     const res = await fetch("api/connection", {cache: "no-store"});
     connData = await res.json();
+  } catch (e) { /* keep the last answer */ }
+  if (view === "connection") renderConnection();
+}
+// Asking for the live summary makes the server recheck the relays, git servers and
+// registry, at most once every live_every seconds however many tabs ask.
+async function loadLive() {
+  try {
+    const res = await fetch("api/connection/live", {cache: "no-store"});
+    const live = await res.json();
+    if (state) state.connection = live;
   } catch (e) { /* keep the last answer */ }
   if (view === "connection") renderConnection();
 }
@@ -963,6 +977,52 @@ function probeRow(e, series, gapMs) {
     <span class="spark">${lineChart(`spark-${e.target}`, series, {metric: e.metric, normal: e.normal, gapMs, spark: true, h: 28, label: `${e.name}, last 7 days`})}</span></div></li>`;
 }
 
+const PATHS = {
+  ci: {title: "CI", sub: "what a CI run reaches over the line", why: {
+    down: "Downloads packages and images", up: "Sends results and logs",
+    relay: "Hears about pushes and posts results", git: "Clones the code"}},
+  deploy: {title: "Deployment", sub: "what a deploy to the test server reaches", why: {
+    up: "Pushes the four images, the longest step", down: "Pulls the base images",
+    registry: "Where the images are pushed", git: "Clones the code", relay: "Checks that CI passed"}},
+};
+function pathRow(target, e, why, i) {
+  const kind = target.split(":")[0], k = CONN_KIND[e.status] || "neutral";
+  const internet = kind === "down" || kind === "up";
+  const name = internet ? (kind === "down" ? "Internet download" : "Internet upload")
+    : `${e.name} <span class="muted">${kind === "relay" ? "relay" : kind === "git" ? "git server" : "image registry"}</span>`;
+  const l = internet ? shown(e) : e.latest;
+  let value, when;
+  if (!l) { value = "—"; when = "not measured yet"; }
+  else if (!l.ok) { value = "no answer"; when = esc(l.error || ""); }
+  else {
+    value = e.metric === "mbps" ? `${mbps(l.mbps)} Mbps${kind === "git" ? ` · ${msText(l.ms)}` : ""}` : msText(l.ms);
+    when = internet ? `speed test ${clock(i.last_speedtest || l.at)}` : ago(l.at);
+  }
+  const normal = e.normal ? ` · normal ${fmt(e.metric, e.normal.median)}` : "";
+  return `<li><div class="row path-grid">${st(k)}<span><span class="row-title">${name}</span><br>
+    <span class="row-meta">${esc(why)}${esc(normal)}</span></span>
+    <span class="row-side"><span>${esc(value)}</span><span>${when}</span></span></div></li>`;
+}
+function pathColumn(key, c, byTarget, running) {
+  const p = PATHS[key], targets = (c.paths && c.paths[key]) || [];
+  const entries = targets.map((t) => [t, byTarget[t]]).filter(([, e]) => e);
+  const RANK = {down: 4, slow: 3, unknown: 2, new: 1, ok: 0};
+  const worst = entries.map(([, e]) => e.status).sort((a, b) => (RANK[b] ?? 0) - (RANK[a] ?? 0))[0] || "unknown";
+  return `<section class="box"><div class="box-head"><span>${p.title} <span class="muted">${esc(p.sub)}</span></span>
+      <span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span></div>
+    ${running ? `<div class="server-sum path-busy">${st("running")}${key === "ci" ? "CI is running now" : "A deploy is running now"}, so the speed test waits.</div>` : ""}
+    <ul class="rows">${entries.map(([t, e]) => pathRow(t, e, p.why[t.split(":")[0]], c.internet)).join("") || `<li class="empty">Nothing measured yet.</li>`}</ul></section>`;
+}
+function renderPaths(c) {
+  const byTarget = {down: c.internet.down, up: c.internet.up};
+  for (const e of [...c.relays, ...c.git, ...(c.registry ? [c.registry] : [])]) byTarget[e.target] = e;
+  const ciRunning = !!(state.ci_board && state.ci_board.runners && state.ci_board.runners.some((r) => r.run));
+  const deploying = ["deploying", "retrying"].includes(state.pipeline && state.pipeline.state);
+  const checked = c.live_at ? `Checked ${clock(c.live_at)}, again every ${c.live_every} s while this tab is open` : "Checking…";
+  return `<div class="grid2">${pathColumn("ci", c, byTarget, ciRunning)}${pathColumn("deploy", c, byTarget, deploying)}</div>
+    <p class="muted" style="margin:-4px 0 0;font-size:12px">${esc(checked)}. Internet speeds come from the speed test every ${Math.round(c.internet.every_secs / 60)} min: testing it more often would slow CI.</p>`;
+}
+
 function renderConnection() {
   const el = $("view-connection"), c = state && state.connection;
   if (!c) { el.innerHTML = `<h1 class="page-title">Connection</h1><div class="box empty">Measuring the connection…</div>`; return; }
@@ -975,6 +1035,7 @@ function renderConnection() {
   const worst = [i.down.status, i.up.status].sort((a, b) => (RANK[b] ?? 0) - (RANK[a] ?? 0))[0];
   const failed = i.down.latest && !i.down.latest.ok ? `<div class="server-sum">The last speed test failed: ${esc(i.down.latest.error || "no answer")}</div>` : "";
   el.innerHTML = `<h1 class="page-title">Connection</h1>
+    ${c.paths ? renderPaths(c) : ""}
     <section class="box"><div class="box-head"><span>Internet on the mini PC <span class="muted">where the CI coordinator runs</span></span><span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span></div>
       ${failed}
       <div class="speeds">${speedCell("Download", i.down)}${speedCell("Upload", i.up)}
@@ -1262,8 +1323,12 @@ function route() {
   for (const v of ["overview", "servers", "health", "ci", "run", "connection"]) $(`view-${v}`).hidden = v !== view;
   clearInterval(healthTimer);
   clearInterval(connTimer);
+  clearInterval(liveTimer);
   if (view === "health") { loadHealth(); healthTimer = setInterval(loadHealth, 60000); }
-  if (view === "connection") { loadConnection(); connTimer = setInterval(loadConnection, 60000); }
+  if (view === "connection") {
+    loadConnection(); connTimer = setInterval(loadConnection, 60000);
+    loadLive(); liveTimer = setInterval(loadLive, ((state && state.connection && state.connection.live_every) || 30) * 1000);
+  }
   if (h.startsWith("deploy-")) openDeploys.add(h);
   render();
   const target = h.startsWith("deploy-") && $(h);
