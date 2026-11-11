@@ -123,6 +123,14 @@ writable way out is the buttons' request folder, below.
   start, and only started jobs can be stopped: a Cancel pressed then shows
   "waits for the jobs to start", and the monitor sends it again as they do
   (it forgets this on restart).
+- **Retry**, on a finished run that did not pass (in the list and on its
+  page): the extension signs a Manual Trigger (kind 9840) naming the run's
+  repository, commit and workflow hash, as `ngit ci trigger` would, and the
+  monitor publishes it to the CI relays. The trigger is its own signature, so
+  it takes no NIP-98 event; the monitor takes it only if it matches the run
+  exactly, is under a minute old, used once and signed by a maintainer, and
+  retries a run at most once in 10 minutes. A pull request's run keeps its
+  pull request; a push run its branch.
 - **Deploy to test**, on `main` and in every version history row's **Actions** menu:
   builds that commit and rolls it out as the auto deploy does. An older commit
   takes the test server back until the next new commit on `main`. It refuses

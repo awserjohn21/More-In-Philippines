@@ -466,6 +466,7 @@ const RUN_WORD = {success: "Success", failure: "Failure", timed_out: "Timed out"
 const runKind = (s) => RUN_KIND[s] || "neutral";
 const JOB_KIND = (s) => s === "pending" ? "queued" : s === "not-run" ? "neutral" : runKind(s);
 const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
+const retryable = (r) => !!r.finished_at && !["success", "skipped", "neutral"].includes(r.state);
 
 const PIPE = {
   deploying: ["info", "running", "Deploying to the test server"], retrying: ["warning", "running", "Retrying the deploy"],
@@ -632,6 +633,25 @@ const ACTIONS = {
       run: async () => {
         const res = await signedPost("cancel-all", {});
         return `Cancel sent for ${res.runs.length} run${res.runs.length === 1 ? "" : "s"}${res.skipped ? `; ${res.skipped} left running (not your repository)` : ""}.`;
+      }});
+  },
+  retry(el) {
+    const r = allRuns().find((x) => x.id === el.dataset.run);
+    if (!r) return;
+    openConfirm({title: "Retry this run?", go: "Retry run",
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>
+        <p>The coordinator runs the same workflow on the same commit again, as a new run that joins the queue${r.pr ? " and shows on the pull request" : ""}.
+        Your Nostr extension signs the request; only a maintainer of ${esc(r.repo || r.label)} can retry its runs.</p>`,
+      run: async () => {
+        if (!window.nostr) throw new Error("This button needs a Nostr browser extension, such as nos2x or Alby, signed in with a maintainer's key.");
+        const t = await fetch(`api/actions/retry-template?run=${encodeURIComponent(r.id)}`, {cache: "no-store"});
+        const template = await t.json().catch(() => ({}));
+        if (!t.ok) throw new Error(template.error || `The monitor answered ${t.status}.`);
+        const event = await window.nostr.signEvent({...template, created_at: Math.floor(Date.now() / 1000)});
+        const res = await fetch("api/actions/retry", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run: r.id, event})});
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `The monitor answered ${res.status}.`);
+        return `Retry sent for “${runTitle(r)}”; it shows in the queue once the coordinator takes it.`;
       }});
   },
   "deploy-test"(el) {
@@ -1006,7 +1026,8 @@ function renderCi() {
         ${renderQueue(b)}
         <section class="box"><div class="box-head">${shown.length} run${shown.length === 1 ? "" : "s"} <span class="muted">last two days</span></div>
           <ul class="rows">${shown.map((r) => {
-            const cancel = r.state === "running" && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger") : "";
+            const cancel = r.state === "running" && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger")
+              : retryable(r) && canAct() ? actBtn("retry", "Retry", `data-run="${esc(r.id)}" aria-label="Retry ${esc(runTitle(r))}"`) : "";
             return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
             <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
             ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
@@ -1054,7 +1075,8 @@ function renderRun() {
       <div id="run-top"></div><div class="run-body"><nav class="jobs" aria-label="Jobs" id="run-jobs"></nav><section class="job-panel" id="job-panel"></section></div></div>`;
   }
   $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
-      r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger") : ""}</div>
+      r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger")
+        : retryable(r) && canAct() ? actBtn("retry", "Retry run", `data-run="${esc(r.id)}"`, "btn") : ""}</div>
     ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? ". It waits for the run's jobs to start, then stops them" : ""}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>

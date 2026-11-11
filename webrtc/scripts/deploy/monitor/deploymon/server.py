@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
-from .actions import MAX_BODY, Actions, Refused
+from .actions import MAX_BODY, Actions, Refused, nak_publish
 from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
@@ -185,7 +185,7 @@ class Monitor:
         self.runs, self.manual_runs = [], []
         self.audit_cache = {}
         self.repo_owners = {repo_name(u): repo_owner(u) for u in (cfg.repo, cfg.offline_repo)}
-        self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo))
+        self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo), publish=nak_publish(cfg.ci_relays))
         # Every git server holds the same repository at the same path, as ngit pushes to all of them.
         repo_path = sources.https_url_of(cfg.repo).split("/", 3)[3]
         self.connection = Connection(cfg.data / "connection.json", relays=[*cfg.ci_relays, *cfg.lookup_relays],
@@ -488,7 +488,10 @@ class ActionWorld:
         return self.m.maintainers.get((owner, repo))
 
     def run(self, run_id):
-        return next((r for r in self.m.board.running() if r["id"] == run_id), None)
+        return self.m.board.find(run_id, datetime.now().timestamp())
+
+    def retry_template(self, run_id):
+        return self.m.board.retry_template(run_id)
 
     def running_runs(self):
         return self.m.board.running()
@@ -523,6 +526,13 @@ def handler_for(monitor):
                 self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
             elif path == "/api/connection/live":
                 self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
+            elif path == "/api/actions/retry-template":
+                q = parse_qs(self.path.partition("?")[2])
+                try:
+                    self.send(200, json.dumps(monitor.actions.retry_template((q.get("run") or [None])[0])).encode(),
+                              "application/json")
+                except Refused as e:
+                    self.send(e.status, json.dumps(e.body()).encode(), "application/json")
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:
@@ -541,8 +551,11 @@ def handler_for(monitor):
                 body = self.rfile.read(length) if length else b""
                 # The browser signs the URL it sees, so it is rebuilt from the Host it used.
                 url = f"http://{self.headers.get('Host', '')}{path}"
-                result = monitor.actions.handle(path.removeprefix("/api/actions/"),
-                                                self.headers.get("Authorization"), url, body)
+                if path == "/api/actions/retry":
+                    result = monitor.actions.retry(body)
+                else:
+                    result = monitor.actions.handle(path.removeprefix("/api/actions/"),
+                                                    self.headers.get("Authorization"), url, body)
                 self.send(202, json.dumps(result).encode(), "application/json")
             except Refused as e:
                 if e.status == 413:

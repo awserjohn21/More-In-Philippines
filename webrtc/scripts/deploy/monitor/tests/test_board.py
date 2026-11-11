@@ -203,6 +203,53 @@ class Queue(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(q[1]["eta_start"]), NOW + timedelta(seconds=511))
 
 
+
+def result_of(run_id):
+    return next(e for e in events() if e["kind"] == 9842 and ["r", run_id] in e["tags"])
+
+
+def pr_result():
+    return next(e for e in events() if e["kind"] == 9842 and any(t[0] == "E" for t in e["tags"])
+                and ["conclusion", "success"] in e["tags"])
+
+
+class Retry(unittest.TestCase):
+    def test_a_failed_push_runs_trigger_repeats_its_repository_commit_workflow_and_branch(self):
+        e = result_of(OFFLINE_RED)
+        t = board_with().retry_template(OFFLINE_RED)
+        self.assertEqual((t["kind"], t["content"]), (9840, ""))
+        self.assertEqual(t["tags"][0], ["p", COORD])
+        self.assertEqual([x for x in t["tags"] if x[0] == "a"], [x for x in e["tags"] if x[0] == "a"])
+        self.assertIn(["c", "a9880c2c704077be1f266de7980d378feadf6cf3"], t["tags"])
+        self.assertIn(["w", ".ngit/act/workflows/ci.yml", "43624c908123f6d3067ff8f4674d3d8b5c1d0e1cea87fd6313b0675539f2d8b8"],
+                      t["tags"])
+        self.assertIn(["r", "refs/heads/main-dev"], t["tags"])
+        self.assertIn(["alt", "Manual CI workflow trigger"], t["tags"])
+        self.assertFalse(any(x[0] in ("o", "conclusion", "q", "E") for x in t["tags"]))
+
+    def test_a_failed_pull_request_runs_trigger_points_at_the_pull_request(self):
+        e = copy.deepcopy(pr_result())
+        run_id = "9" * 64
+        e["id"] = "8" * 64
+        e["tags"] = [x for x in e["tags"] if x[0] not in ("r", "conclusion")] + [["r", run_id], ["conclusion", "failure"]]
+        t = board_with([e]).retry_template(run_id)
+        for name in ("E", "K", "P", "e", "k"):
+            self.assertEqual([x for x in t["tags"] if x[0] == name], [x for x in e["tags"] if x[0] == name])
+        self.assertFalse(any(x[0] == "r" for x in t["tags"]))
+
+    def test_a_green_running_queued_or_unknown_run_has_no_trigger(self):
+        b = board_with([queued("5" * 64, 1793331000)])
+        green = next(x[1] for x in pr_result()["tags"] if x[0] == "r")
+        for run_id in (green, RUNNING, "5" * 64, "0" * 64):
+            self.assertIsNone(b.retry_template(run_id), run_id)
+
+    def test_find_gives_any_runs_repository_and_state(self):
+        b = board_with([queued("5" * 64, 1793331000)])
+        self.assertEqual(b.find("5" * 64, NOW.timestamp())["state"], "queued")
+        self.assertEqual(b.find(OFFLINE_RED, NOW.timestamp()), {"id": OFFLINE_RED, "owner": b.find(OFFLINE_RED, NOW.timestamp())["owner"],
+                                                                  "repo": "MoreInLaw-Offline", "state": "failure"})
+        self.assertIsNone(b.find("0" * 64, NOW.timestamp()))
+
 class Mains(unittest.TestCase):
     def test_main_shows_the_newest_run_on_its_commit(self):
         mains = build(board_with(), heads={"MoreInLaw-Online": ONLINE_MAIN, "MoreInLaw-Offline": None})["mains"]
