@@ -240,7 +240,10 @@ open_ids() {
 send_revision() {
   local base="$1" b="$2" twin="$3" pr_id="$4" before after dup="" i
   before="$(open_ids)" || refuse "$b is pushed but ngit pr list failed, so no revision was sent: rerun scripts/pr.sh push"
-  "$NGIT" send "origin/$base..$twin" --in-reply-to "$pr_id" --force-pr --defaults \
+  # ngit's own --force is needed because it refuses a revision of more than a handful of
+  # commits ("too many commits (19)") and a long-lived branch always exceeds that. It only
+  # lifts that limit: --in-reply-to still pins the pull request, so no history is rewritten.
+  "$NGIT" send "origin/$base..$twin" --in-reply-to "$pr_id" --force-pr --defaults --force \
     || refuse "$b is pushed but the revision of $twin was not sent: rerun scripts/pr.sh push"
   after="$(open_ids)" || refuse "the revision was sent but ngit pr list failed: check with ngit pr list that it opened no second pull request"
   # The first 61 characters of an nevent are the event id; the relay hints after
