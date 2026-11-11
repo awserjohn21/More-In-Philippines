@@ -135,12 +135,12 @@ use crate::components::api::host_branding::{
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
+use crate::components::api::host_identity::get_host_identity;
 use crate::components::api::host_org_directory::{get_org_directory, republish_host_org_directory};
 use crate::components::api::host_registry::{
-    approve_host_organization, get_host_identity, list_host_organizations,
-    list_public_host_organizations, remove_host_organization, republish_all_host_entries,
-    require_maintainer_instance, reverify_host_organization, suspend_host_organization,
-    sync_host_registry,
+    approve_host_organization, list_host_organizations, list_public_host_organizations,
+    remove_host_organization, republish_all_host_entries, require_maintainer_instance,
+    reverify_host_organization, suspend_host_organization, sync_host_registry,
 };
 use crate::components::api::org_federation as org_federation_api;
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;

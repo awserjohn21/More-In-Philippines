@@ -25,6 +25,7 @@ use super::nostr_keys::maintainer_keys;
 use super::nostr_org_directory::{
     build_directory_event, build_withdrawal, publish_events, registry_relays, EntryStatus,
 };
+use super::site_identity::allow_private_urls;
 use crate::components::errors::ApiError;
 use crate::components::structs::host_organizations::{
     HostOrganization, HostOrganizationAdmin, IngestReport, PublicHostOrganization, STATUS_ACTIVE,
@@ -328,11 +329,6 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_EVENTS_PER_SYNC: usize = 1000;
 const DEFAULT_SYNC_SECS: u64 = 600;
 const FIRST_SYNC_DELAY: Duration = Duration::from_secs(30);
-
-/// Local development and tests only: lets the address check reach a private or http address.
-pub(crate) fn allow_private_urls() -> bool {
-    std::env::var("REGISTRY_ALLOW_PRIVATE_URLS").as_deref() == Ok("true")
-}
 
 fn maintainer() -> Result<Keys, ApiError> {
     maintainer_keys().ok_or_else(|| {

@@ -22,12 +22,11 @@ use super::host_registration::{
     check_https_url, effective_api_base, input_from_lookup, parse_registration, valid_slug,
     HostRegistration, DISCOVERY_TAG, REGISTRATION_KIND,
 };
-use super::host_registry::allow_private_urls;
-use super::host_registry_intake::{guarded_get, verify_site_identity};
 use super::nostr_keys::host_operator_keys;
 use super::nostr_org_directory::{publish_events, registry_relays};
+use super::site_identity::{allow_private_urls, guarded_get, verify_site_identity};
 use crate::components::errors::ApiError;
-use crate::components::structs::host_organizations::HostIdentityResponse;
+use crate::components::structs::host_identity::HostIdentityResponse;
 use crate::components::structs::org_federation::*;
 
 pub const LIST_KIND: u64 = 30003;
