@@ -1,8 +1,7 @@
 """Polls every source on a timer, follows CI on the relays, and serves the page,
 /api/state and /api/stream (the same state, pushed as Server-Sent Events), and on
 request a CI job's log split into steps (/api/job-log), the servers' 90 days of
-health checks (/api/health) and seven days of connection speeds (/api/connection),
-all kept out of the pushed state for their size."""
+health checks (/api/health), kept out of the pushed state for its size."""
 
 import json
 import logging
@@ -245,9 +244,6 @@ class Monitor:
 
     def health(self):
         return self.health_parts
-
-    def connection_series(self):
-        return self.connection.series(datetime.now(self.cfg.tz))
 
     def connection_live(self):
         self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
@@ -532,8 +528,6 @@ def handler_for(monitor):
                 self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
             elif path == "/api/health":
                 self.send(200, json.dumps(monitor.health()).encode(), "application/json")
-            elif path == "/api/connection":
-                self.send(200, json.dumps(monitor.connection_series()).encode(), "application/json")
             elif path == "/api/connection/live":
                 self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
             elif path == "/healthz":

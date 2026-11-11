@@ -305,15 +305,6 @@ class SummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             json.dumps(self.build(tmp, [sample("down", 0, mbps=1.0)]))
 
-    def test_series_gives_seven_days_with_failures_as_gaps(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            c = connection(tmp, FakeCurl({}))
-            c.log.add(sample("down", 8 * 24 * 60, mbps=9.0))
-            c.log.add(sample("down", 60, mbps=5.0))
-            c.log.add(sample("down", 30, ok=False, error="x"))
-            series = c.series(NOW)["series"]["down"]
-            self.assertEqual([p[1] for p in series], [5.0, None])
-
 
 class LiveTest(unittest.TestCase):
     def setUp(self):

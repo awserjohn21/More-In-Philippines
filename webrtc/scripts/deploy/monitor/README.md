@@ -7,8 +7,7 @@ can also cancel CI runs and deploy to the test server from it (see
 [Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
 CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
-servers' health checks with 90 days of history at `/api/health`, seven days
-of connection speeds at `/api/connection`, and the connection checked again
+servers' health checks with 90 days of history at `/api/health`, and the connection checked again
 now at `/api/connection/live` (at most every 30 seconds, however often asked).
 `POST /api/connection/recheck/relays` and `POST /api/connection/recheck/speed`
 back the Connection tab's two buttons: a relay check at once (refused with a
@@ -68,8 +67,7 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   the mini PC's internet, which is the CI coordinator's, since both run there: download, upload and response time from a speed test (10 MB
   down, 2 MB up from Cloudflare, every 30 minutes, about 250 MB a working day),
   and each relay's and git server's response time every 5 minutes. Each shows
-  its normal (the middle value of the last 7 days) and usual range, with 7
-  days charted; nights the mini PC is off show as gaps. The speed test waits
+  its normal (the middle value of the last 7 days) and usual range. The speed test waits
   while CI or a deploy runs, so it neither slows them nor records a falsely
   slow line. A test that runs out of time still counts what it moved; a
   failure is kept as a failure, not a zero, and left out of normal. Normal

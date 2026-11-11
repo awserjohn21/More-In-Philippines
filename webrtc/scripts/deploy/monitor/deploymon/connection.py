@@ -321,14 +321,3 @@ class Connection:
         registry = [f"registry:{self.registry_url}"] if self.registry_url else []
         # A deploy's longest network step is pushing four images, so upload leads its column.
         return {"ci": ["down", "up", *relays, *git], "deploy": ["up", "down", *registry, *git, *relays]}
-
-    def series(self, now):
-        since = now - NORMAL_WINDOW
-        metric = {"down": "mbps", "up": "mbps"}
-        out = {}
-        for s in self.log.samples:
-            if _at(s) < since:
-                continue
-            m = metric.get(s["target"], "mbps" if s["target"].startswith("git:") else "ms")
-            out.setdefault(s["target"], []).append([s["at"], s.get(m) if s["ok"] else None])
-        return {"since": since.isoformat(), "series": out}
