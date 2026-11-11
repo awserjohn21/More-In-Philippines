@@ -74,9 +74,9 @@ describe("Wallet tab · XBTPay", () => {
   it("names the three permissions and has no server URL field", () => {
     renderWallet();
     expect(screen.getByText("XBTPay")).toBeInTheDocument();
-    expect(screen.getByText(/btcpay\.store\.cancreateinvoice/)).toBeInTheDocument();
-    expect(screen.getByText(/btcpay\.store\.canviewinvoices/)).toBeInTheDocument();
-    expect(screen.getByText(/btcpay\.store\.canviewstoresettings/)).toBeInTheDocument();
+    expect(screen.getByText("Create invoice")).toBeInTheDocument();
+    expect(screen.getByText("View invoices")).toBeInTheDocument();
+    expect(screen.getByText("View store settings")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Server URL/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Store ID")).toBeInTheDocument();
     expect(screen.getByLabelText("API key")).toBeInTheDocument();

@@ -20,11 +20,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 // The paywall refuses a key with any other scope, so these are the whole list, not examples.
-const XBTPAY_KEY_PERMISSIONS = [
-  { name: "Create invoice", scope: "btcpay.store.cancreateinvoice" },
-  { name: "View invoices", scope: "btcpay.store.canviewinvoices" },
-  { name: "View store settings", scope: "btcpay.store.canviewstoresettings" },
-];
+const XBTPAY_KEY_PERMISSIONS = ["Create invoice", "View invoices", "View store settings"];
 
 interface Props {
   npub: string;
@@ -434,11 +430,10 @@ export default function WalletSettings({
                 Give the key exactly these permissions, for this store only
               </Typography>
               <Stack component="ul" direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: "8px 24px", listStyle: "none", m: 0, p: 0 }}>
-                {XBTPAY_KEY_PERMISSIONS.map(({ name, scope }) => (
-                  <Stack component="li" key={scope} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                {XBTPAY_KEY_PERMISSIONS.map((name) => (
+                  <Stack component="li" key={name} direction="row" spacing={1} sx={{ alignItems: "center" }}>
                     <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />
                     <Typography variant="body2">{name}</Typography>
-                    <Typography variant="caption" color="text.secondary">({scope})</Typography>
                   </Stack>
                 ))}
               </Stack>
