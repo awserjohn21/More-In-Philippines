@@ -118,6 +118,9 @@ use crate::components::database::database_query::{
     release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
     update_task_status, update_unavailable_slot,
 };
+use crate::components::database::refund_actions::{
+    give_destination, mark_paid, refund_for_booking,
+};
 
 use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
@@ -1320,6 +1323,26 @@ async fn main() -> std::io::Result<()> {
                                 web::scope("/refunds/owed/{client_npub}")
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::get().to(list_owed_refunds)),
+                            )
+                            // The refund of one of the lawyer's own bookings, for the
+                            // booking page, which has a slot id and no client npub.
+                            .service(
+                                web::scope("/refunds/for-booking/{slot_id}")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::get().to(refund_for_booking)),
+                            )
+                            // Relayed refunds (on-chain and XBTPay Lightning payments): the
+                            // client's route checks ownership against refund_requests.client_id
+                            // inside the handler, like /booking/{slot_id}/cancel; the lawyer's
+                            // mark-paid is guarded like /refunds/owed.
+                            .route(
+                                "/refund/{refund_id}/destination",
+                                web::post().to(give_destination),
+                            )
+                            .service(
+                                web::scope("/refund/{refund_id}/mark-paid")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::post().to(mark_paid)),
                             )
                             // The lawyer moving their own booking (they reschedule, never cancel).
                             .service(

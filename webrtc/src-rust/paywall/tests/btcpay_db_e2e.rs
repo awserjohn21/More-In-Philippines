@@ -120,9 +120,18 @@ async fn btcpay_onchain_update_and_error_recording() {
     .await
     .expect("create_btcpay_onchain_payment failed");
 
-    update_btcpay_onchain_received(&pool, payment_id, "txid123", 10_000, 1_000, 9_000, true)
-        .await
-        .expect("update_btcpay_onchain_received failed");
+    update_btcpay_onchain_received(
+        &pool,
+        payment_id,
+        "txid123",
+        10_000,
+        1_000,
+        9_000,
+        true,
+        Some("onchain"),
+    )
+    .await
+    .expect("update_btcpay_onchain_received failed");
 
     record_btcpay_forward_error(&pool, payment_id, "insufficient funds")
         .await
