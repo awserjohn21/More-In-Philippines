@@ -1,9 +1,12 @@
 // Where a lawyer sets how clients pay them: an XBTPay store for Bitcoin and Lightning, and
-// the Bitcoin address clients pay directly. When it fails, saving shows an error, or a store
-// key or an address for the wrong network is refused. This runs when the user opens
-// Profile, then Wallet, and saves.
+// the Bitcoin address clients pay directly. When it fails, a key or address is refused, and the
+// store check beside the fields says why, or which payment methods the store takes. This runs
+// when the user opens Profile, then Wallet, and saves.
 import { useEffect, useState } from "react";
-import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
+import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider, Collapse, Chip } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 //import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import KeyIcon from "@mui/icons-material/Key";
@@ -15,6 +18,13 @@ import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { paywallFetch } from "../../Utils/paywallClient";
+
+// The paywall refuses a key with any other scope, so these are the whole list, not examples.
+const XBTPAY_KEY_PERMISSIONS = [
+  { name: "Create invoice", scope: "btcpay.store.cancreateinvoice" },
+  { name: "View invoices", scope: "btcpay.store.canviewinvoices" },
+  { name: "View store settings", scope: "btcpay.store.canviewstoresettings" },
+];
 
 interface Props {
   npub: string;
@@ -67,6 +77,13 @@ export default function WalletSettings({
   // Write-only: the stored key is never returned, so this stays empty on load. A non-empty
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
+  const [showNodeSteps, setShowNodeSteps] = useState(false);
+  // The store check's answer, shown beside the fields instead of as a toast so the reason
+  // stays on screen while the lawyer fixes the key. Cleared on any edit: it describes the
+  // store and key that were just saved, not what is typed now.
+  const [storeCheck, setStoreCheck] = useState<
+    null | { ok: true; onchain: boolean | null; lightning: boolean | null } | { ok: false; reason: string }
+  >(null);
   // Same write-only convention as btcpayApiKey.
   //const [nwcConnection, setNwcConnection] = useState("");
   //const [testingWallet, setTestingWallet] = useState(false);
@@ -216,16 +233,16 @@ export default function WalletSettings({
               }),
             });
             const probe = await res.json();
-            if (!probe.reachable) {
-              showAlert(
-                `Saved — but your XBTPay store couldn't be verified: ${probe.reason || "unreachable"}. Clients can't pay through it until this is fixed.`,
-                "warning",
-              );
-            } else {
-              const takes = probe.onchain && probe.lightning ? "on-chain and Lightning payments"
-                : probe.lightning ? "Lightning payments" : "on-chain payments";
-              showAlert(`Your XBTPay store takes ${takes}.`, "success");
-            }
+            setStoreCheck(
+              probe.reachable
+                ? {
+                    ok: true,
+                    // A paywall without a shared XBTPay server answers without the two flags.
+                    onchain: typeof probe.onchain === "boolean" ? probe.onchain : null,
+                    lightning: typeof probe.lightning === "boolean" ? probe.lightning : null,
+                  }
+                : { ok: false, reason: probe.reason || "unreachable" },
+            );
           } catch {
             // Best-effort only; a probe failure must never affect the save.
           }
@@ -357,61 +374,169 @@ export default function WalletSettings({
               XBTPay
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Clients pay through your own XBTPay store, and the money goes straight to you. Enter
-              your store ID and an API key made for this store with exactly these three
-              permissions, and no others:
+              Clients pay you through your own XBTPay store. The money goes straight to your wallet
+              or your own Lightning node; MoreInLaw never holds it.
             </Typography>
-            <Box component="ul" sx={{ m: 0, pl: 3, mb: 0.5, color: "text.secondary" }}>
-              <Typography component="li" variant="body2">Create invoice (btcpay.store.cancreateinvoice)</Typography>
-              <Typography component="li" variant="body2">View invoices (btcpay.store.canviewinvoices)</Typography>
-              <Typography component="li" variant="body2">View store settings (btcpay.store.canviewstoresettings)</Typography>
+
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2.5 }}>
+              <TextField
+                label="Store ID"
+                placeholder="e.g. FN7HP57pAw5rEZKpT8zD…"
+                value={btcpayStoreId}
+                onChange={(e) => {
+                  setBtcpayStoreId(e.target.value);
+                  setStoreCheck(null);
+                }}
+                size="small"
+                fullWidth
+                helperText="In XBTPay: Store Settings, then General."
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <StorefrontIcon fontSize="small" color="warning" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
+
+              <TextField
+                label="API key"
+                type="password"
+                value={btcpayApiKey}
+                onChange={(e) => {
+                  setBtcpayApiKey(e.target.value);
+                  setStoreCheck(null);
+                }}
+                size="small"
+                fullWidth
+                placeholder={btcpayConfigured ? "•••••••• (key configured — leave blank to keep)" : "XBTPay API key"}
+                helperText={
+                  btcpayConfigured
+                    ? "A key is already stored. Enter a new key only to replace it; leave blank to keep the current one."
+                    : "Stored encrypted. It is never shown again after saving."
+                }
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <KeyIcon fontSize="small" color="warning" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
             </Box>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Lightning (optional): connect your own Lightning Fork node to your store in XBTPay. You
-              need inbound liquidity to receive.
+
+            <Box>
+              <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                Give the key exactly these permissions, for this store only
+              </Typography>
+              <Stack component="ul" direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: "8px 24px", listStyle: "none", m: 0, p: 0 }}>
+                {XBTPAY_KEY_PERMISSIONS.map(({ name, scope }) => (
+                  <Stack component="li" key={scope} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                    <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />
+                    <Typography variant="body2">{name}</Typography>
+                    <Typography variant="caption" color="text.secondary">({scope})</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                A key with any other permission is refused, so a leaked key can’t move your money.
+              </Typography>
+            </Box>
+
+            {storeCheck?.ok === true && (
+              <Stack
+                role="status"
+                direction="row"
+                spacing={1.5}
+                useFlexGap
+                sx={(theme) => ({
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  p: "12px 16px",
+                  borderRadius: 1,
+                  bgcolor: alpha(theme.palette.success.main, 0.12),
+                })}
+              >
+                <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />
+                <Typography variant="body2">
+                  {storeCheck.onchain === null && storeCheck.lightning === null
+                    ? "Store connected."
+                    : "Store connected. It takes:"}
+                </Typography>
+                {storeCheck.onchain && <Chip size="small" label="On-chain" />}
+                {storeCheck.lightning && <Chip size="small" label="Lightning" />}
+              </Stack>
+            )}
+            {storeCheck?.ok === false && (
+              <Stack
+                role="alert"
+                direction="row"
+                spacing={1.5}
+                sx={(theme) => ({
+                  alignItems: "flex-start",
+                  p: "12px 16px",
+                  borderRadius: 1,
+                  bgcolor: alpha(theme.palette.warning.main, 0.12),
+                })}
+              >
+                <WarningAmberIcon fontSize="small" color="warning" aria-hidden sx={{ mt: "2px" }} />
+                <Typography variant="body2">{storeCheck.reason}</Typography>
+              </Stack>
+            )}
+
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              Lightning (optional)
             </Typography>
-
-            <TextField
-              label="Store ID"
-              placeholder="e.g. FN7HP57pAw5rEZKpT8zD…"
-              value={btcpayStoreId}
-              onChange={(e) => setBtcpayStoreId(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <StorefrontIcon fontSize="small" color="warning" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
-
-            <TextField
-              label="API key"
-              type="password"
-              value={btcpayApiKey}
-              onChange={(e) => setBtcpayApiKey(e.target.value)}
-              size="small"
-              fullWidth
-              placeholder={btcpayConfigured ? "•••••••• (key configured — leave blank to keep)" : "XBTPay API key"}
-              helperText={
-                btcpayConfigured
-                  ? "A key is already stored. Enter a new key only to replace it; leave blank to keep the current one."
-                  : "Only the three permissions above. Stored encrypted; never shown again after saving."
-              }
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <KeyIcon fontSize="small" color="warning" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
+            <Typography variant="body2" color="text.secondary" sx={{ mt: "0 !important" }}>
+              Connect your own Lightning Fork node to your store in XBTPay. You need inbound liquidity to receive.
+            </Typography>
+            <Stack
+              role="note"
+              direction="row"
+              spacing={1.5}
+              sx={(theme) => ({
+                alignItems: "flex-start",
+                p: "12px 16px",
+                borderRadius: 1,
+                bgcolor: alpha(theme.palette.warning.main, 0.12),
+              })}
+            >
+              <WarningAmberIcon fontSize="small" color="warning" aria-hidden sx={{ mt: "2px" }} />
+              <Typography variant="body2">
+                Never pick XBTPay’s built-in node: it belongs to the operator, not to you.
+              </Typography>
+            </Stack>
+            <Box>
+              <Button
+                size="small"
+                onClick={() => setShowNodeSteps((open) => !open)}
+                sx={{ textTransform: "none", px: 0 }}
+              >
+                How to connect your node
+              </Button>
+              <Collapse in={showNodeSteps} unmountOnExit>
+                <Box component="ol" sx={{ m: 0, mt: 1, pl: 3, display: "grid", gap: 1 }}>
+                  <Typography component="li" variant="body2">
+                    Install Lightning Fork on your own machine and let it sync.
+                  </Typography>
+                  <Typography component="li" variant="body2">
+                    Run XBTPay’s connection script against your node. It makes an invoice-only key that
+                    can create and read invoices, and can’t pay or move funds.
+                  </Typography>
+                  <Typography component="li" variant="body2">
+                    Paste the connection string it prints into your store’s Lightning settings in XBTPay,
+                    and turn Lightning on under Integrations, then XBTPay.
+                  </Typography>
+                  <Typography component="li" variant="body2">
+                    You need inbound liquidity (a channel with funds on the other side) to receive.
+                  </Typography>
+                </Box>
+              </Collapse>
+            </Box>
           </>
         )}
 

@@ -3,7 +3,7 @@
  * operator's), the three permissions the key may have, and the store check's answer shown
  * as returned.
  */
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import WalletSettings from "../../components/ProfileSettings/components/Wallet";
@@ -95,11 +95,8 @@ describe("Wallet tab · XBTPay", () => {
     renderWallet();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "key-123" } });
     fireEvent.click(screen.getByRole("button", { name: /Save payment settings/i }));
-    await waitFor(() =>
-      expect(mockShowAlert).toHaveBeenCalledWith(
-        expect.stringContaining("This key can do more than it should: canmodifystoresettings."),
-        "warning",
-      ),
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This key can do more than it should: canmodifystoresettings.",
     );
     const probeBody = JSON.parse((mockPaywallFetch.mock.calls[0][1] as { body: string }).body);
     expect(probeBody.btcpay_url).toBeUndefined();
@@ -110,8 +107,8 @@ describe("Wallet tab · XBTPay", () => {
     renderWallet();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "key-123" } });
     fireEvent.click(screen.getByRole("button", { name: /Save payment settings/i }));
-    await waitFor(() =>
-      expect(mockShowAlert).toHaveBeenCalledWith(expect.stringMatching(/on-chain and Lightning/i), "success"),
-    );
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("On-chain");
+    expect(status).toHaveTextContent("Lightning");
   });
 });
