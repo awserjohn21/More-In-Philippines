@@ -260,6 +260,15 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .rows > li.with-act:first-child { border-top: 0; }
 .rows > li.with-act > .row, .rows > li.with-act > details > .row { border-top: 0; }
 .rows > li.with-act > .btn { margin: 10px 16px 0 0; }
+.rows > li.with-act > .act-menu { margin: 10px 16px 0 0; }
+.act-menu { position: relative; }
+.act-menu .chev { margin-top: 0; transform: rotate(90deg); }
+.act-menu [aria-expanded="true"] .chev { transform: rotate(-90deg); }
+.act-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 160px; display: grid; padding: 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
+.menu-item { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: var(--fg);
+  font: 13px/1.4 var(--font); text-align: left; cursor: pointer; white-space: nowrap; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--hover); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
 .dialog-error { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-border); border-radius: 6px; background: var(--danger-subtle); color: var(--fg); }
 .check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--fg); font-weight: 600; cursor: pointer; }
@@ -671,6 +680,30 @@ document.addEventListener("click", (e) => {
   e.stopPropagation();
   ACTIONS[el.dataset.act](el);
 });
+// Rows keep their actions behind one button so the history reads as a list, not a column of buttons.
+// The open menu is remembered by id because every pushed state redraws the tab.
+let openMenu = null;
+const actMenu = (id, items, label) => `<div class="act-menu"><button class="btn btn-sm" type="button" data-menu="${esc(id)}"
+  aria-haspopup="menu" aria-expanded="${openMenu === id}" aria-label="${esc(label)}">Actions ${ui("chevron", "chev")}</button>${
+  openMenu === id ? `<div class="menu" role="menu">${items}</div>` : ""}</div>`;
+function setMenu(id) {
+  if (openMenu === id) return;
+  openMenu = id;
+  render();
+  if (id) document.querySelector(`[data-menu="${CSS.escape(id)}"] + .menu .menu-item`)?.focus();
+}
+document.addEventListener("click", (e) => {
+  const toggle = e.target.closest("[data-menu]");
+  if (toggle) setMenu(openMenu === toggle.dataset.menu ? null : toggle.dataset.menu);
+  else if (openMenu && !e.target.closest(".menu")) setMenu(null);
+  else if (openMenu && e.target.closest(".menu-item")) setMenu(null);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !openMenu) return;
+  const id = openMenu;
+  setMenu(null);
+  document.querySelector(`[data-menu="${CSS.escape(id)}"]`)?.focus();
+});
 const actBtn = (act, label, attrs = "", cls = "btn btn-sm") => `<button class="${cls}" type="button" data-act="${act}" ${attrs}>${esc(label)}</button>`;
 
 const allWarnings = () => [...((state && state.warnings) || []), ...((state && state.ci_board && state.ci_board.warnings) || [])]
@@ -937,7 +970,8 @@ function renderServers() {
       d.result === "seen" ? "version changed" : esc(d.by || "")}`;
     const side = `<span class="row-side"><span>${ui("calendar")}${ago(d.at)}</span>${d.duration_secs != null ? `<span>${ui("stopwatch")}${dur(d.duration_secs)}</span>` : ""}</span>`;
     const redeploy = canAct() && FULL_SHA.test(d.sha || "")
-      ? actBtn("deploy-test", "Deploy to test", `data-sha="${esc(d.sha)}" aria-label="Deploy ${esc(d.short)} to the test server"`) : "";
+      ? actMenu(`deploy-${id}`, actBtn("deploy-test", "Deploy to test", `role="menuitem" data-sha="${esc(d.sha)}"`, "menu-item"),
+        `Actions for ${d.short || "this version"}`) : "";
     const li = redeploy ? '<li class="with-act"' : "<li";
     if (!d.steps || !d.steps.length) {
       return `${li} id="${id}"><div class="row static"><span></span>${st(k, k === "info" ? "info" : undefined)}<span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</div>${redeploy}</li>`;

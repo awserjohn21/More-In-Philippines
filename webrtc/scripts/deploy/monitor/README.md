@@ -123,7 +123,7 @@ writable way out is the buttons' request folder, below.
   start, and only started jobs can be stopped: a Cancel pressed then shows
   "waits for the jobs to start", and the monitor sends it again as they do
   (it forgets this on restart).
-- **Deploy to test**, on `main` and on every commit in the version history:
+- **Deploy to test**, on `main` and in every version history row's **Actions** menu:
   builds that commit and rolls it out as the auto deploy does. An older commit
   takes the test server back until the next new commit on `main`. It refuses
   a commit without green CI unless "Deploy even if CI isn't green" is ticked
