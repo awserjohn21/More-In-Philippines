@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-10, after `db/migrations/133_live_app_events.sql`.
+2026-11-11, after `db/migrations/134_drop_host_org_directory_state.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -29,7 +29,6 @@ decides "maintainer" at startup: `AUTODRAFTER_SECRET` set means maintainer insta
 | Category | Table | Evidence | Safe to leave out of the distributed schema? |
 |---|---|---|---|
 | Maintainer-only | `host_organizations` | The registry worker (`start_host_registry_worker`) and the whole `/api/host/registry/*` scope run only when `AUTODRAFTER_SECRET` is set; elsewhere the scope answers 404. Migration 109 calls it "maintainer instance only". | **Not yet.** The public route `GET /api/host_organizations` is not behind that guard. It runs `SELECT ... FROM host_organizations` on every instance, so without the table it would fail with an error. Guard that route first (404 or an empty list when not maintainer), then exclude the table. |
-| Retired, no owner | `host_org_directory_state` | Migration 109: "left in place and no longer written: dropping it is a later migration". No Rust code references it. It served the old design where each Host signed its own kind-30778 entry with the maintainer key. | **Yes.** It also has a `KEEP_INSERTS` seed row in `scripts/make-schema.py` that goes with it. A migration that drops it is the clean fix for existing databases. |
 | Maintainer-deployed, not code-gated | `app_download_links` | Rate-limit ledger for the signed Android APK link (`GET /api/app/android`). The code runs on every instance, but it only issues links where the `R2_*` settings point at the maintainer's private bucket (default `moreinlaw-downloads`). With them unset it logs a warning and gives no link. | **Judgment call.** Nothing breaks on a Host without it: the handler would fail to count and, per its code, refuse to give a link. Confirm with the maintainer whether Hosts are meant to distribute the APK themselves before excluding it. |
 
 Everything else is per-instance and stays in the distributed schema. That includes
@@ -536,29 +535,24 @@ icon/logo), editable by the Host from the dashboard.
 > Host-only: the `branding` dashboard tab is Host-only in the code-defined eligibility ceiling,
 > with deliberately no `persona_tab_permissions` row.
 
-## **`host_group_roster_state`** / **`host_org_directory_state`** — singleton bookkeeping for the
-Host's two published Nostr directory events: the NIP-51 kind-30000 group roster (which accounts
-this Host vouches for) and the kind-30778 maintainer-signed Global Server Directory entry (that
-this Host is itself legitimate).
+## **`host_group_roster_state`** — singleton bookkeeping for the Host's published NIP-51
+kind-30000 group roster (which accounts this Host vouches for).
 
-| Table | Column | Type | Nullable | Default |
-|---|---|---|---|---|
-| host_group_roster_state | id | smallint | NOT NULL | 1 |
-| | last_event_id | text | | |
-| | last_published_at | timestamptz | | |
-| | member_count | integer | NOT NULL | 0 |
-| | updated_by_user_id | integer | | |
-| host_org_directory_state | id | smallint | NOT NULL | 1 |
-| | last_event_id | text | | |
-| | last_published_at | timestamptz | | |
-| | updated_by_user_id | integer | | |
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | smallint | NOT NULL | 1 |
+| last_event_id | text | | |
+| last_published_at | timestamptz | | |
+| member_count | integer | NOT NULL | 0 |
+| updated_by_user_id | integer | | |
 
-- Both: PRIMARY KEY (id); CHECK (id = 1) — singleton row
-- Both: FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
+- PRIMARY KEY (id); CHECK (id = 1) — singleton row
+- FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
-> Note: these hold no event *content* — the name, slug and URL that go into the published event
-> come from Host configuration. Only what was last published, and when, is stored, so a
-> republish can tell whether it would be a no-op.
+> Note: it holds no event *content*; the roster comes from the accounts table. Only what was last
+> published, and when, is stored, so a republish can tell whether it would be a no-op. Its old
+> twin `host_org_directory_state` was dropped by migration 134: since 109 the maintainer instance
+> records each organization's directory entry in `host_organizations`.
 
 ## **`service_status_samples`** — one health probe result per component, backing the public status page.
 

@@ -7073,3 +7073,7 @@ CREATE TRIGGER trg_referrals_app_event_update
     AFTER UPDATE ON public.referrals
     FOR EACH ROW WHEN (OLD.* IS DISTINCT FROM NEW.*)
     EXECUTE FUNCTION public.trg_fn_activity_app_event('referring_lawyer_id', 'referred_to_lawyer_id');
+
+-- Mirror of db/migrations/134_drop_host_org_directory_state.sql. Retired by 109: nothing reads
+-- or writes it.
+DROP TABLE IF EXISTS public.host_org_directory_state;
