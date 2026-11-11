@@ -1,13 +1,12 @@
 # Deploy monitor
 
 A page on the mini PC (`serverlan`) that shows where a deploy stands, what
-each server runs and how healthy it is, and what ngit-ci is running for
+each server runs, and what ngit-ci is running for
 MoreInLaw - Online and Offline: **http://serverlan.local:8787**. A maintainer
 can also cancel CI runs and deploy to the test server from it (see
 [Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
-CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
-servers' health checks with 90 days of history at `/api/health`, and the connection checked again
+CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and the connection checked again
 now at `/api/connection/live` (at most every 30 seconds, however often asked).
 `POST /api/connection/recheck/relays` and `POST /api/connection/recheck/speed`
 back the Connection tab's two buttons: a relay check at once (refused with a
@@ -18,9 +17,9 @@ The page is live: it holds `/api/stream` open and redraws on every change,
 with no refresh. CI follows the relays as events arrive; the deploy sources
 are checked every 10 seconds.
 
-Five tabs sit in a sidebar (across the top on a phone, as icons below 480px),
+Four tabs sit in a sidebar (across the top on a phone, as icons below 480px),
 each with its status beside it. Links open a tab (`#overview`, `#servers`,
-`#health`, `#ci`, `#ci-online`, `#ci-offline`, `#connection`) or a CI run (`#run-` and the run's first 8 hex
+`#ci`, `#ci-online`, `#ci-offline`, `#connection`) or a CI run (`#run-` and the run's first 8 hex
 characters). Night mode, at the foot of the sidebar, switches between Auto (the
 device's setting), Light and Dark, remembered per browser. The finer facts
 (check interval, typical times, coordinator heartbeat, audit log) sit behind
@@ -36,11 +35,6 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   the one before it is. Below, the version history: a test deploy opens to its
   steps (cloning and checking CI, building, pushing, copying,
   backup/migrate/roll) with each one's start and length.
-- **Health**: each server's health-check parts (API and sign-in, video
-  consultations, chat attachments, Nostr relays) with response time, uptime,
-  the server's reason when one is not up, and 90 days of history. A day turns
-  red at 1% of its checks down and yellow at 5% not up: a deploy's restart
-  fails a few of a part's ~400 daily checks, which is not an outage.
 - **CI**, laid out like GitHub Actions: runs of the last two days, filterable
   by repository, with status, title, commit, author, branch, age and length,
   one line for the two runners, and the queue in start order with each run's
@@ -108,7 +102,7 @@ localhost, so not over plain `http://serverlan.local`).
 | Deploys made with the Deploy button | the same journal, for `autodeploy-manual.service` |
 | Who asked to cancel a run | the monitor's memory of each signed Cancel, lost on restart |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
-| Health | each server's public `/backend/api/status`: its parts and their 90 days |
+| A server not up | its public `/backend/api/status`; anything but "up" raises an Overview notice |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
 | Internet speed | `curl` against `SPEEDTEST_DOWN_URL`/`SPEEDTEST_UP_URL` (Cloudflare's speed test by default), kept 30 days in `/data/connection.json` |
 | Relay, git server and registry speed | `curl` of each relay's NIP-11 document, each git server's `info/refs` and the registry's `/v2/`, same file |

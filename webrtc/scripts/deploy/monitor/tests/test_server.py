@@ -72,9 +72,6 @@ class FakeMonitor:
     def job_steps(self, run, job):
         return [{"name": "Install", "state": "success", "secs": 1.0, "lines": ["ok"]}] if (run, job) == ("r1", "build") else None
 
-    def health(self):
-        return {"test": [{"key": "api"}], "production": None}
-
     def connection_live(self):
         return {"paths": {"ci": ["down"], "deploy": ["up"]}, "live_at": "2026-11-11T09:00:00+08:00"}
 
@@ -120,8 +117,10 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.get_json("/api/job-log?run=r1&job=nope"), {"steps": None})
         self.assertEqual(self.get_json("/api/job-log"), {"steps": None})
 
-    def test_health_returns_both_servers_parts(self):
-        self.assertEqual(self.get_json("/api/health"), {"test": [{"key": "api"}], "production": None})
+    def test_the_health_endpoint_is_gone(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_json("/api/health")
+        self.assertEqual(e.exception.code, 404)
 
     def test_the_seven_day_connection_series_is_gone(self):
         with self.assertRaises(urllib.error.HTTPError) as e:

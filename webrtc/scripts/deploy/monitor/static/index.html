@@ -10,7 +10,7 @@
 try { const t = localStorage.getItem("deploy-monitor-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
 </script>
 <style>
-/* Sidebar of five tabs beside one column; GitHub's Primer palette, where colour only ever means status. */
+/* Sidebar of four tabs beside one column; GitHub's Primer palette, where colour only ever means status. */
 :root {
   color-scheme: light;
   --bg: #ffffff; --bg-subtle: #f6f8fa; --hover: #eff2f5; --selected: #e7ebef; --border: #d1d9e0; --border-muted: #e5e9ed;
@@ -145,13 +145,6 @@ button { font: inherit; color: inherit; }
 .tile-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 
-.strip { display: flex; gap: 2px; height: 28px; }
-.strip i { flex: 1 1 0; min-width: 2px; border-radius: 2px; background: var(--bar-none); }
-.strip.thin { height: 20px; gap: 1px; }
-.strip i.d-up { background: var(--success-em); }
-.strip i.d-degraded { background: var(--attention-em); }
-.strip i.d-down { background: var(--danger-em); }
-.strip i:hover { opacity: .7; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
 .row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 16px;
@@ -177,13 +170,6 @@ a.row:hover .row-title { color: var(--accent); }
 .stage-meta li { display: flex; align-items: center; gap: 6px; }
 .server-sum { padding: 12px 16px; border-bottom: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 13px; }
 .server-sum b { color: var(--fg); font-weight: 600; }
-.parts { list-style: none; margin: 0; padding: 4px 16px 12px; display: grid; }
-.part { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border-muted); }
-.part:first-child { border-top: 0; }
-.part-head { display: flex; align-items: center; gap: 8px; }
-.part-name { flex: 1; min-width: 0; font-weight: 600; }
-.part-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
-.part-detail { font-size: 12px; color: var(--fg-muted); }
 .empty { padding: 24px 16px; text-align: center; color: var(--fg-muted); }
 
 details.deploy > summary { list-style: none; cursor: pointer; grid-template-columns: 16px 16px minmax(0, 1fr) auto; }
@@ -350,7 +336,7 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
   html { scroll-padding-top: 110px; }
   .content { padding-block: 16px 40px; }
 }
-/* Five labelled tabs do not fit a phone; the icons carry each tab's name and status as its title. */
+/* Four labelled tabs do not fit a phone; the icons carry each tab's name and status as its title. */
 @media (max-width: 480px) {
   .nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
@@ -371,7 +357,6 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
     <nav class="nav" aria-label="Tabs">
       <a href="#overview" data-tab="overview"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="1.75" width="5" height="5" rx="1"/><rect x="9.25" y="1.75" width="5" height="5" rx="1"/><rect x="1.75" y="9.25" width="5" height="5" rx="1"/><rect x="9.25" y="9.25" width="5" height="5" rx="1"/></svg><span class="nav-label">Overview</span><span class="nav-note"></span></a>
       <a href="#servers" data-tab="servers"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="2" width="12.5" height="5" rx="1.2"/><rect x="1.75" y="9" width="12.5" height="5" rx="1.2"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg><span class="nav-label">Servers</span><span class="nav-note"></span></a>
-      <a href="#health" data-tab="health"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h2.5l1.5-3 2.5 6 2-4 1 1h3.5"/></svg><span class="nav-label">Health</span><span class="nav-note"></span></a>
       <a href="#ci" data-tab="ci"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M6.6 5.6v4.8L10.3 8Z"/></svg><span class="nav-label">CI</span><span class="nav-note"></span></a>
       <a href="#connection" data-tab="connection"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 6a9.5 9.5 0 0 1 13 0M3.75 8.75a6.25 6.25 0 0 1 8.5 0M6 11.5a3 3 0 0 1 4 0"/><path d="M8 13.75h.01"/></svg><span class="nav-label">Connection</span><span class="nav-note"></span></a>
     </nav>
@@ -389,7 +374,6 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
     <div class="column">
       <section class="view" id="view-overview" aria-label="Overview"><h1 class="page-title">Overview</h1><div class="flash k-neutral"><div class="flash-body"><h2>Connecting to the monitor…</h2></div></div></section>
       <section class="view" id="view-servers" aria-label="Servers" hidden></section>
-      <section class="view" id="view-health" aria-label="Health" hidden></section>
       <section class="view" id="view-ci" aria-label="CI" hidden></section>
       <section class="view" id="view-run" aria-label="CI run" hidden></section>
       <section class="view" id="view-connection" aria-label="Connection" hidden></section>
@@ -485,7 +469,7 @@ const PIPE = {
 const PIPE_SHORT = {deploying: "Deploying", retrying: "Retrying", "waiting-ci": "Waiting", "waiting-check": "Waiting", idle: "All good", stuck: "Stuck",
   "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", unreachable: "No answer", held: "Set by hand"};
 
-// Servers and Overview show what a server runs; how well it runs belongs to the Health tab.
+// Servers and Overview show what a server runs; a server reporting itself not up raises an Overview notice.
 function serverKind(s) {
   if (!s) return "neutral";
   return s.status.level === "error" ? "failure" : s.status.key === "deploying" ? "info" : s.status.level === "warn" ? "warning" : "success";
@@ -495,56 +479,6 @@ function serverWord(s) {
   if (s.status.key === "deploying") return "Deploying";
   return s.status.level === "warn" ? s.status.label : "Live";
 }
-function healthKind(s) {
-  if (!s || s.status.level === "error") return "failure";
-  return s.health === "up" ? "success" : s.health === "down" ? "failure" : s.health ? "warning" : "neutral";
-}
-function healthWord(s) {
-  if (s.status.level === "error") return "Not answering";
-  return s.health ? s.health[0].toUpperCase() + s.health.slice(1) : "Unknown";
-}
-const PART_KIND = {up: "success", degraded: "warning", down: "failure"};
-
-// A part runs ~400 checks a day, and a deploy's restart fails a few of them. Colouring a day
-// by any failed check painted almost every day red, so a day turns red at 1% down and yellow
-// at 5% not up; the tooltip still gives the counts.
-const KIND_RANK = {none: 0, up: 1, degraded: 2, down: 3};
-function partDayKind(d) {
-  const all = d.up + d.degraded + d.down;
-  if (!all) return "none";
-  if (d.down / all >= .01) return "down";
-  return (d.degraded + d.down) / all >= .05 ? "degraded" : "up";
-}
-function serverDays(s, n) {
-  const comps = (s && s.components) || [];
-  if (!comps.length) return [];
-  const len = Math.min(...comps.map((c) => (c.days || []).length));
-  const out = [];
-  for (let i = Math.max(0, len - n); i < len; i++) {
-    const d = {date: comps[0].days[i].date, up: 0, degraded: 0, down: 0, kind: "none"};
-    for (const c of comps) {
-      const cd = c.days[i], k = partDayKind(cd);
-      d.up += cd.up; d.degraded += cd.degraded; d.down += cd.down;
-      if (KIND_RANK[k] > KIND_RANK[d.kind]) d.kind = k;
-    }
-    out.push(d);
-  }
-  return out;
-}
-const dayKind = (d) => d.kind || partDayKind(d);
-function dayText(d) {
-  const date = new Date(d.date + "T12:00:00").toLocaleDateString([], {month: "short", day: "numeric"});
-  if (!d.up && !d.degraded && !d.down) return `${date}: no checks`;
-  if (!d.down && !d.degraded) return `${date}: no problems`;
-  return `${date}: ${[d.degraded && `${d.degraded} degraded`, d.down && `${d.down} down`].filter(Boolean).join(", ")} checks`;
-}
-function uptimeOf(days) {
-  let ok = 0, all = 0;
-  for (const d of days) { ok += d.up + d.degraded; all += d.up + d.degraded + d.down; }
-  return all ? `${(Math.floor(ok / all * 10000) / 100).toFixed(2)}% up` : "no checks yet";
-}
-const strip = (days, label, thin) => `<div class="strip${thin ? " thin" : ""}" role="img" aria-label="${esc(label)}">${
-  days.map((d) => `<i class="d-${dayKind(d)}" title="${esc(dayText(d))}"></i>`).join("")}</div>`;
 
 function allRuns() {
   const b = state && state.ci_board;
@@ -802,38 +736,6 @@ function renderOverview() {
   if (more) more.onclick = () => { noticeOpen = !noticeOpen; renderOverview(); };
 }
 
-// The 90 days of each part come from /api/health, fetched only while this tab is open.
-let healthData = null, healthTimer = null;
-async function loadHealth() {
-  try {
-    const res = await fetch("api/health", {cache: "no-store"});
-    healthData = await res.json();
-  } catch (e) { /* keep the last answer */ }
-  if (view === "health") renderHealth();
-}
-function healthCard(env, name) {
-  const s = state.servers[env], k = healthKind(s);
-  const comps = s.status.level === "error" ? [] : (healthData && healthData[env]) || s.components || [];
-  const parts = comps.map((c) => {
-    const pk = PART_KIND[c.status] || "neutral";
-    const days = (c.days || []).slice(-90);
-    return `<li class="part"><div class="part-head">${st(pk)}<span class="part-name">${esc(c.name)}</span>
-        <span class="part-meta">${c.latencyMs != null ? `${c.latencyMs} ms · ` : ""}${c.uptimePercent != null ? `${c.uptimePercent}% up` : ""}</span></div>
-      ${c.detail ? `<div class="part-detail">${esc(c.detail)}</div>` : ""}
-      ${days.length ? strip(days, `${c.name}, last 90 days`, true) : ""}</li>`;
-  }).join("");
-  const days = serverDays({components: comps}, 90);
-  return `<section class="box"><div class="box-head"><span style="display:flex;align-items:center;gap:8px">${st(k)}
-      <a href="${esc(s.url)}" target="_blank" rel="noopener" style="color:inherit">${name}</a></span><span class="label k-${k}">${esc(healthWord(s))}</span></div>
-    ${days.length ? `<div class="server-sum">${uptimeOf(days)} over 90 days</div>` : ""}
-    ${parts ? `<ul class="parts">${parts}</ul><div class="box-foot"><span>90 days ago</span><span>Today</span></div>`
-      : `<div class="empty">${s.status.level === "error" ? `Not answering${s.error ? `: ${esc(s.error)}` : ""}.` : "No health checks to show."}</div>`}</section>`;
-}
-function renderHealth() {
-  const el = $("view-health");
-  if (!state || !state.servers) { el.innerHTML = `<h1 class="page-title">Health</h1><div class="box empty">Reading the servers…</div>`; return; }
-  el.innerHTML = `<h1 class="page-title">Health</h1><div class="grid2">${healthCard("test", "Test server")}${healthCard("production", "Production")}</div>`;
-}
 
 
 // The mini PC's line is the CI coordinator's line: both run there.
@@ -1195,12 +1097,10 @@ function renderNav() {
   set("overview", p ? (PIPE[p.state] || ["info"])[0] : null, p ? PIPE_SHORT[p.state] || p.state : "");
   if (state && state.servers) {
     const sv = [state.servers.test, state.servers.production];
-    const kinds = sv.map(serverKind), health = sv.map(healthKind);
+    const kinds = sv.map(serverKind);
     set("servers", kinds.includes("failure") ? "failure" : kinds.includes("info") ? "info" : "success",
       kinds.includes("failure") ? "not answering" : kinds.includes("info") ? "deploying" : "live");
-    const bad = health.filter((k) => k === "warning" || k === "failure").length;
-    set("health", health.includes("failure") ? "failure" : bad ? "warning" : "success", bad ? `${bad} not up` : "all up");
-  } else { set("servers", null, ""); set("health", null, ""); }
+  } else set("servers", null, "");
   const b = state && state.ci_board;
   if (b && b.runners) {
     const red = b.mains.some((m) => runKind(m.state) === "failure"), busy = b.runners.filter((s) => s.run).length;
@@ -1245,7 +1145,6 @@ function render() {
   renderNav();
   if (view === "overview") renderOverview();
   else if (view === "servers") renderServers();
-  else if (view === "health") renderHealth();
   else if (view === "ci") renderCi();
   else if (view === "connection") renderConnection();
   else renderRun();
@@ -1258,15 +1157,12 @@ function route() {
   const before = view;
   // "#deploy" is the old page's deploy tab; links to it still land on the versions.
   if (h === "servers" || h === "deploy" || h.startsWith("deploy-")) view = "servers";
-  else if (h === "health") view = "health";
   else if (h === "connection") view = "connection";
   else if (h === "ci" || h === "ci-online" || h === "ci-offline") { view = "ci"; ciFilter = h === "ci-online" ? "Online" : h === "ci-offline" ? "Offline" : "all"; }
   else if (h.startsWith("run-")) { view = "run"; runKey = h.slice(4); }
   else view = "overview";
-  for (const v of ["overview", "servers", "health", "ci", "run", "connection"]) $(`view-${v}`).hidden = v !== view;
-  clearInterval(healthTimer);
+  for (const v of ["overview", "servers", "ci", "run", "connection"]) $(`view-${v}`).hidden = v !== view;
   clearInterval(liveTimer);
-  if (view === "health") { loadHealth(); healthTimer = setInterval(loadHealth, 60000); }
   if (view === "connection") {
     loadLive(); liveTimer = setInterval(loadLive, ((state && state.connection && state.connection.live_every) || 30) * 1000);
   }

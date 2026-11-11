@@ -1,7 +1,7 @@
 """Polls every source on a timer, follows CI on the relays, and serves the page,
 /api/state and /api/stream (the same state, pushed as Server-Sent Events), and on
-request a CI job's log split into steps (/api/job-log), the servers' 90 days of
-health checks (/api/health), kept out of the pushed state for its size."""
+request a CI job's log split into steps (/api/job-log), kept out of the pushed
+state for its size."""
 
 import json
 import logging
@@ -179,7 +179,6 @@ class Monitor:
         # Both replaced whole, never changed in place: the board thread reads them.
         self.renames, self.maintainers = {}, {}
         self.act_logs = ActLogs(cfg.act_logs)
-        self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
         self.stream = RelayStream(self.stream_command, self.on_ci_event)
@@ -241,9 +240,6 @@ class Monitor:
             return None
         log = self.board.job_log(run_id, job) or self.act_logs.job_log(run_id, job)
         return parse_act_log(log) if log else None
-
-    def health(self):
-        return self.health_parts
 
     def connection_live(self):
         self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
@@ -389,7 +385,6 @@ class Monitor:
         servers = {"test": sources.read_server(cfg.test_url), "production": sources.read_server(cfg.prod_url)}
         for name, srv in servers.items():
             self.history.observe_server(name, srv["version"], now)
-        self.health_parts = {name: srv["components"] for name, srv in servers.items()}
 
         try:
             self.head = self.repo.head() or self.head
@@ -526,8 +521,6 @@ def handler_for(monitor):
                 q = parse_qs(self.path.partition("?")[2])
                 steps = monitor.job_steps((q.get("run") or [None])[0], (q.get("job") or [None])[0])
                 self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
-            elif path == "/api/health":
-                self.send(200, json.dumps(monitor.health()).encode(), "application/json")
             elif path == "/api/connection/live":
                 self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
             elif path == "/healthz":
