@@ -835,6 +835,7 @@ pub async fn check_onchain_payment(
                     platform_fee,
                     lawyer_amount,
                     is_settled,
+                    status.paid_via,
                 )
                 .await;
 

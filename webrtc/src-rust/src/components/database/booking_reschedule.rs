@@ -653,14 +653,17 @@ pub async fn list_owed_refunds(
 
     let rows = sqlx::query_as!(
         OwedRefund,
-        r#"SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status,
+        r#"SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status, rr.original_rail,
                   rr.destination_lnaddr, rr.verification_method, rr.refund_bolt11,
+                  rr.refund_destination,
+                  (rr.source_onchain_payment_id IS NOT NULL) AS "relayed!",
                   s.start_time AS "start_time?"
            FROM public.refund_requests rr
            JOIN public.users c ON c.id = rr.client_id
            LEFT JOIN public.lawyer_time_slots s ON s.id = rr.slot_id
            WHERE rr.lawyer_id = $1 AND c.npub = $2
-             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment')
+             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
+                               'needs_client_destination', 'awaiting_original_confirmation')
            ORDER BY s.start_time DESC NULLS LAST, rr.id DESC"#,
         lawyer_id,
         client_npub.into_inner()

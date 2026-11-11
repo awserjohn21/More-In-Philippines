@@ -215,7 +215,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `132` | dev4 | Taken: `132_chat_gates.sql` exists on `origin/dev4` (seen 2026-11-10); not yet recorded here by its branch. |
 | `133` | dev6 | `133_live_app_events.sql` — function `notify_app_event` and `AFTER` row triggers on `lawyer_time_slots`, `booking_reschedule_requests`, `refund_requests`, `notifications`, `probono_requests`, `screening_submissions` and `referrals` that `pg_notify('app_events', …)` naming the affected users; the backend forwards them over SSE (`GET /api/events`) so booking screens and bells update live. Additive only. |
 
-Next free number: **134**.
+| `134` | dev7 | `134_refund_mark_paid.sql` — `btcpay_onchain_payments.paid_via` (`onchain`/`lightning`, backfilled `onchain` for watched rows); `refund_requests.refund_destination` (what the client pasted, unparsed); `rr_status_check` gains `needs_client_destination`, `awaiting_original_confirmation` (full list rewritten). The lawyer pays the refund and says it was sent, which settles it; the app does not verify these refunds. Additive only. |
+
+Next free number: **135**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

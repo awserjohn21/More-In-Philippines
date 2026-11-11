@@ -96,6 +96,53 @@ server.
 The check on save (`POST /probe-btcpay`) answers `{reachable, onchain, lightning}` so the
 Wallet page can show what the store takes.
 
+## Refunds
+
+XBTPay cannot send, so every refund is paid by the lawyer from their own wallet or node, and
+MoreInLaw only keeps the record. How much is owed and how the client paid are snapshotted in
+`refund_requests` when a paid booking is cancelled (`services/refunds.rs`); `paid_via` on the
+payment row (migration 134) says whether an XBTPay invoice was paid on-chain or over Lightning.
+
+| How the client paid | What the client gives | How it is settled |
+|---|---|---|
+| Old Lightning invoice (`invoices` row) | nothing: their Lightning address on file | the lawyer pays a minted invoice; MoreInLaw verifies it (LUD-21, zap receipt or preimage) |
+| XBTPay on-chain, or a static address | an XBT address, pasted | the lawyer pays it and says it was sent; that closes the refund |
+| XBTPay Lightning | a Lightning invoice for the full amount, pasted | same |
+
+For the two pasted rails MoreInLaw is a messenger, not a referee: it stores the destination exactly
+as typed (no parsing, so an XBT invoice needs no decoder), tells the lawyer the client asked for the
+refund, and closes the refund when the lawyer says it was sent. It never looks at the chain or the
+invoice and asks the client nothing afterwards. A lawyer who says "sent" without paying, or a client
+who pastes a wrong address, is a matter for the two of them in chat. Accepted while nothing real is
+being paid; a verified flow is a later change.
+
+Routes, main backend, bearer auth. Each answers the refund as it now stands:
+`{ id, slot_id, status, original_rail, amount_sats, refund_destination, settled_at, relayed }`.
+`relayed` is true for the two pasted rails and false for the old Lightning rail (both can have
+`original_rail = lightning`).
+
+- `POST /db_api/refund/{id}/destination` `{ destination }` — the row's client. Allowed while
+  `needs_client_destination`, `pending` or `awaiting_original_confirmation`; afterwards 409
+  `REFUND_DESTINATION_LOCKED`. Empty, over 512 characters or containing whitespace: 400
+  `INVALID_DESTINATION`. The lawyer gets `refund_requested`.
+- `POST /db_api/refund/{id}/mark-paid` — the row's lawyer, approved. Allowed only in `pending`
+  with a destination; otherwise 409 `REFUND_NOT_PAYABLE` with `details.status`. Sets `settled`
+  and `settled_at`. The client gets `refund_settled`, the same notification the old rail sends.
+- `GET /db_api/refunds/for-booking/{slot_id}` — an approved lawyer, for one of their own
+  bookings; any rail. 404 when the booking has no refund.
+- A refund on the old Lightning rail answers 422 `REFUND_WRONG_RAIL` on the two POST routes; the
+  paywall's `POST /refund/{id}/mint` answers the same for the pasted rails.
+
+Statuses: `needs_client_destination` → `pending` → `settled`. A booking cancelled while its
+static-address payment was seen but not confirmed opens the refund as
+`awaiting_original_confirmation`; the watcher moves it on when the payment confirms and cancels it
+if the payment request expires unpaid. The amount is the full payment; the lawyer pays the fee.
+An XBTPay booking cancelled before XBTPay reported it paid gets no refund row.
+
+The refund UI (the client's destination form and progress steps, the lawyer's "I have sent it"
+button, and `refund_requested` in the lawyer's bell) is a follow-up. Until it lands, the lawyer's
+Refund dialog in Messages still tries to mint for these refunds and is refused.
+
 ## Security review (2026-11)
 
 Our integration:
