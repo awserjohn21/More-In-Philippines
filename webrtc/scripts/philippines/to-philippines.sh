@@ -68,7 +68,8 @@ git -C "$ph" read-tree -u --reset FETCH_HEAD
 while IFS= read -r path || [[ -n "$path" ]]; do
   [[ -z "$path" || "$path" == \#* ]] && continue
   [[ -e "$ph/$path" ]] || die "strip/delete.txt names $path, which $rev does not have: refresh the strip"
-  git -C "$ph" rm -q -- "$path"
+  # -f: after the read-tree every file is staged against PH's main, and plain rm refuses that.
+  git -C "$ph" rm -q -f -- "$path"
 done <"$HERE/strip/delete.txt"
 git -C "$ph" apply --index --3way "$HERE/strip/online-to-ph.patch" \
   || die "the strip patch no longer applies to $rev: refresh strip/online-to-ph.patch"
