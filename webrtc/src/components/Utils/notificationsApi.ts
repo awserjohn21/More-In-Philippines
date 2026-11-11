@@ -30,6 +30,7 @@ export const NOTIFICATION_TYPES = [
   'referral_declined',
   'payment_received',
   'room_knock',
+  'probono_requested',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

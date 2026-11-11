@@ -60,6 +60,8 @@ pub enum NotifType {
     /// A client knocked on the lawyer's video room while nobody was in it, so the lawyer
     /// hears of them wherever they are in the app.
     RoomKnock,
+    /// A client sent a pro bono request; sent to the lawyer it was sent to, who had no other sign.
+    ProBonoRequested,
 }
 
 impl NotifType {
@@ -84,6 +86,7 @@ impl NotifType {
             Self::ReferralAccepted => "referral_accepted",
             Self::ReferralDeclined => "referral_declined",
             Self::RoomKnock => "room_knock",
+            Self::ProBonoRequested => "probono_requested",
         }
     }
 
@@ -110,6 +113,7 @@ impl NotifType {
             Self::ReferralAccepted => "Referral accepted",
             Self::ReferralDeclined => "Referral declined",
             Self::RoomKnock => "A client is waiting in your room",
+            Self::ProBonoRequested => "New pro bono request",
         }
     }
 }
@@ -157,4 +161,15 @@ where
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NotifType;
+
+    // Wire contract: the MoreInLaw app's bell and the website's notification list switch on it.
+    #[test]
+    fn a_pro_bono_request_is_probono_requested() {
+        assert_eq!(NotifType::ProBonoRequested.as_str(), "probono_requested");
+    }
 }
