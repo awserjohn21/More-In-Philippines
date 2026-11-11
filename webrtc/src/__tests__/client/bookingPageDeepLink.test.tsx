@@ -106,9 +106,9 @@ function mockEndpoints(lawyers: { id: number; npub: string }[]) {
 }
 
 /** Renders at /book/3 with whatever `location.state` the caller would have passed. */
-function renderAt(state: unknown) {
+function renderAt(state: unknown, search = '') {
   return render(
-    <MemoryRouter initialEntries={[{ pathname: '/book/3', state }]}>
+    <MemoryRouter initialEntries={[{ pathname: '/book/3', search, state }]}>
       <Routes>
         <Route path="/book/:lawyerId" element={<BookingPage />} />
       </Routes>
@@ -140,6 +140,24 @@ describe('BookingPage reached without a lawyer in location.state', () => {
 
     expect(await screen.findByText(/Pro bono approved/)).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith('/probono/codes', { params: { lawyer_id: 3 } });
+  });
+
+  it("applies the reserved code from the approval's chat link, which carries no router state", async () => {
+    mockEndpoints([{ id: 3, npub: 'npub1atty' }]);
+
+    renderAt(undefined, '?probono=1');
+
+    expect(await screen.findByText(/Pro bono approved/)).toBeInTheDocument();
+    expect(mockedApi.get).toHaveBeenCalledWith('/probono/codes', { params: { lawyer_id: 3 } });
+  });
+
+  it('looks up no code for a plain link', async () => {
+    mockEndpoints([{ id: 3, npub: 'npub1atty' }]);
+
+    renderAt(undefined);
+
+    expect((await screen.findAllByText('Atty. Reyes')).length).toBeGreaterThan(0);
+    expect(mockedApi.get).not.toHaveBeenCalledWith('/probono/codes', expect.anything());
   });
 
   it('resolves the lawyer for a plain shared or reloaded link with no state at all', async () => {

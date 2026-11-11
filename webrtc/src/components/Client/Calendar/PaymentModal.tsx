@@ -1,4 +1,6 @@
-//PaymentModal.tsx
+// Lets a client pay for a consultation with a pro bono code or with Bitcoin, by QR code or
+// checkout. When it fails, the client sees an error instead of the QR, or the slot isn't
+// booked after paying. This runs when the user picks a time and continues to payment.
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import {
@@ -69,6 +71,11 @@ interface PaymentModalProps {
 	 * notification.
 	 */
 	autoProBonoCode?: string | null;
+	/**
+	 * The paywall refused the code at the moment of redeeming it (spent in another tab, say).
+	 * The parent drops its handed-over code so a remount does not try the spent one again.
+	 */
+	onProBonoCodeRefused?: () => void;
 }
 
 interface GenerateResponse {
@@ -191,17 +198,16 @@ export default function PaymentModal({
 	phoneChoice = false,
 	onRequestProBono,
 	autoProBonoCode = null,
+	onProBonoCodeRefused,
 }: PaymentModalProps) {
 	const theme = useTheme();
 	const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
 	// Start on the applying screen when a code was handed to us, so the payment-method choice
 	// never flashes up before being replaced.
 	// PAYMENT_GATE: with payments off a pro bono code is the only route, so skip the choice.
-	const [step, setStep] = useState<PaymentStep>(
-		autoProBonoCode ? 'probono-auto'
-			: !PAYMENTS_ENABLED && lawyerBadged && !phoneChoice ? 'probono-entry'
-				: 'payment-choice',
-	);
+	const normalStep: PaymentStep =
+		!PAYMENTS_ENABLED && lawyerBadged && !phoneChoice ? 'probono-entry' : 'payment-choice';
+	const [step, setStep] = useState<PaymentStep>(autoProBonoCode ? 'probono-auto' : normalStep);
 	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
 	// When a persisted invoice is rehydrated after a reload, its own display fields
 	// (recorded at generation time) take precedence over the live props, since the
@@ -390,10 +396,9 @@ export default function PaymentModal({
     const bookSlotWithMonthlyProBono = async (code: string) => {
         try {
         const bookingId = await bookSlot();
-        confirmedRef.current = true;
 
         // The booking id lets the paywall confirm this booking as it redeems the code.
-        await paywallFetch(`/use-monthly-probono-code`, {
+        const res = await paywallFetch(`/use-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -402,6 +407,21 @@ export default function PaymentModal({
             booking_id: bookingId,
             }),
         });
+
+        // `paywallFetch` is a bare fetch, so a refusal arrives as a response, not a throw. Without
+        // this check a spent code still showed "confirmed" over a booking the paywall had cancelled.
+        // The hold is only a real booking once the paywall accepted the code, hence the late flag.
+        if (!res.ok) {
+            const body = await res.json().catch(() => null) as { error?: string } | null;
+            setErrorMessage(body?.error || "This pro bono code could not be used.");
+            setIsProBono(false);
+            setProBonoCode("");
+            setValidatedCodeId(null);
+            setStep(normalStep);
+            onProBonoCodeRefused?.();
+            return;
+        }
+        confirmedRef.current = true;
 
         setSuccessMessage("Pro bono booking confirmed! Your consultation is scheduled.");
         setStep('success');
@@ -765,6 +785,10 @@ export default function PaymentModal({
                 <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0, textTransform: "none" }}>Change</Button>
             )}
             </Box>
+
+            {step === "payment-choice" && errorMessage && (
+                <Alert severity="error" sx={{ mb: 2, whiteSpace: "pre-line" }}>{errorMessage}</Alert>
+            )}
 
             {/* payment-choice, phone layout */}
             {step === "payment-choice" && phoneChoice && (

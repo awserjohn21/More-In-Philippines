@@ -1,3 +1,7 @@
+//! Lets a Host review, approve, reject, revoke or delete a lawyer's application. It goes wrong as
+//! a missing or wrongly labelled application, or a removed lawyer the phone still treats as
+//! approved. This runs when a Host opens Lawyer onboarding or acts on an application.
+
 use actix_web::{web, HttpRequest, HttpResponse};
 use base64::{engine::general_purpose, Engine as _};
 use sqlx::PgPool;
@@ -1656,6 +1660,9 @@ pub async fn revoke_lawyer_verification(
 
 /// DELETE /api/host/lawyers/{npub}/delete
 ///
+/// Refused (409 `LAWYER_APPROVED`, `APPLICATION_UNDER_REVIEW`) for an approved lawyer and for an
+/// application under review; see `refuse_delete`. Revoke and reject are the ways to remove those.
+///
 /// **Super-Admin-only, enforced inline here rather than by the scope.** The enclosing
 /// `/host/lawyers` scope is wrapped in `require_tab_lawyers`, and `paralegal` sits inside
 /// the `lawyers` eligibility ceiling — so the scope guard alone would let a paralegal delete
@@ -1688,7 +1695,11 @@ pub async fn delete_lawyer(
     let npub = path.into_inner();
 
     let row = sqlx::query!(
-        "SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'",
+        "SELECT u.id, aa.approval_status AS \"approval_status!\",
+                EXISTS (SELECT 1 FROM affidavit_screening_submissions s
+                         WHERE s.lawyer_id = u.id) AS \"has_submission!\"
+           FROM users u JOIN account_approval aa ON aa.user_id = u.id
+          WHERE u.npub = $1 AND u.role = 'lawyer'",
         npub
     )
     .fetch_optional(pool.get_ref())
@@ -1699,11 +1710,30 @@ pub async fn delete_lawyer(
     })?
     .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
 
+    refuse_delete(&row.approval_status, row.has_submission)?;
     check_removal_guards(row.id, claims.user_id)?;
 
     hard_delete_account(pool.get_ref(), row.id, &npub, &claims).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+/// The parts a reviewer may ask a rejected lawyer to change; the phone app resumes at the first.
+const REJECTION_PARTS: [&str; 3] = ["affidavit", "id_card", "details"];
+
+/// Checks the reviewer's parts against `REJECTION_PARTS`, dropping repeats, so the database
+/// constraint is never what refuses them.
+fn rejection_parts(parts: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut kept: Vec<String> = Vec::new();
+    for p in parts {
+        if !REJECTION_PARTS.contains(&p.as_str()) {
+            return Err(ApiError::BadRequest(format!("Unknown part to change: {p}")));
+        }
+        if !kept.contains(p) {
+            kept.push(p.clone());
+        }
+    }
+    Ok(kept)
 }
 
 /// POST /api/host/lawyers/{npub}/reject
@@ -1718,6 +1748,7 @@ pub async fn reject_lawyer(
         .as_deref()
         .and_then(|b| b.feedback.as_deref())
         .unwrap_or("");
+    let parts = rejection_parts(body.as_deref().map_or(&[][..], |b| &b.parts))?;
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "DB error starting transaction");
@@ -1771,6 +1802,17 @@ pub async fn reject_lawyer(
         Some(r) => r.id,
         None => return Err(ApiError::NotFound("User not found".into())),
     };
+    // Runtime query, so the `.sqlx` cache needs no new entry. Every rejection writes it, so an
+    // earlier rejection's parts never show.
+    sqlx::query("UPDATE lawyer_approval_requests SET rejection_parts = $2 WHERE user_id = $1")
+        .bind(user_id)
+        .bind(&parts)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "DB error storing the parts to change");
+            ApiError::Db(e)
+        })?;
 
     let submission_id = match &body {
         Some(b) => b.submission_id,
@@ -1979,6 +2021,28 @@ pub async fn reject_badge_request(
         "status": "ok",
         "message": "Badge request rejected"
     })))
+}
+
+#[cfg(test)]
+mod rejection_parts_tests {
+    use super::*;
+
+    fn owned(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn known_parts_are_kept_once_in_order() {
+        let kept = rejection_parts(&owned(&["id_card", "affidavit", "id_card"])).unwrap();
+        assert_eq!(kept, owned(&["id_card", "affidavit"]));
+        assert!(rejection_parts(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_part_is_refused() {
+        assert!(rejection_parts(&owned(&["affidavit", "selfie"])).is_err());
+        assert!(rejection_parts(&owned(&["Affidavit"])).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -2191,5 +2255,65 @@ mod list_page_tests {
         );
         assert_eq!((counts.needs_review, counts.no_submission), (6, 12));
         assert_eq!(counts.badge_requests, 2);
+    }
+}
+
+/// Only a rejected application, or a pending account that never submitted anything, may be
+/// deleted. An approved lawyer is removed with Revoke, and an application under review is
+/// rejected: a deleted lawyer is re-created as a client by the phone's next sign-in, which would
+/// show an approved lawyer "Your application needs changes" and a pending one a rejection they
+/// never got from a reviewer.
+fn refuse_delete(approval: &str, has_submission: bool) -> Result<(), ApiError> {
+    match (approval, has_submission) {
+        ("approved", _) => Err(ApiError::ConflictWithCode(
+            "This lawyer is approved. Revoke their verification instead of deleting them.".into(),
+            "LAWYER_APPROVED",
+        )),
+        ("pending", true) => Err(ApiError::ConflictWithCode(
+            "This application is under review. Reject it instead of deleting it.".into(),
+            "APPLICATION_UNDER_REVIEW",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod delete_guard_tests {
+    use super::*;
+
+    fn code(r: Result<(), ApiError>) -> Option<&'static str> {
+        match r {
+            Err(ApiError::ConflictWithCode(_, code)) => Some(code),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn deleting_an_application_under_review_is_refused() {
+        assert_eq!(
+            code(refuse_delete("pending", true)),
+            Some("APPLICATION_UNDER_REVIEW")
+        );
+    }
+
+    #[test]
+    fn deleting_an_approved_lawyer_is_refused() {
+        for has_submission in [true, false] {
+            assert_eq!(
+                code(refuse_delete("approved", has_submission)),
+                Some("LAWYER_APPROVED")
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_a_rejected_application_is_allowed() {
+        assert!(refuse_delete("rejected", true).is_ok());
+        assert!(refuse_delete("rejected", false).is_ok());
+    }
+
+    #[test]
+    fn deleting_a_pending_account_with_nothing_submitted_is_allowed() {
+        assert!(refuse_delete("pending", false).is_ok());
     }
 }

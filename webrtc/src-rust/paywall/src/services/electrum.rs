@@ -1,4 +1,7 @@
-// src/services/electrum.rs
+//! Checks the blockchain for clients' Bitcoin payments to lawyers' own addresses. When it
+//! can't reach the server, payments stay at waiting and new Bitcoin bookings say the option is
+//! temporarily unavailable. This runs when the user pays a lawyer's Bitcoin address and waits
+//! for the payment to be detected.
 //
 // Read-only access to the platform's private Electrum server (the same one Shrike uses), for
 // confirming on-chain payments to lawyers' static addresses. The paywall never holds keys and

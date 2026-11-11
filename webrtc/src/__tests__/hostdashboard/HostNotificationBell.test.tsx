@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import api from '../../components/Utils/apiClient';
+import { useRealtimeStore, COALESCE_MS } from '../../components/States/RealtimeStore';
 import HostNotificationBell from '../../components/SuperAdmin/HostNotificationBell';
 
 const mockNavigate = jest.fn();
@@ -71,5 +72,94 @@ describe('HostNotificationBell', () => {
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/7/read'));
     expect(mockNavigate).toHaveBeenCalledWith('/host/lawyers/lost-keys/42');
     expect(await screen.findByText('2')).toBeInTheDocument();
+  });
+
+  it('shows Review report on a lost-key report', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <HostNotificationBell />
+      </MemoryRouter>
+    );
+    await screen.findByText('3');
+    await user.click(screen.getByLabelText('Notifications'));
+    expect(await screen.findByText('Review report')).toBeInTheDocument();
+  });
+
+  it('marks everything read from Mark all as read', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <HostNotificationBell />
+      </MemoryRouter>
+    );
+    await screen.findByText('3');
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/read_all'));
+    expect(screen.queryByText('3')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
+  });
+});
+
+describe('HostNotificationBell live updates', () => {
+  const callsTo = (url: string) => mockedApi.get.mock.calls.filter(([u]) => u === url).length;
+  const activityChanges = () =>
+    act(async () => {
+      useRealtimeStore.getState().activityChanged();
+      await new Promise((r) => setTimeout(r, COALESCE_MS + 20));
+    });
+  const renderBell = () =>
+    render(
+      <MemoryRouter>
+        <HostNotificationBell />
+      </MemoryRouter>
+    );
+
+  beforeEach(() => {
+    mockedApi.get.mockReset();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/api/notifications/unread_count') return Promise.resolve({ data: { count: 3 } });
+      if (url === '/api/notifications') return Promise.resolve({ data: [REPORTED] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+  });
+  afterEach(() => useRealtimeStore.getState().reset());
+
+  it('refetches the count when an alert arrives', async () => {
+    renderBell();
+    await screen.findByText('3');
+    expect(callsTo('/api/notifications/unread_count')).toBe(1);
+
+    await activityChanges();
+
+    await waitFor(() => expect(callsTo('/api/notifications/unread_count')).toBe(2));
+  });
+
+  it('refetches the open list when an alert arrives', async () => {
+    const user = userEvent.setup();
+    renderBell();
+    await screen.findByText('3');
+    await user.click(screen.getByLabelText('Notifications'));
+    await screen.findByText('Lawyer reported a lost key');
+    expect(callsTo('/api/notifications')).toBe(1);
+
+    await activityChanges();
+
+    await waitFor(() => expect(callsTo('/api/notifications')).toBe(2));
+  });
+
+  it('does not poll the count on a timer', async () => {
+    jest.useFakeTimers();
+    try {
+      renderBell();
+      await act(async () => { await Promise.resolve(); });
+      const before = callsTo('/api/notifications/unread_count');
+      await act(async () => { jest.advanceTimersByTime(5 * 60_000); });
+      expect(callsTo('/api/notifications/unread_count')).toBe(before);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

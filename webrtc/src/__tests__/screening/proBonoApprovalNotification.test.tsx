@@ -126,7 +126,8 @@ describe("client pro-bono approval notification", () => {
     );
     fireEvent.click(await screen.findByLabelText("Notifications"));
 
-    expect(await screen.findByText("Tap to book — your code is applied automatically")).toBeInTheDocument();
+    expect(await screen.findByText("Book now")).toBeInTheDocument();
+    expect(screen.queryByText(/Tap to book/)).not.toBeInTheDocument();
     expect(screen.queryByText(CODE)).not.toBeInTheDocument();
   });
 });

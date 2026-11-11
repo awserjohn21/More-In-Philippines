@@ -161,8 +161,9 @@ export default function BookingPage() {
   const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
   const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
   /**
-   * Set when the client arrived from their "pro bono approved" notification. The code the
-   * approval reserved is fetched from the server (it is not carried in the notification) and,
+   * Set when the client arrived from their "pro bono approved" notification, or from the
+   * approval's chat message, whose link says `?probono=1` since a link carries no router state.
+   * The code the approval reserved is fetched from the server (it is in neither) and,
    * once loaded, turns the payment step into an automatic redemption: they pick a time, and
    * the code is applied without them ever seeing the method choice or the code input.
    *
@@ -170,7 +171,9 @@ export default function BookingPage() {
    * lawyer booking a colleague has no pro-bono entitlement of their own to spend.
    */
   const arrivedFromApproval =
-    !isLawyerCaller && Boolean((location.state as { proBonoApproved?: boolean } | null)?.proBonoApproved);
+    !isLawyerCaller &&
+    (Boolean((location.state as { proBonoApproved?: boolean } | null)?.proBonoApproved) ||
+      new URLSearchParams(location.search).get('probono') === '1');
   const [autoProBonoCode, setAutoProBonoCode] = useState<string | null>(null);
 
   useEffect(() => {
@@ -797,6 +800,7 @@ export default function BookingPage() {
             slotEndTime={selectedSlot?.endTime ?? null}
             resume={resumePayment}
             autoProBonoCode={autoProBonoCode}
+            onProBonoCodeRefused={() => setAutoProBonoCode(null)}
             phoneChoice={embedded}
             onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
             onPaymentSuccess={async () => {

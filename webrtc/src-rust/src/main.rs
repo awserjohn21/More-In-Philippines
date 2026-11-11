@@ -66,7 +66,7 @@ use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
 use crate::components::api::notifications::{
-    get_unread_count, list_notifications, mark_notification_read,
+    get_unread_count, list_notifications, mark_all_notifications_read, mark_notification_read,
 };
 use crate::components::api::presence::lawyer_heartbeat;
 use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
@@ -338,6 +338,18 @@ async fn main() -> std::io::Result<()> {
     // accounts, and no other path can make the first super admin.
     bootstrap_super_admin(&pool).await;
 
+    // One hub for every worker: built outside `app_factory`, which runs once per worker thread,
+    // or each worker would hold its own hub and miss the listener's events.
+    let event_hub = crate::components::realtime::EventHub::new(256);
+    crate::components::realtime::listener::start_listener(&pool, event_hub.clone())
+        .await
+        .map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotConnected,
+                format!("app_events LISTEN failed: {e}"),
+            )
+        })?;
+
     // Loud because the failure mode is silent and destructive. With no S3-shaped credentials,
     // chat attachments and session documents fall back to a directory inside the container
     // (`storage::use_local_fs_store`). Uploads succeed, files read back fine, and nothing
@@ -539,6 +551,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(probono_key.clone()))
             .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(event_hub.clone()))
             .app_data(web::Data::new(MaintainerInstance(is_maintainer)))
             .app_data(tab_access_cache.clone())
             .app_data(approval_cache.clone())
@@ -658,6 +671,14 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/conversations", web::get().to(list_conversations))
                             .route("/send", web::post().to(send_message))
+                            .route(
+                                "/gate/{peer_npub}",
+                                web::get().to(components::api::chat_gate::get_chat_gate),
+                            )
+                            .route(
+                                "/gate/{peer_npub}",
+                                web::put().to(components::api::chat_gate::set_chat_gate),
+                            )
                             .route(
                                 "/conversations/with/{peer_npub}",
                                 web::get().to(conversation_with),
@@ -963,12 +984,19 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge_history)),
                     )
+                    // Any signed-in user: a live feed of changes to their own bookings and bell.
+                    .service(
+                        web::resource("/events")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(crate::components::realtime::stream::app_events)),
+                    )
                     // Notifications (any authenticated role, self-scoped)
                     .service(
                         web::scope("/notifications")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_notifications))
                             .route("/unread_count", web::get().to(get_unread_count))
+                            .route("/read_all", web::post().to(mark_all_notifications_read))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
                     )
                     // Files handed over in a room's Documents tab. Upload and list are open to

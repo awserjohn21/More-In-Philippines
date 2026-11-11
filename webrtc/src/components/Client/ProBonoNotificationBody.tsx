@@ -1,3 +1,7 @@
+// The words under a "Pro bono request approved" alert, naming the lawyer who approved it. The
+// row's own "Book now" link takes the user to booking; when the alert names no lawyer, it says
+// to sign in to see the code instead. A user would report the wrong lawyer named, or an
+// approval that says nothing about what to do next.
 import { Box, Typography } from '@mui/material';
 
 /**
@@ -20,9 +24,11 @@ export default function ProBonoNotificationBody({
           ? `Atty. ${lawyerName} approved your pro bono request.`
           : 'Your pro bono request was approved.'}
       </Typography>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, opacity: 0.6 }}>
-        {canBook ? 'Tap to book — your code is applied automatically' : 'Sign in to view your code when you book'}
-      </Typography>
+      {canBook ? null : (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, opacity: 0.6 }}>
+          Sign in to view your code when you book
+        </Typography>
+      )}
     </Box>
   );
 }

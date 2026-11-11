@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-06, after `db/migrations/130_host_branding_icon_tile.sql`.
+2026-11-10, after `db/migrations/133_live_app_events.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -151,12 +151,14 @@ org-federation docs say "there is no central maintainer here": every instance ru
 | revoked_reason | character varying(20) | | |
 | revoked_note | text | | |
 | revoked_at | timestamptz | | |
+| rejection_parts | text[] | NOT NULL | '{}' |
 
 - PRIMARY KEY (id);
 - UNIQUE (user_id)
 - CHECK: approval_status IN ('pending','approved','rejected')
 - CHECK: verification_status IN ('active','revoked','compromised')
 - CHECK: revoked_reason IN ('inactive','host_revoked','lost_device')
+- CHECK: rejection_parts <@ ARRAY['affidavit','id_card','details']
 - FOREIGN KEY (user_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - INDEX on (approval_status)
 
@@ -177,6 +179,12 @@ org-federation docs say "there is no central maintainer here": every instance ru
 > was reported lost or stolen (see `lost_key_reports`), and that key can never be verified again.
 > `revoked_reason`, `revoked_note` and `revoked_at` say why a verification was revoked, so the
 > lawyer's own status endpoint can show it. A fresh approval starts a new window and clears them.
+
+> Note: `rejection_parts` names what a reviewer asked a rejected lawyer to change: the affidavit,
+> the ID card or the details. The phone app opens the resubmission at the first of them and keeps
+> everything else, so a lawyer does not redo, and the on-device AI does not recheck, what the
+> reviewer had no problem with. It is read only while the lawyer is rejected. Every rejection
+> overwrites it, so nothing clears it.
 
 ## **`account_approval`** (view) — every account's effective approval state
 
@@ -342,6 +350,8 @@ tag out from under them.
 - PRIMARY KEY (id)
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
 - UNIQUE INDEX `idx_notifications_dedupe` ON (recipient_user_id, notif_type, reference_id)
+- TRIGGER `trg_notifications_app_event` (INSERT, DELETE) and `trg_notifications_app_event_update`
+  (UPDATE that changes a value) → `activity.updated` for `recipient_user_id` (see `lawyer_time_slots`)
 
 > Note: `notif_type` deliberately carries **no** CHECK constraint. Notification writes happen
 > inside the transaction of the thing being notified about, so a rejected value would roll back
@@ -812,6 +822,17 @@ requests all hang off it rather than re-deriving the relationship each their own
 - FOREIGN KEY (matter_id) → matters(id) ON DELETE SET NULL
 - INDEX on (client_id, start_time, id) — a client's bookings
 - INDEX on (matter_id) WHERE matter_id IS NOT NULL
+- TRIGGER `trg_lawyer_time_slots_app_event` (INSERT, DELETE) and
+  `trg_lawyer_time_slots_app_event_update` (UPDATE that changes a value) → `booking.updated` with
+  `booking_id`, for the old and new `lawyer_id` and `client_id`
+
+> Note: the `*_app_event` triggers here and on `booking_reschedule_requests`, `refund_requests`,
+> `notifications`, `probono_requests`, `screening_submissions` and `referrals` call
+> `notify_app_event`, which sends `pg_notify('app_events', {"type", "user_ids", ...})` (migration
+> 133). The backend LISTENs and forwards each event over SSE (`GET /api/events`) to the named
+> users' open pages, so booking screens and bells update without a reload. Triggers rather than
+> handler calls because these tables are written from many places, paywall included; NOTIFY is
+> delivered only on commit.
 
 > Note: `matter_id` is nullable on purpose — an unavailability block never has one, and neither
 > does a slot that is not yet `booked`. It is set automatically when the slot becomes `booked`
@@ -863,6 +884,9 @@ booking's actual `start_time`/`end_time` only change once the lawyer accepts.
 - UNIQUE partial INDEX `ux_brr_one_pending_per_slot` ON (slot_id) WHERE status = 'pending'
 - FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
 - FOREIGN KEY (requested_by_user_id) → users(id) ON DELETE SET NULL
+- TRIGGER `trg_booking_reschedule_requests_app_event` (INSERT, DELETE) and
+  `trg_booking_reschedule_requests_app_event_update` (UPDATE that changes a value) →
+  `booking.updated` for the slot's lawyer and client (see `lawyer_time_slots`)
 
 ## **`refund_requests`** — lightweight "this booking needs a refund" record. The platform is
 non-custodial (Lightning money always lands with the lawyer; on-chain funds are forwarded to
@@ -903,6 +927,9 @@ intentionally get no row here — there is no automated verification for that ra
 - FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
 - FOREIGN KEY (client_id) → users(id) ON DELETE SET NULL
 - FOREIGN KEY (lawyer_id) → users(id) ON DELETE SET NULL
+- TRIGGER `trg_refund_requests_app_event` (INSERT, DELETE) and
+  `trg_refund_requests_app_event_update` (UPDATE that changes a value) → `booking.updated` for the
+  slot's parties and this row's `lawyer_id`, `client_id` (see `lawyer_time_slots`)
 
 ## **`referrals`** — lawyer-to-lawyer matter referral, backing the Counsel tab's "Refer a
 matter" button. Models a referral as (referring lawyer, referred-to lawyer, the `matters` row
@@ -929,6 +956,8 @@ referring lawyer's bookings as a stand-in because no case entity existed yet.
   account with referral history can't be silently erased out from under one
 - FOREIGN KEY (referred_to_lawyer_id) → users(id) — RESTRICT (default)
 - FOREIGN KEY (matter_id) → matters(id) ON DELETE CASCADE
+- TRIGGER `trg_referrals_app_event` (INSERT, DELETE) and `trg_referrals_app_event_update` (UPDATE
+  that changes a value) → `activity.updated` for both lawyers (see `lawyer_time_slots`)
 
 > Note: a referral hands over a `matters` row, not a booking. Accepting one moves
 > `matters.lawyer_id` to the referred-to lawyer; this table is the audit trail of that handover.
@@ -954,6 +983,9 @@ supporting documents. That lawyer approves or rejects it.
 - FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - FOREIGN KEY (matter_id) → matters(id) ON DELETE SET NULL
+- TRIGGER `trg_probono_requests_app_event` (INSERT, DELETE) and
+  `trg_probono_requests_app_event_update` (UPDATE that changes a value) → `activity.updated` for
+  `lawyer_id` and `client_id` (see `lawyer_time_slots`)
 
 > Note: the request precedes the case, so `matter_id` is nullable and only set once the lawyer
 > approves and a `matters` row opens — that's what the CHECK enforces. `client_id` is who asked;
@@ -1013,6 +1045,9 @@ into the shared Y.js editor by the in-session document picker.
 - INDEX on (client_id, created_at DESC)
 - INDEX on (lawyer_id, status, created_at DESC)
 - INDEX on (signed_declaration_key) WHERE signed_declaration_key IS NOT NULL
+- TRIGGER `trg_screening_submissions_app_event` (INSERT, DELETE) and
+  `trg_screening_submissions_app_event_update` (UPDATE that changes a value) → `activity.updated`
+  for `lawyer_id` and `client_id` (see `lawyer_time_slots`)
 
 > Note: `form_data` holds a filled-out pro-bono request form. Its nullability *is* the
 > discriminator between the two kinds of submission — NULL means a plain
@@ -1281,13 +1316,13 @@ a fact about any individual invoice.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
-## **`btcpay_onchain_payments`** — BTCPay on-chain payment tracking.
+## **`btcpay_onchain_payments`** — on-chain payments: lawyers' BTCPay invoices and static-address requests.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
 | id | integer | NOT NULL | |
 | lawyer_id | integer | NOT NULL | |
-| btcpay_invoice_id | text | NOT NULL | |
+| btcpay_invoice_id | text | | |
 | address | text | NOT NULL | |
 | txid | text | | |
 | amount_received_sats | bigint | | |
@@ -1304,11 +1339,30 @@ a fact about any individual invoice.
 | forwarded_at | timestamptz | | |
 | expires_at | timestamptz | NOT NULL | |
 | client_id | bigint | | |
+| expected_amount_sats | bigint | | |
+| vout | integer | | |
+| confirmations | integer | NOT NULL | 0 |
+| created_height | integer | | |
+| slot_id | bigint | | |
+| watch_status | text | | |
 
 - PRIMARY KEY (id)
-- UNIQUE (address)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
+  'confirmed', 'expired', 'cancelled')
+- CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
+  expected_amount_sats and created_height, and forwarded = TRUE
+- UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
+- UNIQUE INDEX `ux_btcpay_onchain_payments_open_address_amount` on (address,
+  expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
+
+> Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
+> (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
+> address by its exact expected_amount_sats, so open requests to one address never share an
+> amount, and one output can fund only one request. forwarded = TRUE keeps the custodial
+> forwarder from paying them out, since the money already went to the lawyer. Migration 127
+> adds 'cancelled': a client releasing their hold frees the amount at once.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.
@@ -1416,6 +1470,26 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (conversation_id) → conversations(id) ON DELETE CASCADE
 - FOREIGN KEY (sender_user_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
+
+## **`chat_gates`** — whether a lawyer lets a pro bono client message them.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| client_id | integer | NOT NULL | |
+| allowed | boolean | NOT NULL | |
+| updated_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id, client_id)
+- FOREIGN KEY (lawyer_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
+
+> Note: a client with a pro bono request to a lawyer can only read that lawyer's messages until the
+> lawyer taps Allow chat. No row means not allowed. A pair with no request is never gated, so the
+> table holds only the lawyer's choices, not one row per pair. The request's status and any booking
+> never open the gate: the lawyer decides. Messages travel over Nostr relays, which the server
+> cannot stop, so the apps enforce this and the server only answers what the gate is
+> (`api/chat_gate.rs`).
 
 ## **`blobs`** — chat attachment metadata (Blossom protocol), lifecycle-tracked.
 

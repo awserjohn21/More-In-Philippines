@@ -456,13 +456,14 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         Option<String>,
         Option<String>,
         Option<chrono::DateTime<chrono::Utc>>,
+        Option<Vec<String>>,
     )> = sqlx::query_as(
         "SELECT u.role, (u.deactivated_at IS NOT NULL), lar.approval_status::text,
                 lar.verification_status::text, lar.rejection_feedback, lar.last_renewed_at,
                 EXISTS (SELECT 1 FROM affidavit_screening_submissions s
                          WHERE s.lawyer_id = u.id AND s.status = 'pending'),
                 (SELECT COUNT(*) FROM affidavit_screening_submissions s WHERE s.lawyer_id = u.id),
-                lar.revoked_reason, lar.revoked_note, lar.revoked_at
+                lar.revoked_reason, lar.revoked_note, lar.revoked_at, lar.rejection_parts
            FROM users u
            LEFT JOIN lawyer_approval_requests lar ON lar.user_id = u.id
           WHERE u.id = $1",
@@ -486,6 +487,7 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         revoked_reason,
         revoked_note,
         revoked_at,
+        parts,
     )) = row
     else {
         return Err(ApiError::Forbidden("Not allowed".into()));
@@ -506,6 +508,15 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         .flatten()
         .map(|e| e.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     let rejection_feedback = (status == "rejected").then_some(feedback).flatten();
+    let resubmit_parts = (status == "rejected").then(|| parts.unwrap_or_default());
+    let attempts_left = if status == "rejected" {
+        let attempts =
+            super::affidavit_screening::attempts_since_approval(pool.get_ref(), claims.user_id)
+                .await?;
+        Some(super::affidavit_screening::attempts_left(attempts))
+    } else {
+        None
+    };
 
     let mut watermarked_copy: Option<&'static str> = None;
     let mut fetched_at: Option<String> = None;
@@ -535,6 +546,8 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         "status": status,
         "expires_at": expires_at,
         "rejection_feedback": rejection_feedback,
+        "resubmit_parts": resubmit_parts,
+        "attempts_left": attempts_left,
         "watermarked_copy": watermarked_copy,
         "watermarked_copy_fetched_at": fetched_at,
     });

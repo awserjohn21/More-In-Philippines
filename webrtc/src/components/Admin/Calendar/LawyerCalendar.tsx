@@ -1,3 +1,8 @@
+// The lawyer's Schedule: their week or month of bookings, blocked time and Nostr calendar notes,
+// with the client's name on each booking. It updates by itself when a client books, reschedules or
+// cancels. This runs when the lawyer opens Schedule; they would report "Could not load your
+// calendar", a booking missing or at its old time, or a client shown as a short key.
+
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Box, Button, IconButton, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -49,6 +54,7 @@ import { useEmbedSheet } from '../../Routes/EmbedSheet';
 import { useIsEmbedded } from '../../../hooks/useAppNavigate';
 import { embedFilterSx, embedSectionSx, embedSubSx } from '../../Routes/embedPatterns';
 import { usePageTitle } from '../../Chat/unreadTitle';
+import { useBookingRevision } from '../../Utils/realtime/useLiveRevision';
 
 type ScheduleView = 'day' | 'week' | 'month';
 const VIEW_LABEL: Record<ScheduleView, string> = { day: 'Day', week: 'Week', month: 'Month' };
@@ -196,9 +202,9 @@ const LawyerCalendar: React.FC = () => {
 
   /** Loads the lawyer's own rows and bookings from our server, then (separately) their Nostr
    *  calendar. The page draws as soon as the server answers; the Nostr notes join when the
-   *  relays reply, which can take seconds. `showSpinner` is false for the background 30s poll,
-   *  so an accepted reschedule (which moves a booking's start_time/end_time server-side) shows
-   *  up here without a manual reload, without flashing the loading skeleton every poll. */
+   *  relays reply, which can take seconds. Our server's rows reload when it announces a booking
+   *  change (`showSpinner` false, so no skeleton flash), which is how an accepted reschedule shows
+   *  up here without a manual reload. Nostr notes still poll every 30s: relays cannot tell us. */
   useEffect(() => {
     let cancelled = false;
     // Derive the key from localStorage-backed accountInfo (survives page refresh)
@@ -302,7 +308,6 @@ const LawyerCalendar: React.FC = () => {
     void loadApi(true);
     void loadNostr(true);
     const interval = setInterval(() => {
-      void loadApi(false);
       void loadNostr(false);
     }, 30000);
     return () => {
@@ -310,6 +315,11 @@ const LawyerCalendar: React.FC = () => {
       clearInterval(interval);
     };
   }, []);
+
+  const bookingRevision = useBookingRevision();
+  useEffect(() => {
+    if (bookingRevision > 0) void reloadRef.current();
+  }, [bookingRevision]);
 
   // Convert 12-hour format to 24-hour format
   const convertTo24Hour = (hour: string, period: 'AM' | 'PM'): number => {

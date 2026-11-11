@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
 import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
-import { useTokenState } from '../../components/States/AuthStates';
+import { useOwnPictureState, useTokenState } from '../../components/States/AuthStates';
 import { lightTheme } from '../../theme';
 
 const mockNavigate = jest.fn();
@@ -105,6 +105,41 @@ describe('AppTopBar account menu', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Privacy Notice' }));
 
       expect(mockNavigate).toHaveBeenCalledWith('/privacy');
+    });
+  });
+
+  describe('profile picture', () => {
+    const metadata = () => jest.requireMock('../../components/Utils/NostrUtilsGlobal').fetchMetadata as jest.Mock;
+
+    afterEach(() => {
+      metadata().mockResolvedValue({ display_name: 'Alice' });
+      useOwnPictureState.setState({ picture: null });
+    });
+
+    it('the top-bar avatar shows the saved profile picture', async () => {
+      metadata().mockResolvedValue({ display_name: 'Alice', picture: 'https://x/p.png' });
+      renderTopBar();
+
+      const img = (await screen.findByTestId('user-avatar')).querySelector('img');
+      await waitFor(() => expect(screen.getByTestId('user-avatar').querySelector('img')).toHaveAttribute('src', 'https://x/p.png'));
+      expect(img).not.toBeNull();
+    });
+
+    it('the avatar updates when the picture changes after a save in Settings', async () => {
+      renderTopBar();
+      await screen.findByRole('button', { name: /Hi, Alice/ });
+
+      act(() => useOwnPictureState.getState().setPicture('https://x/new.png'));
+
+      expect(screen.getByTestId('user-avatar').querySelector('img')).toHaveAttribute('src', 'https://x/new.png');
+    });
+
+    it('keeps the initial when there is no picture', async () => {
+      renderTopBar();
+      await screen.findByRole('button', { name: /Hi, Alice/ });
+
+      expect(screen.getByTestId('user-avatar').querySelector('img')).toBeNull();
+      expect(screen.getByTestId('user-avatar')).toHaveTextContent('A');
     });
   });
 });
