@@ -623,9 +623,9 @@ const ACTIONS = {
     const r = allRuns().find((x) => x.id === el.dataset.run);
     if (!r) return;
     // ngit-ci cannot take a run out of its queue; the cancel is held and stops the run's act as it starts.
-    const queuedNote = r.state === "queued" ? "<p>This run is still <strong>queued</strong>, and the queue cannot be edited, so the cancel waits: the run starts, clones for about a minute, and is stopped as soon as its jobs begin.</p>" : "";
+    const queuedNote = r.state === "queued" ? "<p>This run is still <strong>queued</strong>, and the queue cannot be edited, so the cancel waits: the run starts, clones for about a minute, and is stopped as soon as its jobs begin. It then shows as <strong>failed</strong>: ngit-ci has no cancelled state.</p>" : "";
     openConfirm({title: r.state === "queued" ? "Cancel this queued run?" : "Cancel this run?", go: "Cancel run", danger: true,
-      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${queuedNote}${CANCEL_NOTE}`,
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${queuedNote || CANCEL_NOTE}`,
       run: async () => { await signedPost("cancel", {run: r.id}); return `Cancel sent for “${runTitle(r)}”.`; }});
   },
   "cancel-all"() {
