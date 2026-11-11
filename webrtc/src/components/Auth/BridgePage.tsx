@@ -27,6 +27,8 @@ import {
   type AuthContextRole,
 } from "../Utils/AuthContext";
 import { useBridgeRequestState } from "../States/BridgeRequestState";
+import { toAppPath } from "../Routes/embedRoutes";
+import { BRIDGE_PATH } from "./MilBridgeNavigator";
 
 const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
 
@@ -132,17 +134,31 @@ export default function BridgePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
+  // A slow challenge on the app's side can miss this page; it is asked once more before giving up.
+  const askedAgain = useRef(false);
+  const [waitRound, setWaitRound] = useState(0);
   useEffect(() => {
     if (phase !== "waiting" || request) return;
-    const timer = setTimeout(() => setPhase("nothing"), WAIT_FOR_APP_MS);
+    const timer = setTimeout(() => {
+      if (framed && !askedAgain.current && requestFreshLogin(false)) {
+        askedAgain.current = true;
+        setWaitRound((n) => n + 1);
+        return;
+      }
+      setPhase("nothing");
+    }, WAIT_FOR_APP_MS);
     return () => clearTimeout(timer);
-  }, [phase, request]);
+  }, [phase, request, framed, waitRound]);
 
+  // Already signed in here: open what was asked for, inside the app when framed. ROLE_HOME alone
+  // sent the app's menu items to the website's dashboard.
   useEffect(() => {
     if (phase !== "nothing") return;
     const role = getActiveAuthContext();
-    if (role) navigate(ROLE_HOME[role], { replace: true });
-  }, [phase, navigate]);
+    if (!role) return;
+    const target = then ?? ROLE_HOME[role];
+    navigate(framed ? toAppPath(BRIDGE_PATH, target) : target, { replace: true });
+  }, [phase, navigate, then, framed]);
 
   const c = request?.via === "app" || (!request && framed) ? DARK : LIGHT;
   const fromApp = request?.via === "app";

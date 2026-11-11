@@ -6,7 +6,7 @@ import {
   listLegacyApprovals,
   listScreeningSubmissions,
 } from "../../components/Screening/screeningApi";
-import { resolveDocumentUrl } from "../../components/Utils/documentViewer";
+import { fetchDocumentBlob } from "../../components/Utils/documentViewer";
 
 jest.mock("../../components/Screening/screeningApi", () => ({
   __esModule: true,
@@ -30,12 +30,13 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 
 jest.mock("../../components/Utils/documentViewer", () => ({
   __esModule: true,
-  resolveDocumentUrl: jest.fn(() => Promise.resolve("https://example.test/doc")),
+  fetchDocumentBlob: jest.fn(() => Promise.resolve(new Blob(["x"], { type: "image/jpeg" }))),
+  fileNameFor: (_blob: Blob, base: string) => `${base}.jpg`,
 }));
 
 const mockedList = listScreeningSubmissions as jest.Mock;
 const mockedLegacy = listLegacyApprovals as jest.Mock;
-const mockedResolve = resolveDocumentUrl as jest.Mock;
+const mockedFetch = fetchDocumentBlob as jest.Mock;
 
 function submission(overrides: Record<string, unknown> = {}) {
   return {
@@ -192,7 +193,8 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
   it("reaches the certificate without closing the form", async () => {
     // Verifying an application means checking it against the document it cites.
     mockedList.mockResolvedValue([submission({ form_data: FORM })]);
-    window.open = jest.fn();
+    URL.createObjectURL = jest.fn(() => "blob:certificate");
+    URL.revokeObjectURL = jest.fn();
     renderQueue();
 
     await screen.findByRole("button", { name: "View application for request #12" });
@@ -201,8 +203,9 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Open certificate" }));
 
-    await waitFor(() => expect(mockedResolve).toHaveBeenCalledWith("certs/12.jpg"));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => expect(mockedFetch).toHaveBeenCalledWith("certs/12.jpg"));
+    // Shown on the page: window.open did nothing inside the phone app.
+    expect(await screen.findByRole("img", { name: "Certificate of Indigency" })).toBeInTheDocument();
   });
 
   it("closes on request", async () => {

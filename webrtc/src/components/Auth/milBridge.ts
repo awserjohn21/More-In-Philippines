@@ -206,6 +206,25 @@ let appOrigin: string | null = null;
 /** Set by MilBridgeNavigator: every sign-in from the app is asked about on /app/bridge. */
 let onRequest: ((request: BridgeRequest) => void) | null = null;
 
+/** Set when the app says it saves files: its WebView has no download handler of its own. */
+let appSavesFiles = false;
+
+/**
+ * Hands a file to the MoreInLaw app to save, where a download inside its frame would do nothing.
+ * False when there is no such app (a browser tab, or an app build that never offered).
+ */
+export function saveInApp(blob: Blob, name: string): boolean {
+  const origin = appOrigin;
+  if (!appSavesFiles || !origin || window.self === window.top) return false;
+  void blob.arrayBuffer().then((bytes) => {
+    window.parent.postMessage({ type: "vd-save-file", name, mime: blob.type, bytes }, {
+      targetOrigin: origin,
+      transfer: [bytes],
+    } as WindowPostMessageOptions);
+  });
+  return true;
+}
+
 export function setBridgeHandler(handler: ((request: BridgeRequest) => void) | null): void {
   onRequest = handler;
 }
@@ -263,6 +282,13 @@ export function installMilBridgeListener(): void {
 
   window.addEventListener("message", (ev: MessageEvent) => {
     if (answerAppErrorRequest(ev)) return;
+    // Sent by the app on every frame load, before any sign-in, so it also tells /app/bridge whom to ask.
+    if (ev.data?.type === "vd-app-features") {
+      if (ev.source !== window.parent || !isAppOrigin(ev.origin)) return;
+      appOrigin = ev.origin;
+      appSavesFiles = Array.isArray(ev.data.features) && ev.data.features.includes("save-file");
+      return;
+    }
     // Wire contract with MoreInLaw - Offline and stored accounts: never rename the vd-bridge strings.
     if (ev.data?.type !== "vd-bridge-login" || handling) return;
     const payload = parseBridgePayload(ev.data);

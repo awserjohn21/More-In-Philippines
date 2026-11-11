@@ -4,6 +4,7 @@
 // or words under it that do not match what it says happened.
 
 import type { SvgIconComponent } from '@mui/icons-material';
+import AssignmentIndOutlinedIcon from '@mui/icons-material/AssignmentIndOutlined';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
@@ -44,6 +45,7 @@ const NOTIFICATION_ICON: Record<NotificationType, SvgIconComponent> = {
   lost_key_decided: VpnKeyOutlinedIcon,
   referral_accepted: PersonAddAltOutlinedIcon,
   referral_declined: PersonOffOutlinedIcon,
+  probono_requested: AssignmentIndOutlinedIcon,
   payment_received: PaymentsOutlinedIcon,
   room_knock: MeetingRoomOutlinedIcon,
 };

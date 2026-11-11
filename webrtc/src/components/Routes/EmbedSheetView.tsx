@@ -8,12 +8,12 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, Drawer, IconButton, Typography } from "@mui/material";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import { guardedEmbedPages } from "./embedGuards";
 import { EMBED_PREFIX } from "./embedRoutes";
+import { Finished } from "./EmbedFinished";
 
 // Router 7 refuses a Router inside a Router, and the app already has one. Clearing these two
 // contexts is what lets the sheet keep its own history, which is the whole point: the pages in
@@ -77,23 +77,6 @@ function Header({ lawyerName, areas, onClose }: { lawyerName?: string; areas?: s
         ))}
       </Box>
     )}
-    </Box>
-  );
-}
-
-// A flow that finished (booking sent, certificate submitted) says so here instead of handing the
-// user to /consultations or /home, which are other menu items of the embedding app.
-function Finished({ onDone }: { onDone: (notice?: string) => void }) {
-  const { state } = useLocation();
-  const { title, message, notice } = (state ?? {}) as { title?: string; message?: string; notice?: string };
-  return (
-    <Box sx={{ textAlign: "center", p: 3, display: "grid", gap: 1.5, justifyItems: "center" }}>
-      <Box sx={{ width: 64, height: 64, borderRadius: "50%", border: "1.5px solid", borderColor: "success.main", color: "success.main", display: "grid", placeItems: "center" }}>
-        <CheckRoundedIcon sx={{ fontSize: 30 }} />
-      </Box>
-      <Typography variant="h5" component="h2" sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 }}>{title ?? "All done"}</Typography>
-      {message && <Typography variant="body2" color="text.secondary">{message}</Typography>}
-      <Button variant="contained" fullWidth sx={{ minHeight: 48, textTransform: "none" }} onClick={() => onDone(notice)}>Done</Button>
     </Box>
   );
 }

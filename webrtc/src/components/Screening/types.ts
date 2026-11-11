@@ -30,6 +30,8 @@ export interface ScreeningSubmission {
   reason?: string | null;
   /** Whether the lawyer lets this client message them (Allow chat). */
   chat_allowed?: boolean;
+  /** The approval's code was spent: booked, or the booking was cancelled since. */
+  code_used?: boolean;
 }
 
 /** Whether the client's device was in the Philippines when asking; never a position. */
