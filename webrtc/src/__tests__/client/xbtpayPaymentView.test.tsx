@@ -1,0 +1,220 @@
+/**
+ * The XBTPay payment screen: Lightning | On-chain tabs only when the invoice offers both, the
+ * full fee as the amount, an Open in wallet link, and the waiting → detected → paid →
+ * expired screens.
+ */
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
+import { ThemeProvider } from "@mui/material";
+
+import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentView";
+import type { XbtpayInvoice } from "../../components/Client/Calendar/pendingPayment";
+import { lightTheme } from "../../theme";
+import { json, renderModal, XBTPAY_INVOICE } from "../../test/xbtpayTestKit";
+
+const mockPaywallFetch = jest.fn();
+jest.mock("../../components/Utils/paywallClient", () => ({
+  __esModule: true,
+  paywallFetch: (...a: unknown[]) => mockPaywallFetch(...a),
+}));
+
+const mockApiPost = jest.fn();
+jest.mock("../../components/Utils/apiClient", () => ({
+  __esModule: true,
+  default: {
+    get: jest.fn(() => Promise.resolve({ data: { user: { id: 42 } } })),
+    post: (...a: unknown[]) => mockApiPost(...a),
+  },
+  extractApiError: jest.fn(() => "error"),
+  extractApiErrorCode: jest.fn(() => undefined),
+}));
+
+jest.mock("../../components/Utils/AlertContext", () => ({
+  __esModule: true,
+  showAlert: jest.fn(),
+  showConfirm: jest.fn(),
+}));
+
+jest.mock("../../components/Client/Calendar/paymentsGate", () => ({
+  __esModule: true,
+  PAYMENTS_ENABLED: true,
+  PAYMENTS_DISABLED_TITLE: "Payment is being worked on",
+  PAYMENTS_DISABLED_BODY: "ask your lawyer for one.",
+  NO_BOOKING_ROUTE_BODY: "not currently issuing pro bono codes",
+}));
+
+const BOTH: XbtpayInvoice = {
+  address: "xbt1qlawyeraddress",
+  bip21: "bitcoin:xbt1qlawyeraddress?amount=0.00050000",
+  qrSvg: '<svg data-testid="chain-qr"><rect/><path/></svg>',
+  amountSats: 50000,
+  amountBtc: "0.00050000",
+  feeSats: 50000,
+  bolt11: "lnxbt1bolt11invoice",
+  lightningUri: "lightning:lnxbt1bolt11invoice",
+  lightningQrSvg: '<svg data-testid="ln-qr"><rect/><path/></svg>',
+  expiresAt: "2026-10-02T09:00:00Z",
+};
+const CHAIN_ONLY: XbtpayInvoice = { ...BOTH, bolt11: null, lightningUri: null, lightningQrSvg: null };
+const LN_ONLY: XbtpayInvoice = { ...BOTH, address: null, bip21: null, qrSvg: null };
+
+const view = (invoice: XbtpayInvoice) =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <XbtpayPaymentView invoice={invoice} />
+    </ThemeProvider>,
+  );
+
+const steps = () => within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem");
+
+describe("XbtpayPaymentView", () => {
+  it("shows the tabs with Lightning first when both are offered", () => {
+    view(BOTH);
+    expect(screen.getByRole("button", { name: "Lightning" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "On-chain" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
+  });
+
+  it("shows the Lightning details: the full fee, the invoice, the note and the expiry", () => {
+    view(BOTH);
+    expect(screen.getByText("You pay")).toBeInTheDocument();
+    expect(screen.getByText("50,000 sats")).toBeInTheDocument();
+    expect(screen.getByText("0.00050000 BTC · the full consultation fee")).toBeInTheDocument();
+    expect(screen.getByLabelText("Lightning invoice")).toHaveValue("lnxbt1bolt11invoice");
+    expect(screen.getByText(/Paid straight to the lawyer's own XBTPay store\. Your wallet must support XBT Lightning\./)).toBeInTheDocument();
+    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
+    expect(screen.getByText("Scan with a Lightning wallet")).toBeInTheDocument();
+  });
+
+  it("tracks a Lightning payment in two steps", () => {
+    view(BOTH);
+    expect(steps()).toHaveLength(2);
+    expect(screen.getByText("Waiting for payment").closest("li")).toHaveAttribute("aria-current", "step");
+    expect(screen.getByText(/no confirming step/)).toBeInTheDocument();
+  });
+
+  it("switches to the address QR with the on-chain details", () => {
+    view(BOTH);
+    fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
+    expect(screen.queryByTestId("ln-qr")).not.toBeInTheDocument();
+    expect(screen.getByText("Send exactly")).toBeInTheDocument();
+    expect(screen.getByLabelText("Lawyer's XBTPay address")).toHaveValue("xbt1qlawyeraddress");
+    expect(screen.getByRole("button", { name: "Copy amount in BTC" })).toBeInTheDocument();
+    expect(screen.getByText(/Send exactly 50,000 sats, in one payment\. This address is unique to your booking, so the full fee is shown\./)).toBeInTheDocument();
+    expect(screen.getByText("Scan with any Bitcoin wallet")).toBeInTheDocument();
+  });
+
+  it("tracks an on-chain payment in three steps, confirmed after 1 block", () => {
+    view(CHAIN_ONLY);
+    expect(steps()).toHaveLength(3);
+    expect(screen.getByText(/Pay before/)).toBeInTheDocument();
+    expect(screen.getByText("After 1 block on the network.")).toBeInTheDocument();
+  });
+
+  it("shows no tabs for an on-chain-only store", () => {
+    view(CHAIN_ONLY);
+    expect(screen.queryByRole("button", { name: "Lightning" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
+  });
+
+  it("shows no tabs for a Lightning-only store", () => {
+    view(LN_ONLY);
+    expect(screen.queryByRole("button", { name: "On-chain" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
+  });
+
+  it("opens the wallet with the Lightning invoice, then the on-chain payment", () => {
+    view(BOTH);
+    expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", BOTH.lightningUri);
+    fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+    expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", BOTH.bip21);
+  });
+
+  it("has no Open in wallet link when the paywall sent none", () => {
+    view({ ...LN_ONLY, lightningUri: null });
+    expect(screen.queryByRole("link", { name: "Open in wallet" })).not.toBeInTheDocument();
+  });
+});
+
+describe("XBTPay payment through the modal", () => {
+  let status: Record<string, unknown>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockPaywallFetch.mockReset();
+    mockApiPost.mockReset();
+    mockApiPost.mockResolvedValue({ data: { id: 99 } });
+    status = { payment_id: 11, status: "waiting", paid: false, expired: false, txid: null, paid_via: null };
+    mockPaywallFetch.mockImplementation((url: string) => {
+      if (url.startsWith("/onchain-options/")) return json({ xbtpay: true, static: false });
+      if (url.startsWith("/generate-onchain-payment")) return json(XBTPAY_INVOICE);
+      if (url.startsWith("/check-onchain-payment")) return json(status);
+      return json({});
+    });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  async function startPayment() {
+    renderModal();
+    fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
+    await screen.findByText("Waiting for payment");
+  }
+  const poll = () => act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+
+  it("stays on the QR while waiting, without opening another tab", async () => {
+    const open = jest.spyOn(window, "open").mockImplementation(() => null);
+    await startPayment();
+    await poll();
+    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("shows a detected on-chain payment as booked and still confirming", async () => {
+    await startPayment();
+    status = { ...status, status: "confirming", txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
+    await poll();
+    expect(await screen.findByText("Your booking is confirmed.")).toBeInTheDocument();
+    expect(screen.getByText(/We saw your payment of 50,000 sats\..*which takes one block/)).toBeInTheDocument();
+    expect(screen.getByText("Confirming").closest("li")).toHaveAttribute("aria-current", "step");
+    expect(screen.getByText("0 of 1 block")).toBeInTheDocument();
+    expect(screen.getByText("Transaction")).toBeInTheDocument();
+    expect(screen.getByText("abc123")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /abc123/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
+  it("books the slot and shows a settled on-chain payment as booked", async () => {
+    await startPayment();
+    status = { ...status, status: "paid", paid: true, txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
+    await poll();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(screen.getByText("Payment received")).toBeInTheDocument();
+    expect(screen.getByText("50,000 sats")).toBeInTheDocument();
+    expect(screen.getByText("On-chain, confirmed in 1 block")).toBeInTheDocument();
+    expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(mockApiPost).toHaveBeenCalledWith("/db_api/add_booked_slot", expect.objectContaining({ lawyer_id: 7 }));
+  });
+
+  it("shows a settled Lightning payment with its payment hash, not a transaction", async () => {
+    await startPayment();
+    status = { ...status, status: "paid", paid: true, txid: "hash999", paid_via: "lightning", amount_received_sats: 50000 };
+    await poll();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(screen.getByText("Lightning, straight to the lawyer's own node")).toBeInTheDocument();
+    expect(screen.getByText("hash999")).toBeInTheDocument();
+    expect(screen.getByText("The Lightning payment hash. Lightning has no blockchain transaction.")).toBeInTheDocument();
+    expect(screen.queryByText("The Bitcoin transaction ID.")).not.toBeInTheDocument();
+  });
+
+  it("shows the expired state when the invoice lapses unpaid", async () => {
+    await startPayment();
+    status = { ...status, status: "expired", expired: true };
+    await poll();
+    await waitFor(() => expect(screen.getByText(/Payment expired before any transaction/i)).toBeInTheDocument());
+  });
+});

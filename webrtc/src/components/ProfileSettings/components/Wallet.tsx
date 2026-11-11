@@ -1,13 +1,13 @@
-// Where a lawyer sets how clients pay them, including the Bitcoin address clients pay
-// directly. When it fails, saving shows an error, or an address for the wrong network is
-// refused. This runs when the user opens Profile, then Wallet, and saves.
+// Where a lawyer sets how clients pay them: an XBTPay store for Bitcoin and Lightning, and
+// the Bitcoin address clients pay directly. When it fails, saving shows an error, or a store
+// key or an address for the wrong network is refused. This runs when the user opens
+// Profile, then Wallet, and saves.
 import { useEffect, useState } from "react";
 import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
-import BoltIcon from "@mui/icons-material/Bolt";
+//import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
-import LinkIcon from "@mui/icons-material/Link";
 import KeyIcon from "@mui/icons-material/Key";
-import HubIcon from "@mui/icons-material/Hub";
+//import HubIcon from "@mui/icons-material/Hub";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
@@ -45,18 +45,17 @@ interface Props {
 export default function WalletSettings({
   npub,
   lnUrl,
-  setLnUrl,
+  //setLnUrl,
   isLawyer,
   consultationFee,
   setConsultationFee,
   btcpayUrl,
-  setBtcpayUrl,
   btcpayStoreId,
   setBtcpayStoreId,
   btcpayConfigured,
-  nwcConfigured,
+  //nwcConfigured,
   bolt12Offer,
-  setBolt12Offer,
+  //setBolt12Offer,
   onchainAddress,
 }: Props) {
   const [saving, setSaving] = useState(false);
@@ -69,8 +68,8 @@ export default function WalletSettings({
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
   // Same write-only convention as btcpayApiKey.
-  const [nwcConnection, setNwcConnection] = useState("");
-  const [testingWallet, setTestingWallet] = useState(false);
+  //const [nwcConnection, setNwcConnection] = useState("");
+  //const [testingWallet, setTestingWallet] = useState(false);
   // Drives the "Checking lightning address connection…" caption under the Save button
   // while the non-blocking probes below run — separate from `saving`, which now resets
   // as soon as the actual save completes (see handleSave).
@@ -82,7 +81,8 @@ export default function WalletSettings({
   // if not, either they're different wallets or the check itself was inconclusive
   // (relay hiccup, wrong NWC scope) — either way this only ever warns, never blocks
   // saving, since the two failure modes can't be told apart.
-  const testWalletMatch = async () => {
+
+  /*const testWalletMatch = async () => {
     setTestingWallet(true);
     try {
       const res = await paywallFetch(`/probe-wallet-match`, {
@@ -105,7 +105,7 @@ export default function WalletSettings({
     } finally {
       setTestingWallet(false);
     }
-  };
+  };*/
 
   const handleSave = async () => {
     setSaving(true);
@@ -138,14 +138,14 @@ export default function WalletSettings({
       // On-chain address is DB-only (no Nostr equivalent).
       if (isLawyer) {
         const trimmedKey = btcpayApiKey.trim();
-        const trimmedNwc = nwcConnection.trim();
+        //const trimmedNwc = nwcConnection.trim();
         await api.patch("/db_api/user/payment_settings", {
           lightning_contact: address,
           consultation_fee_sats: consultationFee ?? undefined,
           btcpay_url: btcpayUrl.trim() || undefined,
           btcpay_store_id: btcpayStoreId.trim() || undefined,
           btcpay_api_key: trimmedKey || undefined,
-          nwc_connection: trimmedNwc || undefined,
+          //nwc_connection: trimmedNwc || undefined,
           bolt12_offer: bolt12Offer.trim() || undefined,
           // Empty leaves the saved address as it is (the backend COALESCEs it), so clearing
           // the field never wipes it by accident. The backend checks it's a real address.
@@ -188,7 +188,7 @@ export default function WalletSettings({
                 "warning",
               );
             } else if (!probe.supports_verify) {
-              const hasBtcpayStore = btcpayUrl.trim() && btcpayStoreId.trim() && (btcpayApiKey.trim() || btcpayConfigured);
+              const hasBtcpayStore = btcpayStoreId.trim() && (btcpayApiKey.trim() || btcpayConfigured);
               showAlert(
                 hasBtcpayStore
                   ? "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will fall back to an on-chain invoice on your BTCPay store instead."
@@ -201,16 +201,16 @@ export default function WalletSettings({
           }
         }
 
-        // Non-blocking BTCPay probe (lawyers only): test-call the store the lawyer just
+        // Non-blocking XBTPay probe (lawyers only): test-call the store the lawyer just
         // configured. We can only probe when the API key was entered this session (it's
-        // write-only), so skip when the field is empty but a key is already stored.
-        if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
+        // write-only), so skip when the field is empty but a key is already stored. No URL
+        // is sent: the server is the operator's, and the paywall ignores any submitted one.
+        if (isLawyer && btcpayStoreId.trim() && btcpayApiKey.trim()) {
           try {
             const res = await paywallFetch(`/probe-btcpay`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                btcpay_url: btcpayUrl.trim(),
                 btcpay_store_id: btcpayStoreId.trim(),
                 btcpay_api_key: btcpayApiKey.trim(),
               }),
@@ -218,9 +218,13 @@ export default function WalletSettings({
             const probe = await res.json();
             if (!probe.reachable) {
               showAlert(
-                `Saved — but your BTCPay store couldn't be verified: ${probe.reason || "unreachable"}. On-chain client payments may fail until this is fixed.`,
+                `Saved — but your XBTPay store couldn't be verified: ${probe.reason || "unreachable"}. Clients can't pay through it until this is fixed.`,
                 "warning",
               );
+            } else {
+              const takes = probe.onchain && probe.lightning ? "on-chain and Lightning payments"
+                : probe.lightning ? "Lightning payments" : "on-chain payments";
+              showAlert(`Your XBTPay store takes ${takes}.`, "success");
             }
           } catch {
             // Best-effort only; a probe failure must never affect the save.
@@ -229,7 +233,7 @@ export default function WalletSettings({
 
         // Non-blocking NWC probe (lawyers only): only when a connection string was
         // entered this session (write-only, same reasoning as the BTCPay API key probe).
-        if (isLawyer && nwcConnection.trim()) {
+        {/*if (isLawyer && nwcConnection.trim()) {
           try {
             const res = await paywallFetch(`/probe-nwc`, {
               method: "POST",
@@ -251,7 +255,7 @@ export default function WalletSettings({
           } catch {
             // Best-effort only; a probe failure must never affect the save.
           }
-        }
+        }*/}
       } finally {
         // Runs once all three probes above have settled, regardless of whether any of
         // them raised a warning — this is what makes the "Checking…" caption disappear.
@@ -275,7 +279,7 @@ export default function WalletSettings({
           color: "text.primary",
           display: "block",
       }}>Wallet</Typography>
-      <Box
+      {/*<Box
         sx={{
           borderLeft: "3px solid",
           borderColor: "primary.light",
@@ -293,10 +297,11 @@ export default function WalletSettings({
             ? "These wallets receive clients' booking payments — directly to you, never through MoreInLaw. Lightning is used for instant payments when your wallet supports it; otherwise (and whenever a client pays on-chain directly) it settles as an on-chain invoice on your own BTCPay store. Set your consultation fee below."
             : "A Lightning address (lud16) lets others send you Bitcoin — e.g. tips or zaps. This is optional; leave it empty if you don't use Lightning."}
         </Typography>
-      </Box>
+      </Box>*/}
 
       <Stack spacing={2.5}>
-        <TextField
+
+        {/* <TextField
           label="Lightning address (lud16)"
           placeholder="you@walletofsatoshi.com"
           helperText="Self-hosted LNURL server? Paste the full URL instead, e.g. http://192.168.1.50/.well-known/lnurlp/username"
@@ -313,7 +318,7 @@ export default function WalletSettings({
               ),
             },
           }}
-        />
+        /> */}
 
         {isLawyer && (
           <>
@@ -349,33 +354,22 @@ export default function WalletSettings({
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
               sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
-              On-chain (BTCPay Server)
+              XBTPay
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              When a client pays on-chain — either directly, or as the automatic fallback when
-              your Lightning address doesn't support instant confirmation (LUD-21) — they're sent
-              to your own BTCPay store's checkout and funds settle directly to you. Fill in all
-              three fields to enable on-chain payments and the Lightning fallback; leave them
-              empty to disable both.
+              Clients pay through your own XBTPay store, and the money goes straight to you. Enter
+              your store ID and an API key made for this store with exactly these three
+              permissions, and no others:
             </Typography>
-
-            <TextField
-              label="BTCPay Server URL"
-              placeholder="https://btcpay.yourfirm.com"
-              value={btcpayUrl}
-              onChange={(e) => setBtcpayUrl(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <LinkIcon fontSize="small" color="warning" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
+            <Box component="ul" sx={{ m: 0, pl: 3, mb: 0.5, color: "text.secondary" }}>
+              <Typography component="li" variant="body2">Create invoice (btcpay.store.cancreateinvoice)</Typography>
+              <Typography component="li" variant="body2">View invoices (btcpay.store.canviewinvoices)</Typography>
+              <Typography component="li" variant="body2">View store settings (btcpay.store.canviewstoresettings)</Typography>
+            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              Lightning (optional): connect your own Lightning Fork node to your store in XBTPay. You
+              need inbound liquidity to receive.
+            </Typography>
 
             <TextField
               label="Store ID"
@@ -402,11 +396,11 @@ export default function WalletSettings({
               onChange={(e) => setBtcpayApiKey(e.target.value)}
               size="small"
               fullWidth
-              placeholder={btcpayConfigured ? "•••••••• (key configured — leave blank to keep)" : "Greenfield API key"}
+              placeholder={btcpayConfigured ? "•••••••• (key configured — leave blank to keep)" : "XBTPay API key"}
               helperText={
                 btcpayConfigured
                   ? "A key is already stored. Enter a new key only to replace it; leave blank to keep the current one."
-                  : "Needs the cancreateinvoice and canviewinvoices permissions. Stored encrypted; never shown again after saving."
+                  : "Only the three permissions above. Stored encrypted; never shown again after saving."
               }
               slotProps={{
                 input: {
@@ -421,7 +415,7 @@ export default function WalletSettings({
           </>
         )}
 
-        {isLawyer && (
+        {/* {isLawyer && (
           <>
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
@@ -507,7 +501,7 @@ export default function WalletSettings({
               }}
             />
           </>
-        )}
+        )} */}
 
         {isLawyer && (
           <>
