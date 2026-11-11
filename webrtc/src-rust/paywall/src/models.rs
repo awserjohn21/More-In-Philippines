@@ -100,6 +100,7 @@ pub struct MonthlyProBonoCode {
     pub created_at: DateTime<Utc>,
     pub used_at: Option<DateTime<Utc>>,
     pub counts_toward_limit: bool,
+    pub reserved_client_npub: Option<String>,
 }
 
 #[derive(Deserialize)]

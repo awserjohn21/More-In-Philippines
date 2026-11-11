@@ -389,6 +389,22 @@ pub async fn update_probono_limit(
     }
 }
 
+/// A lawyer's monthly codes. `reserved_client_npub` is set while a code is held for a client the
+/// lawyer approved: Gain listed those as available, and Approve then failed for want of a free one.
+pub const LAWYER_CODES_SQL: &str = r#"
+    SELECT c.id, c.code, c.description, c.valid_month, c.valid_year,
+           c.is_used, c.used_by_user_id, c.created_at, c.used_at,
+           c.code_kind, c.reserved_client_id, c.screening_submission_id,
+           c.code_issued_at_unix, c.code_nonce, c.counts_toward_limit,
+           u.npub AS reserved_client_npub
+    FROM pro_bono_codes c
+    LEFT JOIN users u ON u.id = c.reserved_client_id
+    WHERE c.lawyer_id = $1
+        AND c.valid_month IS NOT NULL
+        AND c.valid_year IS NOT NULL
+    ORDER BY c.valid_year DESC, c.valid_month DESC, c.created_at DESC
+"#;
+
 #[get("/lawyer-monthly-probono-codes/{lawyer_id}")]
 pub async fn get_lawyer_monthly_probono_codes(
     http_req: HttpRequest,
@@ -409,22 +425,10 @@ pub async fn get_lawyer_monthly_probono_codes(
         }));
     }
 
-    let rows = sqlx::query(
-        r#"
-        SELECT id, code, description, valid_month, valid_year,
-               is_used, used_by_user_id, created_at, used_at,
-               code_kind, reserved_client_id, screening_submission_id,
-               code_issued_at_unix, code_nonce, counts_toward_limit
-        FROM pro_bono_codes
-        WHERE lawyer_id = $1
-            AND valid_month IS NOT NULL
-            AND valid_year IS NOT NULL
-        ORDER BY valid_year DESC, valid_month DESC, created_at DESC
-        "#,
-    )
-    .bind(*lawyer_id)
-    .fetch_all(&db.pool)
-    .await;
+    let rows = sqlx::query(LAWYER_CODES_SQL)
+        .bind(*lawyer_id)
+        .fetch_all(&db.pool)
+        .await;
 
     match rows {
         Ok(rows) => {
@@ -465,6 +469,7 @@ pub async fn get_lawyer_monthly_probono_codes(
                         created_at: row.get("created_at"),
                         used_at: row.get("used_at"),
                         counts_toward_limit: row.get("counts_toward_limit"),
+                        reserved_client_npub: row.get("reserved_client_npub"),
                     }
                 })
                 .collect();
