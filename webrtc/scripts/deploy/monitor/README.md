@@ -133,7 +133,7 @@ writable way out is the buttons' request folder, below.
   exactly, is under a minute old, used once and signed by a maintainer, and
   retries a run at most once in 10 minutes. A pull request's run keeps its
   pull request; a push run its branch.
-- **Deploy to test**, on `main` and in every version history row's **Actions** menu:
+- **Deploy to test**, on `main` and in every version history row's **⋯** menu:
   builds that commit and rolls it out as the auto deploy does. An older commit
   takes the test server back until the next new commit on `main`. It refuses
   a commit without green CI unless "Deploy even if CI isn't green" is ticked
