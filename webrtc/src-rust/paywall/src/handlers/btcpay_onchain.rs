@@ -1,6 +1,7 @@
 //! Offers a client the Bitcoin ways to pay a lawyer and shows the payment's progress. If it fails,
-//! no Bitcoin option appears or a payment never turns paid. This runs when a client opens or waits
-//! on the payment screen, and when a lawyer's wallet details are checked on saving in the "Wallet" tab.
+//! no Bitcoin option appears, the Lightning code is missing or a payment never turns paid. This runs
+//! when a client opens or waits on the payment screen, paying to an address or over Lightning, and
+//! when a lawyer's wallet details are checked on saving in the "Wallet" tab.
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
@@ -34,6 +35,16 @@ fn qr_svg(uri: &str) -> String {
     QrCode::new(uri.as_bytes())
         .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
         .unwrap_or_default()
+}
+
+fn lightning_uri(bolt11: &str) -> String {
+    format!("lightning:{bolt11}")
+}
+
+/// Upper case lets the QR use its compact alphanumeric mode, so the long invoice scans from a
+/// phone screen; wallets read a BOLT11 in either case.
+fn lightning_qr_svg(bolt11: &str) -> String {
+    qr_svg(&lightning_uri(bolt11).to_uppercase())
 }
 
 fn static_error(status: actix_web::http::StatusCode, code: &str, error: &str) -> HttpResponse {
@@ -656,18 +667,36 @@ pub async fn generate_onchain_payment(
         Err(resp) => return resp,
     };
 
-    // BTCPay creates invoice + returns address in one flow
-    let (btcpay_invoice_id, address, checkout_link) = match btcpay
-        .create_onchain_invoice(consultation_fee_sats, return_url.as_deref())
-        .await
-    {
-        Ok(result) => result,
-        Err(e) => {
-            eprintln!("❌ BTCPay invoice creation failed: {}", e);
-            return HttpResponse::InternalServerError().json(json!({
-                "error": format!("Failed to create payment address: {}", e),
-                "code": "UPSTREAM_ERROR"
-            }));
+    let (btcpay_invoice_id, address, bolt11, checkout_link) = if btcpay.asset == StoreAsset::Xbt {
+        match btcpay
+            .create_xbt_invoice(consultation_fee_sats, return_url.as_deref())
+            .await
+        {
+            Ok(inv) => (inv.invoice_id, inv.address, inv.bolt11, inv.checkout_link),
+            Err(e) => {
+                tracing::error!(code = e.code, message = %e.message, lawyer_id, "XBTPay invoice creation failed");
+                let mut response = if e.code == "UPSTREAM_ERROR" {
+                    HttpResponse::InternalServerError()
+                } else {
+                    HttpResponse::Conflict()
+                };
+                return response.json(json!({"error": e.message, "code": e.code, "details": null}));
+            }
+        }
+    } else {
+        // BTCPay creates invoice + returns address in one flow
+        match btcpay
+            .create_onchain_invoice(consultation_fee_sats, return_url.as_deref())
+            .await
+        {
+            Ok((id, address, link)) => (id, Some(address), None, link),
+            Err(e) => {
+                eprintln!("❌ BTCPay invoice creation failed: {}", e);
+                return HttpResponse::InternalServerError().json(json!({
+                    "error": format!("Failed to create payment address: {}", e),
+                    "code": "UPSTREAM_ERROR"
+                }));
+            }
         }
     };
 
@@ -678,7 +707,8 @@ pub async fn generate_onchain_payment(
         lawyer_id as i32,
         client_id,
         btcpay_invoice_id.clone(),
-        address.clone(),
+        // A Lightning-only store has no address; the column is NOT NULL, so it holds "".
+        address.clone().unwrap_or_default(),
         expires_at,
     )
     .await
@@ -700,10 +730,10 @@ pub async fn generate_onchain_payment(
     // BIP21 rather than a bare address, matching the Lightning path: a wallet scanning this
     // gets the amount too, instead of the payer typing it and getting it wrong.
     let amount_btc = btc_amount(consultation_fee_sats as i64);
-    let uri = format!("bitcoin:{}?amount={}", address, amount_btc);
-    let qr_svg = QrCode::new(uri.as_bytes())
-        .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
-        .unwrap_or_default();
+    let uri = address
+        .as_ref()
+        .map(|a| format!("bitcoin:{}?amount={}", a, amount_btc));
+    let qr_svg = uri.as_deref().map(qr_svg);
 
     HttpResponse::Ok().json(json!({
         "id": payment_id,
@@ -714,6 +744,9 @@ pub async fn generate_onchain_payment(
         "fee_sats": consultation_fee_sats,
         "bip21": uri,
         "qr_svg": qr_svg,
+        "bolt11": bolt11,
+        "lightning_uri": bolt11.as_deref().map(lightning_uri),
+        "lightning_qr_svg": bolt11.as_deref().map(lightning_qr_svg),
         "checkout_url": checkout_link,
         "message": "Complete your payment in the secure checkout.",
         "expires_at": expires_at,
@@ -862,10 +895,11 @@ pub async fn check_onchain_payment(
                     }
                 }
 
-                // A transaction is in hand here, so the payment is at least confirming.
+                // An on-chain transaction in hand is at least confirming. Lightning has no such
+                // phase: a payment there is either settled or not yet made.
                 let payment_status = match store_status(&status.invoice_status, is_settled, expired)
                 {
-                    "waiting" => "confirming",
+                    "waiting" if status.paid_via == Some("onchain") => "confirming",
                     other => other,
                 };
 
@@ -877,6 +911,7 @@ pub async fn check_onchain_payment(
                     "lawyer_amount_sats": lawyer_amount,
                     "paid": is_settled && !expired,
                     "txid": txid,
+                    "paid_via": status.paid_via,
                     "status": payment_status,
                     "message": if is_settled { "Payment confirmed!" } else { "Transaction detected, confirming..." },
                     "expires_at": payment.expires_at,
@@ -895,9 +930,12 @@ pub async fn check_onchain_payment(
                 "amount_received_sats": null,
                 "paid": false,
                 "txid": null,
+                "paid_via": null,
                 "status": payment_status,
                 "message": if expired {
                     "Payment expired".to_string()
+                } else if payment.address.is_empty() {
+                    "Waiting for payment...".to_string()
                 } else {
                     format!("Waiting for payment to {}...", payment.address)
                 },
@@ -1075,7 +1113,8 @@ pub async fn probe_btcpay(
 }
 
 /// The Wallet page's check of a lawyer's XBTPay store: the key works, can do no more than
-/// MoreInLaw needs, and the store takes on-chain XBT. A submitted URL is ignored.
+/// MoreInLaw needs, and the store takes XBT on-chain, over Lightning or both; the answer says
+/// which. A submitted URL is ignored.
 async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String) -> HttpResponse {
     if store_id.is_empty() || api_key.is_empty() {
         return HttpResponse::Ok().json(json!({
@@ -1093,10 +1132,12 @@ async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String)
     }
     let checks = async {
         client.check_key_permissions().await?;
-        client.check_store_has_xbt_chain().await
+        client.store_payment_methods().await
     };
     match checks.await {
-        Ok(()) => HttpResponse::Ok().json(json!({ "reachable": true })),
+        Ok(methods) => HttpResponse::Ok().json(json!({
+            "reachable": true, "onchain": methods.onchain, "lightning": methods.lightning
+        })),
         Err(e) => HttpResponse::Ok().json(json!({
             "reachable": false, "reason": e.message, "code": e.code
         })),
@@ -1218,6 +1259,18 @@ mod xbtpay_choice_tests {
         assert_eq!(store_status("Expired", false, false), "expired");
         assert_eq!(store_status("Invalid", false, false), "expired");
         assert_eq!(store_status("Settled", true, true), "expired");
+    }
+
+    #[test]
+    fn store_status_lightning_settle_skips_processing() {
+        assert_eq!(store_status("New", false, false), "waiting");
+        assert_eq!(store_status("Settled", true, false), "paid");
+    }
+
+    #[test]
+    fn lightning_uri_and_qr_follow_the_bolt11() {
+        assert_eq!(lightning_uri("lnxbt1invoice"), "lightning:lnxbt1invoice");
+        assert!(lightning_qr_svg("lnxbt1invoice").contains("<svg"));
     }
 
     #[test]
