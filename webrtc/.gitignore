@@ -52,6 +52,9 @@ build/
 .env.*.local
 .env.test
 .env.deploy
+.env.e2e
+/test-results/
+/playwright-report/
 *.pem
 *.key
 .secrets

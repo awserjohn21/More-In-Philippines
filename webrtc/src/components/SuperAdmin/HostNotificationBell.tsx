@@ -1,14 +1,18 @@
-import { useEffect, useState } from "react";
+// The bell in the Host Dashboard header, listing alerts such as a lawyer's lost-key report with
+// their times, and a Mark all as read button. A new alert shows at once. A host would report a
+// bell badge that never clears, a new alert that only appears after a reload, or a lost-key
+// alert that does not open its report.
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Badge, Box, IconButton, List, ListItemButton, Popover, Typography } from "@mui/material";
+import { Badge, IconButton, Popover } from "@mui/material";
 import NotificationsOutlinedIcon from "@mui/icons-material/NotificationsOutlined";
 import {
-  fetchNotifications, fetchUnreadCount, markNotificationRead, NotificationItem,
+  fetchNotifications, fetchUnreadCount, markAllNotificationsRead, markNotificationRead, NotificationItem,
 } from "../Utils/notificationsApi";
-import NotificationBody from "../Client/NotificationBody";
+import NotificationList from "../Client/NotificationList";
+import { hostNotificationAction } from "../Client/notificationPresentation";
 import { LOST_KEYS_PATH } from "./LostKeyReports/lostKeyReportsApi";
-
-const POLL_MS = 30000;
+import { useActivityRevision } from "../Utils/realtime/useLiveRevision";
 
 /**
  * Notification bell for the Host Dashboard shell (Host and paralegals), on the same
@@ -20,20 +24,30 @@ export default function HostNotificationBell({ color }: { color?: string }) {
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<NotificationItem[]>([]);
 
+  // Read through a ref so opening and closing the menu does not refetch the count.
+  const menuOpen = useRef(false);
+  useEffect(() => { menuOpen.current = anchor !== null; }, [anchor]);
+  const activityRevision = useActivityRevision();
   useEffect(() => {
     let mounted = true;
-    const poll = async () => {
+    const refresh = async () => {
       try {
         const count = await fetchUnreadCount();
         if (mounted) setUnread(count);
       } catch (err) {
         console.warn("Could not fetch unread notification count", err);
       }
+      if (activityRevision === 0 || !menuOpen.current) return;
+      try {
+        const list = await fetchNotifications();
+        if (mounted) setItems(list);
+      } catch (err) {
+        console.warn("Could not fetch notifications", err);
+      }
     };
-    void poll();
-    const interval = setInterval(poll, POLL_MS);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
+    void refresh();
+    return () => { mounted = false; };
+  }, [activityRevision]);
 
   const open = async (e: React.MouseEvent<HTMLElement>) => {
     setAnchor(e.currentTarget);
@@ -41,6 +55,24 @@ export default function HostNotificationBell({ color }: { color?: string }) {
       setItems(await fetchNotifications());
     } catch (err) {
       console.warn("Could not fetch notifications", err);
+    }
+  };
+
+  const onMarkAllRead = async () => {
+    const markedAt = new Date().toISOString();
+    setItems((prev) => prev.map((i) => (i.read_at ? i : { ...i, read_at: markedAt })));
+    setUnread(0);
+    try {
+      await markAllNotificationsRead();
+    } catch (err) {
+      console.warn("Could not mark all notifications read", err);
+      try {
+        const [count, list] = await Promise.all([fetchUnreadCount(), fetchNotifications()]);
+        setUnread(count);
+        setItems(list);
+      } catch (resyncErr) {
+        console.warn("Could not refresh notifications", resyncErr);
+      }
     }
   };
 
@@ -79,40 +111,13 @@ export default function HostNotificationBell({ color }: { color?: string }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
       >
-        <Box sx={{ width: 360, maxWidth: "100vw", maxHeight: 420, overflowY: "auto", overflowX: "hidden" }}>
-          <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 500 }}>Activity</Typography>
-          </Box>
-          {items.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: "center" }}>
-              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-            </Box>
-          ) : (
-            <List disablePadding>
-              {items.map((n) => (
-                <ListItemButton
-                  key={n.id}
-                  onClick={() => onItem(n)}
-                  sx={{
-                    px: 2, py: 1.25, alignItems: "flex-start",
-                    borderBottom: "1px solid", borderColor: "divider",
-                    bgcolor: n.read_at ? "transparent" : "action.hover",
-                  }}
-                >
-                  <Box sx={{ width: "100%", minWidth: 0 }}>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: "anywhere" }}
-                    >
-                      {n.title}
-                    </Typography>
-                    <NotificationBody n={n} />
-                  </Box>
-                </ListItemButton>
-              ))}
-            </List>
-          )}
-        </Box>
+        <NotificationList
+          width={360}
+          items={items}
+          onItemClick={onItem}
+          onMarkAllRead={onMarkAllRead}
+          actionLabel={hostNotificationAction}
+        />
       </Popover>
     </>
   );

@@ -103,6 +103,8 @@ setup (including the push guard, step 5) in [MIGRATION_GUIDE.md](MIGRATION_GUIDE
   maintainer merges, `pr.sh sync`. The push that opens a pull request needs `--title` and
   `--body FILE` (or `--interactive`), written to the PR conventions. A branch cannot be deleted on origin through
   `nostr://`, so merged `pr/` branches stay there; `push` drops them locally.
+- Before opening or updating a pull request, merge `origin/main` in, then run CI's migrations
+  check, `bash webrtc/scripts/check-migrations.sh origin/main HEAD`, even with no migration.
 - Commits carry the author's npub as name and email, never a real name; the push guard
   refuses anything else. Never a raw `git push`, `git push --all` or `ngit send`.
 

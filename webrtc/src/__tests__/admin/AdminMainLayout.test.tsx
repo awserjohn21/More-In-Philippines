@@ -98,6 +98,14 @@ describe('AdminMain decision inbox', () => {
     expect(screen.getByRole('button', { name: 'Join session' })).toBeInTheDocument();
   });
 
+  it('draws a reschedule as its current slot and its requested slot', async () => {
+    mount();
+
+    await screen.findByText('Client Ben');
+    // The slot cards sit in the wide-screen column, which jsdom treats as hidden.
+    expect(await screen.findByRole('group', { name: /From Fri, Jan 11.*to Sat, Jan 12/, hidden: true })).toBeInTheDocument();
+  });
+
   it('says the proof-check sentence once, not on every booking', async () => {
     mount();
 

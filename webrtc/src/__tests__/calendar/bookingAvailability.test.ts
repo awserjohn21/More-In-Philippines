@@ -5,6 +5,9 @@ import {
   getAvailableSlotsForDate,
   getAllSlotsForDate,
   getAvailabilityIndicator,
+  getSoonestOpenings,
+  formatSlotRange,
+  currentBookingWindow,
   SLOT_MINUTES,
   SLOT_GAP_MINUTES,
 } from '../../components/Client/Calendar/bookingAvailability';
@@ -177,6 +180,84 @@ describe('bookingAvailability', () => {
     it('is "red" once all slots have already elapsed', () => {
       const endOfDayTime = new Date(2026, 7, 10, 23, 0, 0, 0);
       expect(getAvailabilityIndicator(DAY, [], [], endOfDayTime)).toBe('red');
+    });
+  });
+
+  describe('getSoonestOpenings', () => {
+    // NOW is Mon Aug 10 at 07:00, so every slot today is still ahead of it. The helper must
+    // still start from tomorrow: a slot an hour away can pass before the lawyer sees the request.
+    const blockOn = (day: number, startHour: number, endHour: number, endMinute = 0): UnavailableSlot => ({
+      ...unavailable(startHour, endHour),
+      start_time: new Date(2026, 7, day, startHour, 0).toISOString(),
+      end_time: new Date(2026, 7, day, endHour, endMinute).toISOString(),
+    });
+    const holiday = (date: string): PublicHoliday => ({ ...HOLIDAY, date });
+
+    it('returns the earliest open slot on each of the next days, starting tomorrow', () => {
+      const openings = getSoonestOpenings([], [], { now: NOW });
+      expect(openings).toHaveLength(5);
+      expect(openings.map((s) => s.startTime.getDate())).toEqual([11, 12, 13, 14, 15]);
+      expect(openings.every((s) => s.startTime.getHours() === 8)).toBe(true);
+    });
+
+    it('never offers a slot from today, even one still ahead of now', () => {
+      const openings = getSoonestOpenings([], [], { now: NOW });
+      expect(openings.some((s) => s.startTime.getDate() === 10)).toBe(false);
+    });
+
+    it('skips a public holiday', () => {
+      const openings = getSoonestOpenings([], [holiday('2026-08-11')], { now: NOW });
+      expect(openings[0].startTime.getDate()).toBe(12);
+    });
+
+    it('skips a day that is blocked all the way through', () => {
+      const wholeDay: UnavailableSlot = {
+        ...unavailable(0, 0),
+        start_time: new Date(2026, 7, 11, 0, 0).toISOString(),
+        end_time: new Date(2026, 7, 12, 0, 0).toISOString(),
+      };
+      expect(getSoonestOpenings([wholeDay], [], { now: NOW })[0].startTime.getDate()).toBe(12);
+    });
+
+    it('skips a day whose every slot is taken without a single block covering it', () => {
+      const openings = getSoonestOpenings([blockOn(11, 8, 17)], [], { now: NOW });
+      expect(openings[0].startTime.getDate()).toBe(12);
+    });
+
+    it('moves past a slot that only partly overlaps a block', () => {
+      // 08:00 to 09:30 takes the 8 and 9 o'clock slots (9:00-9:50 overlaps the block's tail).
+      const openings = getSoonestOpenings([blockOn(11, 8, 9, 30)], [], { now: NOW });
+      expect(openings[0].startTime.getDate()).toBe(11);
+      expect(openings[0].startTime.getHours()).toBe(10);
+    });
+
+    it('stops at count', () => {
+      expect(getSoonestOpenings([], [], { now: NOW, count: 2 })).toHaveLength(2);
+    });
+
+    it('returns fewer than count when horizonDays runs out first', () => {
+      expect(getSoonestOpenings([], [], { now: NOW, horizonDays: 3 })).toHaveLength(3);
+      expect(getSoonestOpenings([], [holiday('2026-08-12')], { now: NOW, horizonDays: 3 })).toHaveLength(2);
+    });
+  });
+
+  describe('currentBookingWindow', () => {
+    it('turns a start time and duration into the window being rescheduled', () => {
+      const win = currentBookingWindow(new Date(2026, 10, 11, 16, 0).toISOString(), 50, 'Attorney S. Goodman');
+      expect(win?.start).toEqual(new Date(2026, 10, 11, 16, 0));
+      expect(win?.end).toEqual(new Date(2026, 10, 11, 16, 50));
+      expect(win?.counterpartName).toBe('Attorney S. Goodman');
+    });
+
+    it('returns undefined when the start time is missing or unreadable', () => {
+      expect(currentBookingWindow(undefined, 50)).toBeUndefined();
+      expect(currentBookingWindow('not a date', 50)).toBeUndefined();
+    });
+  });
+
+  describe('formatSlotRange', () => {
+    it('formats a start and end the same way a slot labels itself', () => {
+      expect(formatSlotRange(new Date(2026, 7, 10, 16, 0), new Date(2026, 7, 10, 16, 50))).toBe('4 PM – 4:50 PM');
     });
   });
 });
