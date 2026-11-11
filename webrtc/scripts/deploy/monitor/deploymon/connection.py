@@ -8,6 +8,7 @@ deploy runs, which would both slow them and record a falsely slow line.
 """
 
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -27,6 +28,16 @@ MIN_SAMPLES = 6
 SLOW_MS_MARGIN = 300
 PROBE_TIMEOUT = 15
 SPEEDTEST_TIMEOUT = 30
+# Pressing a recheck button again sooner than this is refused: probing the relays faster tells nothing new,
+# and every speed test moves about 10 MB plus the upload over the line CI shares.
+RELAY_RECHECK_GAP = 10
+SPEEDTEST_RECHECK_GAP = 5 * 60
+
+
+class RecheckRefused(Exception):
+    def __init__(self, code, message, retry_in=None):
+        super().__init__(message)
+        self.code, self.message, self.retry_in = code, message, retry_in
 
 
 def parse_curl(out, returncode, stderr, direction=None, accept=()):
@@ -93,6 +104,19 @@ def _at(sample):
     return datetime.fromisoformat(sample["at"])
 
 
+def _iso(at):
+    return at.isoformat() if at else None
+
+
+def _refuse_if_soon(last, now, gap, what):
+    if last is None:
+        return
+    left = gap - (now - last).total_seconds()
+    if left > 0:
+        wait = math.ceil(left)
+        raise RecheckRefused("too_soon", f"{what} can run again in {wait} s.", retry_in=wait)
+
+
 class ConnectionLog:
     def __init__(self, path):
         self.path = path
@@ -155,6 +179,9 @@ class Connection:
         self.live_at = None
         self.live_samples = {}
         self.live_lock = threading.Lock()
+        self.relays_recheck_at = None
+        self.speed_recheck_at = None
+        self.speed_lock = threading.Lock()
         self.down_url, self.up_url, self.up_bytes = down_url, up_url, up_bytes
         self.speedtest_every = speedtest_every
         self.run = run
@@ -193,16 +220,44 @@ class Connection:
             out.append((f"registry:{self.registry_url}", lambda: self.curl(self.registry_url, accept=("401",))))
         return out
 
+    def _probe_live(self, now):
+        probes = self.probes()
+        with ThreadPoolExecutor(max_workers=len(probes) or 1) as pool:
+            answers = list(pool.map(lambda p: p[1](), probes))
+        for (target, _), answer in zip(probes, answers):
+            kept = self.live_samples.get(target, [])[-1:]
+            self.live_samples[target] = [*kept, {"at": now.isoformat(), "target": target, **answer}]
+        self.live_at = now
+
     def live(self, now):
         with self.live_lock:
             if self.live_at is None or (now - self.live_at).total_seconds() >= self.live_every:
-                probes = self.probes()
-                with ThreadPoolExecutor(max_workers=len(probes) or 1) as pool:
-                    answers = list(pool.map(lambda p: p[1](), probes))
-                for (target, _), answer in zip(probes, answers):
-                    kept = self.live_samples.get(target, [])[-1:]
-                    self.live_samples[target] = [*kept, {"at": now.isoformat(), "target": target, **answer}]
-                self.live_at = now
+                self._probe_live(now)
+        return self.summary(now)
+
+    def recheck_relays(self, now):
+        with self.live_lock:
+            _refuse_if_soon(self.relays_recheck_at, now, RELAY_RECHECK_GAP, "The relay check")
+            self.relays_recheck_at = now
+            self._probe_live(now)
+        return self.summary(now)
+
+    def recheck_speed(self, now, busy):
+        # Non-blocking, so a second press while a test runs is refused instead of queueing another.
+        if not self.speed_lock.acquire(blocking=False):
+            raise RecheckRefused("running", "A speed test is already running.")
+        try:
+            if busy:
+                # A test now would slow CI or a deploy and record their traffic as a slow line.
+                raise RecheckRefused("busy", "CI or a deploy is running; try the speed test when it finishes.")
+            _refuse_if_soon(self.speed_recheck_at, now, SPEEDTEST_RECHECK_GAP, "The speed test")
+            self.speed_recheck_at = now
+            self.record("down", now, self.curl(self.down_url, direction="down", timeout=SPEEDTEST_TIMEOUT))
+            self.record("up", now, self.curl(self.up_url, direction="up", timeout=SPEEDTEST_TIMEOUT))
+            self.log.trim(now)
+            self.log.save()
+        finally:
+            self.speed_lock.release()
         return self.summary(now)
 
     def round(self, now, busy):
@@ -256,7 +311,9 @@ class Connection:
                              "up_bytes": self.up_bytes},
                 "relays": relays, "git": git, "registry": registry, "warnings": warnings,
                 "paths": self.paths(), "live_at": self.live_at.isoformat() if self.live_at else None,
-                "live_every": self.live_every}
+                "live_every": self.live_every,
+                "recheck": {"relays_at": _iso(self.relays_recheck_at), "relays_every": RELAY_RECHECK_GAP,
+                            "speed_at": _iso(self.speed_recheck_at), "speed_every": SPEEDTEST_RECHECK_GAP}}
 
     def paths(self):
         relays = [f"relay:{u}" for u in self.ci_relays]

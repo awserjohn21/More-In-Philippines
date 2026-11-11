@@ -265,6 +265,9 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .btn-go.btn-danger { background: var(--danger-em); color: #fff; }
 .runner-line .btn { margin-left: auto; }
 .run-head .btn { margin-left: auto; flex: none; }
+.head-act { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.recheck-note { font-weight: 400; font-size: 12px; color: var(--fg-muted); }
+.recheck-note.k-failure { color: var(--danger); }
 .stage-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 /* A whole-row link cannot hold a button, so the button sits beside it and the li draws the rule. */
 .rows > li.with-act { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--border-muted); }
@@ -873,6 +876,56 @@ async function loadLive() {
   } catch (e) { /* keep the last answer */ }
   if (view === "connection") renderConnection();
 }
+// The buttons force a check now. The server refuses a relay check within 10 s of the last and a speed test
+// within 5 min or while CI or a deploy runs; the button counts down whatever wait it was told.
+const recheck = {relays: {pending: false, until: 0, note: "", bad: false}, speed: {pending: false, until: 0, note: "", bad: false}};
+const RECHECK_LABEL = {relays: "Recheck relays", speed: "Run speed test"};
+const RECHECK_PENDING = {relays: "Checking…", speed: "Testing… up to a minute"};
+let recheckTimer = null;
+function recheckBtn(what) {
+  const r = recheck[what], left = Math.ceil((r.until - Date.now()) / 1000);
+  const label = r.pending ? RECHECK_PENDING[what] : left > 0 ? `${RECHECK_LABEL[what]} (${left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`})` : RECHECK_LABEL[what];
+  return `<span class="head-act" data-recheck-slot="${what}">${r.note ? `<span class="recheck-note${r.bad ? " k-failure" : ""}">${esc(r.note)}</span>` : ""}<button class="btn btn-sm" type="button" data-recheck="${what}"${r.pending || left > 0 ? " disabled" : ""}>${esc(label)}</button></span>`;
+}
+function paintRecheck() {
+  let waiting = false;
+  for (const what of ["relays", "speed"]) {
+    const slot = document.querySelector(`[data-recheck-slot="${what}"]`);
+    if (slot) slot.outerHTML = recheckBtn(what);
+    if (recheck[what].until > Date.now()) waiting = true;
+  }
+  if (!waiting) { clearInterval(recheckTimer); recheckTimer = null; }
+}
+async function runRecheck(what) {
+  const r = recheck[what];
+  r.pending = true; r.note = ""; r.bad = false;
+  paintRecheck();
+  try {
+    const res = await fetch(`api/connection/recheck/${what}`, {method: "POST", cache: "no-store"});
+    const body = await res.json();
+    if (res.ok) {
+      if (state) state.connection = body;
+      const gap = body.recheck && body.recheck[what === "speed" ? "speed_every" : "relays_every"];
+      r.until = Date.now() + (gap || 0) * 1000;
+      r.note = `Checked ${clock(new Date().toISOString())}`;
+      if (what === "speed") loadConnection();
+    } else {
+      const retry = body.details && body.details.retry_in;
+      if (retry) r.until = Date.now() + retry * 1000;
+      r.note = body.error || `The check failed (${res.status}).`;
+      r.bad = res.status >= 500;
+    }
+  } catch (e) {
+    r.note = "The monitor did not answer."; r.bad = true;
+  }
+  r.pending = false;
+  if (r.until > Date.now() && !recheckTimer) recheckTimer = setInterval(paintRecheck, 1000);
+  if (view === "connection") renderConnection();
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-recheck]");
+  if (btn && !btn.disabled) runRecheck(btn.dataset.recheck);
+});
 const CONN_KIND = {ok: "success", new: "success", slow: "warning", down: "failure", unknown: "neutral"};
 const CONN_WORD = {ok: "Normal", new: "Measuring", slow: "Slower than usual", down: "Not answering", unknown: "Not measured yet"};
 const mbps = (v) => v == null ? "—" : v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
@@ -1036,7 +1089,7 @@ function renderConnection() {
   const failed = i.down.latest && !i.down.latest.ok ? `<div class="server-sum">The last speed test failed: ${esc(i.down.latest.error || "no answer")}</div>` : "";
   el.innerHTML = `<h1 class="page-title">Connection</h1>
     ${c.paths ? renderPaths(c) : ""}
-    <section class="box"><div class="box-head"><span>Internet on the mini PC <span class="muted">where the CI coordinator runs</span></span><span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span></div>
+    <section class="box"><div class="box-head"><span>Internet on the mini PC <span class="muted">where the CI coordinator runs</span></span><span class="head-act"><span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span>${recheckBtn("speed")}</span></div>
       ${failed}
       <div class="speeds">${speedCell("Download", i.down)}${speedCell("Upload", i.up)}
         ${speedCell("Response time", i.latency, lat && lat.dns_ms >= 1000 ? `<span class="n">Name lookup ${esc(msText(lat.dns_ms))}</span>` : "")}</div>
@@ -1047,7 +1100,7 @@ function renderConnection() {
       <section class="box"><div class="box-head">Upload <span class="muted">Mbps, last 7 days</span></div>
         ${lineChart("up", series.up, {metric: "mbps", normal: i.up.normal, gapMs: testGap, label: "Upload speed, last 7 days"})}</section>
     </div>
-    <section class="box"><div class="box-head">Relays <span class="muted">response time, checked every few minutes</span></div>
+    <section class="box"><div class="box-head"><span>Relays <span class="muted">response time, checked every few minutes</span></span>${recheckBtn("relays")}</div>
       <ul class="rows">${c.relays.map((e) => probeRow(e, series[e.target], probeGap)).join("") || `<li class="empty">No relays.</li>`}</ul></section>
     <section class="box"><div class="box-head">Git servers <span class="muted">download speed of the branch list, which is small, so a rough figure</span></div>
       <ul class="rows">${c.git.map((e) => probeRow(e, series[e.target], probeGap)).join("") || `<li class="empty">No git servers.</li>`}</ul></section>

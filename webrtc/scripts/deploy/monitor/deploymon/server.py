@@ -20,7 +20,7 @@ from .actions import MAX_BODY, Actions, Refused
 from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
-from .connection import Connection
+from .connection import Connection, RecheckRefused
 from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
                     repo_maintainers)
 from .estimate import Estimator
@@ -251,6 +251,17 @@ class Monitor:
 
     def connection_live(self):
         self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
+        self.dirty.set()
+        return self.connection_state
+
+    def connection_recheck(self, what):
+        now = datetime.now(self.cfg.tz)
+        if what == "relays":
+            self.connection_state = self.connection.recheck_relays(now)
+        elif what == "speed":
+            self.connection_state = self.connection.recheck_speed(now, self.busy())
+        else:
+            raise KeyError(what)
         self.dirty.set()
         return self.connection_state
 
@@ -532,6 +543,8 @@ def handler_for(monitor):
 
         def do_POST(self):
             path = self.path.split("?")[0]
+            if path.startswith("/api/connection/recheck/"):
+                return self.recheck(path.removeprefix("/api/connection/recheck/"))
             try:
                 if not path.startswith("/api/actions/"):
                     raise Refused(404, "not_found", "Not found.")
@@ -552,6 +565,21 @@ def handler_for(monitor):
                 log.exception("action %s failed", path)
                 self.send(500, json.dumps({"error": "The monitor could not take the request.",
                                            "code": "internal", "details": None}).encode(), "application/json")
+
+        def recheck(self, what):
+            # Unsigned, like the live GET it forces; the gaps in Connection are what keep it cheap.
+            status = {"too_soon": 429, "busy": 409, "running": 409}
+            try:
+                body, code = monitor.connection_recheck(what), 200
+            except KeyError:
+                body, code = {"error": "Not found.", "code": "not_found", "details": None}, 404
+            except RecheckRefused as e:
+                body, code = {"error": e.message, "code": e.code,
+                              "details": {"retry_in": e.retry_in} if e.retry_in is not None else None}, status[e.code]
+            except Exception:  # a failed check answers 500; the monitor keeps running
+                log.exception("connection recheck %s failed", what)
+                body, code = {"error": "The monitor could not run the check.", "code": "internal", "details": None}, 500
+            self.send(code, json.dumps(body).encode(), "application/json")
 
         def stream(self):
             self.send_response(200)

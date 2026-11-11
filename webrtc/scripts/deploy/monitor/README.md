@@ -10,6 +10,10 @@ CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
 servers' health checks with 90 days of history at `/api/health`, seven days
 of connection speeds at `/api/connection`, and the connection checked again
 now at `/api/connection/live` (at most every 30 seconds, however often asked).
+`POST /api/connection/recheck/relays` and `POST /api/connection/recheck/speed`
+back the Connection tab's two buttons: a relay check at once (refused with a
+429 within 10 seconds of the last) and a saved speed test (429 within 5 minutes
+of the last press, 409 while CI or a deploy runs).
 
 The page is live: it holds `/api/stream` open and redraws on every change,
 with no refresh. CI follows the relays as events arrive; the deploy sources
@@ -58,7 +62,9 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   While the tab is open the relays, git servers and registry are checked again
   every 30 seconds (`CONNECTION_LIVE_EVERY`); those checks are not saved, so the
   history below keeps one sample per 5 minutes. The internet's Mbps stays the
-  30-minute speed test's, as testing it more often would slow CI. Below them,
+  30-minute speed test's, as testing it more often would slow CI, unless
+  someone presses "Run speed test" (once per 5 minutes, never during CI or a
+  deploy); "Recheck relays" checks them now, once per 10 seconds. Below them,
   the mini PC's internet, which is the CI coordinator's, since both run there: download, upload and response time from a speed test (10 MB
   down, 2 MB up from Cloudflare, every 30 minutes, about 250 MB a working day),
   and each relay's and git server's response time every 5 minutes. Each shows

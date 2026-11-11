@@ -6,6 +6,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from deploymon.actions import Refused
+from deploymon.connection import RecheckRefused
 from deploymon.server import ActionWorld, Hub, handler_for
 
 
@@ -80,6 +81,13 @@ class FakeMonitor:
     def connection_live(self):
         return {"paths": {"ci": ["down"], "deploy": ["up"]}, "live_at": "2026-11-11T09:00:00+08:00"}
 
+    def connection_recheck(self, what):
+        if what == "speed":
+            raise RecheckRefused("too_soon", "Wait 5 minutes between speed tests.", retry_in=120)
+        if what == "relays":
+            return {"live_at": "2026-11-11T09:00:10+08:00"}
+        raise KeyError(what)
+
 
 class Endpoints(unittest.TestCase):
     def setUp(self):
@@ -131,6 +139,18 @@ class Endpoints(unittest.TestCase):
                 return r.status, json.load(r)
         except urllib.error.HTTPError as e:
             return e.code, json.load(e)
+
+    def test_relay_recheck_returns_the_summary(self):
+        self.assertEqual(self.post("/api/connection/recheck/relays", b""),
+                         (200, {"live_at": "2026-11-11T09:00:10+08:00"}))
+
+    def test_a_refused_recheck_answers_429_with_when_to_retry(self):
+        self.assertEqual(self.post("/api/connection/recheck/speed", b""),
+                         (429, {"error": "Wait 5 minutes between speed tests.", "code": "too_soon",
+                                "details": {"retry_in": 120}}))
+
+    def test_an_unknown_recheck_is_not_found(self):
+        self.assertEqual(self.post("/api/connection/recheck/everything", b"")[0], 404)
 
     def test_a_signed_action_is_accepted_with_202(self):
         status, body = self.post("/api/actions/cancel", b'{"run":"r1"}', {"Authorization": "Nostr abc"})
