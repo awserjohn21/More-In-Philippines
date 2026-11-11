@@ -511,7 +511,7 @@ function runMeta(r) {
   const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
   const cancelled = cancelledBy(r);
   return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}${
-    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? ", waits for the jobs to start" : ""}` : ""}`;
+    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? (r.state === "queued" ? ", stops it when it starts" : ", waits for the jobs to start") : ""}` : ""}`;
 }
 function runWhen(r) {
   if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
@@ -542,7 +542,8 @@ function deployIds() {
 // it hands the request to a helper on the mini PC (see README.md).
 const canAct = () => !!(state && state.actions && state.actions.enabled);
 const FULL_SHA = /^[0-9a-f]{40}$/;
-const cancelWaits = (r) => r.state === "running" && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
+const cancellable = (r) => r.state === "running" || r.state === "queued";
+const cancelWaits = (r) => cancellable(r) && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
 const cancelledBy = (r) => (state && state.actions && state.actions.cancelled && state.actions.cancelled[r.id]) || null;
 
 // crypto.subtle exists only on HTTPS or localhost, and this page is plain http://serverlan.local.
@@ -621,8 +622,10 @@ const ACTIONS = {
   cancel(el) {
     const r = allRuns().find((x) => x.id === el.dataset.run);
     if (!r) return;
-    openConfirm({title: "Cancel this run?", go: "Cancel run", danger: true,
-      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${CANCEL_NOTE}`,
+    // ngit-ci cannot take a run out of its queue; the cancel is held and stops the run's act as it starts.
+    const queuedNote = r.state === "queued" ? "<p>This run is still <strong>queued</strong>, and the queue cannot be edited, so the cancel waits: the run starts, clones for about a minute, and is stopped as soon as its jobs begin.</p>" : "";
+    openConfirm({title: r.state === "queued" ? "Cancel this queued run?" : "Cancel this run?", go: "Cancel run", danger: true,
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${queuedNote}${CANCEL_NOTE}`,
       run: async () => { await signedPost("cancel", {run: r.id}); return `Cancel sent for “${runTitle(r)}”.`; }});
   },
   "cancel-all"() {
@@ -1026,7 +1029,7 @@ function renderCi() {
         ${renderQueue(b)}
         <section class="box"><div class="box-head">${shown.length} run${shown.length === 1 ? "" : "s"} <span class="muted">last two days</span></div>
           <ul class="rows">${shown.map((r) => {
-            const cancel = r.state === "running" && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger")
+            const cancel = cancellable(r) && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger")
               : retryable(r) && canAct() ? actBtn("retry", "Retry", `data-run="${esc(r.id)}" aria-label="Retry ${esc(runTitle(r))}"`) : "";
             return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
             <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
@@ -1041,11 +1044,14 @@ function renderQueue(b) {
   const waiting = b.queue.map((r, i) => ({r, pos: i + 1})).filter(({r}) => ciFilter === "all" || r.label === ciFilter);
   if (!waiting.length) return "";
   const live = b.coordinator.online;
-  const rows = waiting.map(({r, pos}) => `<li><a class="row run-grid" href="${runHref(r)}"><span class="qpos" title="Place in the queue">${pos}</span>
+  const rows = waiting.map(({r, pos}) => {
+    const cancel = canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger") : "";
+    return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}"><span class="qpos" title="Place in the queue">${pos}</span>
     <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
     ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
     <span class="row-side">${live ? `<span>${ui("calendar")}${Date.parse(r.eta_start) <= Date.now() + 30000 ? "starts next" : `starts ~${clock(r.eta_start)}`}</span>
-      <span>${ui("calendar")}ends ~${clock(r.eta_finish)}</span>` : ""}<span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span></span></a></li>`).join("");
+      <span>${ui("calendar")}ends ~${clock(r.eta_finish)}</span>` : ""}<span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span></span></a>${cancel}</li>`;
+  }).join("");
   return `<section class="box"><div class="box-head">Queue <span class="muted">${waiting.length} waiting</span></div>
     <ul class="rows">${rows}</ul>
     <div class="box-foot">${live ? "Start and end times are estimates from recent runs." : "The CI coordinator has gone quiet, so nothing here starts until it is back."}</div></section>`;
@@ -1075,9 +1081,9 @@ function renderRun() {
       <div id="run-top"></div><div class="run-body"><nav class="jobs" aria-label="Jobs" id="run-jobs"></nav><section class="job-panel" id="job-panel"></section></div></div>`;
   }
   $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
-      r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger")
+      cancellable(r) && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger")
         : retryable(r) && canAct() ? actBtn("retry", "Retry run", `data-run="${esc(r.id)}"`, "btn") : ""}</div>
-    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? ". It waits for the run's jobs to start, then stops them" : ""}.</p>` : ""}
+    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? (r.state === "queued" ? ". It is still queued; it stops the run as soon as it starts" : ". It waits for the run's jobs to start, then stops them") : ""}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
       <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>

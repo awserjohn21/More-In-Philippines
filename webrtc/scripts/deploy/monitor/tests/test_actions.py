@@ -159,10 +159,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual((e.status, e.code), (403, "not_maintainer"))
         self.assertEqual(self.requests("ci"), [])
 
-    def test_a_run_that_is_not_running_is_refused(self):
-        self.world.runs[RUN]["state"] = "queued"
-        self.assertEqual(self.refused("cancel", {"run": RUN}).status, 409)
+    def test_a_finished_or_unknown_run_is_refused(self):
+        self.world.runs[RUN]["state"] = "failure"
+        self.assertEqual(self.refused("cancel", {"run": RUN}).code, "not_running")
         self.assertEqual(self.refused("cancel", {"run": "9" * 64}, eid="e2").status, 409)
+
+    def test_a_queued_run_can_be_cancelled_and_waits_until_it_starts(self):
+        self.world.runs[RUN]["state"] = "queued"
+        self.assertEqual(self.call("cancel", {"run": RUN}), {"runs": [RUN], "skipped": 0})
+        self.assertEqual(self.actions.waiting({}.get), [RUN])
+        # Still queued: the run is unfinished, so the cancel is kept, not forgotten.
+        self.assertEqual(self.resend({}), [])
+        self.actions.now = lambda: NOW + 600
+        self.assertEqual(self.resend({RUN: NOW + 590}), [RUN])
+        self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
 
     def test_a_malformed_run_id_is_refused(self):
         e = self.refused("cancel", {"run": "1; rm -rf /"})

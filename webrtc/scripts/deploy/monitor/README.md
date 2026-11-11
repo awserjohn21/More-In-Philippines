@@ -118,7 +118,9 @@ writable way out is the buttons' request folder, below.
 - **Cancel**, on a running run (in the list and on its page), and **Cancel
   all running**, beside the runner line. The pull request then shows the run as
   failed, since ngit-ci has no cancelled state. Queued runs stay, and the next
-  one starts at once. Cancel all takes only the runs of repositories the
+  one starts at once. A queued run has a Cancel too: ngit-ci's queue cannot be
+  edited, so the cancel is held, and the run is stopped as soon as its jobs
+  start (after about a minute of cloning). Cancel all takes only the runs of repositories the
   signer maintains. A run spends its first minutes cloning before its jobs
   start, and only started jobs can be stopped: a Cancel pressed then shows
   "waits for the jobs to start", and the monitor sends it again as they do

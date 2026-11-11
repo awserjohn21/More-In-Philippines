@@ -301,8 +301,8 @@ class Monitor:
             try:
                 if self.act_logs.poll(self.board.unfinished()):
                     self.dirty.set()
-                running = {r["id"] for r in self.board.running()}
-                for run_id in self.actions.resend_cancels(running, self.act_logs.started):
+                # Unfinished, not just running: a cancel pressed while its run is queued must outlive the queue.
+                for run_id in self.actions.resend_cancels(self.board.unfinished(), self.act_logs.started):
                     log.info("act started on cancelled CI run %s; sent the cancel again", run_id[:8])
                     self.dirty.set()
             except Exception:  # live job states are a nicety; the relays' results still arrive

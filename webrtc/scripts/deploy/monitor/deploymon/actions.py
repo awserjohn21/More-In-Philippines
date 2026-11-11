@@ -116,11 +116,11 @@ class Actions:
         with self.lock:
             return [run_id for run_id in self._pending if started(run_id) is None]
 
-    def resend_cancels(self, running, started):
+    def resend_cancels(self, unfinished, started):
         """Sends a pending cancel again for each act started since it was sent; the run ids sent."""
         sent = []
         with self.lock:
-            self._pending = {r: p for r, p in self._pending.items() if r in running}
+            self._pending = {r: p for r, p in self._pending.items() if r in unfinished}
             for run_id, p in self._pending.items():
                 s = started(run_id)
                 if s is None or s < p["sent_at"] or s == p["act"]:
@@ -235,8 +235,9 @@ class Actions:
         if not isinstance(run_id, str) or not RUN_ID.match(run_id):
             raise Refused(400, "bad_request", "A run id is 64 hex characters.")
         run = self.world.run(run_id)
-        if not run or run.get("state") != "running":
-            raise Refused(409, "not_running", "That run is not running any more.")
+        # A queued run has no act to stop yet; its cancel waits in _pending and is sent when act starts.
+        if not run or run.get("state") not in ("running", "queued"):
+            raise Refused(409, "not_running", "That run has already finished.")
         if not self._maintains(event["pubkey"], run["repo"]):
             raise Refused(403, "not_maintainer", f"Only a maintainer of {run['repo']} can cancel its runs.")
         self._write("ci", event, {"action": "cancel", "runs": [run_id]})
