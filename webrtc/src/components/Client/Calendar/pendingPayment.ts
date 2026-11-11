@@ -15,6 +15,21 @@ const PENDING_PAYMENT_KEY_PREFIX = "autodrafter.pendingPayment.";
 
 export type PaymentMethod = "lightning" | "onchain";
 
+/** What the XBTPay screen shows. Cached in the resume record because the status poll doesn't
+ * return the QR or the invoice, so a reload would otherwise leave nothing to pay. */
+export interface XbtpayInvoice {
+  address: string | null;
+  bip21: string | null;
+  qrSvg: string | null;
+  amountSats: number;
+  amountBtc: string;
+  feeSats: number;
+  bolt11: string | null;
+  lightningUri: string | null;
+  lightningQrSvg: string | null;
+  expiresAt: string;
+}
+
 export interface PendingPayment {
   lawyerId: string;
   method: PaymentMethod;
@@ -50,6 +65,8 @@ export interface PendingPayment {
    * lud16_manual_confirm/zap views without re-minting a new invoice (generate-invoice
    * has no idempotent lookup-by-id — every call mints a brand-new row). */
   lightningInvoice?: LightningInvoiceResponse;
+  /** The XBTPay invoice behind an on-chain record, so a reload reopens the same QR. */
+  xbtpayInvoice?: XbtpayInvoice;
   /** Last sub-view the client was on (bolt11/bolt12 invoice vs. the external zap page),
    * so reload reopens into the same one — e.g. switching back to "invoice" via "Pay with
    * invoice payment instead" means the next reload resumes into the invoice view again,

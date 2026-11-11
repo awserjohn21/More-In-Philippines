@@ -3,8 +3,10 @@
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
 // and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
+// A reschedule request shows its current and requested slot side by side.
 //
-// This runs when a lawyer opens the home dashboard, and again every 30 seconds while it stays open.
+// This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
+// or cancels while it stays open.
 // It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
 // client booked (the booking list failed to load and the failure was only logged), a request that
 // stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
@@ -37,6 +39,7 @@ import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
+import SlotMove from "./SlotMove"
 // Lazy: the @event-calendar library is ESM-only and only the embedded Calendar switch needs it.
 const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
@@ -52,6 +55,7 @@ import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
 import { usePageTitle } from "../Chat/unreadTitle";
 import { useLawyerPresenceHeartbeat } from "./useLawyerPresenceHeartbeat";
+import { useBookingRevision } from "../Utils/realtime/useLiveRevision";
 import GuestLinkDialog from "./GuestLinkDialog";
 import { EmbedCardSkeletons, EmbedRowSkeletons } from "../Routes/EmbedSkeletons"
 
@@ -136,7 +140,14 @@ const AdminMain = () => {
         return () => clearInterval(tick)
     }, [])
 
-    /** Fetches user, user room, data, week events, and pending booking requests; polls requests every 30s. */
+    // Set by the load effect below, whose fetchers close over its `mounted` flag.
+    const reloadBookingsRef = useRef<() => void>(() => {})
+    const bookingRevision = useBookingRevision()
+    useEffect(() => {
+        if (bookingRevision > 0) reloadBookingsRef.current()
+    }, [bookingRevision])
+
+    /** Fetches user, user room, data, week events, and pending booking requests; booking data reloads on live changes. */
     useEffect(() => {
         let mounted = true
 
@@ -214,7 +225,6 @@ const AdminMain = () => {
 
         fetchRequests()
         fetchRescheduleRequests()
-        const interval = setInterval(() => { fetchRequests(); fetchRescheduleRequests() }, 30000)
 
         const fetchUser = async () => {
             try {
@@ -286,16 +296,18 @@ const AdminMain = () => {
         fetchUser()
         fetchWeekEvents()
         const roomInterval = setInterval(fetchUserRoom, 5000)
-        // Without this, a booking cancelled by the client after the Home tab loaded stays
-        // stuck showing "Upcoming" here forever — weekEvents was only ever fetched once on
-        // mount. Same 30s cadence as fetchRequests/fetchRescheduleRequests below.
-        const weekEventsInterval = setInterval(fetchWeekEvents, 30000)
+        // A booking the client cancels after this tab loaded must leave "Upcoming"; the
+        // week events once loaded only on mount and stayed stale forever.
+        reloadBookingsRef.current = () => {
+            fetchRequests()
+            fetchRescheduleRequests()
+            fetchWeekEvents()
+        }
 
         return () => {
             mounted = false
-            clearInterval(interval)
+            reloadBookingsRef.current = () => {}
             clearInterval(roomInterval)
-            clearInterval(weekEventsInterval)
         }
     }, [])
 
@@ -429,7 +441,7 @@ const AdminMain = () => {
         return (
             <Box
                 key={`${item.kind}-${d.id}`}
-                sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 16px", px: 2.25, py: 1.75, borderTop: "1px solid", borderColor: "divider" }}
+                sx={{ display: "flex", flexWrap: item.kind === "reschedule" ? { xs: "wrap", md: "nowrap" } : "wrap", alignItems: "center", gap: "12px 16px", px: 2.25, py: 1.75, borderTop: "1px solid", borderColor: "divider" }}
             >
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: "1 1 220px", minWidth: 0 }}>
                     {named
@@ -456,12 +468,12 @@ const AdminMain = () => {
                         )}
                     </Box>
                 </Box>
-                <Box sx={{ display: { xs: "none", md: "block" }, flex: "1 1 200px", minWidth: 0 }}>
-                    {moved ? (
-                        <Typography variant="body2">
-                            <Box component="span" sx={{ textDecoration: "line-through", color: "text.secondary" }}>{first.day} · {first.time}</Box>
-                            {" → "}<strong>{moved.day} · {moved.time}</strong>
-                        </Typography>
+                <Box sx={{ display: { xs: "none", md: "block" }, flex: item.kind === "reschedule" ? "0 0 auto" : "1 1 200px", minWidth: 0 }}>
+                    {item.kind === "reschedule" ? (
+                        <SlotMove
+                            from={{ start: item.data.current_start_time, end: item.data.current_end_time }}
+                            to={{ start: item.data.requested_start_time, end: item.data.requested_end_time }}
+                        />
                     ) : (
                         <>
                             <Typography variant="body2" sx={{ fontWeight: 600, color: passed ? "error.main" : "text.primary" }}>{first.day}</Typography>
@@ -489,6 +501,7 @@ const AdminMain = () => {
                     ) : (
                         <RescheduleActionButtons
                             requestId={item.data.id}
+                            quiet
                             stretch={isMobile}
                             onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
                         />

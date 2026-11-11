@@ -2,7 +2,7 @@
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use chrono::{DateTime, Datelike, Utc};
 use serde_json::json;
-use sqlx::Row;
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::config::Config;
 use crate::database::Database;
@@ -23,6 +23,63 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, HttpResp
 }
 
 pub const MAX_ACTIVE_PROBONO_CODES: i64 = 10;
+
+fn code_used_response() -> HttpResponse {
+    HttpResponse::Conflict().json(json!({
+        "error": "This pro bono code has already been used.",
+        "code": "PROBONO_CODE_USED",
+        "details": {}
+    }))
+}
+
+/// The browser writes the booking before it redeems, so a refused code would otherwise leave a
+/// `booked` slot nobody confirmed. A paid or proof-backed booking always has a `slot_payments`
+/// row and a lawyer-confirmed one has `attorney_confirmed`, so a bad code can never cancel
+/// either. No notification goes out: the lawyer never agreed to this booking.
+fn cancel_unredeemed_booking_sql() -> &'static str {
+    "UPDATE lawyer_time_slots SET status = 'cancelled', updated_at = now()
+     WHERE id = $1 AND client_id = $2 AND lawyer_id = $3
+       AND status = 'booked' AND attorney_confirmed = FALSE
+       AND NOT EXISTS (SELECT 1 FROM slot_payments sp WHERE sp.slot_id = $1)"
+}
+
+async fn cancel_unredeemed_booking(
+    conn: &mut PgConnection,
+    booking_id: i64,
+    user_id: i64,
+    lawyer_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(cancel_unredeemed_booking_sql())
+        .bind(booking_id)
+        .bind(user_id)
+        .bind(lawyer_id)
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
+/// For the refusals that come before the redeem transaction. Best effort: the refusal the
+/// client sees is the truth, and a leftover unconfirmed booking is the lesser harm.
+async fn cancel_booking_for_refusal(
+    pool: &PgPool,
+    booking_id: Option<i64>,
+    user_id: i32,
+    lawyer_id: i32,
+) {
+    let Some(booking_id) = booking_id else { return };
+    let result = match pool.acquire().await {
+        Ok(mut conn) => {
+            cancel_unredeemed_booking(&mut conn, booking_id, user_id as i64, lawyer_id as i64).await
+        }
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        eprintln!(
+            "❌ Failed to cancel the booking of a refused pro bono code: {:?}",
+            e
+        );
+    }
+}
 
 #[post("/generate-monthly-probono-code")]
 pub async fn generate_monthly_probono_code(
@@ -332,6 +389,22 @@ pub async fn update_probono_limit(
     }
 }
 
+/// A lawyer's monthly codes. `reserved_client_npub` is set while a code is held for a client the
+/// lawyer approved: Gain listed those as available, and Approve then failed for want of a free one.
+pub const LAWYER_CODES_SQL: &str = r#"
+    SELECT c.id, c.code, c.description, c.valid_month, c.valid_year,
+           c.is_used, c.used_by_user_id, c.created_at, c.used_at,
+           c.code_kind, c.reserved_client_id, c.screening_submission_id,
+           c.code_issued_at_unix, c.code_nonce, c.counts_toward_limit,
+           u.npub AS reserved_client_npub
+    FROM pro_bono_codes c
+    LEFT JOIN users u ON u.id = c.reserved_client_id
+    WHERE c.lawyer_id = $1
+        AND c.valid_month IS NOT NULL
+        AND c.valid_year IS NOT NULL
+    ORDER BY c.valid_year DESC, c.valid_month DESC, c.created_at DESC
+"#;
+
 #[get("/lawyer-monthly-probono-codes/{lawyer_id}")]
 pub async fn get_lawyer_monthly_probono_codes(
     http_req: HttpRequest,
@@ -352,22 +425,10 @@ pub async fn get_lawyer_monthly_probono_codes(
         }));
     }
 
-    let rows = sqlx::query(
-        r#"
-        SELECT id, code, description, valid_month, valid_year,
-               is_used, used_by_user_id, created_at, used_at,
-               code_kind, reserved_client_id, screening_submission_id,
-               code_issued_at_unix, code_nonce, counts_toward_limit
-        FROM pro_bono_codes
-        WHERE lawyer_id = $1
-            AND valid_month IS NOT NULL
-            AND valid_year IS NOT NULL
-        ORDER BY valid_year DESC, valid_month DESC, created_at DESC
-        "#,
-    )
-    .bind(*lawyer_id)
-    .fetch_all(&db.pool)
-    .await;
+    let rows = sqlx::query(LAWYER_CODES_SQL)
+        .bind(*lawyer_id)
+        .fetch_all(&db.pool)
+        .await;
 
     match rows {
         Ok(rows) => {
@@ -408,6 +469,7 @@ pub async fn get_lawyer_monthly_probono_codes(
                         created_at: row.get("created_at"),
                         used_at: row.get("used_at"),
                         counts_toward_limit: row.get("counts_toward_limit"),
+                        reserved_client_npub: row.get("reserved_client_npub"),
                     }
                 })
                 .collect();
@@ -577,6 +639,10 @@ pub async fn validate_monthly_probono_code(
     }
 }
 
+/// Books the client's pro bono consultation by spending their code, once only.
+/// This runs when the user confirms a booking with a pro bono code. If the code was just spent,
+/// expired or belongs to someone else, the booking is cancelled and they are told why instead of
+/// seeing a confirmation.
 #[post("/use-monthly-probono-code")]
 pub async fn use_monthly_probono_code(
     http_req: HttpRequest,
@@ -624,6 +690,13 @@ pub async fn use_monthly_probono_code(
     let (code_id, lawyer_id, reserved_client_id) = match code_info {
         Ok(Some(row)) => {
             if !is_code_valid_for_current_period(row.get("valid_month"), row.get("valid_year")) {
+                cancel_booking_for_refusal(
+                    &db.pool,
+                    booking_id,
+                    user_id,
+                    row.get::<i32, _>("lawyer_id"),
+                )
+                .await;
                 return HttpResponse::BadRequest().json(json!({
                     "error": "This code is not valid in the current month.",
                     "code": "CODE_NOT_CURRENT"
@@ -644,6 +717,7 @@ pub async fn use_monthly_probono_code(
 
     if let Some(owner_id) = reserved_client_id {
         if owner_id != user_id {
+            cancel_booking_for_refusal(&db.pool, booking_id, user_id, lawyer_id).await;
             return HttpResponse::BadRequest().json(json!({
             "error": "Code is already reserved for a different client.",
                 "code": "NOT_OWNER"
@@ -654,6 +728,7 @@ pub async fn use_monthly_probono_code(
     match lawyer_has_active_badge(&db.pool, lawyer_id).await {
         Ok(true) => {}
         Ok(false) => {
+            cancel_booking_for_refusal(&db.pool, booking_id, user_id, lawyer_id).await;
             return HttpResponse::Conflict().json(json!({
                 "error": "This pro bono code is no longer valid because the issuing lawyer is not verified.",
                 "code": "LAWYER_NOT_BADGED"
@@ -729,11 +804,39 @@ pub async fn use_monthly_probono_code(
     .fetch_optional(&mut *tx)
     .await;
 
-    if update_result.is_err() || update_result.as_ref().unwrap().is_none() {
-        let _ = tx.rollback().await;
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Code not found or already used"
-        }));
+    match update_result {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            // Spent between validate and now, most likely by the same code in another tab.
+            if let Some(booking_id) = booking_id {
+                if let Err(e) = cancel_unredeemed_booking(
+                    &mut tx,
+                    booking_id as i64,
+                    user_id as i64,
+                    lawyer_id as i64,
+                )
+                .await
+                {
+                    eprintln!(
+                        "❌ Failed to cancel the booking of a spent pro bono code: {:?}",
+                        e
+                    );
+                    let _ = tx.rollback().await;
+                    return code_used_response();
+                }
+                if let Err(e) = tx.commit().await {
+                    eprintln!("❌ Failed to commit the cancelled booking: {:?}", e);
+                }
+            } else {
+                let _ = tx.rollback().await;
+            }
+            return code_used_response();
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to redeem pro bono code: {:?}", e);
+            let _ = tx.rollback().await;
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
     }
 
     let usage_result = sqlx::query(
@@ -876,6 +979,39 @@ pub async fn get_user_probono_usage(
             HttpResponse::InternalServerError().json(json!({
                 "error": "Failed to fetch history"
             }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::body::to_bytes;
+    use actix_web::http::StatusCode;
+
+    #[actix_web::test]
+    async fn code_used_response_is_a_coded_409() {
+        let resp = code_used_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(resp.into_body()).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "PROBONO_CODE_USED");
+        assert!(body["error"].as_str().is_some_and(|m| !m.is_empty()));
+        assert!(body["details"].is_object());
+    }
+
+    #[test]
+    fn cancel_sql_never_touches_a_paid_or_confirmed_booking() {
+        let sql = cancel_unredeemed_booking_sql();
+        for guard in [
+            "id = $1",
+            "client_id = $2",
+            "lawyer_id = $3",
+            "status = 'booked'",
+            "attorney_confirmed = FALSE",
+            "NOT EXISTS (SELECT 1 FROM slot_payments",
+        ] {
+            assert!(sql.contains(guard), "missing guard `{guard}` in: {sql}");
         }
     }
 }

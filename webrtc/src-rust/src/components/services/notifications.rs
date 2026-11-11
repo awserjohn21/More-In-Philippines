@@ -60,6 +60,8 @@ pub enum NotifType {
     /// A client knocked on the lawyer's video room while nobody was in it, so the lawyer
     /// hears of them wherever they are in the app.
     RoomKnock,
+    /// A client sent a pro bono request; sent to the lawyer it was sent to, who had no other sign.
+    ProBonoRequested,
 }
 
 impl NotifType {
@@ -84,6 +86,7 @@ impl NotifType {
             Self::ReferralAccepted => "referral_accepted",
             Self::ReferralDeclined => "referral_declined",
             Self::RoomKnock => "room_knock",
+            Self::ProBonoRequested => "probono_requested",
         }
     }
 
@@ -110,6 +113,7 @@ impl NotifType {
             Self::ReferralAccepted => "Referral accepted",
             Self::ReferralDeclined => "Referral declined",
             Self::RoomKnock => "A client is waiting in your room",
+            Self::ProBonoRequested => "New pro bono request",
         }
     }
 }
@@ -129,13 +133,17 @@ pub struct CreateNotificationParams<'a> {
     pub reference_id: Option<i64>,
 }
 
-/// `ON CONFLICT DO NOTHING` guards the `idx_notifications_dedupe` unique index
+/// `ON CONFLICT` guards the `idx_notifications_dedupe` unique index
 /// (`db/migrations/archive/062_notifications_dedupe_unique_index.sql`) on
 /// `(recipient_user_id, notif_type, reference_id)`. Without it, a duplicate call for the
 /// same event (e.g. a double-submitted approve/reject click racing two requests) would
 /// raise a unique-violation error here and roll back the whole transaction this runs
-/// in -- exactly the atomic-with-the-event contract described above -- instead of just
-/// silently no-oping the redundant notification.
+/// in -- exactly the atomic-with-the-event contract described above.
+///
+/// The conflict re-arms the existing row (unread, new time and body) rather than doing
+/// nothing: `reference_id` is the booking, so `DO NOTHING` silently dropped every later
+/// event of the same kind on it -- a client's second reschedule request never reached the
+/// lawyer's bell. A double-submit still leaves one row.
 pub async fn create_notification<'e, E>(
     executor: E,
     params: CreateNotificationParams<'_>,
@@ -146,7 +154,8 @@ where
     sqlx::query!(
         "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING",
+         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO UPDATE
+         SET read_at = NULL, created_at = now(), title = EXCLUDED.title, body = EXCLUDED.body",
         params.recipient_user_id,
         params.notif_type.as_str(),
         params.notif_type.title(),
@@ -157,4 +166,15 @@ where
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NotifType;
+
+    // Wire contract: the MoreInLaw app's bell and the website's notification list switch on it.
+    #[test]
+    fn a_pro_bono_request_is_probono_requested() {
+        assert_eq!(NotifType::ProBonoRequested.as_str(), "probono_requested");
+    }
 }

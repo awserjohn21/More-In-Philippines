@@ -112,9 +112,10 @@ export const computeVideoEncodingProfile = ({
  * pressure means dropped/delayed frames, not a smaller picture. Screen share now follows the same
  * strategy as the camera profile below: `degradationPreference: "maintain-framerate"`, and
  * `scaleResolutionDownBy` steps up at 3+ peers, same factor the camera profile uses. The capture
- * resolution feeding this (see `VideoConference.tsx`'s `startScreenShare`) was lowered from
- * 1920x1080 to 1280x720 for the same reason, while staying well above the camera's 640x360 budget
- * so shared text/documents remain legible even scaled down.
+ * feeding this (see `buildScreenShareConstraint`) is 1920x1080 at 15 fps, which is about
+ * 1280x720 after that step-down. It had drifted to the camera's 640x360, which made shared text
+ * unreadable; the lower frame rate, not a lower resolution, is what keeps full HD from
+ * stuttering.
  *
  * Screen share replaces the camera track on the same sender rather than sending alongside it, so
  * a room's aggregate uplink while sharing is (peer count) x (this bitrate), not camera + screen.

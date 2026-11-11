@@ -3261,7 +3261,7 @@
       "response": []
     },
     {
-      "name": "409 - cannot delete a lawyer who is handling matters",
+      "name": "409 - cannot delete an approved lawyer who is handling matters",
       "event": [
         {
           "listen": "prerequest",
@@ -3311,9 +3311,12 @@
               "pm.test(\"Status code is 409\", function () {",
               "    pm.response.to.have.status(409);",
               "});",
+              "// This lawyer is approved, and refuse_delete rejects an approved lawyer before the",
+              "// matters check runs, so the code is LAWYER_APPROVED. ACCOUNT_HAS_MATTERS is only",
+              "// reachable for a lawyer who is not approved.",
               "pm.test(\"Refused for its own reason, not a generic database error\", function () {",
               "    const body = pm.response.json();",
-              "    pm.expect(body).to.have.property(\"code\", \"ACCOUNT_HAS_MATTERS\");",
+              "    pm.expect(body).to.have.property(\"code\", \"LAWYER_APPROVED\");",
               "    pm.expect(body.error).to.be.a(\"string\").and.not.empty;",
               "});"
             ],

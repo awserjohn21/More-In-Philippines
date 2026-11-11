@@ -1,6 +1,11 @@
+// The lawyer's bell: bookings, pro bono requests, screenings and referrals waiting on them, plus
+// unread alerts. It updates the moment one arrives or is settled. This runs when the lawyer opens
+// any page with the top bar; they would report a badge that never clears or a new request missing.
+
 import { useCallback, useEffect, useState } from "react";
 import api from "../Utils/apiClient";
 import { fetchNotifications, markNotificationRead, type NotificationItem } from "../Utils/notificationsApi";
+import { useActivityRevision, useBookingRevision } from "../Utils/realtime/useLiveRevision";
 
 /**
  * The lawyer's actionable inbox: things waiting on a decision from them.
@@ -15,8 +20,9 @@ import { fetchNotifications, markNotificationRead, type NotificationItem } from 
  * or at minimum be told about it. A confirmed booking or a settled approval is not a
  * notification, it is history — which is also why the `reschedule`/`cancellation`/`refund`
  * items below are sourced only from the caller's *unread* rows in the real notifications
- * table (`/api/notifications`): reading one (via `dismiss`) is what retires it, the same
- * "gone once handled" rule the other sources get for free from their own queries.
+ * table (`/api/notifications`): they stay until the lawyer dismisses them (`dismiss`,
+ * `dismissAll`), never as a side effect of opening one. The other sources leave once handled,
+ * which they get for free from their own queries.
  */
 
 export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder" | "payment" | "room";
@@ -51,7 +57,7 @@ export interface LawyerNotification {
   /** Where acting on it happens. */
   href: string;
   /** Set only for `reschedule`/`cancellation`/`refund` items — the real notifications-table
-   *  row id, needed to mark it read (see `dismiss`) once the lawyer has seen it. */
+   *  row id, needed to mark it read (see `dismiss`) when the lawyer dismisses it. */
   sourceNotificationId?: number;
 }
 
@@ -86,17 +92,14 @@ const asDate = (v: string | null): Date | null => {
   return isNaN(d.getTime()) ? null : d;
 };
 
-/** How often the bar re-checks. Matches the existing approvals poll it replaces. */
-const POLL_MS = 60_000;
-
 export function useLawyerNotifications() {
   const [items, setItems] = useState<LawyerNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
-    // Each source is asked server-side for only what the bell can show: this runs every minute
-    // on every lawyer page, and whole histories were being downloaded to be discarded here.
+    // Each source is asked server-side for only what the bell can show: this runs on every
+    // change on every lawyer page, and whole histories were being downloaded to be discarded here.
     // The per-source checks below stay as a second guard.
     const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
       await Promise.allSettled([
@@ -270,29 +273,32 @@ export function useLawyerNotifications() {
     setLoading(false);
   }, []);
 
-  /** Marks the underlying notifications-table row read (no-op for items sourced elsewhere,
-   *  which have nothing to mark) and refreshes — this is what retires a
-   *  reschedule/cancellation/refund item from the list, per the "gone once handled" rule. */
-  const dismiss = useCallback(async (item: LawyerNotification) => {
-    if (item.sourceNotificationId == null) return;
-    try {
-      await markNotificationRead(item.sourceNotificationId);
-    } catch (err) {
-      console.warn("Could not mark notification read", err);
+  /** Marks the given items' notifications-table rows read; items sourced elsewhere have nothing
+   *  to mark, so they are left alone. The row leaves the list at once and the reload then
+   *  settles it: a mark that failed brings the row back instead of hiding it for good. */
+  const retire = useCallback(async (targets: LawyerNotification[]) => {
+    const dismissable = targets.filter((t) => t.sourceNotificationId != null);
+    if (dismissable.length === 0) return;
+    const gone = new Set(dismissable.map((t) => t.id));
+    setItems((prev) => prev.filter((i) => !gone.has(i.id)));
+    const results = await Promise.allSettled(dismissable.map((t) => markNotificationRead(t.sourceNotificationId as number)));
+    for (const r of results) {
+      if (r.status === "rejected") console.warn("Could not mark notification read", r.reason);
     }
-    void load();
+    await load();
   }, [load]);
 
+  const dismiss = useCallback((item: LawyerNotification) => retire([item]), [retire]);
+
+  // Only the rows on screen: one that arrived while the menu was open has not been seen yet.
+  const dismissAll = useCallback(() => retire(items), [retire, items]);
+
+  // Bookings count too: a booking waiting on the lawyer is a bell item but announces as a booking.
+  const activityRevision = useActivityRevision();
+  const bookingRevision = useBookingRevision();
   useEffect(() => {
-    let alive = true;
-    const run = () => { if (alive) void load(); };
-    run();
-    const timer = window.setInterval(run, POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [load]);
+    void load();
+  }, [load, activityRevision, bookingRevision]);
 
   return {
     items,
@@ -303,5 +309,6 @@ export function useLawyerNotifications() {
     referrals: items.filter((i) => i.kind === "referral").length,
     refresh: load,
     dismiss,
+    dismissAll,
   };
 }

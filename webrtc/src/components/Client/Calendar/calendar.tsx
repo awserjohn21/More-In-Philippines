@@ -72,6 +72,7 @@ import SendIcon from "@mui/icons-material/Send";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import type { PaymentStep } from "./PaymentModal";
 import { usePageTitle } from "../../Chat/unreadTitle";
+import { bookedMessage } from "../../Routes/bookedMessage";
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -1786,7 +1787,7 @@ export default function Calendar() {
               navigate('/booking-done', {
                 state: {
                   title: "You're booked",
-                  message: 'A receipt has been sent and your consultation is on the calendar.',
+                  message: selectedDate ? bookedMessage(selectedDate, getSelectedTimeSlotDisplay(), lawyer.name) : undefined,
                   notice: "You're booked.",
                 },
               });

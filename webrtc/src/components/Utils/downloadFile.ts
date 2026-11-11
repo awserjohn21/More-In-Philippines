@@ -1,3 +1,5 @@
+import { saveInApp } from "../Auth/milBridge";
+
 /**
  * Saving a generated file, in one place instead of the seven hand-written copies.
  *
@@ -16,6 +18,7 @@ export function downloadUrl(url: string, filename: string): void {
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
+  if (saveInApp(blob, filename)) return;
   const url = URL.createObjectURL(blob);
   try {
     downloadUrl(url, filename);

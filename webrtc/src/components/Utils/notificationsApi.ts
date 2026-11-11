@@ -30,6 +30,7 @@ export const NOTIFICATION_TYPES = [
   'referral_declined',
   'payment_received',
   'room_knock',
+  'probono_requested',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -110,4 +111,10 @@ export async function fetchUnreadCount(): Promise<number> {
 /** Marks one of the caller's own notifications as read. Idempotent. */
 export async function markNotificationRead(id: number): Promise<void> {
   await api.post(`/api/notifications/${id}/read`);
+}
+
+/** Marks every unread notification of the caller's as read, returning how many changed. */
+export async function markAllNotificationsRead(): Promise<number> {
+  const response = await api.post<{ count: number }>('/api/notifications/read_all');
+  return response.data.count;
 }

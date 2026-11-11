@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
@@ -179,5 +179,38 @@ describe('BridgePage with nothing to confirm', () => {
     expect(await screen.findByText('Open this page from the MoreInLaw app')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('LOGIN PAGE')).toBeInTheDocument();
+  });
+});
+
+describe('BridgePage inside the app when its sign-in never arrives', () => {
+  // jsdom's window.top cannot be redefined; a different `self` makes the page framed all the same.
+  const realSelf = window.self;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    Object.defineProperty(window, 'self', { value: {}, configurable: true });
+    sessionStorage.setItem('auth.activeContext', 'lawyer');
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    Object.defineProperty(window, 'self', { value: realSelf, configurable: true });
+  });
+
+  // The menu's Clients opened the website's dashboard: the fallback ignored the page asked for.
+  it('asks the app once more, then opens the page it was given', async () => {
+    useBridgeRequestState.setState({ request: null });
+    render(
+      <MemoryRouter initialEntries={['/app/bridge?then=%2Fapp%2Fadmin%2Fclients']}>
+        <Routes>
+          <Route path="/app/bridge" element={<BridgePage />} />
+          <Route path="/app/admin/clients" element={<p>CLIENTS PAGE</p>} />
+          <Route path="/admin/dashboard" element={<p>WEBSITE DASHBOARD</p>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await act(async () => { jest.advanceTimersByTime(6000); });
+    expect(requestFreshLogin).toHaveBeenCalledWith(false);
+    expect(screen.queryByText('CLIENTS PAGE')).not.toBeInTheDocument();
+    await act(async () => { jest.advanceTimersByTime(6000); });
+    expect(screen.getByText('CLIENTS PAGE')).toBeInTheDocument();
   });
 });

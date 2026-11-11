@@ -15,6 +15,14 @@
 	min-height: 100vh;
 }
 
+/* The room never scrolls as a page: the shell is fixed and each band owns its own scrolling.
+   Closing the side panel briefly left something wider than the window, which put a native
+   horizontal scrollbar along the very bottom of the page. The page has no sideways content, so
+   the window itself is told not to scroll sideways while the room is on screen. */
+html:has(.session-shell) {
+	overflow-x: hidden;
+}
+
 .chat-sidebar {
 	position: fixed;
 	/* Inset to band 2 of the shell. This was `top: 0; height: 100vh`, which spanned

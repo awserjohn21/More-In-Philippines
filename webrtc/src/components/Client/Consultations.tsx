@@ -15,6 +15,7 @@ import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularPr
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { ConsultationCard, type Consultation } from './Home';
 import EmbedConsultationCard from './EmbedConsultationCard';
+import ProBonoRequests from './ProBonoRequests';
 import { embedTitleSx } from '../Routes/embedPatterns';
 import { EmbedCardSkeletons } from '../Routes/EmbedSkeletons';
 import { useMyConsultations } from './useMyConsultations';
@@ -204,6 +205,7 @@ export default function ConsultationsPage() {
         ) : (
           <>
             {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Consultations</Typography>}
+            <ProBonoRequests />
             {embedded && (
               <ToggleButtonGroup
                 exclusive

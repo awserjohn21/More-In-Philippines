@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate } from 'react-router-dom';
 import { NewMessageCard } from '../Chat/NewMessageCard';
 import GuestOnlyRoute from './GuestOnlyRoute';
@@ -42,7 +42,8 @@ import NotFoundPage from '../Misc/NotFoundPage';
 import BugTestingPage from '../BugTesting/BugTestingPage';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 import { EmbedClientLayout, EmbedLawyerLayout } from './EmbedLayouts';
-import { EMBED_PREFIX } from './embedRoutes';
+import { EMBED_PREFIX, EMBED_ROUTES, type EmbedRoute } from './embedRoutes';
+import EmbedFinishedPage from './EmbedFinished';
 import { guardedEmbedPages } from './embedGuards';
 const StatusPage = lazy(() => import('../Status/StatusPage'));
 const AboutPage = lazy(() => import('../About/AboutPage'));
@@ -151,6 +152,33 @@ const guarded = {
   ),
 };
 
+// Keyed by EmbedRoute, so a name in EMBED_ROUTES with no page here fails the type check.
+const embedPage: Record<EmbedRoute, ReactElement> = {
+  lawyers: <LawyersPage />,
+  home: guarded.home,
+  consultations: guarded.consultations,
+  "book/:lawyerId": guarded.book,
+  "screening/certificate-indigency": guarded.certificate,
+  "lawyers/:lawyerId/bookings": guarded.lawyerBookings,
+  "booking-done": (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <EmbedFinishedPage />
+    </ProtectedRoute>
+  ),
+  "admin/dashboard": guarded.adminDashboard,
+  "admin/calendar": guarded.adminCalendar,
+  "admin/clients": guarded.adminClients,
+  "admin/counsel": guarded.adminCounsel,
+  "admin/gain": guarded.adminGain,
+  "admin/bookings/:id": guarded.bookingDetail,
+  "lawyer/screening": guarded.lawyerScreening,
+  screening: guarded.lawyerScreening,
+  profile: guarded.profile,
+};
+
+const embedRoutes = (names: readonly EmbedRoute[], prefix = "") =>
+  names.map((name) => <Route key={name} path={`${prefix}${name}`} element={embedPage[name]} />);
+
 /** Root router: defines all app routes and wraps protected routes with ProtectedRoute. */
 function Main() {
   return (
@@ -202,9 +230,7 @@ function Main() {
         {/* Retired directory: the landing carousel replaced it. Redirected, not removed, because
             old links still open it. The embed keeps the page: it has no landing to fall back to. */}
         <Route path='/lawyers' element={<Navigate to='/' replace />} />
-        <Route element={<EmbedClientLayout />}>
-          <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
-        </Route>
+        <Route element={<EmbedClientLayout />}>{embedRoutes(EMBED_ROUTES.public, `${EMBED_PREFIX}/`)}</Route>
         {/* Public: it is where a sign-in from the MoreInLaw app arrives, before any session. */}
         <Route path={BRIDGE_PATH} element={<BridgePage />} />
         <Route path='/organizations' element={<OrganizationsPage />} />
@@ -337,25 +363,8 @@ function Main() {
           {/* Same pages with no navigation chrome, for the embedding app (see embedRoutes.ts).
               Inner links stay under the prefix through useAppNavigate. */}
           <Route path={EMBED_PREFIX}>
-            <Route element={<EmbedClientLayout />}>
-              <Route path='home' element={guarded.home} />
-              <Route path='consultations' element={guarded.consultations} />
-              <Route path='book/:lawyerId' element={guarded.book} />
-              <Route path='screening/certificate-indigency' element={guarded.certificate} />
-              <Route path='lawyers/:lawyerId/bookings' element={guarded.lawyerBookings} />
-            </Route>
-            <Route element={<EmbedLawyerLayout />}>
-              <Route path='admin/dashboard' element={guarded.adminDashboard} />
-              <Route path='admin/calendar' element={guarded.adminCalendar} />
-              <Route path='admin/clients' element={guarded.adminClients} />
-              <Route path='admin/counsel' element={guarded.adminCounsel} />
-              <Route path='admin/gain' element={guarded.adminGain} />
-              <Route path='admin/bookings/:id' element={guarded.bookingDetail} />
-              <Route path='lawyer/screening' element={guarded.lawyerScreening} />
-              {/* The app's own name for the queue; not in EMBED_PATHS, as there is no /screening outside it. */}
-              <Route path='screening' element={guarded.lawyerScreening} />
-              <Route path='profile' element={guarded.profile} />
-            </Route>
+            <Route element={<EmbedClientLayout />}>{embedRoutes(EMBED_ROUTES.client)}</Route>
+            <Route element={<EmbedLawyerLayout />}>{embedRoutes(EMBED_ROUTES.lawyer)}</Route>
           </Route>
 
           {/* Host Dashboard shell. Generated from HOST_ROUTES so a new tab cannot ship a

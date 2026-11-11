@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import api from '../../components/Utils/apiClient';
 import { fetchMetadataMany } from '../../components/Utils/NostrUtilsGlobal';
 import { useMyConsultations } from '../../components/Client/useMyConsultations';
+import { useRealtimeStore, COALESCE_MS } from '../../components/States/RealtimeStore';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -43,13 +44,23 @@ describe('useMyConsultations', () => {
     });
   });
 
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    useRealtimeStore.getState().reset();
+    jest.useRealTimers();
+  });
 
-  it('refreshes only the active consultations every 30 seconds, never the history', async () => {
+  const bookingChanges = async (id = 1) => {
+    await act(async () => {
+      useRealtimeStore.getState().bookingChanged(id);
+      jest.advanceTimersByTime(COALESCE_MS);
+    });
+  };
+
+  it('refetches only the active consultations when a booking changes, never the history', async () => {
     renderHook(() => useMyConsultations());
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(1));
 
-    await act(async () => { jest.advanceTimersByTime(30_000); });
+    await bookingChanges();
 
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
     expect(scopesAsked()).toEqual([
@@ -58,7 +69,28 @@ describe('useMyConsultations', () => {
     ]);
   });
 
-  it('loads the history and its totals once when asked, while the active list keeps refreshing', async () => {
+  it('makes no requests over five minutes without a change', async () => {
+    renderHook(() => useMyConsultations());
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(1));
+
+    await act(async () => { jest.advanceTimersByTime(5 * 60_000); });
+
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves a consultation to Ready as the clock passes the ready window, without a request', async () => {
+    jest.setSystemTime(new Date('2030-01-01T01:50:00Z'));
+    const { result } = renderHook(() => useMyConsultations());
+    await waitFor(() => expect(result.current.consultations[0]?.status).toBe('upcoming'));
+
+    jest.setSystemTime(new Date('2030-01-01T01:56:00Z'));
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+
+    expect(result.current.consultations[0].status).toBe('ready');
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the history and its totals once when asked, while the active list follows changes', async () => {
     mockedGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
       if (url === '/db_api/my_client_bookings/summary') {
         return Promise.resolve({ data: { completed: 3, completed_minutes: 150, cancelled: 1 } });
@@ -70,7 +102,9 @@ describe('useMyConsultations', () => {
     const { result } = renderHook(() => useMyConsultations({ history: true }));
     await waitFor(() => expect(result.current.totals).toEqual({ completed: 3, completedMinutes: 150, cancelled: 1 }));
 
-    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await bookingChanges();
+    await waitFor(() => expect(scopesAsked().filter((s) => s.endsWith('?active'))).toHaveLength(2));
+    await bookingChanges();
     await waitFor(() => expect(scopesAsked().filter((s) => s.endsWith('?active'))).toHaveLength(3));
 
     const asked = scopesAsked();
@@ -84,7 +118,7 @@ describe('useMyConsultations', () => {
     renderHook(() => useMyConsultations());
     await waitFor(() => expect(mockedMany).toHaveBeenCalledTimes(1));
 
-    await act(async () => { jest.advanceTimersByTime(30_000); });
+    await bookingChanges();
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
 
     expect(mockedMany).toHaveBeenCalledTimes(1);

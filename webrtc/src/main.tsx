@@ -16,6 +16,7 @@ import ServerUnavailable from './components/Misc/ServerUnavailable.tsx'
 import ModeAwareTheme from './components/Routes/ModeAwareTheme.tsx'
 import GuidedTour from './components/Tour/GuidedTour.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
+import RealtimeConnection from './components/Utils/realtime/RealtimeConnection.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
 import RootThemeProvider from './components/Routes/RootThemeProvider.tsx'
 import { installMilBridgeListener } from './components/Auth/milBridge.ts'
@@ -36,6 +37,7 @@ createRoot(document.getElementById('root')!).render(
             <GuidedTour />
           </ModeAwareTheme>
           <MlsPresence />
+          <RealtimeConnection />
         </ErrorBoundary>
       </AlertProvider>
     </RootThemeProvider>

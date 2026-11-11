@@ -1,7 +1,8 @@
 """Polls every source on a timer, follows CI on the relays, and serves the page,
 /api/state and /api/stream (the same state, pushed as Server-Sent Events), and on
-request a CI job's log split into steps (/api/job-log) and the servers' 90 days of
-health checks (/api/health), both kept out of the pushed state for their size."""
+request a CI job's log split into steps (/api/job-log), the servers' 90 days of
+health checks (/api/health) and seven days of connection speeds (/api/connection),
+all kept out of the pushed state for their size."""
 
 import json
 import logging
@@ -19,6 +20,7 @@ from .actions import MAX_BODY, Actions, Refused
 from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
+from .connection import Connection
 from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
                     repo_maintainers)
 from .estimate import Estimator
@@ -86,6 +88,17 @@ class Config:
         self.deploy_sa = env("DEPLOY_SA", "cd-deployer@white-list-504802-c8.iam.gserviceaccount.com")
         # Where the buttons' requests go for the host's helpers; without it the buttons are off.
         self.requests = Path(env("REQUESTS_DIR", "/requests"))
+        self.speedtest_down = env("SPEEDTEST_DOWN_URL", "https://speed.cloudflare.com/__down?bytes=10000000")
+        self.speedtest_up = env("SPEEDTEST_UP_URL", "https://speed.cloudflare.com/__up")
+        self.speedtest_up_bytes = int(env("SPEEDTEST_UP_BYTES", "2000000"))
+        # About 12 MB a test: every 30 minutes is about 250 MB over a working day.
+        self.speedtest_every = int(env("SPEEDTEST_EVERY", "1800"))
+        self.relay_probe_every = int(env("RELAY_PROBE_EVERY", "300"))
+        self.git_servers = env("GIT_SERVERS", "relay.ngit.dev,gitnostr.com").split(",")
+        # deploy-lib.sh's AR_HOST: where a deploy pushes its four images.
+        self.registry_url = env("REGISTRY_URL", "https://asia-southeast1-docker.pkg.dev/v2/")
+        # Rechecked this often only while the Connection tab is open; the history keeps relay_probe_every.
+        self.live_every = int(env("CONNECTION_LIVE_EVERY", "30"))
 
 
 class CiWatcher(threading.Thread):
@@ -175,6 +188,15 @@ class Monitor:
         self.audit_cache = {}
         self.repo_owners = {repo_name(u): repo_owner(u) for u in (cfg.repo, cfg.offline_repo)}
         self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo))
+        # Every git server holds the same repository at the same path, as ngit pushes to all of them.
+        repo_path = sources.https_url_of(cfg.repo).split("/", 3)[3]
+        self.connection = Connection(cfg.data / "connection.json", relays=[*cfg.ci_relays, *cfg.lookup_relays],
+                                     git_urls=[f"https://{host}/{repo_path}" for host in cfg.git_servers],
+                                     down_url=cfg.speedtest_down, up_url=cfg.speedtest_up,
+                                     up_bytes=cfg.speedtest_up_bytes, speedtest_every=cfg.speedtest_every,
+                                     ci_relays=cfg.ci_relays, registry_url=cfg.registry_url or None,
+                                     live_every=cfg.live_every)
+        self.connection_state = self.connection.summary(datetime.now(cfg.tz))
         self.audit = None
         if cfg.audit_key.is_file():
             try:
@@ -209,7 +231,9 @@ class Monitor:
         self.dirty.set()
 
     def current(self):
-        return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status(),
+        conn = self.connection_state
+        return {**self.state, "warnings": [*self.state.get("warnings", []), *conn["warnings"]],
+                "connection": conn, "ci_board": self.board_state, "ci_stream": self.stream.status(),
                 "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled(),
                             "cancel_waiting": self.actions.waiting(self.act_logs.started)}}
 
@@ -221,6 +245,29 @@ class Monitor:
 
     def health(self):
         return self.health_parts
+
+    def connection_series(self):
+        return self.connection.series(datetime.now(self.cfg.tz))
+
+    def connection_live(self):
+        self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
+        self.dirty.set()
+        return self.connection_state
+
+    def busy(self):
+        return bool(self.board.running()) or self.state.get("pipeline", {}).get("state") in ("deploying", "retrying")
+
+    def connection_loop(self):
+        while True:
+            started = clock.monotonic()
+            try:
+                now = datetime.now(self.cfg.tz)
+                self.connection.round(now, self.busy())
+                self.connection_state = self.connection.summary(now)
+                self.dirty.set()
+            except Exception:  # the tab keeps its last numbers; the rest of the page is untouched
+                log.exception("connection check failed")
+            clock.sleep(max(self.cfg.relay_probe_every - (clock.monotonic() - started), 30))
 
     def rebuild_board(self):
         cfg = self.cfg
@@ -474,6 +521,10 @@ def handler_for(monitor):
                 self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
             elif path == "/api/health":
                 self.send(200, json.dumps(monitor.health()).encode(), "application/json")
+            elif path == "/api/connection":
+                self.send(200, json.dumps(monitor.connection_series()).encode(), "application/json")
+            elif path == "/api/connection/live":
+                self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:
@@ -531,7 +582,8 @@ def main():
     monitor.ci.start()
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
-    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop):
+    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop,
+                   monitor.connection_loop):
         threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)
     httpd = ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor))

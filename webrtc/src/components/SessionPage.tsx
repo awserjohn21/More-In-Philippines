@@ -893,7 +893,12 @@ function SessionPage() {
             sx={{
               flex: 1,
               minHeight: 0,
-              overflow: "auto",
+              // Vertical scroll only. Opening or closing the side panel narrows the stage a moment
+              // before the tile fit catches up, and the overshoot showed up as a native
+              // horizontal scrollbar along the bottom of this band. Nothing here is meant to scroll
+              // sideways: the columns shrink (minWidth) and the tiles are fitted to the width.
+              overflowY: "auto",
+              overflowX: "hidden",
               display: "flex",
               flexDirection: { xs: "column", lg: "row" },
               gap: 2,
