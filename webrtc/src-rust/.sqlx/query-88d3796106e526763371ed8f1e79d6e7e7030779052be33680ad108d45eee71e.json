@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id, aa.approval_status AS \"approval_status!\",\n                EXISTS (SELECT 1 FROM affidavit_screening_submissions s\n                         WHERE s.lawyer_id = u.id) AS \"has_submission!\"\n           FROM users u JOIN account_approval aa ON aa.user_id = u.id\n          WHERE u.npub = $1 AND u.role = 'lawyer'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "approval_status!",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "has_submission!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "88d3796106e526763371ed8f1e79d6e7e7030779052be33680ad108d45eee71e"
+}

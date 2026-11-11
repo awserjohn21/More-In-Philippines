@@ -1,7 +1,10 @@
 // The bar across the top of every client page, with the Dashboard, My Consultations and
 // Messages tabs. When it misbehaves, the highlighted tab lags behind a click or sits on the
 // wrong page. This runs when the user switches tabs, opens alerts or the account menu; they
-// would report the highlight not moving, text flickering, or a missing unread badge.
+// would report the highlight not moving, text flickering, or a missing unread badge. The
+// alerts menu lists updates by day with their times and has a Mark all as read button, and a new
+// alert shows at once; a user would report an alert with no time, a new alert that only appears
+// after a reload, or a badge that does not clear after marking all read.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -50,15 +53,18 @@ import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+import { useActivityRevision } from '../Utils/realtime/useLiveRevision';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import {
   fetchNotifications,
   fetchUnreadCount,
+  markAllNotificationsRead,
   markNotificationRead,
   parseNotificationBody,
   NotificationItem,
 } from '../Utils/notificationsApi';
-import NotificationBody from './NotificationBody';
+import NotificationList from './NotificationList';
+import { clientNotificationAction } from './notificationPresentation';
 import BrandGlyph from '../Misc/BrandGlyph';
 import AccountMenu, { AccountIdentity, logoutColor, logoutHint } from '../Misc/AccountMenu';
 import { useProductName } from '../States/BrandingState';
@@ -179,20 +185,30 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     return () => { mounted = false; };
   }, []);
 
+  // Read through a ref so opening and closing the menu does not refetch the count.
+  const notifMenuOpen = useRef(false);
+  useEffect(() => { notifMenuOpen.current = notifAnchor !== null; }, [notifAnchor]);
+  const activityRevision = useActivityRevision();
   useEffect(() => {
     let mounted = true;
-    const pollUnreadCount = async () => {
+    const refresh = async () => {
       try {
         const count = await fetchUnreadCount();
         if (mounted) setUnreadNotifications(count);
       } catch (err) {
         console.warn('Could not fetch unread notification count', err);
       }
+      if (activityRevision === 0 || !notifMenuOpen.current) return;
+      try {
+        const list = await fetchNotifications();
+        if (mounted) setNotifications(list);
+      } catch (err) {
+        console.warn('Could not fetch notifications', err);
+      }
     };
-    pollUnreadCount();
-    const interval = setInterval(pollUnreadCount, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
+    refresh();
+    return () => { mounted = false; };
+  }, [activityRevision]);
 
   const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
     setNotifAnchor(e.currentTarget);
@@ -201,6 +217,26 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       setNotifications(list);
     } catch (err) {
       console.warn('Could not fetch notifications', err);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const markedAt = new Date().toISOString();
+    setNotifications((prev) => prev.map((item) => (item.read_at ? item : { ...item, read_at: markedAt })));
+    setUnreadNotifications(0);
+    try {
+      await markAllNotificationsRead();
+    } catch (err) {
+      console.warn('Could not mark all notifications read', err);
+      // Put the list and badge back to what the server holds rather than showing a cleared
+      // badge that returns on the next poll.
+      try {
+        const [count, list] = await Promise.all([fetchUnreadCount(), fetchNotifications()]);
+        setUnreadNotifications(count);
+        setNotifications(list);
+      } catch (resyncErr) {
+        console.warn('Could not refresh notifications', resyncErr);
+      }
     }
   };
 
@@ -474,43 +510,13 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ width: 400, maxWidth: '100vw', maxHeight: 420, overflowY: 'auto', overflowX: 'hidden' }}>
-          <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
-          </Box>
-          {notifications.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-            </Box>
-          ) : (
-            <List disablePadding>
-              {notifications.map((n) => (
-                <ListItemButton
-                  key={n.id}
-                  onClick={() => handleNotificationClick(n)}
-                  sx={{
-                    px: 2,
-                    py: 1.25,
-                    alignItems: 'flex-start',
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                    bgcolor: n.read_at ? 'transparent' : 'action.hover',
-                  }}
-                >
-                  <Box sx={{ width: '100%', minWidth: 0 }}>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: 'anywhere' }}
-                    >
-                      {n.title}
-                    </Typography>
-                    <NotificationBody n={n} />
-                  </Box>
-                </ListItemButton>
-              ))}
-            </List>
-          )}
-        </Box>
+        <NotificationList
+          width={400}
+          items={notifications}
+          onItemClick={handleNotificationClick}
+          onMarkAllRead={handleMarkAllRead}
+          actionLabel={clientNotificationAction}
+        />
       </Popover>
 
       {/* Above the AppBar, not under it. The AppBar sits at `drawer + 1` — right for a

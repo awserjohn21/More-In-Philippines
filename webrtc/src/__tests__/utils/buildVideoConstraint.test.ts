@@ -4,6 +4,10 @@ import {
   CAPTURE_WIDTH,
   CAPTURE_HEIGHT,
   CAPTURE_FRAME_RATE,
+  SCREEN_CAPTURE_WIDTH,
+  SCREEN_CAPTURE_HEIGHT,
+  SCREEN_CAPTURE_FRAME_RATE,
+  buildScreenShareConstraint,
 } from "../../components/Utils/buildVideoConstraint";
 
 /**
@@ -48,6 +52,35 @@ describe("buildVideoConstraint", () => {
     for (const key of ["width", "height", "frameRate", "deviceId"] as const) {
       expect(Object.keys(c[key] as object)).toEqual(["ideal"]);
     }
+  });
+});
+
+/**
+ * Screen share was captured with the camera's 640x360 budget, which shrinks a 1080p screen until
+ * document text cannot be read. These lock the screen share to its own, larger budget.
+ */
+describe("buildScreenShareConstraint", () => {
+  it("captures up to 1920x1080 so shared text stays legible", () => {
+    const c = buildScreenShareConstraint();
+    expect(c.width).toEqual({ ideal: 1920, max: 1920 });
+    expect(c.height).toEqual({ ideal: 1080, max: 1080 });
+    expect(SCREEN_CAPTURE_WIDTH).toBe(1920);
+    expect(SCREEN_CAPTURE_HEIGHT).toBe(1080);
+  });
+
+  it("caps frame rate at 15, lower than the camera, to keep 1080p from stuttering", () => {
+    const c = buildScreenShareConstraint();
+    expect(c.frameRate).toEqual({ ideal: 15, max: 15 });
+    expect(SCREEN_CAPTURE_FRAME_RATE).toBeLessThan(CAPTURE_FRAME_RATE);
+  });
+
+  it("is a larger capture than the camera budget", () => {
+    expect(SCREEN_CAPTURE_WIDTH).toBeGreaterThan(CAPTURE_WIDTH);
+    expect(SCREEN_CAPTURE_HEIGHT).toBeGreaterThan(CAPTURE_HEIGHT);
+  });
+
+  it("carries no deviceId, since a display capture has no device", () => {
+    expect(buildScreenShareConstraint()).not.toHaveProperty("deviceId");
   });
 });
 

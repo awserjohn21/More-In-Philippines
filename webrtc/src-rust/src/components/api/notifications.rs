@@ -2,6 +2,8 @@
 //! Every route is scoped strictly to `claims.user_id`; there is no path/query parameter
 //! naming another user, so there is no IDOR surface. Gated by `bearer_auth_middleware`
 //! only (no extra role guard needed), same shape as `GET /api/account/badge`.
+//! A user who cannot clear the bell's badge, or sees it return after marking all read, is
+//! reporting a failure of `mark_all_notifications_read` below.
 
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;

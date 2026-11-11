@@ -87,16 +87,40 @@ const JUAN_BOOKINGS = [
   BOOKING({ id: 9, matter_id: 200, client_npub: LONG_NPUB, attorney_confirmed: true, start_time: "2099-01-05T09:00:00Z", end_time: "2099-01-05T10:00:00Z" }),
 ];
 
+const MOVING_SESSION = BOOKING({
+  id: 4, attorney_confirmed: true, start_time: "2099-03-01T08:00:00Z", end_time: "2099-03-01T09:00:00Z",
+});
+const MOVING_BOOKINGS = [...MARIA_BOOKINGS, MOVING_SESSION];
+const RESCHEDULE = (over: Record<string, unknown> = {}) => ({
+  id: 70,
+  slot_id: 4,
+  client_id: 7,
+  client_npub: "npub1maria",
+  current_start_time: "2099-03-01T08:00:00Z",
+  current_end_time: "2099-03-01T09:00:00Z",
+  requested_start_time: "2099-03-03T02:00:00Z",
+  requested_end_time: "2099-03-03T03:00:00Z",
+  reason: "Hearing moved",
+  status: "pending",
+  created_at: "2099-02-20T00:00:00Z",
+  ...over,
+});
+
 type GetConfig = { params?: Record<string, unknown> };
 
 function wireApi(opts: {
   matters?: (params: Record<string, unknown>) => Promise<unknown>;
   bookings?: Record<number, unknown[]>;
+  reschedules?: unknown[] | (() => unknown[]);
 } = {}) {
   mockedApi.get.mockImplementation((url: string, config: GetConfig = {}) => {
     const params = config.params ?? {};
     if (url === "/api/matters") {
       return opts.matters ? opts.matters(params) : Promise.resolve({ data: page([MARIA, JUAN]) });
+    }
+    if (url === "/db_api/lawyer_bookings/reschedule_requests") {
+      const list = typeof opts.reschedules === "function" ? opts.reschedules() : opts.reschedules ?? [];
+      return Promise.resolve({ data: list });
     }
     if (url === "/db_api/lawyer_bookings") {
       if (params.matter_id === undefined) return Promise.reject(new Error("whole booking history requested"));
@@ -181,7 +205,91 @@ describe("Clients tab: a paged client list beside one client's file", () => {
     await waitFor(() => expect(within(file).getAllByRole("button", { name: "Verify" })).toHaveLength(2));
     expect(mockedApi.get).toHaveBeenCalledWith("/db_api/lawyer_bookings", { params: { matter_id: 100 } });
     expect(within(file).getByText("Sessions")).toBeInTheDocument();
-    expect(within(file).getByText("Done")).toBeInTheDocument();
+    expect(within(file).getByText("Completed")).toBeInTheDocument();
+    expect(within(file).getByText(/5:00\s*–\s*6:00\s*PM/)).toBeInTheDocument();
+    expect(within(file).getAllByText(/Virtual Room/).length).toBeGreaterThan(0);
+  });
+
+  it("shows each request's time as a range and marks it to verify", async () => {
+    wireApi();
+    renderPage();
+
+    const file = await clientFile();
+    await waitFor(() => expect(within(file).getAllByText(/4:00\s*–\s*5:00\s*PM/)).toHaveLength(2));
+    expect(within(file).getAllByText("To verify")).toHaveLength(2);
+  });
+
+  it("marks a session that is today with \"Today\" in place of the weekday", async () => {
+    const now = new Date();
+    const noon = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0);
+    const half = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 30);
+    wireApi({
+      bookings: {
+        100: [BOOKING({ id: 5, attorney_confirmed: true, start_time: noon.toISOString(), end_time: half.toISOString() })],
+      },
+    });
+    renderPage();
+
+    const file = await clientFile();
+    expect(await within(file).findByText("Today")).toBeInTheDocument();
+  });
+
+  describe("reschedule requests", () => {
+    it("shows a pending request with both slots, the reason, and Accept and Decline", async () => {
+      wireApi({ bookings: { 100: MOVING_BOOKINGS }, reschedules: [RESCHEDULE()] });
+      renderPage();
+
+      const file = await clientFile();
+      expect(await within(file).findByText("Reschedule requests · 1")).toBeInTheDocument();
+      expect(within(file).getByRole("group", { name: /From .* to .*Mar 3/ })).toBeInTheDocument();
+      expect(within(file).getByText(/Hearing moved/)).toBeInTheDocument();
+      expect(within(file).getByRole("button", { name: "Accept" })).toBeInTheDocument();
+      expect(within(file).getByRole("button", { name: "Decline" })).toBeInTheDocument();
+    });
+
+    it("leaves out a request for a slot that is not this client's", async () => {
+      wireApi({ bookings: { 100: MOVING_BOOKINGS }, reschedules: [RESCHEDULE({ slot_id: 999 })] });
+      renderPage();
+
+      const file = await clientFile();
+      await within(file).findByText("Sessions");
+      expect(within(file).queryByText(/Reschedule requests/)).not.toBeInTheDocument();
+    });
+
+    it("marks the session that is being moved", async () => {
+      wireApi({ bookings: { 100: MOVING_BOOKINGS }, reschedules: [RESCHEDULE()] });
+      renderPage();
+
+      const file = await clientFile();
+      expect(await within(file).findByText("Reschedule requested")).toBeInTheDocument();
+      expect(within(file).getByText(/Moving to Mar 3/)).toBeInTheDocument();
+    });
+
+    it("answers the request, then reloads the file without it", async () => {
+      let loads = 0;
+      wireApi({ bookings: { 100: MOVING_BOOKINGS }, reschedules: () => (loads++ === 0 ? [RESCHEDULE()] : []) });
+      renderPage();
+
+      const file = await clientFile();
+      fireEvent.click(await within(file).findByRole("button", { name: "Accept" }));
+
+      await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/db_api/reschedule_request/70/accept"));
+      await waitFor(() => expect(within(file).queryByText(/Reschedule requests/)).not.toBeInTheDocument());
+    });
+
+    it("still shows the sessions when the requests cannot be loaded", async () => {
+      wireApi({ bookings: { 100: MOVING_BOOKINGS } });
+      const original = mockedApi.get.getMockImplementation()!;
+      mockedApi.get.mockImplementation((url: string, config?: GetConfig) =>
+        url === "/db_api/lawyer_bookings/reschedule_requests"
+          ? Promise.reject(new Error("boom"))
+          : original(url, config));
+      renderPage();
+
+      const file = await clientFile();
+      expect(await within(file).findByText("Sessions")).toBeInTheDocument();
+      expect(within(file).queryByText(/Reschedule requests/)).not.toBeInTheDocument();
+    });
   });
 
   it("says once that every waiting date has passed, instead of tagging each row", async () => {
