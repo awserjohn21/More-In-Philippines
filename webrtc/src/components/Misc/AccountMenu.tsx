@@ -32,11 +32,13 @@ export function AccountIdentity({
   roleLabel,
   npub,
   verified,
+  picture,
 }: {
   name: string;
   roleLabel: string;
   npub: string | null;
   verified?: boolean;
+  picture?: string | null;
 }) {
   const copyKey = async () => {
     if (!npub) return;
@@ -48,7 +50,7 @@ export function AccountIdentity({
     }
   };
 
-  const avatar = <InitialsAvatar name={name} size={40} />;
+  const avatar = <InitialsAvatar name={name} size={40} src={picture ?? undefined} />;
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, minWidth: 0 }}>
@@ -81,6 +83,7 @@ export default function AccountMenu({
   roleLabel,
   npub,
   verified,
+  picture,
   profilePath,
   onLogout,
 }: {
@@ -91,6 +94,7 @@ export default function AccountMenu({
   roleLabel: string;
   npub: string | null;
   verified?: boolean;
+  picture?: string | null;
   profilePath: string;
   onLogout: () => void;
 }) {
@@ -113,7 +117,7 @@ export default function AccountMenu({
       slotProps={{ paper: { sx: { mt: 1, minWidth: 280, maxWidth: 'calc(100vw - 16px)' } } }}
     >
       {/* Outside the MenuList so role="menu" holds only menu items and arrow keys skip it. */}
-      <AccountIdentity name={name} roleLabel={roleLabel} npub={npub} verified={verified} />
+      <AccountIdentity name={name} roleLabel={roleLabel} npub={npub} verified={verified} picture={picture} />
       <Divider />
       <MenuList id={id} autoFocusItem={Boolean(anchorEl)} sx={{ py: 0.5 }}>
         <MenuItem onClick={go(profilePath)} sx={{ minHeight: 44, gap: 0.5 }}>

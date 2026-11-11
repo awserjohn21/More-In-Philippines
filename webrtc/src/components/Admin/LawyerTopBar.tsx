@@ -48,7 +48,7 @@ import { useThemeState } from '../States/ThemeState';
 import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { lawyerActivityRow } from './lawyerActivity';
 import ActivityPanel from '../Client/ActivityPanel';
-import { useLoginState, useTokenState } from '../States/AuthStates';
+import { useLoginState, useOwnPictureState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
@@ -140,6 +140,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [isApproved, setIsApproved] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const picture = useOwnPictureState((s) => s.picture);
   const accountNpub = useTokenState((s) => s.npub);
   const logoutNote = logoutHint();
   // One source for the bell and both badges — the bar used to poll approvals on its own,
@@ -182,7 +183,10 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           const name = (meta as { display_name?: string; name?: string } | null)?.display_name
             || (meta as { display_name?: string; name?: string } | null)?.name
             || npub;
-          if (mounted) setDisplayName(name);
+          if (mounted) {
+            setDisplayName(name);
+            useOwnPictureState.getState().setPicture((meta as { picture?: string } | null)?.picture || null);
+          }
         }
       } catch {
         if (mounted) setDisplayName('Attorney');
@@ -388,6 +392,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               <InitialsAvatar
                 name={displayName || 'Attorney'}
                 size={36}
+                src={picture ?? undefined}
                 sx={{ fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
               />
             </VerifiedBadge>
@@ -401,6 +406,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             roleLabel="Attorney"
             npub={accountNpub}
             verified={isApproved}
+            picture={picture}
             profilePath="/admin/profile"
             onLogout={handleLogout}
           />
@@ -445,7 +451,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               </Typography>
             </Box>
           </Box>
-          <AccountIdentity name={displayName || 'Attorney'} roleLabel="Attorney" npub={accountNpub} verified={isApproved} />
+          <AccountIdentity name={displayName || 'Attorney'} roleLabel="Attorney" npub={accountNpub} verified={isApproved} picture={picture} />
           <Divider />
           {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton key={tab} selected={activeTab === tab} onClick={() => goToTab(tab)}>

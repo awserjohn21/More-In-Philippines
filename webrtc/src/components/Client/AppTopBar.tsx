@@ -41,7 +41,7 @@ import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
-import { useTokenState } from '../States/AuthStates';
+import { useOwnPictureState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
@@ -116,6 +116,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const picture = useOwnPictureState((s) => s.picture);
   const accountNpub = useTokenState((s) => s.npub);
   const logoutNote = logoutHint();
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -165,13 +166,18 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         const res = await api.get('/db_api/user');
         const npub = res.data.user?.npub;
         let name = res.data.user?.display_name || npub?.slice(0, 8) || 'User';
+        let metaPicture: string | null = null;
         if (npub) {
           const meta = await fetchMetadata(convertToHex(npub) as string).catch(() => null);
           const metaName = (meta as { display_name?: string; name?: string } | null)?.display_name
             || (meta as { display_name?: string; name?: string } | null)?.name;
           if (metaName) name = metaName;
+          metaPicture = (meta as { picture?: string } | null)?.picture || null;
         }
-        if (mounted) setDisplayName(name);
+        if (mounted) {
+          setDisplayName(name);
+          useOwnPictureState.getState().setPicture(metaPicture);
+        }
       } catch {
         if (mounted) setDisplayName('User');
       }
@@ -472,6 +478,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               startIcon={
                 <Avatar
                   data-testid="user-avatar"
+                  src={picture || undefined}
                   sx={{ width: 32, height: 32, fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
                 >
                   {displayName[0]}
@@ -489,6 +496,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             name={displayName || 'User'}
             roleLabel="Client"
             npub={accountNpub}
+            picture={picture}
             profilePath="/profile"
             onLogout={handleLogout}
           />
@@ -535,7 +543,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               </Typography>
             </Box>
           </ListItem>
-          <AccountIdentity name={displayName || 'User'} roleLabel="Client" npub={accountNpub} />
+          <AccountIdentity name={displayName || 'User'} roleLabel="Client" npub={accountNpub} picture={picture} />
           <Divider />
           {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton
