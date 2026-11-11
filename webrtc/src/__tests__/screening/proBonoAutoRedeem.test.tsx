@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import PaymentModal from "../../components/Client/Calendar/PaymentModal";
@@ -38,7 +38,29 @@ const START = new Date("2026-10-01T09:00:00Z");
 const END = new Date("2026-10-01T10:00:00Z");
 
 /** `validate` answers 200 with `valid:false` for every rejection, so the body is the signal. */
-const jsonOnce = (body: unknown) => Promise.resolve({ json: () => Promise.resolve(body) });
+const jsonOnce = (body: unknown) =>
+  Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+
+/** What the paywall sends when `use-monthly-probono-code` finds the code already spent. */
+const codeUsedResponse = () =>
+  Promise.resolve({
+    ok: false,
+    status: 409,
+    json: () =>
+      Promise.resolve({
+        error: "This pro bono code has already been used.",
+        code: "PROBONO_CODE_USED",
+        details: {},
+      }),
+  });
+
+/** Validate passes, then the redemption itself is refused: the two-tab race. */
+const refuseAtRedemption = () =>
+  mockPaywallFetch.mockImplementation((path: string) =>
+    path.includes("validate-monthly-probono-code")
+      ? jsonOnce({ valid: true, message: "ok", code_id: 7 })
+      : codeUsedResponse(),
+  );
 
 function renderModal(overrides: Record<string, unknown> = {}) {
   return render(
@@ -170,6 +192,62 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
       (c[0] as string).includes("validate-monthly-probono-code"),
     );
     expect(validateCalls).toHaveLength(1);
+  });
+
+  describe("when the code is refused at redemption", () => {
+    it("shows the reason on the normal screen, never a confirmation", async () => {
+      refuseAtRedemption();
+      const onPaymentSuccess = jest.fn(() => Promise.resolve());
+      const onProBonoCodeRefused = jest.fn();
+
+      renderModal({ onPaymentSuccess, onProBonoCodeRefused });
+
+      expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Pro bono booking confirmed/i)).not.toBeInTheDocument();
+      expect(onPaymentSuccess).not.toHaveBeenCalled();
+      expect(onProBonoCodeRefused).toHaveBeenCalledTimes(1);
+      // Back on the screen the modal normally starts on, so the client can type another code.
+      expect(await screen.findByLabelText(/Pro Bono Code/i)).toBeInTheDocument();
+    });
+
+    it("also refuses a typed code at redemption", async () => {
+      refuseAtRedemption();
+      const onPaymentSuccess = jest.fn(() => Promise.resolve());
+
+      renderModal({ autoProBonoCode: null, onPaymentSuccess });
+
+      fireEvent.change(await screen.findByLabelText(/Pro Bono Code/i), { target: { value: CODE } });
+      fireEvent.click(await screen.findByText(/Redeem & book/i));
+
+      expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Pro bono booking confirmed/i)).not.toBeInTheDocument();
+      expect(onPaymentSuccess).not.toHaveBeenCalled();
+    });
+
+    it("shows the reason above the method choice on the phone layout", async () => {
+      refuseAtRedemption();
+      const onPaymentSuccess = jest.fn(() => Promise.resolve());
+
+      renderModal({ phoneChoice: true, onPaymentSuccess });
+
+      expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Pro bono booking confirmed/i)).not.toBeInTheDocument();
+      expect(onPaymentSuccess).not.toHaveBeenCalled();
+    });
+
+    it("does not treat a non-JSON refusal as a confirmation", async () => {
+      mockPaywallFetch.mockImplementation((path: string) =>
+        path.includes("validate-monthly-probono-code")
+          ? jsonOnce({ valid: true, message: "ok", code_id: 7 })
+          : Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new Error("not json")) }),
+      );
+      const onPaymentSuccess = jest.fn(() => Promise.resolve());
+
+      renderModal({ onPaymentSuccess });
+
+      expect(await screen.findByText(/could not be used/i)).toBeInTheDocument();
+      expect(onPaymentSuccess).not.toHaveBeenCalled();
+    });
   });
 
   it("leaves the normal flow alone when no code was handed over", async () => {

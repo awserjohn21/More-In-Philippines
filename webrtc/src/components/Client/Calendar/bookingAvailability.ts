@@ -1,4 +1,4 @@
-import { format, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
+import { addDays, format, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
 import type { UnavailableSlot } from "./NostrCalendar";
 import type { PublicHoliday } from "../../Calendar/holidays";
 import { isHoliday } from "../../Calendar/holidays";
@@ -17,6 +17,19 @@ export interface TimeSlot {
  * of truth (real lawyer unavailability + holiday blocking + slot math) instead of
  * one of them faking it with a stub.
  */
+
+function formatClock(d: Date): string {
+  const h = d.getHours();
+  const m = d.getMinutes();
+  const period = h >= 12 ? "PM" : "AM";
+  const hour12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
+  return m > 0 ? `${hour12}:${m.toString().padStart(2, "0")} ${period}` : `${hour12} ${period}`;
+}
+
+/** "4 PM – 4:50 PM": the label a slot gives itself, reusable for a booking that is not a slot. */
+export function formatSlotRange(start: Date, end: Date): string {
+  return `${formatClock(start)} – ${formatClock(end)}`;
+}
 
 /**
  * Consultation length, and the gap before the next one starts. Together they set the cadence:
@@ -63,19 +76,11 @@ export function generateDayTimeSlots(date: Date): TimeSlot[] {
     const startTime = setMinutes(setHours(new Date(date), slot.start), slot.startMin || 0);
     const endTime = setMinutes(setHours(new Date(date), slot.end), slot.endMin || 0);
 
-    const formatTime = (d: Date) => {
-      const h = d.getHours();
-      const m = d.getMinutes();
-      const period = h >= 12 ? "PM" : "AM";
-      const hour12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
-      return m > 0 ? `${hour12}:${m.toString().padStart(2, "0")} ${period}` : `${hour12} ${period}`;
-    };
-
     slots.push({
       id: `slot-${format(date, "yyyyMMdd")}-${index}`,
       startTime,
       endTime,
-      display: `${formatTime(startTime)} – ${formatTime(endTime)}`,
+      display: formatSlotRange(startTime, endTime),
       available: true,
     });
   });
@@ -147,6 +152,43 @@ export function getAllSlotsForDate(
     available:
       !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots) && !isBefore(slot.startTime, now),
   }));
+}
+
+/**
+ * The booking a reschedule is moving, from a consultation's ISO start and length in minutes.
+ * Undefined when the start is missing, so the dialog hides its "Moving from" strip instead of
+ * showing "Invalid Date".
+ */
+export function currentBookingWindow(
+  startIso: string | undefined,
+  durationMinutes: number,
+  counterpartName?: string,
+): { start: Date; end: Date; counterpartName?: string } | undefined {
+  if (!startIso) return undefined;
+  const start = new Date(startIso);
+  if (Number.isNaN(start.getTime())) return undefined;
+  return { start, end: new Date(start.getTime() + durationMinutes * 60_000), counterpartName };
+}
+
+/**
+ * The earliest open slot on each of the next days, for the reschedule dialog's "Soonest openings".
+ *
+ * Starts tomorrow, never today: a reschedule is a request the lawyer still has to accept, and a
+ * slot an hour away can pass before they see it. One slot per day rather than the first five
+ * overall, because five slots from the same morning would not let anyone compare days.
+ */
+export function getSoonestOpenings(
+  unavailableSlots: UnavailableSlot[],
+  holidays: PublicHoliday[],
+  { count = 5, horizonDays = 92, now = new Date() }: { count?: number; horizonDays?: number; now?: Date } = {},
+): TimeSlot[] {
+  const firstDay = addDays(startOfDay(now), 1);
+  const openings: TimeSlot[] = [];
+  for (let i = 0; i < horizonDays && openings.length < count; i += 1) {
+    const [earliest] = getAvailableSlotsForDate(addDays(firstDay, i), unavailableSlots, holidays, now);
+    if (earliest) openings.push(earliest);
+  }
+  return openings;
 }
 
 export function getAvailabilityIndicator(

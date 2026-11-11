@@ -112,6 +112,7 @@ dedupes rows that actually carry one. Every current call site does. **A new call
 | `GET /api/notifications?limit=&offset=` | rows, `created_at DESC`; limit default 20, clamped 1–100 |
 | `GET /api/notifications/unread_count` | `{ "count": n }` |
 | `POST /api/notifications/{id}/read` | marks read, `COALESCE` so it's idempotent |
+| `POST /api/notifications/read_all` | marks every unread row of the caller's read; `{ "updated": n }` (0 when none were unread) |
 
 Every query is scoped to `claims.user_id` with **no path or query parameter naming another
 user**, so there is no IDOR surface. Gated by `bearer_auth_middleware` alone — no role guard,

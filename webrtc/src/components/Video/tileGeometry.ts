@@ -22,18 +22,38 @@ export const TILE_ASPECT = 16 / 9;
  *  single column competes over. Derived, so the two can never drift apart. */
 export const MIN_TILE_HEIGHT_PX = Math.round(MIN_TILE_WIDTH_PX / TILE_ASPECT);
 
-/** Widest tile that lets `count` 16:9 tiles fit inside availW × availH. */
-export const fitTiles = (count: number, availW: number, availH: number) => {
-  let tileWidth = 0;
-  for (let cols = 1; cols <= count; cols++) {
+/**
+ * Which column counts a room of `count` may use. Two and five are fixed because the best-fit
+ * answer surprised people: two stacked on a short stage, five became one long row. Every other
+ * size takes whichever grid gives the largest tiles.
+ */
+const columnChoices = (count: number): number[] => {
+  if (count === 2) return [2];
+  if (count === 5) return [3];
+  return Array.from({ length: count }, (_, i) => i + 1);
+};
+
+/**
+ * Widest tile that lets `count` 16:9 tiles fit inside availW × availH, and the column count it
+ * was fitted for. The caller needs the columns as well as the width: a wide, short stage is wide
+ * enough for more tiles per row than the fit assumed, so without narrowing the row to
+ * `cols` tiles the wrap would put five tiles on one line.
+ */
+export const fitTileGrid = (count: number, availW: number, availH: number) => {
+  let best = { tileWidth: 0, cols: 1 };
+  for (const cols of columnChoices(count)) {
     const rows = Math.ceil(count / cols);
     const byWidth = (availW - TILE_GAP_PX * (cols - 1)) / cols;
     const byHeight = ((availH - TILE_GAP_PX * (rows - 1)) / rows) * TILE_ASPECT;
-    tileWidth = Math.max(tileWidth, Math.min(byWidth, byHeight));
+    const width = Math.min(byWidth, byHeight);
+    if (width > best.tileWidth) best = { tileWidth: width, cols };
   }
   // Never shrink below legibility; the container scrolls instead.
-  return Math.max(Math.floor(tileWidth), MIN_TILE_WIDTH_PX);
+  return { tileWidth: Math.max(Math.floor(best.tileWidth), MIN_TILE_WIDTH_PX), cols: best.cols };
 };
+
+export const fitTiles = (count: number, availW: number, availH: number) =>
+  fitTileGrid(count, availW, availH).tileWidth;
 
 /**
  * Tallest tile that lets `count` of them stack inside `availH` in one column.

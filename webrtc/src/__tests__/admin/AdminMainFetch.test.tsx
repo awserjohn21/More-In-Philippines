@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
+import { useRealtimeStore, COALESCE_MS } from '../../components/States/RealtimeStore';
 import api from '../../components/Utils/apiClient';
 import { fetchMetadataMany } from '../../components/Utils/NostrUtilsGlobal';
 
@@ -91,5 +92,53 @@ describe('AdminMain dashboard fetches', () => {
     expect(await screen.findByText('Client Ben')).toBeInTheDocument();
     const asked = mockedMany.mock.calls.flatMap(([pubkeys]) => pubkeys as string[]);
     expect(asked).toEqual(expect.arrayContaining(['hex-npub1clienta', 'hex-npub1clientb']));
+  });
+});
+
+describe('AdminMain live booking updates', () => {
+  const BOOKING_URLS = [
+    '/db_api/lawyer_bookings',
+    '/db_api/lawyer_bookings/reschedule_requests',
+    '/db_api/lawyer_unavailable_slots',
+  ];
+  const bookingCalls = (url: string) => mockedGet.mock.calls.filter(([u]) => u === url).length;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockedGet.mockReset();
+    mockedMany.mockReset();
+    mockedMany.mockResolvedValue(new Map());
+    mockedGet.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
+      if (url === '/db_api/user_room') {
+        return Promise.resolve({ data: { room_id: 1, room_name: 'npub1lawyer', active: true, user_count: 1 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  });
+  afterEach(() => {
+    useRealtimeStore.getState().reset();
+    jest.useRealTimers();
+  });
+
+  it('refetches requests, reschedules and the week when a booking changes', async () => {
+    render(<MemoryRouter><AdminMain /></MemoryRouter>);
+    await waitFor(() => BOOKING_URLS.forEach((u) => expect(bookingCalls(u)).toBe(1)));
+
+    await act(async () => {
+      useRealtimeStore.getState().bookingChanged(1);
+      jest.advanceTimersByTime(COALESCE_MS);
+    });
+
+    await waitFor(() => BOOKING_URLS.forEach((u) => expect(bookingCalls(u)).toBe(2)));
+  });
+
+  it('makes no booking requests over five minutes without a change', async () => {
+    render(<MemoryRouter><AdminMain /></MemoryRouter>);
+    await waitFor(() => BOOKING_URLS.forEach((u) => expect(bookingCalls(u)).toBe(1)));
+
+    await act(async () => { jest.advanceTimersByTime(5 * 60_000); });
+
+    BOOKING_URLS.forEach((u) => expect(bookingCalls(u)).toBe(1));
   });
 });

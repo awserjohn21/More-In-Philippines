@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id\n         FROM public.booking_reschedule_requests r\n         JOIN public.lawyer_time_slots s ON s.id = r.slot_id\n         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND r.requested_start_time > now()\n         FOR UPDATE OF r",
+  "query": "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id\n         FROM public.booking_reschedule_requests r\n         JOIN public.lawyer_time_slots s ON s.id = r.slot_id\n         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND s.status = 'booked'\n           AND r.requested_start_time > now()\n         FOR UPDATE OF r",
   "describe": {
     "columns": [
       {
@@ -43,5 +43,5 @@
       false
     ]
   },
-  "hash": "0a660777817eed1811f2494016193ecbdab29e3f140899080035d1b159f0c371"
+  "hash": "203671d51c0d72bed8a23cf9f292a474914f4809860e4399e6b14522a5a72a54"
 }

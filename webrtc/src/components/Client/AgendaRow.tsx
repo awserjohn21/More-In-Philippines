@@ -1,15 +1,19 @@
-// One row of the client's My Consultations agenda (option A): a date block, the lawyer and
-// matter, a status chip, and Reschedule/Cancel when the booking is still theirs to change.
+// One row of My Consultations: the day, lawyer, time and status, with Reschedule and Cancel while the booking can change.
 //
-// This runs when a client opens My Consultations and scrolls past the Ready-to-join card. It
-// goes wrong as: a date block reading "—" (no real start time came through), a status chip not
-// matching what actually happened to the booking, or Reschedule/Cancel showing on a booking that
-// is already completed or cancelled.
+// This runs when the client opens My Consultations. A date reading "—", "Today" on another day, a
+// wrong Join time, or Reschedule and Cancel on a finished booking means the start time or status
+// was read wrongly.
 
 import { useState } from 'react';
-import { Box, Typography, Button } from '@mui/material';
+import { Avatar, Box, Typography, Button } from '@mui/material';
+import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
+import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import HighlightOffOutlinedIcon from '@mui/icons-material/HighlightOffOutlined';
 import { STATUS_META, type Consultation } from './Home';
+import { formatCardDay, formatJoinOpensAt, formatTimeRange } from './consultationCardTime';
+import { getInitials } from '../Utils/LawyerPrimitives';
 import RescheduleDialog from './Calendar/RescheduleDialog';
+import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -35,6 +39,15 @@ function chipFor(c: Consultation): { label: string; color: typeof STATUS_META[Co
   return base;
 }
 
+const ACTION_SX = {
+  textTransform: 'none',
+  fontWeight: 600,
+  fontSize: '0.85rem',
+  minHeight: 40,
+  px: 1.75,
+  '@media (pointer: coarse)': { minHeight: 44 },
+} as const;
+
 export default function AgendaRow({
   consultation,
   onChanged,
@@ -47,6 +60,14 @@ export default function AgendaRow({
   const { month, day, weekday } = dateParts(consultation.startTime);
   const chip = chipFor(consultation);
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
+
+  const parsedStart = consultation.startTime ? new Date(consultation.startTime) : null;
+  const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
+  // Only today is marked: tomorrow and later read fine from the weekday, and one dark block
+  // keeps the booking the client may need to act on soon easy to find.
+  const isToday = start !== null && formatCardDay(start, new Date()).relative === 'Today';
+  const showJoinTime = consultation.status === 'upcoming' && start !== null;
+  const timeText = start ? formatTimeRange(start, consultation.duration) : `${consultation.time} · ${consultation.duration}m`;
 
   return (
     <Box
@@ -63,58 +84,95 @@ export default function AgendaRow({
         flexWrap: 'wrap',
       }}
     >
-      <Box sx={{ width: 56, flexShrink: 0, textAlign: 'center', fontVariantNumeric: 'lining-nums' }}>
-        <Typography variant="overline" sx={{ display: 'block', lineHeight: 1.2 }}>{month}</Typography>
-        <Typography variant="h5" sx={{ fontWeight: 600, lineHeight: 1 }}>{day}</Typography>
-        <Typography variant="caption" color="text.secondary">{weekday}</Typography>
+      <Box
+        sx={{
+          width: 56,
+          flexShrink: 0,
+          textAlign: 'center',
+          fontVariantNumeric: 'lining-nums',
+          py: 0.75,
+          borderRadius: '12px',
+          ...(isToday && { bgcolor: 'primary.main', color: 'primary.contrastText' }),
+        }}
+      >
+        <Typography variant="overline" sx={{ display: 'block', lineHeight: 1.2, ...(isToday && { color: 'inherit', opacity: 0.8 }) }}>{month}</Typography>
+        <Typography variant="h5" sx={{ fontWeight: 600, lineHeight: 1, ...(isToday && { color: 'inherit' }) }}>{day}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={isToday ? { color: 'inherit', opacity: 0.8 } : undefined}>
+          {isToday ? 'Today' : weekday}
+        </Typography>
       </Box>
 
-      <Box sx={{ width: 112, flexShrink: 0 }}>
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>{consultation.time}</Typography>
-        <Typography variant="caption" color="text.secondary">{consultation.duration}m</Typography>
-      </Box>
+      <Avatar sx={{ width: 38, height: 38, fontSize: '0.8rem', fontWeight: 700, bgcolor: 'brand.band', color: 'primary.main', flexShrink: 0 }}>
+        {getInitials(consultation.lawyerName)}
+      </Avatar>
 
       <Box sx={{ flex: 1, minWidth: 160 }}>
         <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{consultation.lawyerName}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          <Box component="span" sx={{ color: 'text.primary', fontWeight: 500 }}>{timeText}</Box>{' · '}Virtual Room
+        </Typography>
         {consultation.matter && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-            {consultation.matter}
+            § {consultation.matter}
           </Typography>
         )}
-      </Box>
-
-      <Box
-        sx={{
-          px: 1.25,
-          py: 0.25,
-          borderRadius: 999,
-          fontSize: '0.72rem',
-          fontWeight: 600,
-          flexShrink: 0,
-          ...(chip.color === 'default'
-            ? { bgcolor: 'action.hover', color: 'text.secondary' }
-            : { bgcolor: `${chip.color}.light`, color: `${chip.color}.dark` }),
-        }}
-      >
-        {chip.label}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap', mt: 0.75 }}>
+          <Box
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              minHeight: 24,
+              px: 1.25,
+              borderRadius: 999,
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              ...(chip.color === 'default'
+                ? { bgcolor: 'action.hover', color: 'text.secondary' }
+                : { bgcolor: `${chip.color}.light`, color: `${chip.color}.dark` }),
+            }}
+          >
+            {chip.label}
+          </Box>
+          {showJoinTime && start && (
+            <Box
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 0.75,
+                minHeight: 24,
+                px: 1.25,
+                border: '1px dashed',
+                borderColor: 'divider',
+                borderRadius: 999,
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                color: 'text.secondary',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <AccessTimeOutlinedIcon sx={{ fontSize: 13 }} />
+              {formatJoinOpensAt(start)}
+            </Box>
+          )}
+        </Box>
       </Box>
 
       {canManage && (
-        <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', flexShrink: 0 }}>
           <Button
-            variant="outlined"
-            size="small"
-            sx={{ textTransform: 'none' }}
+            variant="text"
+            startIcon={consultation.pendingReschedule ? <AccessTimeOutlinedIcon /> : <CalendarMonthOutlinedIcon />}
+            sx={{ ...ACTION_SX, borderRadius: '8px 0 0 8px', '&.Mui-disabled': { color: 'text.secondary' } }}
             disabled={!!consultation.pendingReschedule}
             onClick={() => setRescheduleOpen(true)}
           >
             {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
           </Button>
           <Button
-            variant="outlined"
+            variant="text"
             color="error"
-            size="small"
-            sx={{ textTransform: 'none' }}
+            startIcon={<HighlightOffOutlinedIcon />}
+            sx={{ ...ACTION_SX, borderRadius: '0 8px 8px 0', borderLeft: '1px solid', borderColor: 'divider' }}
             onClick={() => setCancelOpen(true)}
           >
             Cancel
@@ -128,6 +186,7 @@ export default function AgendaRow({
           onClose={() => setRescheduleOpen(false)}
           slotId={consultation.slotId}
           lawyerId={Number(consultation.lawyerId)}
+          current={currentBookingWindow(consultation.startTime, consultation.duration, consultation.lawyerName)}
           onSubmitted={() => onChanged?.()}
         />
       )}

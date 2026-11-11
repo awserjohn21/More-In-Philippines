@@ -1,3 +1,7 @@
+// Sets how sharp your camera and shared screen look to others in a video consultation. This
+// runs when the user joins a call or starts sharing their screen; if it goes wrong they report
+// blurry or unreadable shared screens, or a choppy or pixelated picture.
+
 /**
  * Single source of truth for the camera constraint used at acquisition.
  *
@@ -56,6 +60,29 @@ export const buildVideoConstraint = ({
   width: { ideal: CAPTURE_WIDTH },
   height: { ideal: CAPTURE_HEIGHT },
   frameRate: { ideal: CAPTURE_FRAME_RATE },
+});
+
+/**
+ * Screen share needs its own, larger budget. It used the camera's 640x360, which shrank a 1080p
+ * screen until document text could not be read.
+ *
+ * Text needs pixels and a shared document barely moves, so this trades frame rate for
+ * resolution: 15 fps, not the camera's 24. That lower rate is what keeps 1080p from stuttering
+ * the way the earlier full-HD attempt did.
+ *
+ * `max` is safe here, unlike on the camera: `getDisplayMedia` downscales a larger screen to fit
+ * the box and captures a smaller one at its native size, where a camera with no matching mode
+ * would reject with `OverconstrainedError`.
+ */
+export const SCREEN_CAPTURE_WIDTH = 1920;
+export const SCREEN_CAPTURE_HEIGHT = 1080;
+export const SCREEN_CAPTURE_FRAME_RATE = 15;
+
+/** Builds the video constraint for `getDisplayMedia`. */
+export const buildScreenShareConstraint = (): MediaTrackConstraints => ({
+  width: { ideal: SCREEN_CAPTURE_WIDTH, max: SCREEN_CAPTURE_WIDTH },
+  height: { ideal: SCREEN_CAPTURE_HEIGHT, max: SCREEN_CAPTURE_HEIGHT },
+  frameRate: { ideal: SCREEN_CAPTURE_FRAME_RATE, max: SCREEN_CAPTURE_FRAME_RATE },
 });
 
 /**
