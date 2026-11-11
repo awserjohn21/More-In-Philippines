@@ -1,15 +1,18 @@
-// Lets a client pay for a consultation with a pro bono code or with Bitcoin, by QR code or
-// checkout. When it fails, the client sees an error instead of the QR, or the slot isn't
-// booked after paying. This runs when the user picks a time and continues to payment.
-import { useState, useEffect, useRef } from "react";
+// Lets a client pay for a consultation with a pro bono code or with Bitcoin: XBTPay over
+// Lightning or on-chain, or from their own wallet to the lawyer's address. When it fails, the
+// client sees no way to pay or an error instead of the QR, or isn't booked after paying.
+// This runs when the user picks a time and continues to payment.
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import axios from "axios";
 import {
 	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
 	Button, Stack, Alert, AlertTitle, TextField, Checkbox,
-	FormControlLabel, CircularProgress, LinearProgress, Divider,
+	FormControlLabel, CircularProgress, LinearProgress, Divider, Radio,
 	useMediaQuery, useTheme,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import CloseIcon from "@mui/icons-material/Close";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
 import EventBusyIcon from "@mui/icons-material/EventBusy";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
@@ -19,15 +22,18 @@ import {
 	PAYMENTS_ENABLED, PAYMENTS_DISABLED_TITLE, PAYMENTS_DISABLED_BODY, NO_BOOKING_ROUTE_BODY,
 } from "./paymentsGate";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import ErrorIcon from "@mui/icons-material/Error";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
-import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
+import { PendingPayment, type XbtpayInvoice, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 import PhoneMethodChoice from "./PhoneMethodChoice";
+import XbtpayPaymentView from "./XbtpayPaymentView";
+import StaticPaymentView, { type OnchainStaticInfo } from "./StaticPaymentView";
+import { PaymentDetectedView, PaymentPaidView } from "./PaymentOutcomeViews";
+import { THICK_BAR } from "./paymentQrStyle";
 
 
 interface PaymentModalProps {
@@ -78,35 +84,22 @@ interface GenerateResponse {
 	checkout_url: string;
 	/** "static" when the paywall runs ONCHAIN_PAYMENT_MODE=static: pay the lawyer's own address
 	 * the exact amount below, inline, instead of opening a BTCPay checkout. */
-	mode?: "static";
-	address?: string;
+	mode?: "static" | "xbtpay" | "btcpay";
+	address?: string | null;
 	amount_sats?: number;
 	fee_sats?: number;
 	amount_btc?: string;
-	bip21?: string;
-	qr_svg?: string;
+	bip21?: string | null;
+	qr_svg?: string | null;
+	/** XBTPay: the Lightning side of the same invoice; null when the store has no Lightning. */
+	bolt11?: string | null;
+	lightning_uri?: string | null;
+	lightning_qr_svg?: string | null;
 	expires_at?: string;
 }
 
-// Progress bars in the on-chain views: thicker than MUI's 4 px default, with rounded ends.
-// The QR keeps dark ink on white in both modes: many wallet cameras cannot read an inverted
-// (light-on-dark) code. Light theme's text.primary and background.paper, fixed on purpose.
-const QR_INK = "#102D37";
-const QR_PAPER = "#FFFFFF";
-
-const THICK_BAR = { height: 10, borderRadius: 999, "& .MuiLinearProgress-bar": { borderRadius: 999 } } as const;
-
-/** What the inline static-address view shows. */
-interface OnchainStaticInfo {
-	address: string;
-	amountSats: number;
-	/** The lawyer's full fee; null when the paywall didn't send it. */
-	feeSats: number | null;
-	amountBtc: string;
-	bip21: string;
-	qrSvg: string;
-	expiresAt: string;
-}
+/** GET /onchain-options: which routes work for this lawyer. */
+interface OnchainOptions { xbtpay: boolean; static: boolean }
 
 
 // REMOVED: InvoiceResponse - handled in BTCPay Server or the repurposed LightningPaymentModal
@@ -162,6 +155,8 @@ interface OnchainStatusResponse {
 	paid: boolean;
 	txid: string | null;
 	status: 'waiting' | 'confirming' | 'paid' | 'expired' | 'forwarded';
+	/** XBTPay only. For "lightning" `txid` is the payment hash, not a transaction. */
+	paid_via?: 'onchain' | 'lightning' | null;
 	message: string;
 	expires_at: string;
 	expired: boolean;
@@ -175,6 +170,40 @@ interface OnchainStatusResponse {
 }
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
+/** One selectable way to pay on the "Choose how to pay" step. */
+function MethodCard({ checked, onPick, icon, title, about, points }: {
+	checked: boolean; onPick: () => void; icon: ReactNode; title: string; about: string; points: string[];
+}) {
+	return (
+		<Box
+			component="label"
+			sx={{
+				display: "flex", alignItems: "flex-start", gap: 1.75, p: 2.5, borderRadius: 1, cursor: "pointer",
+				border: 1, borderColor: checked ? "primary.main" : (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.35 : 0.5),
+				boxShadow: checked ? (t) => `0 0 0 1px ${t.palette.primary.main}` : "none",
+				bgcolor: checked ? (t) => alpha(t.palette.primary.main, 0.06) : "background.paper",
+			}}
+		>
+			<Radio checked={checked} onChange={onPick} name="bitcoin-method" sx={{ p: 0, mt: "2px", flex: "none" }} />
+			<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+				<Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+					{icon}
+					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600 }}>{title}</Typography>
+				</Box>
+				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>{about}</Typography>
+				<Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, pt: 0.25 }}>
+					{points.map((point) => (
+						<Box key={point} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+							<CheckCircleOutlineIcon aria-hidden color="success" sx={{ fontSize: 18 }} />
+							<Typography variant="body2">{point}</Typography>
+						</Box>
+					))}
+				</Box>
+			</Box>
+		</Box>
+	);
+}
+
 export default function PaymentModal({
 	isOpen,
 	onClose,
@@ -234,6 +263,13 @@ export default function PaymentModal({
 	// Static-address mode: what to show while waiting, and what the booking must carry. The
 	// refs are read inside the polling interval, where state would be stale.
 	const [onchainStatic, setOnchainStatic] = useState<OnchainStaticInfo | null>(null);
+	// XBTPay: the invoice shown inline, how it was paid, and which card was picked (null on a
+	// resume or a retry that never saw the choice, so no `method` is sent and the paywall decides).
+	const [xbtpayInvoice, setXbtpayInvoice] = useState<XbtpayInvoice | null>(null);
+	const [onchainPaidVia, setOnchainPaidVia] = useState<'onchain' | 'lightning' | null>(null);
+	const [onchainMethod, setOnchainMethod] = useState<'xbtpay' | 'static' | null>(null);
+	const [onchainOptions, setOnchainOptions] = useState<OnchainOptions | null>(null);
+	const [optionsFailed, setOptionsFailed] = useState(false);
 	const onchainStaticRef = useRef(false);
 	const onchainPaymentIdRef = useRef<number | null>(null);
 	// The hold reserve_slot returned, so the paywall can keep it once the payment is seen.
@@ -265,6 +301,31 @@ export default function PaymentModal({
 
     useEffect(() => { onStepChange?.(step); }, [step, onStepChange]);
 
+    // The paywall says which Bitcoin routes this lawyer has; a card for one that doesn't work
+    // would send the client into a payment that fails.
+    const loadOnchainOptions = async () => {
+        setOnchainOptions(null); setOptionsFailed(false);
+        try {
+            const r = await paywallFetch(`/onchain-options/${lawyerId}`);
+            const o = await r.json();
+            setOnchainOptions({ xbtpay: o?.xbtpay === true, static: o?.static === true });
+        } catch {
+            setOptionsFailed(true);
+        }
+    };
+    // The card selected on the choice step: the client's pick while that route still works,
+    // else the first one on offer, so Continue always has something to continue with.
+    const chosenMethod: 'xbtpay' | 'static' | null =
+        !onchainOptions ? null
+        : onchainMethod && onchainOptions[onchainMethod] ? onchainMethod
+        : onchainOptions.xbtpay ? 'xbtpay'
+        : onchainOptions.static ? 'static'
+        : null;
+    useEffect(() => {
+        if (isOpen && step === 'btcpay-method') void loadOnchainOptions();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, step, lawyerId]);
+
 
     // Fetch the user ID when the modal opens (unchanged)
 	useEffect(() => {
@@ -292,6 +353,7 @@ export default function PaymentModal({
             setIsProBono(false); setIsOnchain(true);
             setOnchainTxid(null); setOnchainAmountSats(null); setOnchainForwardError(null);
             setOnchainStatus("waiting"); setStep("onchain-wait");
+            setXbtpayInvoice(resume.xbtpayInvoice ?? null);
             onchainBookedRef.current = resume.booked === true;
             startOnchainPoll(resume.invoiceId);   // re-watch the same payment; no new one, no new tab
             return () => stopOnchainPoll();
@@ -493,6 +555,9 @@ export default function PaymentModal({
         setOnchainForwardError(null);
         onchainBookedRef.current = false;
         setOnchainStatic(null);
+        setXbtpayInvoice(null);
+        setOnchainPaidVia(null);
+        setOnchainMethod(null);
         onchainStaticRef.current = false;
         onchainPaymentIdRef.current = null;
         holdIdRef.current = null;
@@ -650,6 +715,7 @@ export default function PaymentModal({
             if (s.txid) {
                 // Transaction detected — BTCPay has seen it (may still be 0-conf).
                 setOnchainTxid(s.txid);
+                setOnchainPaidVia(s.paid_via ?? null);
                 if (typeof s.amount_received_sats === 'number') setOnchainAmountSats(s.amount_received_sats);
                 await completeOnchainBooking();
                 if (s.paid === true) {
@@ -674,6 +740,7 @@ export default function PaymentModal({
     setStep('onchain-wait'); setErrorMessage("");
     setOnchainStatus('waiting'); setOnchainTxid(null); setOnchainAmountSats(null);
     setOnchainForwardError(null); onchainBookedRef.current = false;
+    setOnchainPaidVia(null); setXbtpayInvoice(null);
     try {
         // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
         // tab is the single source of truth for booking, avoiding a cross-tab double-book.
@@ -682,6 +749,7 @@ export default function PaymentModal({
         body: JSON.stringify({
             lawyer_id: parseInt(lawyerId),
             ...(holdIdRef.current != null ? { slot_id: holdIdRef.current } : {}),
+            ...(onchainMethod ? { method: onchainMethod } : {}),
         }),
         });
         if (!res.ok) throw new Error((await res.json()).error || "Failed to create payment");
@@ -700,6 +768,27 @@ export default function PaymentModal({
                 bip21: data.bip21, qrSvg: data.qr_svg, expiresAt: data.expires_at ?? "",
             });
             persistPendingPayment(buildCtx('onchain', data.id));
+            paymentStartedRef.current = true;
+            startOnchainPoll(data.id);
+            return;
+        }
+
+        // XBTPay: paid right here, by QR or invoice from the client's own wallet. No checkout
+        // page and no second tab, so the poll below is the only thing watching it.
+        if (data.mode === "xbtpay") {
+            const hasChain = Boolean(data.address && data.qr_svg);
+            const hasLightning = Boolean(data.bolt11 && data.lightning_qr_svg);
+            if ((!hasChain && !hasLightning) || typeof data.amount_sats !== "number") {
+                throw new Error("The payment details are incomplete. Please try again.");
+            }
+            const invoice: XbtpayInvoice = {
+                address: data.address ?? null, bip21: data.bip21 ?? null, qrSvg: data.qr_svg ?? null,
+                amountSats: data.amount_sats, amountBtc: data.amount_btc ?? "", feeSats: data.fee_sats ?? data.amount_sats,
+                bolt11: data.bolt11 ?? null, lightningUri: data.lightning_uri ?? null,
+                lightningQrSvg: data.lightning_qr_svg ?? null, expiresAt: data.expires_at ?? "",
+            };
+            setXbtpayInvoice(invoice);
+            persistPendingPayment({ ...buildCtx('onchain', data.id), xbtpayInvoice: invoice });
             paymentStartedRef.current = true;
             startOnchainPoll(data.id);
             return;
@@ -730,9 +819,15 @@ export default function PaymentModal({
         weekday: "long", year: "numeric", month: "long", day: "numeric",
     }): undefined;
 
+    const awaitingPayment = step === "onchain-wait" && onchainStatus === "waiting";
+    const paymentSettled = step === "onchain-wait" && onchainStatus === "settled";
+
     const title =
         step === "payment-choice" ? "Choose booking method"
-        : step === "btcpay-method" ? "Pay in Bitcoin"
+        : step === "btcpay-method" ? "Choose how to pay"
+        : awaitingPayment && xbtpayInvoice ? "Pay with XBTPay"
+        : awaitingPayment && onchainStatic ? "Send from your wallet"
+        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment detected"
         : step === "slot-unavailable" ? "Time slot unavailable"
         : step === "terms" ? "Consultation agreement"
         : isProBono ? "Pro bono booking"
@@ -743,7 +838,9 @@ export default function PaymentModal({
     // rather than a separate dialog appearing over it.
     const stepEyebrow =
         step === "payment-choice" ? "Step 2 of 2 · Choose booking method"
-        : step === "btcpay-method" ? "Pay in Bitcoin · Choose method"
+        : step === "btcpay-method" ? "Pay in Bitcoin"
+        : awaitingPayment && xbtpayInvoice ? "Pay in Bitcoin · XBTPay"
+        : awaitingPayment && onchainStatic ? "Pay in Bitcoin · Your wallet"
         : step === "terms" ? "Pay in Bitcoin · Review terms"
         : step === "probono-auto" ? "Applying your pro bono code"
         : step === "probono-entry" ? "Redeem Pro Bono Code"
@@ -753,8 +850,14 @@ export default function PaymentModal({
         : step === "error" ? "Something went wrong"
         : "Booking Confirmed";
 
-    const maxWidth = step === "onchain-wait" && onchainStatic ? "md"
+    const maxWidth = step === "onchain-wait" && (onchainStatic || xbtpayInvoice) ? "md"
         : step === "lightning" || step === "onchain-wait" || step === "return" ? "sm" : "md";
+
+    const finishOnchain = async () => {
+        stopOnchainPoll();
+        if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } }
+        handleClose();
+    };
 
     const body = (
         <>
@@ -844,40 +947,58 @@ export default function PaymentModal({
             {/* btcpay-method */}
             {step === "btcpay-method" && (
             <>
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                <Card
-                    variant="outlined"
-                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
-                    onClick={() => { setIsProBono(false); setIsOnchain(false); setStep("terms"); }}
-                >
-                    <BoltIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
-                    <Typography variant="h6" sx={{ fontWeight: 600 }}>LNURL</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Lightning — instant, low fee.
-                    </Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Instant confirmation</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Low fees</Typography>
-                </Card>
-
-                <Card
-                    variant="outlined"
-                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
-                    onClick={() => { setIsProBono(false); setIsOnchain(true); setStep("terms"); }}
-                >
-                    {/* Worded to be true whichever on-chain mode the paywall runs: a BTCPay
-                        checkout and a static address are both paid from the client's own wallet. */}
-                    <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
-                    <Typography variant="h6" sx={{ fontWeight: 600 }}>On-chain Bitcoin</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Pay from your own Bitcoin wallet.
-                    </Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Scan a QR code or copy the address</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ 24-hour payment window</Typography>
-                </Card>
-                </Stack>
-                <Button onClick={() => setStep("payment-choice")} sx={{ textTransform: "none", mt: 3 }}>
-                ← Back
+                {!onchainOptions && !optionsFailed && (
+                <Box sx={{ textAlign: "center", py: 3 }}><CircularProgress size={28} /></Box>
+                )}
+                {optionsFailed && (
+                <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => void loadOnchainOptions()}>Try again</Button>}>
+                    We couldn&apos;t check how this lawyer takes Bitcoin payments.
+                </Alert>
+                )}
+                {onchainOptions && !onchainOptions.xbtpay && !onchainOptions.static && (
+                <Alert severity="info">This lawyer hasn&apos;t set up a way to receive Bitcoin payments yet.</Alert>
+                )}
+                {onchainOptions && chosenMethod && (
+                <Box component="fieldset" sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
+                <Typography component="legend" sx={{ p: 0, mb: 1.5, fontSize: 13, fontWeight: 600, color: "text.secondary" }}>
+                    How do you want to pay?
+                </Typography>
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: onchainOptions.xbtpay && onchainOptions.static ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" } }}>
+                {onchainOptions.xbtpay && (
+                <MethodCard
+                    checked={chosenMethod === "xbtpay"} onPick={() => setOnchainMethod("xbtpay")}
+                    icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
+                    title="XBTPay" about="Pay through the lawyer's own XBTPay store."
+                    points={["Lightning, confirmed in seconds", "Or on-chain from any wallet"]}
+                />
+                )}
+                {onchainOptions.static && (
+                <MethodCard
+                    checked={chosenMethod === "static"} onPick={() => setOnchainMethod("static")}
+                    icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
+                    title="Your own Bitcoin wallet" about="Send on-chain straight to the lawyer's address."
+                    points={["Scan a QR code or copy the address", "24 hours to pay"]}
+                />
+                )}
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, lineHeight: 1.5 }}>
+                    An option only appears if the lawyer has set it up.
+                </Typography>
+                </Box>
+                )}
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>
+                <Button onClick={() => setStep("payment-choice")} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                Back
                 </Button>
+                {chosenMethod && (
+                <Button
+                    variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
+                    onClick={() => { setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
+                >
+                    Continue
+                </Button>
+                )}
+                </Box>
             </>
             )}
 
@@ -890,7 +1011,7 @@ export default function PaymentModal({
                 <Card variant="outlined" sx={{ p: 3, mb: 2 }}>
                 <Typography variant="body2" sx={{ mb: 1.25 }}>
                     {isOnchain
-                        ? <>· You&apos;ll be shown where to send the payment and the exact amount, and you&apos;ll pay from your own Bitcoin wallet.</>
+                        ? <>· You&apos;ll be shown where to send the payment and the exact amount, and you&apos;ll pay from your own Bitcoin wallet.{onchainMethod === "xbtpay" && <> Lightning wallets must support XBT Lightning.</>}</>
                         : <>· You&apos;ll be redirected to BTCPay&apos;s secure checkout to complete payment.</>}
                 </Typography>
                 <Typography variant="body2" sx={{ mb: 1.25 }}>
@@ -999,101 +1120,12 @@ export default function PaymentModal({
             )}
 
             {step === "onchain-wait" && (
-            <Box sx={{ textAlign: "center", py: 4 }}>
-                {onchainStatus === "waiting" && onchainStatic && (
-                <Box sx={{ textAlign: "left", border: 1, borderColor: "divider", borderRadius: 1.5, overflow: "hidden", bgcolor: "background.paper" }}>
-                    {/* QR beside the details from md up; below that, details then QR then the rest. */}
-                    <Box sx={{
-                        display: "grid", gap: { xs: 2.5, md: 4 }, p: { xs: 2.5, md: 4 }, alignItems: "start",
-                        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "auto minmax(0, 1fr)" },
-                        gridTemplateAreas: { xs: '"top" "qr" "bottom"', md: '"qr top" "qr bottom"' },
-                    }}>
-                    <Box sx={{ gridArea: "qr", display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}>
-                        {/* The frame follows the theme; the code inside stays QR_INK on QR_PAPER. */}
-                        <Box sx={{ p: 2, borderRadius: 3, border: 1, borderColor: "divider", bgcolor: (t) => t.palette.brand.surface2 }}>
-                        <Box
-                            sx={{
-                            bgcolor: QR_PAPER, p: 1, lineHeight: 0, width: { xs: 196, md: 220 },
-                            "& svg": { display: "block", width: "100%", height: "auto" },
-                            "& svg rect": { fill: QR_PAPER },
-                            "& svg path": { fill: QR_INK },
-                            }}
-                            dangerouslySetInnerHTML={{ __html: onchainStatic.qrSvg }}
-                        />
-                        </Box>
-                        <Typography variant="body2" color="text.secondary">Scan with any Bitcoin wallet</Typography>
-                    </Box>
+            <Box sx={{ textAlign: "center", py: 1 }}>
+                {onchainStatus === "waiting" && onchainStatic && !xbtpayInvoice && <StaticPaymentView info={onchainStatic} />}
 
-                    <Box sx={{ gridArea: "top", display: "flex", flexDirection: "column", gap: 1 }}>
-                        {onchainStatic.feeSats != null && (
-                        <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
-                            <Typography variant="body2" color="text.secondary">Consultation fee</Typography>
-                            <Typography variant="body2">{onchainStatic.feeSats.toLocaleString()} sats</Typography>
-                        </Box>
-                        )}
-                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 2 }}>
-                            <Typography variant="body2" color="text.secondary">Your unique amount</Typography>
-                            <Typography variant="body1" sx={{ fontWeight: 600, fontSize: "1.125rem" }}>{onchainStatic.amountSats.toLocaleString()} sats</Typography>
-                        </Box>
-                        <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
-                            <Typography variant="body2" color="text.secondary">In BTC</Typography>
-                            <Typography variant="body2">{onchainStatic.amountBtc}</Typography>
-                        </Box>
-                        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
-                            A few sats under the fee, so we can match your payment to your booking.
-                        </Typography>
-                        <Box sx={{ borderTop: "2px dashed", borderColor: "divider", mt: 1 }} />
-                    </Box>
+                {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} />}
 
-                    <Box sx={{ gridArea: "bottom", display: "flex", flexDirection: "column", gap: 2 }}>
-                        <Box>
-                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, display: "block", mb: 0.75 }}>
-                            Lawyer&apos;s Bitcoin address
-                        </Typography>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, border: 1, borderColor: "divider", borderRadius: 1, py: 0.5, pl: 1.5, pr: 0.5 }}>
-                            <Typography variant="body2" sx={{ flex: 1, minWidth: 0, wordBreak: "break-all", letterSpacing: "0.02em" }}>
-                            {onchainStatic.address}
-                            </Typography>
-                            <IconButton aria-label="Copy address" color="primary" sx={{ width: 44, height: 44, bgcolor: "primary.light", borderRadius: 1 }}
-                            onClick={() => { void navigator.clipboard?.writeText(onchainStatic.address); }}>
-                            <ContentCopyIcon fontSize="small" />
-                            </IconButton>
-                        </Box>
-                        </Box>
-                        <Box>
-                        <Button size="small" variant="outlined" color="primary" startIcon={<ContentCopyIcon fontSize="small" />}
-                            sx={{ textTransform: "none", borderRadius: 999, minHeight: 44, px: 2 }}
-                            onClick={() => { void navigator.clipboard?.writeText(onchainStatic.amountBtc); }}>
-                            Copy amount (BTC)
-                        </Button>
-                        </Box>
-                        <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: "primary.light", color: "text.primary" }}>
-                        <Typography variant="body2">
-                            Send <strong>exactly</strong> {onchainStatic.amountSats.toLocaleString()} sats, in a single payment. A different
-                            amount, or a payment split in two, can&apos;t be matched to your booking.
-                        </Typography>
-                        </Box>
-                    </Box>
-                    </Box>
-
-                    {/* Status strip across the bottom, in both layouts. */}
-                    <Box sx={{ bgcolor: (t) => t.palette.brand.surface2, px: 3, py: 2, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.25 }}>
-                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1, px: 1.75, py: 0.75, borderRadius: 999, bgcolor: "background.paper" }}>
-                        <Box component="span" sx={{ width: 8, height: 8, borderRadius: 999, bgcolor: "warning.main" }} />
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>Waiting for payment</Typography>
-                    </Box>
-                    <Box sx={{ width: "100%", maxWidth: 360 }}><LinearProgress sx={THICK_BAR} /></Box>
-                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-                        We&apos;ll detect it here automatically.
-                        {onchainStatic.expiresAt && (
-                        <> Pay before {new Date(onchainStatic.expiresAt).toLocaleString()}.</>
-                        )}
-                    </Typography>
-                    </Box>
-                </Box>
-                )}
-
-                {onchainStatus === "waiting" && !onchainStatic && (
+                {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && (
                 <>
                     <CircularProgress sx={{ mb: 2 }} />
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Waiting for your payment…</Typography>
@@ -1113,74 +1145,25 @@ export default function PaymentModal({
                 </>
                 )}
 
-                {(onchainStatus === "confirming" || onchainStatus === "settled") && (
-                <>
-                    <Typography
-                    variant="h6"
-                    sx={{ fontWeight: 700, mb: 1, color: onchainStatus === "settled" ? "success.main" : "text.primary", fontSize: onchainStatus === "settled" ? "2.125rem" : undefined }}
-                    >
-                    {onchainStatus === "settled" ? "✅ Payment Confirmed!" : "Transaction Detected"}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                    {onchainStatus === "settled"
-                        ? "Your on-chain payment has fully confirmed."
-                        : "Your booking is confirmed. Waiting for network confirmation — you can safely close this window."}
-                    </Typography>
-
-                    {/* Two-stage progress bar: Detected → Confirmed */}
-                    <Box sx={{ maxWidth: 360, mx: "auto", mb: 1 }}>
-                    <LinearProgress
-                        sx={THICK_BAR}
-                        variant="determinate"
-                        value={onchainStatus === "settled" ? 100 : 33}
-                        color={onchainStatus === "settled" ? "success" : "primary"}
-                    />
-                    <Box sx={{ display: "flex", justifyContent: "space-between", mt: 0.5 }}>
-                        <Typography variant="caption" color="text.secondary">Detected</Typography>
-                        <Typography
-                        variant="caption"
-                        sx={{ fontWeight: onchainStatus === "settled" ? 600 : 400 }}
-                        color={onchainStatus === "settled" ? "success.main" : "text.secondary"}
-                        >
-                        Confirmed
-                        </Typography>
-                    </Box>
-                    </Box>
-
-                    {onchainAmountSats != null && (
-                    <Typography variant="body2" sx={{ mt: 2 }}>
-                        Amount received: <strong>{onchainAmountSats.toLocaleString()} sats</strong>
-                    </Typography>
-                    )}
-                    {onchainTxid && (
-                    <Typography variant="caption" component="div" sx={{ mt: 1, wordBreak: "break-all" }}>
-                        TxID:{" "}
-                        {/* Plain text: a public explorer link may point at the wrong chain or network. */}
-                        <span>{onchainTxid}</span>
-                    </Typography>
-                    )}
-                    {onchainForwardError && (
-                    <Alert severity="warning" sx={{ mt: 2, textAlign: "left" }}>
-                        Your payment is confirmed, but forwarding it to the lawyer is delayed.
-                        This is retried automatically — no action needed from you.
-                    </Alert>
-                    )}
-                </>
+                {onchainStatus === "confirming" && (
+                <PaymentDetectedView
+                    amountSats={onchainAmountSats} txid={onchainTxid} oneBlock={Boolean(xbtpayInvoice)}
+                    forwardError={onchainForwardError} onClose={finishOnchain}
+                />
+                )}
+                {onchainStatus === "settled" && (
+                <PaymentPaidView
+                    when={[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                    amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
+                    forwardError={onchainForwardError} onDone={finishOnchain}
+                />
                 )}
 
+                {onchainStatus === "waiting" && (
                 <Box sx={{ mt: 3 }}>
-                {onchainStatus === "waiting" ? (
                     <Button onClick={() => { stopOnchainPoll(); handleCancel(); setStep("btcpay-method"); }} sx={{ textTransform: "none" }}>Cancel</Button>
-                ) : (
-                    <Button
-                    variant="contained"
-                    onClick={async () => { stopOnchainPoll(); if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } } handleClose(); }}
-                    sx={{ textTransform: "none", fontWeight: 600 }}
-                    >
-                    {onchainStatus === "settled" ? "View my consultations" : "Done — view my consultations"}
-                    </Button>
-                )}
                 </Box>
+                )}
             </Box>
             )}
 
@@ -1270,10 +1253,14 @@ export default function PaymentModal({
         slotProps={{ paper: { sx: { borderRadius: isNarrow ? 0 : 3 } } }}
     >
         <DialogTitle sx={{ pr: 6, pb: 1 }}>
+            {!paymentSettled && (
+            <>
             <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
                 {stepEyebrow}
             </Typography>
             <Typography variant="h5" sx={{ fontWeight: 600 }}>{title}</Typography>
+            </>
+            )}
             <IconButton onClick={handleClose} sx={{ position: "absolute", right: 8, top: 8 }}>
             <CloseIcon />
             </IconButton>
