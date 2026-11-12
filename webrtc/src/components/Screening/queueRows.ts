@@ -57,8 +57,6 @@ export interface QueueRow {
   clientCountry: string | null;
   locationCheck: LocationCheck | null;
   reason: string | null;
-  /** Whether the lawyer lets this client message them. False for legacy rows, which have none. */
-  chatAllowed: boolean;
 }
 
 /** A legacy `approval` row as `GET /db_api/approvals` returns it. */
@@ -104,7 +102,6 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     clientCountry: item.client_country ?? null,
     locationCheck: item.location_check ?? null,
     reason: item.reason ?? null,
-    chatAllowed: item.chat_allowed ?? false,
   };
 }
 
@@ -132,7 +129,6 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     clientCountry: null,
     locationCheck: null,
     reason: null,
-    chatAllowed: false,
   };
 }
 

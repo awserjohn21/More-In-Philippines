@@ -191,18 +191,6 @@ it("shows the booking banner in a client's thread with Open booking", async () =
 	expect(banner.getByRole("link", { name: "Open booking" })).toHaveAttribute("href", "/admin/bookings/2");
 });
 
-it("drops the pro bono status line when the booking banner already says it", async () => {
-	const gate = { can_send: true, silenced: false, can_change: true, pro_bono: true, status: "Upcoming", starts_at: "2099-01-05T10:00:00Z" };
-	const base = mockGet.getMockImplementation()!;
-	mockGet.mockImplementation(async (url: string) =>
-		url === `/api/chat/gate/${CHATTING_CLIENT}` ? { data: gate } : base(url));
-	renderPage();
-	fireEvent.click(await rowIn("Clients", CHATTING_CLIENT));
-	await screen.findByRole("region", { name: "Booking" });
-	await waitFor(() => expect(mockGet).toHaveBeenCalledWith(`/api/chat/gate/${CHATTING_CLIENT}`));
-	expect(screen.queryByText(/^Upcoming ·/)).not.toBeInTheDocument();
-});
-
 it("shows no banner in a colleague's thread", async () => {
 	renderPage();
 	const row = await rowIn("Lawyers", COLLEAGUE);

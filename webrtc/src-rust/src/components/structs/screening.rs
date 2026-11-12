@@ -75,9 +75,6 @@ pub struct ScreeningSubmission {
     pub client_country: Option<String>,
     pub location_check: Option<String>,
     pub reason: Option<String>,
-    /// Whether the lawyer let this client message them (migration 132). The queue's Allow chat.
-    #[serde(default)]
-    pub chat_allowed: bool,
     /// The approval's code was spent (booked, or the booking was later cancelled): the client's
     /// Consultations stops offering to book with it.
     pub code_used: bool,

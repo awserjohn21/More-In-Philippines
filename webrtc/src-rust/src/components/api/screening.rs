@@ -140,9 +140,6 @@ const SUBMISSION_COLUMNS: &str = "
     s.client_country,
     s.location_check,
     s.reason,
-    EXISTS (SELECT 1 FROM chat_gates g
-             WHERE g.lawyer_id = s.lawyer_id AND g.client_id = s.client_id AND g.allowed)
-        AS chat_allowed,
     EXISTS (SELECT 1 FROM pro_bono_codes c
              WHERE c.screening_submission_id = s.id AND c.is_used)
         AS code_used

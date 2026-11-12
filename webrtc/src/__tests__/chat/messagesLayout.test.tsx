@@ -198,21 +198,3 @@ test("the lawyer page keeps its own extras: live status and the Invoice, Contrac
 		expect(screen.getByText(label)).toBeInTheDocument();
 	}
 });
-
-// The lawyer allows a pro bono client from the banner or the screening queue; the thread itself
-// offers no way to close the chat again.
-test("an allowed pro bono client's thread has no Close chat menu", async () => {
-	mockMessages = threeMessages();
-	mockGate = { can_send: true, silenced: false, can_change: true, pro_bono: true, status: "Upcoming", starts_at: null };
-	localStorage.clear();
-	render(
-		<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
-			<LawyerMessages />
-		</MemoryRouter>,
-	);
-	await screen.findByText("message 0");
-	await screen.findByText("Upcoming");
-	expect(screen.queryByRole("button", { name: "Chat options" })).not.toBeInTheDocument();
-	expect(screen.queryByText("Close chat")).not.toBeInTheDocument();
-	mockGate = {};
-});

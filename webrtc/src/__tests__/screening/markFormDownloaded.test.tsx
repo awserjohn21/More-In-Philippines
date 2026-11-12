@@ -30,7 +30,6 @@ const row = (over: Partial<QueueRow> = {}): QueueRow => ({
   clientCountry: null,
   locationCheck: null,
   reason: null,
-  chatAllowed: false,
   ...over,
 });
 
