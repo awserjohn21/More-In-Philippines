@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, slot_id, client_id, lawyer_id, amount_sats, status, source_invoice_id,\n                refund_destination\n           FROM refund_requests WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "lawyer_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "amount_sats",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 6,
+        "name": "source_invoice_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "refund_destination",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c2b9e5d3afbd9384c087da103e580c006019ce627ea9bfe2b585c52d027c205d"
+}

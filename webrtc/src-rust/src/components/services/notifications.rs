@@ -16,11 +16,14 @@
 /// union (`webrtc/src/components/Utils/notificationsApi.ts`) -- changing one means
 /// changing the other.
 ///
-/// `onchain_success` and `refund_settled` are deliberately absent: they're emitted only by
-/// the `paywall` crate, which is a separate workspace member with no dependency on this one
-/// and so passes the literals directly (see `paywall/src/services/notifications.rs`, and
-/// `paywall/src/handlers/refund.rs` for the refund one). Keep them in the frontend's
-/// `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
+/// `onchain_success` is deliberately absent: it is emitted only by the `paywall` crate, which
+/// is a separate workspace member with no dependency on this one and so passes the literal
+/// directly (see `paywall/src/services/notifications.rs`). `refund_settled` is written from
+/// both crates: here when a lawyer says a hand-paid refund was sent, and as a literal in
+/// `paywall/src/handlers/refund.rs` when an old Lightning refund is verified. Keep them in the
+/// frontend's `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
+/// `refund_requested` (migration 134) is not in that union yet: it joins it, and the lawyer's
+/// bell, with the refund UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifType {
     ProBonoApproved,
@@ -41,6 +44,12 @@ pub enum NotifType {
     BookingCancelled,
     /// A refund_requests row was opened for a cancelled paid booking.
     RefundPending,
+    /// The client asked for an on-chain or XBTPay Lightning refund by pasting where it should
+    /// go (or changed that); sent to the lawyer, who pays it from their own wallet.
+    RefundRequested,
+    /// The lawyer said such a refund was sent, which closes it; sent to the client. MoreInLaw
+    /// does not check the payment itself.
+    RefundSettled,
     /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
     /// payment cleared; this tells the LAWYER a new booking exists at all.
@@ -78,6 +87,8 @@ impl NotifType {
             Self::RescheduleDeclined => "reschedule_declined",
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
+            Self::RefundRequested => "refund_requested",
+            Self::RefundSettled => "refund_settled",
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
             Self::BookingRescheduled => "booking_rescheduled",
@@ -105,6 +116,8 @@ impl NotifType {
             Self::RescheduleDeclined => "Reschedule declined",
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
+            Self::RefundRequested => "Refund requested",
+            Self::RefundSettled => "Refund sent",
             Self::BookingCreated => "New booking",
             Self::BookingReminder => "Consultation starts within the hour",
             Self::BookingRescheduled => "Booking rescheduled",

@@ -1417,7 +1417,10 @@ async fn list_client_bookings(
                        'id', rf.id,
                        'status', rf.status,
                        'amount_sats', rf.amount_sats,
-                       'original_rail', rf.original_rail
+                       'original_rail', rf.original_rail,
+                       'refund_destination', rf.refund_destination,
+                       'settled_at', rf.settled_at,
+                       'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
                     LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
@@ -1488,7 +1491,10 @@ async fn page_client_history(
                        'id', rf.id,
                        'status', rf.status,
                        'amount_sats', rf.amount_sats,
-                       'original_rail', rf.original_rail
+                       'original_rail', rf.original_rail,
+                       'refund_destination', rf.refund_destination,
+                       'settled_at', rf.settled_at,
+                       'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
                     LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
