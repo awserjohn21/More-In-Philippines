@@ -1,11 +1,13 @@
 /**
- * The lawyer's Chat page lists booked clients they have no chat with under "My clients", tags
- * each conversation Lawyer or Client, and only starts a chat when the lawyer presses Start chat.
+ * The lawyer's Chat page lists booked clients they have no chat with under "My clients", groups
+ * conversations under Lawyers and Clients, shows a client's booking (and a reschedule request) in
+ * their thread, and only starts a chat when the lawyer presses Start chat.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import api from "../../components/Utils/apiClient";
 import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
+import { showAlert } from "../../components/Utils/AlertContext";
 
 const COLLEAGUE = "npub1colleaguexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 const CHATTING_CLIENT = "npub1chattingxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
@@ -100,11 +102,27 @@ jest.mock("../../components/Chat/ChatElsewhereNotice", () => ({ __esModule: true
 jest.mock("../../components/Chat/ChatDiagPanel", () => ({ __esModule: true, default: () => null }));
 jest.mock("../../components/Admin/Messages/RefundModal", () => ({ __esModule: true, default: () => null }));
 
+const rescheduleRow = (slotId: number, npub: string) => ({
+	id: 700 + slotId,
+	slot_id: slotId,
+	client_id: slotId,
+	client_npub: npub,
+	current_start_time: "2099-01-05T10:00:00Z",
+	current_end_time: "2099-01-05T11:00:00Z",
+	requested_start_time: "2099-01-08T14:00:00Z",
+	requested_end_time: "2099-01-08T15:00:00Z",
+	reason: null,
+	created_at: "2098-12-30T10:00:00Z",
+});
+
 const mockGet = api.get as jest.Mock;
+let rescheduleRequests: ReturnType<typeof rescheduleRow>[] = [];
 let conversations = [conversationRow(1, COLLEAGUE, true), conversationRow(2, CHATTING_CLIENT, false)];
 
 beforeEach(() => {
 	conversations = [conversationRow(1, COLLEAGUE, true), conversationRow(2, CHATTING_CLIENT, false)];
+	rescheduleRequests = [];
+	(showAlert as jest.Mock).mockClear();
 	mockGet.mockReset();
 	mockGet.mockImplementation(async (url: string) => {
 		if (url === "/api/chat/conversations") return { data: { conversations } };
@@ -117,6 +135,7 @@ beforeEach(() => {
 				],
 			};
 		}
+		if (url === "/db_api/lawyer_bookings/reschedule_requests") return { data: rescheduleRequests };
 		if (url === `/api/chat/conversations/with/${BOOKED_CLIENT}`) {
 			conversations = [...conversations, conversationRow(3, BOOKED_CLIENT, false)];
 			return { data: { conversation_id: 3 } };
@@ -151,13 +170,96 @@ it("lists only verified-booking clients the lawyer has no chat with yet", async 
 	expect(section.getAllByRole("button")).toHaveLength(1);
 });
 
-it("tags each conversation Lawyer or Client", async () => {
+const rowIn = async (group: "Lawyers" | "Clients", npub: string) => {
+	const list = within(await screen.findByRole("list", { name: group }));
+	return (await list.findAllByRole("listitem")).find((r) => r.textContent?.includes(npub.slice(0, 10)))!;
+};
+
+it("groups conversations under Lawyers and Clients without tags", async () => {
 	renderPage();
-	const list = within(await screen.findByRole("list", { name: "Conversations" }));
-	const rows = await list.findAllByRole("listitem");
-	const rowFor = (npub: string) => rows.find((r) => r.textContent?.includes(npub.slice(0, 10)))!;
-	expect(within(rowFor(COLLEAGUE)).getByText("Lawyer")).toBeInTheDocument();
-	expect(within(rowFor(CHATTING_CLIENT)).getByText("Client")).toBeInTheDocument();
+	expect(await rowIn("Lawyers", COLLEAGUE)).toBeDefined();
+	expect(await rowIn("Clients", CHATTING_CLIENT)).toBeDefined();
+	expect(screen.queryByText("Lawyer")).not.toBeInTheDocument();
+	expect(screen.queryByText("Client")).not.toBeInTheDocument();
+});
+
+it("shows the booking banner in a client's thread with Open booking", async () => {
+	renderPage();
+	fireEvent.click(await rowIn("Clients", CHATTING_CLIENT));
+	const banner = within(await screen.findByRole("region", { name: "Booking" }));
+	expect(banner.getByText(/Confirmed/)).toBeInTheDocument();
+	expect(banner.getByRole("link", { name: "Open booking" })).toHaveAttribute("href", "/admin/bookings/2");
+});
+
+it("drops the pro bono status line when the booking banner already says it", async () => {
+	const gate = { can_send: true, silenced: false, can_change: true, pro_bono: true, status: "Upcoming", starts_at: "2099-01-05T10:00:00Z" };
+	const base = mockGet.getMockImplementation()!;
+	mockGet.mockImplementation(async (url: string) =>
+		url === `/api/chat/gate/${CHATTING_CLIENT}` ? { data: gate } : base(url));
+	renderPage();
+	fireEvent.click(await rowIn("Clients", CHATTING_CLIENT));
+	await screen.findByRole("region", { name: "Booking" });
+	await waitFor(() => expect(mockGet).toHaveBeenCalledWith(`/api/chat/gate/${CHATTING_CLIENT}`));
+	expect(screen.queryByText(/^Upcoming ·/)).not.toBeInTheDocument();
+});
+
+it("shows no banner in a colleague's thread", async () => {
+	renderPage();
+	const row = await rowIn("Lawyers", COLLEAGUE);
+	fireEvent.click(row);
+	await waitFor(() => expect(row).toHaveAttribute("aria-current", "true"));
+	expect(screen.queryByRole("region", { name: "Booking" })).not.toBeInTheDocument();
+});
+
+describe("when a client asked to reschedule", () => {
+	beforeEach(() => {
+		rescheduleRequests = [rescheduleRow(2, CHATTING_CLIENT)];
+	});
+
+	it("marks the client's row and highlights the banner", async () => {
+		renderPage();
+		const row = await rowIn("Clients", CHATTING_CLIENT);
+		await waitFor(() => expect(within(row).getByText("Reschedule")).toBeInTheDocument());
+		expect(within(await rowIn("Lawyers", COLLEAGUE)).queryByText("Reschedule")).not.toBeInTheDocument();
+
+		fireEvent.click(row);
+		const banner = within(await screen.findByRole("region", { name: "Booking" }));
+		expect(banner.getByText(/Reschedule requested/)).toBeInTheDocument();
+		expect(banner.getByText(/→/)).toBeInTheDocument();
+		expect(banner.getByRole("link", { name: "Open booking" })).toHaveAttribute("href", "/admin/bookings/2");
+	});
+
+	it("announces the request once, when the thread opens", async () => {
+		renderPage();
+		const clientRow = await rowIn("Clients", CHATTING_CLIENT);
+		await waitFor(() => expect(within(clientRow).getByText("Reschedule")).toBeInTheDocument());
+		expect(showAlert).not.toHaveBeenCalled();
+
+		fireEvent.click(clientRow);
+		await waitFor(() => expect(showAlert).toHaveBeenCalledTimes(1));
+		expect(showAlert).toHaveBeenCalledWith(expect.stringContaining("asked to reschedule"), "warning");
+
+		const colleagueRow = await rowIn("Lawyers", COLLEAGUE);
+		fireEvent.click(colleagueRow);
+		await waitFor(() => expect(colleagueRow).toHaveAttribute("aria-current", "true"));
+		fireEvent.click(clientRow);
+		await waitFor(() => expect(clientRow).toHaveAttribute("aria-current", "true"));
+		expect(showAlert).toHaveBeenCalledTimes(1);
+	});
+});
+
+it("works without the reschedule list when it can't be loaded", async () => {
+	mockGet.mockImplementation(async (url: string) => {
+		if (url === "/api/chat/conversations") return { data: { conversations } };
+		if (url === "/db_api/lawyer_bookings") return { data: [bookingRow(2, CHATTING_CLIENT, true)] };
+		if (url === "/db_api/lawyer_bookings/reschedule_requests") throw new Error("forbidden");
+		return { data: {} };
+	});
+	renderPage();
+	fireEvent.click(await rowIn("Clients", CHATTING_CLIENT));
+	const banner = within(await screen.findByRole("region", { name: "Booking" }));
+	expect(banner.queryByText(/Reschedule requested/)).not.toBeInTheDocument();
+	expect(showAlert).not.toHaveBeenCalled();
 });
 
 it("shows the client's card on click and starts the chat only on Start chat", async () => {
@@ -172,6 +274,7 @@ it("shows the client's card on click and starts the chat only on Start chat", as
 
 	fireEvent.click(card.getByRole("button", { name: "Start chat" }));
 	await waitFor(() => expect(mockGet).toHaveBeenCalledWith(`/api/chat/conversations/with/${BOOKED_CLIENT}`));
+	await waitFor(() => expect(showAlert).toHaveBeenCalledWith("Chat started with Juan Reyes", "success"));
 	// Once the chat exists the client moves into Conversations, so My clients has no one left.
 	await waitFor(() => expect(screen.queryByRole("region", { name: "My clients" })).not.toBeInTheDocument());
 });
@@ -183,6 +286,6 @@ it("shows no My clients section when the bookings can't be loaded", async () => 
 		return { data: {} };
 	});
 	renderPage();
-	await screen.findByRole("list", { name: "Conversations" });
+	await screen.findByRole("list", { name: "Lawyers" });
 	expect(screen.queryByRole("region", { name: "My clients" })).not.toBeInTheDocument();
 });

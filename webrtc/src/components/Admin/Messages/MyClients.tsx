@@ -1,11 +1,11 @@
-// The lawyer's "My clients" list on Chat, the client card that opens from it, and the Lawyer or
-// Client tag on each conversation. This runs when the lawyer opens Chat and picks a client to
-// message. When it fails they report a booked client missing from My clients, Start chat doing
-// nothing or showing an error, or "Open client file" landing on the wrong client.
+// The lawyer's "My clients" list on Chat and the client card that opens from it. This runs when the
+// lawyer opens Chat and picks a client to message. When it fails they report a booked client
+// missing from My clients, Start chat doing nothing or showing an error, or "Open client file"
+// landing on the wrong client.
 import { format } from "date-fns";
 import { Link as RouterLink } from "react-router-dom";
 import {
-  Alert, alpha, Avatar, Box, Button, ButtonBase, Chip, CircularProgress, IconButton, Stack, Typography,
+  Alert, alpha, Avatar, Box, Button, ButtonBase, CircularProgress, IconButton, Stack, Typography,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -34,19 +34,6 @@ function ClientAvatar({ name, size }: { name: string; size: number }) {
     >
       {initial(name)}
     </Avatar>
-  );
-}
-
-/** Outlined, so it reads as a label and not as the unread count beside it. */
-export function PeerKindTag({ isLawyer }: { isLawyer: boolean }) {
-  return (
-    <Chip
-      label={isLawyer ? "Lawyer" : "Client"}
-      size="small"
-      variant="outlined"
-      color={isLawyer ? "default" : "primary"}
-      sx={{ height: 18, fontSize: "0.68rem", fontWeight: 600, flexShrink: 0, "& .MuiChip-label": { px: 0.75 } }}
-    />
   );
 }
 
@@ -138,10 +125,7 @@ export function ClientStartCard({ client, starting, error, onStart, onBack }: {
         >
           <Stack direction="row" sx={{ gap: 2, alignItems: "center" }}>
             <ClientAvatar name={client.name} size={64} />
-            <Stack direction="row" sx={{ gap: 1, alignItems: "center", minWidth: 0 }}>
-              <Typography variant="h6" component="h2" noWrap sx={{ fontWeight: 600 }}>{client.name}</Typography>
-              <PeerKindTag isLawyer={false} />
-            </Stack>
+            <Typography variant="h6" component="h2" noWrap sx={{ fontWeight: 600, minWidth: 0 }}>{client.name}</Typography>
           </Stack>
           <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 1.5 }}>
             <Stat label="Next session" value={client.nextSession ? format(new Date(client.nextSession), "MMM d · h:mm a") : "None booked"} />
