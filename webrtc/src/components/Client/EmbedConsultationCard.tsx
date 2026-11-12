@@ -11,6 +11,7 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
+import { CANCEL_CLOSED_TEXT, cancelClosed } from './consultationCardTime';
 
 export default function EmbedConsultationCard({ consultation, onChanged }: { consultation: Consultation; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -19,6 +20,7 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
   const [cancelOpen, setCancelOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
+  const cancelIsClosed = cancelClosed(consultation.startTime);
   const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
 
   return (
@@ -75,10 +77,13 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
                   <Button fullWidth variant="outlined" disabled={Boolean(consultation.pendingReschedule)} onClick={() => setRescheduleOpen(true)} sx={{ minHeight: 44, textTransform: 'none' }}>
                     {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
                   </Button>
-                  <Button fullWidth variant="outlined" color="error" onClick={() => setCancelOpen(true)} sx={{ minHeight: 44, textTransform: 'none' }}>
+                  <Button fullWidth variant="outlined" color="error" disabled={cancelIsClosed} onClick={() => setCancelOpen(true)} sx={{ minHeight: 44, textTransform: 'none' }}>
                     Cancel
                   </Button>
                 </Box>
+              )}
+              {canManage && cancelIsClosed && (
+                <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>{CANCEL_CLOSED_TEXT}</Typography>
               )}
             </Box>
           )}
