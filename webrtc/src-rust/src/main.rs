@@ -519,6 +519,21 @@ async fn main() -> std::io::Result<()> {
         std::time::Duration::from_secs(challenge_rate_per_second),
         challenge_rate_burst,
     );
+    // /signup is public and creates an account (and a room for a lawyer) per request, so without a
+    // cap one address can fill the database. Overridable for the same reason as the challenge
+    // limiter: the Newman suites sign up in bursts from one container IP.
+    let signup_rate_per_second = std::env::var("SIGNUP_RATE_PER_SECOND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2);
+    let signup_rate_burst = std::env::var("SIGNUP_RATE_BURST")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
+    let signup_limiter = IpRateLimiter::new(
+        std::time::Duration::from_secs(signup_rate_per_second),
+        signup_rate_burst,
+    );
 
     // App factory closure
     let app_factory = move || {
@@ -1109,7 +1124,14 @@ async fn main() -> std::io::Result<()> {
                             }))
                             .route("", web::get().to(get_challenge)),
                     )
-                    .route("/signup", web::post().to(register_user))
+                    .service(
+                        web::resource("/signup")
+                            .wrap(from_fn({
+                                let l = signup_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route(web::post().to(register_user)),
+                    )
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
                     // "refresh_token" cookie no login path has ever set (each role sets its
                     // own refresh_token_<role> cookie), so it could only ever 401. Its one
