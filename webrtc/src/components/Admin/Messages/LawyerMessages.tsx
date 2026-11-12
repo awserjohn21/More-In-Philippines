@@ -1,16 +1,16 @@
-// The lawyer's Chat tab: conversations with clients and colleagues, and a New button to message
-// another lawyer. This runs when the lawyer opens Chat or picks a conversation. When it fails
-// they report "No conversations yet" despite messages, a thread that won't load, or the Invoice,
-// Contract and Refund buttons missing for a client.
+// The lawyer's Chat tab: conversations tagged Lawyer or Client, booked clients to start a chat
+// with under My clients, and a New button to message another lawyer. This runs when the lawyer
+// opens Chat or picks a conversation or client. When it fails they report "No conversations yet"
+// despite messages, a thread that won't load, a booked client missing from My clients, or the
+// Invoice, Contract and Refund buttons missing for a client.
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, Alert, Skeleton,
-  useTheme, useMediaQuery, Tooltip, Badge, Menu, MenuItem, ListItemText,
+  useTheme, useMediaQuery, Tooltip, Badge,
 } from "@mui/material";
-import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { rememberSilencedPeers, useChatGate } from "../../Chat/chatGate";
 import { ChatGateStatus, LawyerSilencedBanner } from "../../Chat/ChatGateNotices";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -26,7 +26,7 @@ import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
-import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { convertToHex, fetchMetadata, fetchMetadataMany, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../../Chat/unsentGuard";
 import { useChat } from "../../../hooks/useChat";
@@ -56,6 +56,9 @@ import { useTokenState } from "../../States/AuthStates";
 import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
 import NewMessageDialog from "../../Client/NewMessageDialog";
+import type { LawyerBooking } from "../Clients/clientRoster";
+import { bookedClients, type BookedClient } from "./bookedClients";
+import { ClientStartCard, MyClientsSection, PeerKindTag, type NamedClient } from "./MyClients";
 import { usePageTitle } from "../../Chat/unreadTitle";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -172,6 +175,49 @@ export default function LawyerMessages() {
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
   const { visible: diagVisible, toggle: toggleDiag } = useChatDiagToggle();
 
+  const [booked, setBooked] = useState<BookedClient[]>([]);
+  const [clientNames, setClientNames] = useState<Map<string, string>>(new Map());
+  const [pickedClientNpub, setPickedClientNpub] = useState<string | null>(null);
+
+  // Fetched once: a booking verified while Chat is open shows on the next visit. A refusal (an
+  // unapproved lawyer) or failure just leaves My clients out; the conversations still work.
+  useEffect(() => {
+    let live = true;
+    api.get<LawyerBooking[]>("/db_api/lawyer_bookings")
+      .then(({ data }) => {
+        if (!live) return;
+        const clients = bookedClients(data, Date.now());
+        setBooked(clients);
+        // One batched lookup: a request per client is refused by public relays.
+        const hexByNpub = new Map(clients.map((c) => [c.npub, convertToHex(c.npub)]));
+        const hexes = [...hexByNpub.values()].filter((h): h is string => !!h);
+        if (hexes.length === 0) return;
+        void fetchMetadataMany(hexes)
+          .then((profiles) => {
+            if (!live || !profiles) return;
+            const names = new Map<string, string>();
+            for (const [npub, hex] of hexByNpub) {
+              const name = hex ? resolveDisplayName(profiles.get(hex)) : undefined;
+              if (name) names.set(npub, name);
+            }
+            setClientNames(names);
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  // Only once the conversations are known, or a client who already has a chat would flash here.
+  const myClients = useMemo<NamedClient[]>(() => {
+    if (loadPhase !== "loaded" && loadPhase !== "empty") return [];
+    const chatting = new Set(conversations.map((c) => c.peerNpub));
+    return booked
+      .filter((c) => !chatting.has(c.npub))
+      .map((c) => ({ ...c, name: clientNames.get(c.npub) ?? shortNpub(c.npub) }));
+  }, [booked, clientNames, conversations, loadPhase]);
+  const pickedClient = myClients.find((c) => c.npub === pickedClientNpub) ?? null;
+
   // Live thread for the selected conversation (history + realtime over WebSocket).
   const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
@@ -191,16 +237,6 @@ export default function LawyerMessages() {
   const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open";
 
   const { gate, setAllowed } = useChatGate(activeConv && !activeConv.peerIsLawyer ? selectedNpub : null);
-  const [gateMenuAnchor, setGateMenuAnchor] = useState<HTMLElement | null>(null);
-  // Close chat from the chat's menu: the client can then only read.
-  const closeChat = async () => {
-    setGateMenuAnchor(null);
-    try {
-      await setAllowed(false);
-    } catch {
-      showAlert("Couldn't close chat. Check your connection and try again.", "danger");
-    }
-  };
 
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
@@ -402,7 +438,7 @@ export default function LawyerMessages() {
 
   // ── select conversation ────────────────────────────────────────────────────
 
-  /** Opens (or creates) the thread with a colleague, then selects it. */
+  /** Opens (or creates) the thread with a colleague or a booked client, then selects it. */
   const startConversation = useCallback(async (npub: string) => {
     setStartingNpub(npub);
     setStartError(null);
@@ -410,6 +446,7 @@ export default function LawyerMessages() {
       await api.get(`/api/chat/conversations/with/${npub}`);
       await loadConversations(false);
       setSelectedNpub(npub);
+      setPickedClientNpub(null);
       setMobileView("thread");
       setComposeOpen(false);
     } catch (err) {
@@ -422,6 +459,7 @@ export default function LawyerMessages() {
   const selectConversation = useCallback(async (conv: Conversation) => {
     if (conv.peerNpub !== selectedNpub && !(await confirmDiscardUnsent(hasUnsent))) return;
     setSelectedNpub(conv.peerNpub);
+    setPickedClientNpub(null);
     setMobileView("thread");
 
     const ownNpub = useTokenState.getState().npub;
@@ -447,6 +485,16 @@ export default function LawyerMessages() {
     }
   }, [selectedNpub, hasUnsent]);
 
+  // Picking a client closes the open thread, so ask first about an unsent message there, as
+  // switching conversations does.
+  const pickClient = useCallback(async (npub: string) => {
+    if (selectedNpub && !(await confirmDiscardUnsent(hasUnsent))) return;
+    setSelectedNpub(null);
+    setPickedClientNpub(npub);
+    setStartError(null);
+    setMobileView("thread");
+  }, [selectedNpub, hasUnsent]);
+
   // ── deep-link from a notification (e.g. "refund pending" → this client's thread) ──────
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -461,6 +509,7 @@ export default function LawyerMessages() {
       // No conversation row yet (e.g. this cancellation's auto-message hasn't landed
       // server-side yet) — open the thread directly so useChat can still load/send.
       setSelectedNpub(peer);
+      setPickedClientNpub(null);
       setMobileView("thread");
     }
     setSearchParams((prev) => {
@@ -551,90 +600,103 @@ export default function LawyerMessages() {
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, py: 6, px: 3 }}>
             <ForumOutlinedIcon sx={{ fontSize: 40, color: "text.disabled" }} />
             <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-              No conversations yet. Message a colleague with New, or wait for a client to book.
+              {myClients.length > 0
+                ? "No conversations yet. Pick a client below, or message a colleague with New."
+                : "No conversations yet. Message a colleague with New, or wait for a client to book."}
             </Typography>
           </Box>
         )}
 
-        {loadPhase === "loaded" &&
-          conversations.map((conv) => {
-            const isActive = selectedNpub === conv.peerNpub;
-            const preview = conv.lastBody
-              ? `${conv.lastMessageIsMine ? "You: " : ""}${conv.lastBody}`
-              : "No messages";
-
-            return (
-              <Box
-                key={conv.conversationId}
-                onClick={() => selectConversation(conv)}
-                aria-current={isActive ? "true" : undefined}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                  mx: 1,
-                  px: 1.5,
-                  py: 1.5,
-                  borderRadius: "10px",
-                  cursor: "pointer",
-                  bgcolor: isActive ? "action.selected" : "transparent",
-                  transition: "background-color 180ms ease",
-                  "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
-                }}
-              >
-                <Avatar
-                  src={conv.peerProfilePic ?? undefined}
+        {loadPhase === "loaded" && (
+          <Box role="list" aria-label="Conversations">
+            {conversations.map((conv) => {
+              const isActive = selectedNpub === conv.peerNpub;
+              const preview = conv.lastBody
+                ? `${conv.lastMessageIsMine ? "You: " : ""}${conv.lastBody}`
+                : "No messages";
+  
+              return (
+                <Box
+                  key={conv.conversationId}
+                  role="listitem"
+                  onClick={() => selectConversation(conv)}
+                  aria-current={isActive ? "true" : undefined}
                   sx={{
-                    width: 44,
-                    height: 44,
-                    bgcolor: avatarColorKey(conv.peerNpub),
-                    fontFamily: '"Cormorant Garamond", serif',
-                    fontSize: "1.1rem",
-                    fontWeight: 500,
-                    flexShrink: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1.5,
+                    mx: 1,
+                    px: 1.5,
+                    py: 1.5,
+                    borderRadius: "10px",
+                    cursor: "pointer",
+                    bgcolor: isActive ? "action.selected" : "transparent",
+                    transition: "background-color 180ms ease",
+                    "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
                   }}
                 >
-                  {avatarLetter(conv.displayName, conv.peerNpub)}
-                </Avatar>
-
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "baseline" }}>
-                    <Typography
-                      variant="body2"
-                      noWrap
-                      sx={{ fontWeight: conv.unread > 0 ? 700 : isActive ? 600 : 500, maxWidth: "70%" }}
-                    >
-                      {conv.displayName}
-                    </Typography>
-                    {conv.lastMessageAt && (
-                      <Typography variant="caption" color="text.disabled" sx={{ flexShrink: 0 }}>
-                        {formatTimestamp(conv.lastMessageAt)}
+                  <Avatar
+                    src={conv.peerProfilePic ?? undefined}
+                    sx={{
+                      width: 44,
+                      height: 44,
+                      bgcolor: avatarColorKey(conv.peerNpub),
+                      fontFamily: '"Cormorant Garamond", serif',
+                      fontSize: "1.1rem",
+                      fontWeight: 500,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {avatarLetter(conv.displayName, conv.peerNpub)}
+                  </Avatar>
+  
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
+                      <Stack direction="row" sx={{ alignItems: "center", gap: 0.75, minWidth: 0 }}>
+                        <Typography
+                          variant="body2"
+                          noWrap
+                          sx={{ fontWeight: conv.unread > 0 ? 700 : isActive ? 600 : 500 }}
+                        >
+                          {conv.displayName}
+                        </Typography>
+                        <PeerKindTag isLawyer={conv.peerIsLawyer} />
+                      </Stack>
+                      {conv.lastMessageAt && (
+                        <Typography variant="caption" color="text.disabled" sx={{ flexShrink: 0 }}>
+                          {formatTimestamp(conv.lastMessageAt)}
+                        </Typography>
+                      )}
+                    </Stack>
+  
+                    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mt: 0.25 }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        noWrap
+                        sx={{ maxWidth: "80%", fontWeight: conv.unread > 0 ? 600 : 400 }}
+                      >
+                        {preview}
                       </Typography>
-                    )}
-                  </Stack>
-
-                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mt: 0.25 }}>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      noWrap
-                      sx={{ maxWidth: "80%", fontWeight: conv.unread > 0 ? 600 : 400 }}
-                    >
-                      {preview}
-                    </Typography>
-                    {conv.unread > 0 && (
-                      <Chip
-                        label={conv.unread}
-                        size="small"
-                        color="primary"
-                        sx={{ height: 18, fontSize: "0.7rem", ml: 0.5 }}
-                      />
-                    )}
-                  </Stack>
+                      {conv.unread > 0 && (
+                        <Chip
+                          label={conv.unread}
+                          size="small"
+                          color="primary"
+                          sx={{ height: 18, fontSize: "0.7rem", ml: 0.5 }}
+                        />
+                      )}
+                    </Stack>
+                  </Box>
                 </Box>
-              </Box>
-            );
-          })}
+              );
+            })}
+          </Box>
+        )}
+
+        {myClients.length > 0 && (
+          <MyClientsSection clients={myClients} selectedNpub={pickedClientNpub} onSelect={(npub) => void pickClient(npub)} />
+        )}
       </Box>
     </Box>
   );
@@ -715,6 +777,17 @@ export default function LawyerMessages() {
   );
 
   const renderThread = () => {
+    if (!activeConv && pickedClient) {
+      return (
+        <ClientStartCard
+          client={pickedClient}
+          starting={startingNpub === pickedClient.npub}
+          error={startError}
+          onStart={() => void startConversation(pickedClient.npub)}
+          onBack={isMobile ? () => { setPickedClientNpub(null); setMobileView("list"); } : undefined}
+        />
+      );
+    }
     if (!activeConv) {
       return (
         <Box
@@ -841,22 +914,6 @@ export default function LawyerMessages() {
                 </Badge>
               </IconButton>
             </Tooltip>
-            {gate?.can_change && !gate.silenced && (
-              <>
-                <IconButton
-                  size="small"
-                  aria-label="Chat options"
-                  onClick={(e) => setGateMenuAnchor(e.currentTarget)}
-                >
-                  <MoreVertIcon sx={{ fontSize: 18 }} />
-                </IconButton>
-                <Menu anchorEl={gateMenuAnchor} open={!!gateMenuAnchor} onClose={() => setGateMenuAnchor(null)}>
-                  <MenuItem onClick={() => void closeChat()} sx={{ minHeight: 48 }}>
-                    <ListItemText primary="Close chat" secondary="They can read your messages but can't reply" />
-                  </MenuItem>
-                </Menu>
-              </>
-            )}
           </Stack>
         </Box>
 

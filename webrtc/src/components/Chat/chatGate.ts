@@ -85,7 +85,7 @@ export function useChatGate(peerNpub: string | null) {
     };
   }, [peerNpub]);
 
-  /** The lawyer's Allow chat / Close chat inside the chat. */
+  /** The lawyer's Allow chat inside the chat. Closing it again is only on the screening queue. */
   const setAllowed = useCallback(
     async (allowed: boolean) => {
       if (!peerNpub) return;
