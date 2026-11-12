@@ -4,8 +4,9 @@
 //! This runs when a client asks to reschedule or cancel, and when a lawyer opens the home dashboard
 //! where reschedule requests wait. It goes wrong as: a reschedule request the lawyer never sees, a
 //! request that stays after being answered or after the client cancelled the booking, a booking
-//! whose time did not change after the lawyer accepted, or "not found" for a booking the client
-//! does own.
+//! whose time did not change after the lawyer accepted, "not found" for a booking the client
+//! does own, or a cancel refused (or allowed) on the wrong side of the 24-hour cutoff for a
+//! confirmed booking.
 //!
 //! Client-initiated booking reschedule requests and client-initiated cancellation.
 //!
@@ -530,7 +531,8 @@ pub async fn decline_reschedule(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "declined" })))
 }
 
-/// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright.
+/// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright, refused
+/// with 409 `CANCEL_WINDOW_CLOSED` once a confirmed booking is 24 hours or less from its start.
 /// Distinct from `decline_booking`, which is lawyer-scoped and checked against `lawyer_id`;
 /// this is checked against `client_id` so a client cannot cancel someone else's booking. If
 /// the booking was paid on an automatically-refundable rail, opens a `refund_requests` row
@@ -548,6 +550,29 @@ pub async fn cancel_booking_as_client(
         error!(error = ?e, "failed to begin cancel_booking_as_client tx");
         ApiError::Db(e)
     })?;
+
+    // Locked so a reschedule accepted at the same moment cannot move the start past the check.
+    let (start_time, attorney_confirmed): (chrono::DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT start_time, attorney_confirmed FROM public.lawyer_time_slots
+         WHERE id = $1 AND client_id = $2 AND status = 'booked'
+         FOR UPDATE",
+    )
+    .bind(id)
+    .bind(client_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to read booking for client cancel");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Booking not found".into()))?;
+
+    if client_cancel_closed(start_time, attorney_confirmed, Utc::now()) {
+        return Err(ApiError::ConflictWithCode(
+            "Cancelling closes 24 hours before the consultation.".into(),
+            "CANCEL_WINDOW_CLOSED",
+        ));
+    }
 
     let updated = sqlx::query!(
         "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
@@ -841,4 +866,68 @@ pub async fn lawyer_reschedule(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "rescheduled" })))
+}
+
+/// Clients may cancel a confirmed booking only until this long before it starts.
+const CLIENT_CANCEL_CUTOFF: chrono::Duration = chrono::Duration::hours(24);
+
+/// Whether a client may no longer cancel: the lawyer confirmed and the start is 24 h away or less.
+fn client_cancel_closed(
+    start: chrono::DateTime<Utc>,
+    attorney_confirmed: bool,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    attorney_confirmed && now >= start - CLIENT_CANCEL_CUTOFF
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 12, 0, 20, 0).unwrap()
+    }
+
+    #[test]
+    fn open_at_24h_and_a_second_before() {
+        let start = now() + Duration::hours(24) + Duration::seconds(1);
+        assert!(!client_cancel_closed(start, true, now()));
+    }
+
+    #[test]
+    fn closed_at_exactly_24h() {
+        assert!(client_cancel_closed(
+            now() + Duration::hours(24),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn closed_an_hour_before() {
+        assert!(client_cancel_closed(
+            now() + Duration::hours(1),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn closed_after_start() {
+        assert!(client_cancel_closed(
+            now() - Duration::minutes(5),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn unconfirmed_open_an_hour_before() {
+        assert!(!client_cancel_closed(
+            now() + Duration::hours(1),
+            false,
+            now()
+        ));
+    }
 }
