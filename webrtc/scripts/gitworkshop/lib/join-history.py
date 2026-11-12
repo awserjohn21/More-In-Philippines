@@ -13,8 +13,13 @@
 #   join-history.py identities <authors-file> <rev>...   list emails with no npub
 #   join-history.py rewrite <authors-file>                run git filter-repo on every ref
 #   join-history.py verify                                names left in any file, path or message
+#   join-history.py real-values <real-dump> <real-postman> -- <rev-list args>
+#                                                         the guard's findings, unmasked, as a redact list
 #
 # The names come from PRIVATE_NAMES_FILE and PRIVATE_NAMES_ALLOW, as for private_names.py.
+# JOIN_HISTORY_REDACT, when set, names a list of exact values (`<value>==>***REMOVED***`) taken
+# out of every file version and message with no allow list: real data that older commits
+# carried. A tip that still holds one fails the tree check, so a live value is fixed by a commit.
 
 import importlib.util
 import os
@@ -50,6 +55,13 @@ def load_rules():
     return names.load_rules(path, allow)
 
 
+def load_redact():
+    path = os.environ.get("JOIN_HISTORY_REDACT")
+    if not path:
+        return []
+    return names.load_rules_from_text(Path(path).read_text(), "")[0]
+
+
 def is_text(data):
     return b"\0" not in data[:8000]
 
@@ -76,6 +88,7 @@ def rewrite(authors):
     import git_filter_repo as fr
 
     rules, allowed = load_rules()
+    redact = load_redact()
     people = npubify.load_map(authors)
     scrubbed = {}
 
@@ -88,7 +101,7 @@ def rewrite(authors):
         key = (path, blob_id)
         if key not in scrubbed:
             data = value.get_contents_by_identifier(blob_id)
-            new = scrub_lines(path, data, rules, allowed) if is_text(data) else data
+            new = names.replace(scrub_lines(path, data, rules, allowed), redact) if is_text(data) else data
             scrubbed[key] = blob_id if new == data else value.insert_file_with_contents(new)
         return new_name, mode, scrubbed[key]
 
@@ -100,7 +113,7 @@ def rewrite(authors):
                 raise SystemExit(f"join-history: {email.decode(errors='replace')} has no npub")
             setattr(c, f"{who}_name", npub)
             setattr(c, f"{who}_email", npub)
-        c.message = names.replace(c.message, rules)
+        c.message = names.replace(names.replace(c.message, rules), redact)
         # filter-repo hands deletions to no file-info callback, so they are renamed here. A
         # deletion of a path this commit also writes is dropped: the joined single commit
         # deletes history's cleaned name and adds the old name, which becomes that same
@@ -127,6 +140,7 @@ def rewrite(authors):
 
 def verify():
     rules, allowed = load_rules()
+    redact = load_redact()
     findings = []
     for line in git("log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x00%x01").split(b"\x00\x01"):
         parts = line.strip(b"\n").split(b"\x00")
@@ -137,6 +151,8 @@ def verify():
             findings.append(f"{sha[:8].decode()}: an identity that is not <npub> <npub>")
         if names._first_rule(msg, rules):
             findings.append(f"{sha[:8].decode()}: private name in the message (rule {names._first_rule(msg, rules)})")
+        if names._first_rule(msg, redact):
+            findings.append(f"{sha[:8].decode()}: redacted value in the message (line {names._first_rule(msg, redact)} of the list)")
     pairs = set()
     raw = git("log", "--all", "--format=", "--raw", "-z", "--no-renames", "--no-abbrev", "-m")
     fields = raw.split(b"\0")
@@ -162,6 +178,8 @@ def verify():
         batch.stdout.read(1)
         if not is_text(data):
             continue
+        if names._first_rule(data, redact):
+            findings.append(f"{path}: redacted value (line {names._first_rule(data, redact)} of the list) in blob {blob[:8].decode()}")
         for n, ln in enumerate(data.split(b"\n"), 1):
             rule = names._first_rule(ln, rules)
             if rule and not names._is_allowed(path, ln, allowed):
@@ -176,6 +194,34 @@ def verify():
     return 1 if findings else 0
 
 
+def real_values(dump, postman, revs):
+    import tempfile
+
+    guard = _load("check_no_real_data", HERE.parent / "check-no-real-data.py")
+    real = guard.load_real_values(dump, postman)
+    allowed = guard._read_allow(HERE.parent / "made-up-allow.txt")
+    # scan() reports through _mask so its output is safe to paste; this list needs the values.
+    guard._mask = lambda _kind, value: value
+    with tempfile.TemporaryDirectory() as out:
+        # A clone that ran attach-history.sh grafts the old history in; what is published is
+        # the commits themselves.
+        subprocess.run([sys.executable, "-I", "-B", str(HERE / "export-objects.py"), "--out", out, "--", *revs],
+                       check=True, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+        findings = guard.scan(out, real, allowed)
+    unfit = sorted({f"{f.path}: {f.kind}" for f in findings
+                    if f.kind == "risky path" or f.kind in guard.KEYS or b"\n" in f.shown})
+    # Still written: a key header can be a test's made-up line, which only a person can tell.
+    for value in sorted({f.shown for f in findings if f.kind != "risky path" and f.kind not in guard.KEYS
+                         and b"\n" not in f.shown}):
+        print(value.decode(errors="surrogateescape") + "==>***REMOVED***")
+    if unfit:
+        print("join-history: these cannot be redacted by value; check each by hand:", file=sys.stderr)
+        for u in unfit:
+            print(f"  {u}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "identities":
         missing = identities(argv[2], argv[3:])
@@ -187,6 +233,8 @@ def main(argv):
         return 0
     if len(argv) == 2 and argv[1] == "verify":
         return verify()
+    if len(argv) >= 5 and argv[1] == "real-values" and argv[4] == "--":
+        return real_values(argv[2], argv[3], argv[5:])
     print(__doc__ or "usage: join-history.py identities|rewrite|verify", file=sys.stderr)
     return 2
 

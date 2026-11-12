@@ -19,6 +19,10 @@
 # ~/.local/share/filter-repo-venv/bin/python), the names file and allow list
 # (PRIVATE_NAMES_FILE, PRIVATE_NAMES_ALLOW, as for private_names.py) and the
 # authors map (GITWORKSHOP_HISTORY_AUTHORS, as for import-history.sh).
+# Optional: JOIN_HISTORY_REDACT, exact values to take out of every old file version
+# and message, built from the real-data guard's findings with
+#   lib/join-history.py real-values <real dump.sql> <real postman/> -- --remotes=<remote> --not <remote>/history
+# and kept outside the repository, since it holds the values.
 
 set -euo pipefail
 
@@ -76,7 +80,7 @@ root="$(git --no-replace-objects rev-list --max-parents=0 "${tip[main]}")"
 [[ "$root" != "$(git --no-replace-objects rev-list --max-parents=0 "${tip[history]}")" ]] \
   || die "main already starts at history's first commit: the join has been done"
 
-missing="$("$PY" -I -B "$LIB" identities "$authors" "${tip[@]}" "^${tip[history]}")" \
+missing="$(GIT_NO_REPLACE_OBJECTS=1 "$PY" -I -B "$LIB" identities "$authors" "${tip[@]}" "^${tip[history]}")" \
   || die "these emails have no npub in $authors, so they would be published:
 $missing"
 

@@ -30,6 +30,7 @@ setup_test() {
   export PRIVATE_NAMES_FILE="$T/names.txt" PRIVATE_NAMES_ALLOW="$T/allow.txt"
   printf '# made up\nnick.person@gmail.example %s\n' "$BOB" >"$T/authors.txt"
   export GITWORKSHOP_HISTORY_AUTHORS="$T/authors.txt"
+  unset JOIN_HISTORY_REDACT
 
   W="$T/build"
   git init -q "$W"
@@ -60,6 +61,10 @@ setup_test() {
   git -C "$W" add -A; as "Nick" "$ALICE@nostr" git -C "$W" commit -q -m "docs: notes from Zorblat"
   printf 'gmail line\n' >>"$W/f.txt"
   git -C "$W" add -A; as "Nick Person" "nick.person@gmail.example" git -C "$W" commit -q -m "a gmail commit"
+  # A real value that came and went again, the way old dump rows did on 2026-11-05.
+  put "$W" data.sql "INSERT INTO users VALUES ('$REAL_NPUB');"
+  git -C "$W" add -A; as_npub "$ALICE" git -C "$W" commit -q -m "data: rows for $REAL_NPUB"
+  git -C "$W" rm -q data.sql; as_npub "$ALICE" git -C "$W" commit -q -m "data: drop the rows"
   git -C "$W" branch -q old-dev
 
   PRIVATE_NAMES_FILE="$T/names.txt" PRIVATE_NAMES_ALLOW="$T/allow.txt" \
@@ -183,6 +188,58 @@ t_refuses_without_the_names_file() {
   return 0
 }
 
+t_redacted_values_leave_every_old_file_and_message() {
+  printf '%s==>***REMOVED***\n' "$REAL_NPUB" >"$T/redact.txt"
+  export JOIN_HISTORY_REDACT="$T/redact.txt"
+  run_join || { cat "$T/out"; fail "join failed"; return; }
+  local c
+  for c in $(in_work rev-list --all); do
+    in_work grep -q "$REAL_NPUB" "$c" && { fail "commit ${c:0:8} still holds the value"; return; }
+  done
+  in_work log --all --format=%B | grep -q "$REAL_NPUB" && { fail "a message still holds the value"; return; }
+  assert_eq "$(in_work rev-parse 'main^{tree}')" "$OLD_MAIN_TREE"
+}
+
+t_refuses_a_redacted_value_that_a_tip_still_holds() {
+  printf 'ZORBLAT_HOME==>***REMOVED***\n' >"$T/redact.txt"
+  export JOIN_HISTORY_REDACT="$T/redact.txt"
+  run_join && fail "joined although a tip still holds a redacted value"
+  grep -q "differ" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_real_values_lists_what_the_guard_finds_after_the_history() {
+  mkdir -p "$T/postman/collections"
+  printf '{}\n' >"$T/postman/collections/a.json"
+  (cd "$CLONE" && python3 -I -B "$TOOLS/lib/join-history.py" real-values "$FIX/real.sql" "$T/postman" \
+    -- --remotes=origin --not origin/history) >"$T/values" 2>"$T/err" || { cat "$T/err"; fail "real-values failed"; return; }
+  grep -qxF "$REAL_NPUB==>***REMOVED***" "$T/values" || fail "the real npub is not listed: $(cat "$T/values")"
+}
+
+# A clone that ran attach-history.sh before 2026-11-12 grafts the single commit onto the old,
+# leaked history, which holds files no redact list can fix.
+graft_a_leaked_history() {
+  local leaked
+  put "$T/leak" webrtc/.env "DB_PASSWORD=x"
+  git init -q "$T/leak" && git -C "$T/leak" add -A && as_npub "$ALICE" git -C "$T/leak" commit -q -m leaked
+  git -C "$CLONE" fetch -q "$T/leak" HEAD
+  leaked="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
+  git -C "$CLONE" replace --graft "$OLD_ROOT" "$leaked"
+}
+
+t_real_values_ignores_a_graft_in_the_clone() {
+  graft_a_leaked_history
+  mkdir -p "$T/postman/collections"
+  printf '{}\n' >"$T/postman/collections/a.json"
+  (cd "$CLONE" && python3 -I -B "$TOOLS/lib/join-history.py" real-values "$FIX/real.sql" "$T/postman" \
+    -- --remotes=origin --not origin/history) >"$T/values" 2>"$T/err" || fail "$(cat "$T/err")"
+}
+
+t_a_graft_in_the_clone_does_not_reach_the_join() {
+  graft_a_leaked_history
+  run_join || { cat "$T/out"; fail "join failed"; return; }
+  assert_eq "$(in_work rev-list --count main)" "8"
+}
+
 t_dry_run_pushes_nothing() {
   local before
   before="$(git -C "$TEAM" for-each-ref)"
@@ -198,7 +255,7 @@ t_push_moves_every_branch_and_a_fresh_clone_has_one_history() {
   done
   git clone -q "$TEAM" "$T/fresh"
   assert_eq "$(git -C "$T/fresh" log --format=%s main | tail -1)" "Initial commit" || return
-  assert_eq "$(git -C "$T/fresh" rev-list --count main)" "6" || return
+  assert_eq "$(git -C "$T/fresh" rev-list --count main)" "8" || return
   assert_eq "$(git -C "$T/fresh" blame --porcelain -L1,1 main -- f.txt | head -1 | cut -d" " -f1)" \
     "$(git -C "$T/fresh" rev-list --max-parents=0 main)" || return
   git -C "$T/fresh" fsck --strict --no-progress >/dev/null 2>&1 || fail "fsck --strict failed"
