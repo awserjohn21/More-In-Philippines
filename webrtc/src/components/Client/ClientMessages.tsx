@@ -38,8 +38,6 @@ import { ChatUnavailableNotice } from "../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { ConversationDetailsPanel } from "../Chat/ConversationDetailsPanel";
 import { ChatEncryptionChip } from "../Chat/ChatEncryptionChip";
-import { useChatGate } from "../Chat/chatGate";
-import { ChatGateStatus, ClientGatedNotice } from "../Chat/ChatGateNotices";
 import { PeerNpubCopy } from "../Chat/PeerNpubCopy";
 import { CHAT_HEADER_MIN_HEIGHT } from "../Chat/chatLayout";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
@@ -160,10 +158,7 @@ export default function ClientMessages() {
   // entirely (NostrDmSocket) -- neither queues, so relaxing this gate for them just let a
   // click look accepted and fail synchronously a moment later, with ChatSocket additionally
   // discarding any attachment and never firing onReconnected to retry it.
-  const { gate } = useChatGate(selectedNpub);
-  const gated = gate?.can_send === false;
-  const sendBlocked =
-    gated || (CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open");
+  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open";
 
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
@@ -732,8 +727,6 @@ export default function ClientMessages() {
           </Tooltip>
         </Box>
 
-        <ChatGateStatus gate={gate} />
-
         {CHAT_TRANSPORT === "mls" && (
           <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1.5, "&:empty": { display: "none" } }}>
             <ChatSignerNotice status={status} error={error} />
@@ -762,10 +755,6 @@ export default function ClientMessages() {
         </Box>
 
         <Box sx={{ p: 2, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
-          {gated ? (
-            <ClientGatedNotice lawyerName={activeConv.displayName} />
-          ) : (
-          <>
           <Stack direction="row" spacing={1} sx={{ alignItems: "flex-end" }}>
             <AttachmentPicker
               ref={attachmentPickerRef}
@@ -814,8 +803,6 @@ export default function ClientMessages() {
             <Alert severity="info" sx={{ mt: 1 }}>
               {UNSENT_WAITING_TEXT}
             </Alert>
-          )}
-          </>
           )}
         </Box>
       </Box>

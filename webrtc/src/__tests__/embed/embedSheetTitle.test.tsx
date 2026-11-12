@@ -44,6 +44,6 @@ describe("EmbedSheetView title", () => {
     open("/app/book/3");
     expect(screen.getByRole("heading", { name: "Request consult" })).toBeInTheDocument();
     fireEvent.click(screen.getByText("leave"));
-    expect(screen.getByRole("heading", { name: "Certificate of Indigency" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Request pro bono" })).toBeInTheDocument();
   });
 });
