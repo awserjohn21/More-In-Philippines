@@ -35,9 +35,13 @@ setup_test() {
   git init -q "$W"
   put "$W" f.txt "first line by alice"
   put "$W" deploy/app.env "ZORBLAT_HOME=/srv"
+  put "$W" docs/teammate-a-guide.md "guide"
   git -C "$W" add -A; as_npub "$ALICE" git -C "$W" commit -q -m "Initial commit"
   printf 'second line by bob\n' >>"$W/f.txt"
-  git -C "$W" add -A; as_npub "$BOB" git -C "$W" commit -q -m "bob adds a line"
+  # Author and committer two different npubs, as on GitHub's merges in the old history.
+  git -C "$W" add -A
+  GIT_AUTHOR_NAME="$BOB" GIT_AUTHOR_EMAIL="$BOB" GIT_COMMITTER_NAME="$ALICE" GIT_COMMITTER_EMAIL="$ALICE" \
+    git -C "$W" commit -q -m "bob adds a line"
   git -C "$W" branch -q -m history
   HISTORY_TIP="$(git -C "$W" rev-parse history)"
 
@@ -46,6 +50,8 @@ setup_test() {
   git -C "$W" switch -q --orphan main
   git -C "$W" read-tree history && git -C "$W" checkout-index -af
   put "$W" made-up.sql "-- made up"
+  # The cleaned history renamed this file; the single commit still has the name in its path.
+  git -C "$W" mv docs/teammate-a-guide.md docs/Zorblat-guide.md
   git -C "$W" add -A; as_npub "$ALICE" git -C "$W" commit -q -m "chore: start from one commit"
   OLD_ROOT="$(git -C "$W" rev-parse main)"
 
@@ -62,6 +68,7 @@ setup_test() {
   git -C "$W" branch -q new-dev
   git -C "$W" switch -q old-dev
   printf 'old-dev work, Zorblat said so\n' >>"$W/docs/notes.md"
+  git -C "$W" rm -q docs/Zorblat-hand-over.md
   git -C "$W" add -A; as_npub "$BOB" git -C "$W" commit -q -m "old-dev: more notes"
   git -C "$W" switch -q main
 
@@ -103,9 +110,22 @@ t_tips_after_the_privacy_commit_keep_their_files() {
 t_tips_before_the_privacy_commit_lose_the_name_but_keep_allowed_lines() {
   run_join || { cat "$T/out"; fail "join failed"; return; }
   in_work grep -q Zorblat old-dev -- docs && fail "a private name is left in old-dev's docs"
-  in_work cat-file -e old-dev:docs/teammate-a-hand-over.md || fail "the path holding the name was not renamed"
+  in_work cat-file -e old-dev~1:docs/teammate-a-hand-over.md || fail "the path holding the name was not renamed"
   assert_eq "$(in_work show old-dev:deploy/app.env)" "ZORBLAT_HOME=/srv" || return
   in_work show old-dev:docs/notes.md | grep -q 'teammate-a said so' || fail "old-dev's own line was not rewritten"
+}
+
+t_a_file_the_history_already_renamed_survives_the_join() {
+  run_join || { cat "$T/out"; fail "join failed"; return; }
+  local b
+  for b in main old-dev new-dev; do
+    assert_eq "$(in_work show "$b:docs/teammate-a-guide.md")" "guide" || return
+  done
+}
+
+t_deleting_a_file_under_its_old_name_deletes_it_after_the_join() {
+  run_join || { cat "$T/out"; fail "join failed"; return; }
+  ! in_work cat-file -e old-dev:docs/teammate-a-hand-over.md 2>/dev/null || fail "the deleted file is back"
 }
 
 t_no_old_version_of_a_file_keeps_the_name() {

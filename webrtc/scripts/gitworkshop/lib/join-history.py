@@ -101,6 +101,20 @@ def rewrite(authors):
             setattr(c, f"{who}_name", npub)
             setattr(c, f"{who}_email", npub)
         c.message = names.replace(c.message, rules)
+        # filter-repo hands deletions to no file-info callback, so they are renamed here. A
+        # deletion of a path this commit also writes is dropped: the joined single commit
+        # deletes history's cleaned name and adds the old name, which becomes that same
+        # path, and a deletion sorted after the write would lose the file.
+        written = {ch.filename for ch in c.file_changes if ch.type != b"D"}
+        changes = []
+        for ch in c.file_changes:
+            if ch.type == b"D":
+                ch.filename = scrub_path(ch.filename.decode(errors="surrogateescape"), rules,
+                                         allowed).encode(errors="surrogateescape")
+                if ch.filename in written:
+                    continue
+            changes.append(ch)
+        c.file_changes = changes
 
     # Never prune: an empty or degenerate commit that was published stays, so every
     # old commit still has its counterpart in the commit map.
@@ -119,7 +133,7 @@ def verify():
         if len(parts) < 6:
             continue
         sha, an, ae, cn, ce, msg = parts[:6]
-        if not (an == ae == cn == ce and npubify.NPUB.fullmatch(ae.decode(errors="replace"))):
+        if not all(n == e and npubify.NPUB.fullmatch(e.decode(errors="replace")) for n, e in ((an, ae), (cn, ce))):
             findings.append(f"{sha[:8].decode()}: an identity that is not <npub> <npub>")
         if names._first_rule(msg, rules):
             findings.append(f"{sha[:8].decode()}: private name in the message (rule {names._first_rule(msg, rules)})")
