@@ -30,30 +30,62 @@ export function formatDeadline(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-/** QR beside the details from md up, stacked below that, with the progress steps underneath. */
-export function PayLayout({ qrSvg, qrCaption, children, steps }: {
-  qrSvg: string; qrCaption: string; children: ReactNode; steps: ReactNode;
+function QrBlock({ qrSvg, qrCaption, width }: { qrSvg: string; qrCaption: string; width: number | object }) {
+  return (
+    <Box sx={{ flex: "none", alignSelf: { xs: "center", md: "flex-start" }, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.25 }}>
+      {/* White in both themes, and the code recoloured to match: many wallet cameras
+          can't read a light-on-dark code. */}
+      <Box sx={{ p: 0.5, borderRadius: 1, bgcolor: QR_PAPER, border: 1, borderColor: "divider" }}>
+        <Box
+          sx={{
+            lineHeight: 0, width,
+            "& svg": { display: "block", width: "100%", height: "auto" },
+            "& svg rect": { fill: QR_PAPER },
+            "& svg path": { fill: QR_INK },
+          }}
+          dangerouslySetInnerHTML={{ __html: qrSvg }}
+        />
+      </Box>
+      <Typography variant="body2" color="text.secondary">{qrCaption}</Typography>
+    </Box>
+  );
+}
+
+/** Sticks to the bottom of the scrolling screen so the one action that moves the client on is
+ * always in reach. `bg` must match the surface behind it, or the content shows through. */
+export function PinnedFooter({ children, bg = "background.paper" }: { children: ReactNode; bg?: string }) {
+  return (
+    <Box sx={{ position: "sticky", bottom: 0, mt: 2, pt: 1.5, pb: 2, bgcolor: bg, borderTop: 1, borderColor: "divider", display: "flex", alignItems: "center", gap: 1.5 }}>
+      {children}
+    </Box>
+  );
+}
+
+/** Desktop: QR beside the details, with the progress steps underneath. Compact (a phone): the
+ * amount, then the QR, the details and the steps in one column, with `footer` pinned below. */
+export function PayLayout({ qrSvg, qrCaption, lead, children, steps, footer, footerBg, compact = false }: {
+  qrSvg: string; qrCaption: string; lead: ReactNode; children: ReactNode; steps: ReactNode;
+  footer?: ReactNode; footerBg?: string; compact?: boolean;
 }) {
+  if (compact) {
+    return (
+      <>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2.25 }}>{lead}</Box>
+          <QrBlock qrSvg={qrSvg} qrCaption={qrCaption} width={232} />
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2.25 }}>{children}</Box>
+          {steps}
+        </Box>
+        {footer && <PinnedFooter bg={footerBg}>{footer}</PinnedFooter>}
+      </>
+    );
+  }
   return (
     <>
       <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, gap: { xs: 2.5, md: 4 }, alignItems: { md: "flex-start" } }}>
-        <Box sx={{ flex: "none", alignSelf: { xs: "center", md: "flex-start" }, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.25 }}>
-          {/* White in both themes, and the code recoloured to match: many wallet cameras
-              can't read a light-on-dark code. */}
-          <Box sx={{ p: 0.5, borderRadius: 1, bgcolor: QR_PAPER, border: 1, borderColor: "divider" }}>
-            <Box
-              sx={{
-                lineHeight: 0, width: { xs: 240, md: 288 },
-                "& svg": { display: "block", width: "100%", height: "auto" },
-                "& svg rect": { fill: QR_PAPER },
-                "& svg path": { fill: QR_INK },
-              }}
-              dangerouslySetInnerHTML={{ __html: qrSvg }}
-            />
-          </Box>
-          <Typography variant="body2" color="text.secondary">{qrCaption}</Typography>
-        </Box>
+        <QrBlock qrSvg={qrSvg} qrCaption={qrCaption} width={{ xs: 240, md: 288 }} />
         <Box sx={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2.25 }}>
+          {lead}
           {children}
         </Box>
       </Box>
@@ -97,9 +129,9 @@ export function CopyField({ label, value, copyLabel, wrap = false }: {
   );
 }
 
-export function OpenInWalletButton({ href }: { href: string }) {
+export function OpenInWalletButton({ href, fullWidth = false }: { href: string; fullWidth?: boolean }) {
   return (
-    <Button component="a" href={href} variant="contained" startIcon={<OpenInNewIcon sx={{ fontSize: 18 }} />} sx={{ minHeight: 48 }}>
+    <Button component="a" href={href} variant="contained" fullWidth={fullWidth} startIcon={<OpenInNewIcon sx={{ fontSize: 18 }} />} sx={{ minHeight: 48 }}>
       Open in wallet
     </Button>
   );
@@ -184,25 +216,28 @@ function StepMarker({ state }: { state: StepState }) {
 }
 
 /** Where the payment is on its way to confirmed. Centred side by side from sm up, with a
- * line joining the markers; a plain left-aligned list below that. */
-export function PaymentSteps({ steps }: { steps: { label: string; note?: string; state: StepState }[] }) {
+ * line joining the markers; a plain left-aligned list below that. `compact` keeps them side by
+ * side on a phone too, left-aligned, each marker with its line running on to the next. */
+export function PaymentSteps({ steps, compact = false }: { steps: { label: string; note?: string; state: StepState }[]; compact?: boolean }) {
   const line = (shown: boolean, done: boolean) => (
-    <Box component="span" sx={{ display: { xs: "none", sm: "block" }, flex: "1 1 0", height: 2, bgcolor: !shown ? "transparent" : done ? "success.main" : faintLine }} />
+    <Box component="span" sx={{ display: compact ? "block" : { xs: "none", sm: "block" }, flex: "1 1 0", height: 2, bgcolor: !shown ? "transparent" : done ? "success.main" : faintLine }} />
   );
   return (
-    <Box component="ol" aria-label="Payment progress" sx={{ listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: { xs: 2, sm: 0 }, textAlign: { xs: "left", sm: "center" } }}>
+    <Box component="ol" aria-label="Payment progress" sx={compact
+      ? { listStyle: "none", m: 0, p: 0, pt: 0.5, display: "flex", textAlign: "left" }
+      : { listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: { xs: 2, sm: 0 }, textAlign: { xs: "left", sm: "center" } }}>
       {steps.map((step, i) => {
         const next = steps[i + 1];
         return (
           <Box component="li" key={step.label} aria-current={step.state === "current" ? "step" : undefined}
             sx={{ flex: "1 1 0", minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, height: 20 }}>
-              {line(i > 0, step.state === "done")}
+              {!compact && line(i > 0, step.state === "done")}
               <StepMarker state={step.state} />
               {line(Boolean(next), next?.state === "done")}
             </Box>
-            <Typography variant="body2" sx={{ fontWeight: 600, px: { sm: 1 }, color: step.state === "todo" ? "text.secondary" : "text.primary" }}>{step.label}</Typography>
-            {step.note && <Typography variant="body2" color="text.secondary" sx={{ px: { sm: 1 } }}>{step.note}</Typography>}
+            <Typography variant="body2" sx={{ fontWeight: 600, px: compact ? 0 : { sm: 1 }, pr: compact ? 1 : undefined, color: step.state === "todo" ? "text.secondary" : "text.primary" }}>{step.label}</Typography>
+            {step.note && <Typography variant="body2" color="text.secondary" sx={{ px: compact ? 0 : { sm: 1 }, pr: compact ? 1 : undefined, fontSize: compact ? 13 : undefined, lineHeight: compact ? 1.4 : undefined, whiteSpace: compact ? "pre-line" : undefined }}>{step.note}</Typography>}
           </Box>
         );
       })}
