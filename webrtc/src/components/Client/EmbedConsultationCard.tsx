@@ -1,7 +1,8 @@
 // The phone (MIL - Offline /app) consultation card: lawyer, date, time and a status pill, and
-// tapping it opens the details in place (matter, duration, Reschedule, Cancel, Join). Join Now is
-// marked in orange because it is the one action that leaves the page for the video room. If
-// "Join now" is greyed out the session is not ready yet or has no room.
+// tapping it opens the details in place (matter, duration, Reschedule, Cancel, Join, and the refund
+// panel for a cancelled booking the lawyer refunds by hand). Join Now is marked in orange because
+// it is the one action that leaves the page for the video room. If "Join now" is greyed out the
+// session is not ready yet or has no room.
 import { useState } from 'react';
 import { Box, Button, ButtonBase, Chip, Collapse, Typography } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -11,6 +12,8 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
+import RefundPanel from './RefundPanel';
+import { refundChipLabel } from './refundProgress';
 
 export default function EmbedConsultationCard({ consultation, onChanged }: { consultation: Consultation; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -20,6 +23,8 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
+  const refund = consultation.pendingRefund;
+  const refundLabel = refund ? refundChipLabel(refund.status) : null;
 
   return (
     <Box sx={{ bgcolor: 'background.paper', borderRadius: '18px' }}>
@@ -47,11 +52,14 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
       <Collapse in={open} unmountOnExit>
         <Box sx={{ display: 'grid', gap: 1.25, px: 2, pb: 2, pt: 0.5 }}>
           {consultation.matter && <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>}
-          {(consultation.pendingReschedule || consultation.pendingRefund) && (
+          {(consultation.pendingReschedule || refundLabel) && (
             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
               {consultation.pendingReschedule && <Chip size="small" color="warning" label="Reschedule requested" />}
-              {consultation.pendingRefund && <Chip size="small" color="info" label="Refund pending" />}
+              {refundLabel && <Chip size="small" color={refundLabel === 'Refunded' ? 'success' : 'info'} label={refundLabel} />}
             </Box>
+          )}
+          {refund && (
+            <RefundPanel refund={refund} lawyerName={consultation.lawyerName} lawyerNpub={consultation.lawyerNpub ?? null} compact onChanged={onChanged} />
           )}
           <Typography variant="body2">{consultation.duration} min · Virtual Room</Typography>
 

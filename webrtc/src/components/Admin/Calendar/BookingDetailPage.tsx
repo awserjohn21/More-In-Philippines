@@ -1,9 +1,10 @@
 // Shows a lawyer one booking with its client, time and payment proof, plus any request to move it,
-// to Accept or Decline. It updates by itself when the client changes the booking.
+// to Accept or Decline, and a refund they pay by hand with "I have sent this refund". It updates by
+// itself when the client changes the booking.
 //
-// This runs when the lawyer opens a "Reschedule requested" notification or "View submission" from
-// Home. They would report "Booking not found", a client's request missing from this page, a proof
-// that will not load, or a status that only changes after a reload.
+// This runs when the lawyer opens a "Reschedule requested" or "Refund requested" notification or
+// "View submission" from Home. They would report "Booking not found", a client's request or refund
+// missing from this page, a proof that will not load, or a status that only changes after a reload.
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
@@ -31,6 +32,7 @@ import { useBookingRevision } from "../../Utils/realtime/useLiveRevision";
 import { clientLabel, shortNpub, type RescheduleRequest } from "../dashboardRequests";
 import { BookingHeader, ClientAvatar, DecisionRow, DetailRow, RowIcon, SectionLabel } from "./BookingDetailParts";
 import { cardSx, paymentLabel } from "./bookingDetailStyle";
+import RefundPayPanel, { type RelayedRefund } from "../RefundPayPanel";
 
 /** A single lawyer's booking, as returned by GET /db_api/lawyer_bookings[/:id]. */
 export interface LawyerBooking {
@@ -70,6 +72,7 @@ export default function BookingDetailPage() {
 
   const [booking, setBooking] = useState<LawyerBooking | null>(null);
   const [request, setRequest] = useState<RescheduleRequest | null>(null);
+  const [refund, setRefund] = useState<RelayedRefund | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +101,7 @@ export default function BookingDetailPage() {
     if (!quiet) setLoading(true);
     setError(null);
     try {
-      const [{ data }, requests] = await Promise.all([
+      const [{ data }, requests, refundRow] = await Promise.all([
         api.get<LawyerBooking>(`/db_api/lawyer_bookings/${id}`),
         // The page is still useful without the request list, so a failure there is not an error.
         api
@@ -108,6 +111,11 @@ export default function BookingDetailPage() {
             console.warn("Could not load reschedule requests", e);
             return [] as RescheduleRequest[];
           }),
+        // 404 is the usual answer (no refund); any failure just leaves the section off.
+        api
+          .get<RelayedRefund>(`/db_api/refunds/for-booking/${id}`)
+          .then((r) => r.data)
+          .catch(() => null),
       ]);
       const mine = Array.isArray(requests) ? requests.find((r) => r.slot_id === data.id) ?? null : null;
       const seen = seenRequest.current;
@@ -122,6 +130,7 @@ export default function BookingDetailPage() {
       }
       seenRequest.current = mine;
       setRequest(mine);
+      setRefund(refundRow);
       setBooking(data);
     } catch (e) {
       setError(extractApiError(e));
@@ -279,6 +288,15 @@ export default function BookingDetailPage() {
             <Alert severity="info" sx={{ mb: 3.5, py: 0.5 }}>
               This request was already answered. The booking below shows its current time.
             </Alert>
+          )}
+
+          {refund?.relayed && refund.status !== "cancelled" && (
+            <Box component="section" aria-label="Refund" sx={{ mb: 3.5 }}>
+              <SectionLabel>Refund</SectionLabel>
+              <Box sx={{ ...cardSx(embedded), p: 2.25 }}>
+                <RefundPayPanel refund={refund} clientName={label} onSettled={setRefund} />
+              </Box>
+            </Box>
           )}
 
           <Box component="section" aria-label="The booking">

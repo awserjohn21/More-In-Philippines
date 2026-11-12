@@ -1,11 +1,14 @@
-// One row of My Consultations: the day, lawyer, time and status, with Reschedule and Cancel while the booking can change.
+// One row of My Consultations: the day, lawyer, time and status, with Reschedule and Cancel while
+// the booking can change, and the refund panel under a cancelled booking the lawyer refunds by hand.
 //
 // This runs when the client opens My Consultations. A date reading "—", "Today" on another day, a
-// wrong Join time, or Reschedule and Cancel on a finished booking means the start time or status
-// was read wrongly.
+// wrong Join time, Reschedule and Cancel on a finished booking, or a refund showing "refund
+// pending" after it was sent means the start time or status was read wrongly.
 
-import { useState } from 'react';
-import { Avatar, Box, Typography, Button } from '@mui/material';
+import { useId, useState } from 'react';
+import { Avatar, Box, Typography, Button, Collapse, IconButton } from '@mui/material';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import HighlightOffOutlinedIcon from '@mui/icons-material/HighlightOffOutlined';
@@ -15,6 +18,8 @@ import { getInitials } from '../Utils/LawyerPrimitives';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
+import RefundPanel from './RefundPanel';
+import { isRefundAcknowledged, refundChipLabel, refundStep } from './refundProgress';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -35,7 +40,8 @@ function chipFor(c: Consultation): { label: string; color: typeof STATUS_META[Co
     return { label: 'Reschedule requested', color: 'warning' };
   }
   const base = STATUS_META[c.status];
-  if (c.pendingRefund) return { label: `${base.label} · refund pending`, color: base.color };
+  const refundLabel = c.pendingRefund ? refundChipLabel(c.pendingRefund.status) : null;
+  if (refundLabel) return { label: `${base.label} · ${refundLabel.toLowerCase()}`, color: base.color };
   return base;
 }
 
@@ -57,6 +63,12 @@ export default function AgendaRow({
 }) {
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [refundOpen, setRefundOpen] = useState(true);
+  const [refundDone, setRefundDone] = useState(false);
+  const refundId = useId();
+  const refund = consultation.pendingRefund;
+  // Mirrors RefundPanel's own null cases, so the chevron never folds an empty panel.
+  const hasRefundPanel = !refundDone && Boolean(refund?.relayed && refundStep(refund) && !isRefundAcknowledged(refund.id));
   const { month, day, weekday } = dateParts(consultation.startTime);
   const chip = chipFor(consultation);
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
@@ -70,12 +82,9 @@ export default function AgendaRow({
   const timeText = start ? formatTimeRange(start, consultation.duration) : `${consultation.time} · ${consultation.duration}m`;
 
   return (
+    <Box sx={{ bgcolor: 'brand.card', border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
     <Box
       sx={{
-        bgcolor: 'brand.card',
-        border: '1px solid',
-        borderColor: 'divider',
-        borderRadius: 1,
         px: 2.5,
         py: 1.5,
         display: 'flex',
@@ -178,6 +187,33 @@ export default function AgendaRow({
             Cancel
           </Button>
         </Box>
+      )}
+
+      {hasRefundPanel && (
+        <IconButton
+          onClick={() => setRefundOpen((o) => !o)}
+          aria-expanded={refundOpen}
+          aria-controls={refundId}
+          aria-label={`${refundOpen ? 'Collapse' : 'Expand'} refund for ${consultation.lawyerName}`}
+          sx={{ flexShrink: 0, width: 40, height: 40, border: '1px solid', borderColor: 'divider', borderRadius: '8px' }}
+        >
+          {refundOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+        </IconButton>
+      )}
+    </Box>
+
+      {hasRefundPanel && refund && (
+        <Collapse in={refundOpen} id={refundId}>
+          <Box sx={{ px: 2.5, py: 2.5, borderTop: '1px solid', borderColor: 'divider' }}>
+            <RefundPanel
+              refund={refund}
+              lawyerName={consultation.lawyerName}
+              lawyerNpub={consultation.lawyerNpub ?? null}
+              onChanged={onChanged}
+              onAcknowledged={() => setRefundDone(true)}
+            />
+          </Box>
+        </Collapse>
       )}
 
       {rescheduleOpen && (

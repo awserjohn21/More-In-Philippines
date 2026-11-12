@@ -1,3 +1,7 @@
+// Lets a lawyer pay back a client whose paid booking was cancelled, from the Refund button in
+// Messages. A refund paid by hand shows where to send it and "I have sent this refund"; an older
+// Lightning refund shows an invoice to pay. This runs when the lawyer presses Refund. They would
+// report "No refunds are owed", an invoice that never appears, or a refund that will not close.
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Dialog, DialogTitle, DialogContent, DialogActions,
@@ -10,6 +14,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { showAlert } from "../../Utils/AlertContext";
+import RefundPayPanel from "../RefundPayPanel";
 
 /** Mirrors the Rust `OwedRefund` struct (structs/database.rs) — snake_case, no rename. */
 interface OwedRefund {
@@ -17,9 +22,15 @@ interface OwedRefund {
   slot_id: number;
   amount_sats: number;
   status: string;
+  original_rail: string;
   destination_lnaddr: string | null;
   verification_method: string | null;
   refund_bolt11: string | null;
+  /** What the client pasted, for a hand-paid refund. */
+  refund_destination: string | null;
+  /** True when the lawyer pays by hand and marks it sent; such a refund is never minted
+   *  (the paywall answers REFUND_WRONG_RAIL). */
+  relayed: boolean;
   start_time: string | null;
 }
 
@@ -79,6 +90,9 @@ function CopyField({ label, value }: { label: string; value: string }) {
  * settlement. Confirmation is the whole point of the flow — the client is told the refund
  * was sent only when we can actually prove it (LUD-21 verify or a matching preimage),
  * never on the lawyer's unverified word.
+ *
+ * A hand-paid refund (`relayed`, on-chain or XBTPay Lightning) is the exception: nothing is
+ * minted and the lawyer's word closes it, through `RefundPayPanel`.
  */
 export default function RefundModal({
   open,
@@ -167,7 +181,7 @@ export default function RefundModal({
 
   // ── mint on selection ─────────────────────────────────────────────────────
   useEffect(() => {
-    if (!open || !selected || invoice || mintError) return;
+    if (!open || !selected || selected.relayed || invoice || mintError) return;
     if (mintStartedForIdRef.current === selected.id) return;
     mintStartedForIdRef.current = selected.id;
     let cancelled = false;
@@ -286,6 +300,21 @@ export default function RefundModal({
       );
     }
 
+    if (selected.relayed) {
+      return (
+        <RefundPayPanel
+          refund={selected}
+          clientName={clientName}
+          startTime={selected.start_time}
+          onClose={onClose}
+          onSettled={(r) => {
+            showAlert(`Refund of ${r.amount_sats.toLocaleString("en-US")} sats marked as sent. ${clientName} has been told.`, "success");
+            onClose();
+          }}
+        />
+      );
+    }
+
     if (minting) {
       return (
         <Stack spacing={1} sx={{ alignItems: "center", py: 3 }}>
@@ -391,9 +420,12 @@ export default function RefundModal({
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>Refund {clientName}</DialogTitle>
       <DialogContent>{renderBody()}</DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Close</Button>
-      </DialogActions>
+      {/* The hand-paid panel carries its own Close beside its actions, as one row. */}
+      {!selected?.relayed && (
+        <DialogActions>
+          <Button onClick={onClose}>Close</Button>
+        </DialogActions>
+      )}
     </Dialog>
   );
 }

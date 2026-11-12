@@ -139,9 +139,11 @@ static-address payment was seen but not confirmed opens the refund as
 if the payment request expires unpaid. The amount is the full payment; the lawyer pays the fee.
 An XBTPay booking cancelled before XBTPay reported it paid gets no refund row.
 
-The refund UI (the client's destination form and progress steps, the lawyer's "I have sent it"
-button, and `refund_requested` in the lawyer's bell) is a follow-up. Until it lands, the lawyer's
-Refund dialog in Messages still tries to mint for these refunds and is refused.
+The client gives the destination and follows three named steps in the refund panel under the
+cancelled booking (`Client/RefundPanel.tsx`, on My Consultations and in the app's card); Okay on a
+sent refund is remembered in the browser only. The lawyer pays from `Admin/RefundPayPanel.tsx`, in
+the Refund dialog in Messages (which no longer mints for `relayed` refunds) and on the app's
+booking page; `refund_requested` shows in the lawyer's bell.
 
 ## Security review (2026-11)
 
