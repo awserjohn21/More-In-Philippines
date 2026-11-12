@@ -60,18 +60,6 @@ pub struct PublicHostOrganization {
     pub geohash: Option<String>,
 }
 
-/// `GET /api/host_identity`: how the maintainer instance checks that a registration's URL is
-/// really controlled by the Host that signed it.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-pub struct HostIdentityResponse {
-    pub slug: String,
-    pub operator_npub: String,
-    /// The directory name, shown as the organization header in the phone app's pages. Optional so
-    /// an older Host's answer, which has none, still parses during registration checks.
-    #[serde(default)]
-    pub name: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct IngestReport {
     pub inserted: u32,

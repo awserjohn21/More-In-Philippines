@@ -8,8 +8,8 @@
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state,
--- host_org_directory_state and federation_state — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
+-- and federation_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.
@@ -3157,7 +3157,6 @@ CREATE TABLE IF NOT EXISTS public.host_org_directory_state (
     CONSTRAINT host_org_directory_state_singleton CHECK (id = 1)
 );
 
-INSERT INTO public.host_org_directory_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 
 -- ============================================================
@@ -5696,3 +5695,7 @@ ALTER TABLE public.refund_requests
         CHECK (status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
                           'settled', 'cancelled',
                           'needs_client_destination', 'awaiting_original_confirmation'));
+
+-- Mirror of db/migrations/135_drop_host_org_directory_state.sql. Retired by 109: nothing reads
+-- or writes it.
+DROP TABLE IF EXISTS public.host_org_directory_state;

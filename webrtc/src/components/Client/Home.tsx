@@ -62,7 +62,7 @@ import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation, type GeolocationStatus } from '../Utils/useGeolocation';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { Pager } from '../SuperAdmin/hostChrome';
-import { READY_WINDOW_MS, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
+import { CANCEL_CLOSED_TEXT, READY_WINDOW_MS, cancelClosed, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -862,6 +862,7 @@ export function ConsultationCard({
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const rescheduleRequested = canManage && Boolean(consultation.pendingReschedule);
+  const cancelIsClosed = cancelClosed(consultation.startTime);
 
   const parsedStart = consultation.startTime ? new Date(consultation.startTime) : null;
   const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
@@ -1087,10 +1088,16 @@ export function ConsultationCard({
             color="error"
             startIcon={<HighlightOffOutlinedIcon />}
             sx={{ ...ACTION_BAR_BUTTON_SX, borderRadius: 0, borderLeft: '1px solid', borderColor: 'divider' }}
+            disabled={cancelIsClosed}
             onClick={() => setCancelOpen(true)}
           >
             Cancel
           </Button>
+          {cancelIsClosed && (
+            <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1', px: 2, pb: 1, textAlign: 'right' }}>
+              {CANCEL_CLOSED_TEXT}
+            </Typography>
+          )}
         </Box>
       )}
       {consultation.room && (

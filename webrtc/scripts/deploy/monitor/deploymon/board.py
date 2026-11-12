@@ -12,6 +12,7 @@ import threading
 from datetime import datetime, timedelta
 from statistics import median
 
+KIND_TRIGGER = 9840
 KIND_JOB_RESULT = 9841
 KIND_RESULT = 9842
 KIND_PROGRESS = 39842
@@ -336,6 +337,41 @@ class Board:
     def unfinished(self):
         with self.lock:
             return {r.id for r in self._runs(datetime.now().timestamp()).values() if not r.finished_at}
+
+    def find(self, run_id, now_ts):
+        """One run, in any state, as {id, owner, repo, state}, for the buttons' checks."""
+        with self.lock:
+            r = self._runs(now_ts).get(run_id)
+        return {"id": r.id, "owner": r.owner, "repo": r.repo, "state": r.state} if r else None
+
+    def retry_template(self, run_id):
+        """The unsigned Manual Trigger that runs a finished, not green run's workflow again.
+
+        It names the same repository, commit and workflow hash as the run, the way `ngit ci
+        trigger` does, so the coordinator runs exactly what failed. A pull request run keeps
+        its pull request tags so the new run shows on that pull request; a push run its branch.
+        """
+        with self.lock:
+            e = self.results.get(run_id)
+        if not e:
+            return None
+        try:
+            r = _Run(e, finished=True)
+        except ValueError:
+            return None
+        if r.state in GREEN or not r.commit:
+            return None
+        raw = [t for t in e["tags"] if isinstance(t, list) and t]
+        w = next((t for t in raw if t[0] == "w" and len(t) >= 3), None)
+        if not w:
+            return None
+        tags = [["p", self.coordinator], *[t for t in raw if t[0] == "a"], ["c", r.commit], list(w)]
+        if r.pr:
+            tags += [t for t in raw if t[0] in ("E", "K", "P", "e", "k")]
+        elif r.ref:
+            tags.append(["r", r.ref])
+        tags.append(["alt", "Manual CI workflow trigger"])
+        return {"kind": KIND_TRIGGER, "content": "", "tags": tags}
 
     def running(self):
         """Each running run as {id, owner, repo, state}, for the Cancel buttons' checks."""

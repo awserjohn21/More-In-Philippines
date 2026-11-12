@@ -17,7 +17,7 @@ use ::url::Url;
 use nostr_sdk::prelude::*;
 
 use super::nostr_keys::host_operator_keys;
-use super::nostr_org_directory::publish_events;
+use super::org_relays::publish_events;
 use crate::components::errors::ApiError;
 
 pub const REGISTRATION_KIND: u16 = 30779;
@@ -475,7 +475,7 @@ mod tests {
             "https://main-org.example?x=1",
             "https://main-org.example#frag",
             "https://user:pw@main-org.example",
-            "https://main-org.miphilippines.net",
+            "https://Main-Org.example",
             "https://main-org.example:443",
             "main-org.example",
             "",

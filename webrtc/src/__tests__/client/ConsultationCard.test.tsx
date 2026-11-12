@@ -107,7 +107,8 @@ describe('ConsultationCard', () => {
   });
 
   it('offers Reschedule and a separate Cancel while the booking can change', () => {
-    renderCard();
+    // Two days out: inside 24 hours Cancel is closed.
+    renderCard({ startTime: new Date(2026, 10, 11, 12, 0).toISOString() });
     expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });

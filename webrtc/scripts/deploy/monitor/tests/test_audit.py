@@ -13,10 +13,12 @@ def at(s):
     return datetime.fromisoformat(s)
 
 
+# No "resource" field: the parser never reads it (the log filter picks the account), and its
+# service-account type line is also a key file's header, which check-no-real-data.py refuses in
+# anything published to gitworkshop.
 def entry(ts, who):
     return {
         "timestamp": ts,
-        "resource": {"type": "service_account", "labels": {"email_id": "cd-deployer@p.iam.gserviceaccount.com"}},
         "protoPayload": {"methodName": "GenerateAccessToken", "authenticationInfo": {"principalEmail": who}},
     }
 
