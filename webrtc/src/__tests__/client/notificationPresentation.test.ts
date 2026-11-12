@@ -138,6 +138,14 @@ describe('clientNotificationAction', () => {
     expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('View consultation');
   });
 
+  it('offers View consultation for each step of a watched refund', () => {
+    for (const notif_type of ['refund_marked_paid', 'refund_seen', 'refund_confirmed'] as const) {
+      expect(clientNotificationAction(item(NOW, { notif_type }))).toBe('View consultation');
+    }
+    expect(NOTIFICATION_TONE.refund_confirmed).toBe('success');
+    expect(NOTIFICATION_TONE.refund_seen).toBe('info');
+  });
+
   it('offers nothing for a decline', () => {
     expect(clientNotificationAction(item(NOW, { notif_type: 'probono_rejected' }))).toBeNull();
   });

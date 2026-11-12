@@ -1,11 +1,12 @@
 //! The steps of a refund for a payment made on-chain or over XBTPay Lightning: the client
 //! pastes where the money should go, the lawyer is told, sends it from their own wallet and
-//! says so, and that closes the refund. MoreInLaw records what each side did and tells the
-//! other; it does not check the chain or the invoice, asks the client nothing afterwards, and
-//! never holds the money. This runs when a client saves a refund address or invoice, when a
-//! lawyer presses "I have sent this refund", and when a lawyer opens a cancelled booking.
-//! A user would report a refund that will not accept their address, a Sent button that does
-//! nothing or says the refund cannot be marked, or a refund the other side was never told about.
+//! says so. An on-chain refund then waits for the payment to show up on the network and
+//! confirm; a Lightning refund closes on the lawyer's word, because MoreInLaw cannot see
+//! invoices. MoreInLaw never holds the money. This runs when a client saves a refund address
+//! or invoice, when a lawyer presses "I have paid this refund", and when either opens a
+//! cancelled booking. A user would report a refund that will not accept their address, a paid
+//! button that does nothing or says the refund cannot be marked, a refund stuck on "waiting to
+//! see it on the network", or a refund the other side was never told about.
 
 use actix_web::http::StatusCode;
 use actix_web::{web, HttpResponse};
@@ -41,6 +42,8 @@ pub(crate) fn clean_destination(raw: &str) -> Result<String, &'static str> {
 /// The status a refund moves to when the client supplies a destination, or `None` when the
 /// destination is locked: once the lawyer has said it was sent the money went to the old one.
 pub(crate) fn status_after_destination(status: &str) -> Option<&'static str> {
+    // marked_paid and confirming fall through to None: the money is already on its way to the
+    // old destination, and the watcher is following that address.
     match status {
         "needs_client_destination" | "pending" => Some("pending"),
         // The original payment is still confirming; keep waiting, destination in hand.
@@ -55,6 +58,16 @@ pub(crate) fn can_mark_paid(status: &str, destination: Option<&str>) -> bool {
     status == "pending" && destination.is_some()
 }
 
+/// Where a refund goes when the lawyer says it is paid. Only an on-chain refund can be followed
+/// on the network; a Lightning invoice cannot be decoded here, so it closes on the lawyer's word.
+pub(crate) fn status_after_mark_paid(original_rail: &str) -> &'static str {
+    if original_rail == "onchain" {
+        "marked_paid"
+    } else {
+        "settled"
+    }
+}
+
 /// What every route answers with: the refund as it now stands.
 #[derive(Debug, Serialize)]
 pub struct RefundSummary {
@@ -65,6 +78,14 @@ pub struct RefundSummary {
     pub amount_sats: i64,
     pub refund_destination: Option<String>,
     pub settled_at: Option<DateTime<Utc>>,
+    pub destination_given_at: Option<DateTime<Utc>>,
+    pub marked_paid_at: Option<DateTime<Utc>>,
+    pub refund_txid: Option<String>,
+    /// What actually arrived, whatever the amount; the screens show it when it is short.
+    pub refund_received_sats: Option<i64>,
+    pub refund_confirmations: i32,
+    /// Written by the paywall when it first sees the payment, since only it knows its setting.
+    pub refund_confirmations_required: Option<i32>,
     /// True when the lawyer pays this refund by hand and says so here; false for the old
     /// Lightning rail, which is paid through the paywall's minted invoice. Both can carry
     /// `original_rail = lightning`, so the rail alone does not tell them apart.
@@ -80,6 +101,7 @@ struct RefundRow {
     status: String,
     source_invoice_id: Option<i32>,
     refund_destination: Option<String>,
+    original_rail: String,
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +123,7 @@ async fn load_for(
     let row = sqlx::query_as!(
         RefundRow,
         "SELECT id, slot_id, client_id, lawyer_id, amount_sats, status, source_invoice_id,
-                refund_destination
+                refund_destination, original_rail
            FROM refund_requests WHERE id = $1 FOR UPDATE",
         refund_id
     )
@@ -163,7 +185,9 @@ async fn summary(conn: &mut PgConnection, refund_id: i64) -> Result<RefundSummar
     Ok(sqlx::query_as!(
         RefundSummary,
         r#"SELECT id, slot_id, status, original_rail, amount_sats, refund_destination,
-                  settled_at, (source_onchain_payment_id IS NOT NULL) AS "relayed!"
+                  settled_at, destination_given_at, marked_paid_at, refund_txid,
+                  refund_received_sats, refund_confirmations, refund_confirmations_required,
+                  (source_onchain_payment_id IS NOT NULL) AS "relayed!"
              FROM refund_requests WHERE id = $1"#,
         refund_id
     )
@@ -203,7 +227,8 @@ pub async fn give_destination(
 
     sqlx::query!(
         "UPDATE refund_requests
-            SET refund_destination = $2, status = $3, updated_at = now()
+            SET refund_destination = $2, status = $3, updated_at = now(),
+                destination_given_at = now(), refund_watch_from_height = NULL
           WHERE id = $1",
         row.id,
         destination,
@@ -227,8 +252,9 @@ pub async fn give_destination(
     Ok(HttpResponse::Ok().json(out))
 }
 
-/// POST /db_api/refund/{refund_id}/mark-paid — the lawyer says they have sent the refund from
-/// their own wallet. MoreInLaw takes their word for it: the refund is closed and the client told.
+/// POST /db_api/refund/{refund_id}/mark-paid — the lawyer says they have paid the refund from
+/// their own wallet. An on-chain refund then waits for the network to show it; a Lightning one
+/// closes on their word. Either way the client is told.
 pub async fn mark_paid(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -247,26 +273,29 @@ pub async fn mark_paid(
         });
     }
 
+    let next_status = status_after_mark_paid(&row.original_rail);
     sqlx::query!(
         "UPDATE refund_requests
-            SET status = 'settled', settled_at = now(), updated_at = now()
+            SET status = $2::text, marked_paid_at = now(),
+                settled_at = CASE WHEN $2::text = 'settled' THEN now() ELSE settled_at END,
+                updated_at = now()
           WHERE id = $1",
-        row.id
+        row.id,
+        next_status
     )
     .execute(&mut *tx)
     .await?;
 
-    // Same kind, body and reference (the refund id) the paywall writes when an old Lightning
-    // refund settles, so the client's bell shows both the same way.
+    // A settled refund is told with the same kind, body and reference (the refund id) the
+    // paywall writes when an old Lightning refund settles, so the client's bell shows both the
+    // same way. A watched one only says the lawyer marked it paid.
+    let notif_type = if next_status == "settled" {
+        NotifType::RefundSettled
+    } else {
+        NotifType::RefundMarkedPaid
+    };
     let body = serde_json::json!({ "lawyer_npub": claims.sub, "amount_sats": row.amount_sats });
-    tell(
-        &mut tx,
-        row.client_id,
-        NotifType::RefundSettled,
-        &body,
-        row.id,
-    )
-    .await?;
+    tell(&mut tx, row.client_id, notif_type, &body, row.id).await?;
 
     let out = summary(&mut tx, row.id).await?;
     tx.commit().await?;
@@ -285,7 +314,9 @@ pub async fn refund_for_booking(
     let out = sqlx::query_as!(
         RefundSummary,
         r#"SELECT id, slot_id, status, original_rail, amount_sats, refund_destination,
-                  settled_at, (source_onchain_payment_id IS NOT NULL) AS "relayed!"
+                  settled_at, destination_given_at, marked_paid_at, refund_txid,
+                  refund_received_sats, refund_confirmations, refund_confirmations_required,
+                  (source_onchain_payment_id IS NOT NULL) AS "relayed!"
              FROM refund_requests
             WHERE slot_id = $1 AND lawyer_id = $2 AND status <> 'cancelled'
             ORDER BY id DESC
@@ -379,5 +410,27 @@ mod tests {
     fn can_mark_paid_not_after_settled() {
         assert!(!can_mark_paid("settled", Some("xbt1q")));
         assert!(!can_mark_paid("cancelled", Some("xbt1q")));
+    }
+
+    #[test]
+    fn status_after_mark_paid_onchain_watches() {
+        assert_eq!(status_after_mark_paid("onchain"), "marked_paid");
+    }
+
+    #[test]
+    fn status_after_mark_paid_lightning_settles() {
+        assert_eq!(status_after_mark_paid("lightning"), "settled");
+    }
+
+    #[test]
+    fn status_after_destination_locked_while_watching() {
+        assert_eq!(status_after_destination("marked_paid"), None);
+        assert_eq!(status_after_destination("confirming"), None);
+    }
+
+    #[test]
+    fn can_mark_paid_not_while_watching() {
+        assert!(!can_mark_paid("marked_paid", Some("xbt1q")));
+        assert!(!can_mark_paid("confirming", Some("xbt1q")));
     }
 }

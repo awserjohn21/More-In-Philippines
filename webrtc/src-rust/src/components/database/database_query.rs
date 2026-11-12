@@ -1420,6 +1420,12 @@ async fn list_client_bookings(
                        'original_rail', rf.original_rail,
                        'refund_destination', rf.refund_destination,
                        'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
                        'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
@@ -1494,6 +1500,12 @@ async fn page_client_history(
                        'original_rail', rf.original_rail,
                        'refund_destination', rf.refund_destination,
                        'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
                        'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
