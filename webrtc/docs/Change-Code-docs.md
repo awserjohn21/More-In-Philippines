@@ -151,6 +151,13 @@ Issue #253 (opened for the `ann-dev`/`teammate-a-dev` `015` collision above) evo
 project's live cross-branch migration-number registry — comments there are the source of truth
 for the next free number, not `ls db/migrations/`. As of this write-up its comment thread shows:
 
+> **2026-11-12: issue #253 does not exist on this repo.** It was a GitHub issue from before the
+> move to gitworkshop/Nostr; `ngit issue list` here shows five open issues, none a registry.
+> Until this is resolved, the next free number is found by scanning every remote branch's
+> `db/migrations/` directly (`git fetch --prune`, then `git ls-tree -r --name-only <branch> --
+> db/migrations`), and claimed by adding a row below — this table is now the only registry that
+> still exists.
+
 | Number | Claimed by | File |
 |---|---|---|
 | `023` | teammate-a-dev | `023_slot_reservation_holds.sql` |
@@ -216,6 +223,8 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `133` | dev6 | `133_live_app_events.sql` — function `notify_app_event` and `AFTER` row triggers on `lawyer_time_slots`, `booking_reschedule_requests`, `refund_requests`, `notifications`, `probono_requests`, `screening_submissions` and `referrals` that `pg_notify('app_events', …)` naming the affected users; the backend forwards them over SSE (`GET /api/events`) so booking screens and bells update live. Additive only. |
 
 | `134` | dev7 | `134_refund_mark_paid.sql` — `btcpay_onchain_payments.paid_via` (`onchain`/`lightning`, backfilled `onchain` for watched rows); `refund_requests.refund_destination` (what the client pasted, unparsed); `rr_status_check` gains `needs_client_destination`, `awaiting_original_confirmation` (full list rewritten). The lawyer pays the refund and says it was sent, which settles it; the app does not verify these refunds. Additive only. |
+| `135` | dev3 | `135_drop_host_org_directory_state.sql` — seen on `origin/dev3`, 2026-11-12; not yet recorded here by its branch. |
+| `136` | dev6 | `136_screening_form_downloaded_at.sql` — `screening_submissions.form_downloaded_at` (timestamptz, nullable): when a lawyer first saves an approved pro bono form's files, stamped by `POST /screening/submissions/{id}/downloaded` with `COALESCE(form_downloaded_at, NOW())` so a repeat save never resets it. Backs the attorney portal's top-bar expiry countdown (`ProBonoExpiryChip`), which also reads the real retention window from the new `GET /screening/submissions/retention` and hides entirely when the sweep is disabled. 135 is claimed by `dev3`, confirmed free by a full branch scan on 2026-11-12. Additive only. |
 
 Next free number: **135**.
 

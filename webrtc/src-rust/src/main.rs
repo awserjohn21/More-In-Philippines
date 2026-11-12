@@ -93,8 +93,8 @@ use crate::components::api::affidavit_screening::{
 use crate::components::api::matters::list_matters;
 use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
-    check_pro_bono_availability, create_screening_submission, list_screening_submissions,
-    update_screening_decision,
+    check_pro_bono_availability, create_screening_submission, get_retention_policy,
+    list_screening_submissions, mark_form_downloaded, update_screening_decision,
 };
 use crate::components::api::session_documents::{
     delete_session_document, download_session_document, list_session_documents,
@@ -1470,6 +1470,9 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("", web::post().to(create_screening_submission))
                     .route("", web::get().to(list_screening_submissions))
+                    // Reports the retention window and whether the sweep is enabled, not
+                    // per-lawyer data, so bearer auth alone is enough — no approval guard.
+                    .route("/retention", web::get().to(get_retention_policy))
                     // Approving/rejecting a certificate is a privileged lawyer action, so it
                     // needs the approval guard on top of bearer auth — the handler itself only
                     // checks `claims.role == "lawyer"`, which a pending/rejected lawyer passes.
@@ -1479,6 +1482,11 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/{id}/decision")
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
+                    )
+                    .service(
+                        web::resource("/{id}/downloaded")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .route(web::post().to(mark_form_downloaded)),
                     ),
             )
             // A client's own reserved codes / a lawyer's issued codes, recomputed on demand.

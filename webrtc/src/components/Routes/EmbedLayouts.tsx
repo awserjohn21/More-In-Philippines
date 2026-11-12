@@ -48,7 +48,7 @@ export function EmbedLawyerLayout() {
     <>
       <EmbedOrgHeader />
       <LawyerPresencePing />
-      <ProBonoDownloadReminder />
+      <ProBonoDownloadReminder alwaysShow />
       <PullRefreshOutlet />
     </>
   );

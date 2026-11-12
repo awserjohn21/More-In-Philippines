@@ -11,6 +11,7 @@ use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
 use crate::components::services::probono_code as codes;
+use crate::components::services::screening_retention;
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
@@ -134,6 +135,7 @@ const SUBMISSION_COLUMNS: &str = "
     s.form_data,
     s.signed_declaration_key,
     s.form_soft_deleted_at,
+    s.form_downloaded_at,
     cu.npub AS client_npub,
     s.client_country,
     s.location_check,
@@ -636,6 +638,53 @@ pub async fn update_screening_decision(
     tx.commit().await.map_err(ApiError::Db)?;
 
     Ok(HttpResponse::Ok().json(submission))
+}
+
+/// Stamps `form_downloaded_at` the first time a lawyer saves an approved form's files.
+/// `COALESCE` keeps whichever timestamp was set first, so re-downloading a saved form never
+/// resets its countdown. Scoped to the lawyer's own approved rows, same as the decision route.
+pub async fn mark_form_downloaded(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    if claims.role != "lawyer" {
+        return Err(ApiError::Forbidden(
+            "Only lawyers can mark a form downloaded".into(),
+        ));
+    }
+
+    let submission_id = path.into_inner();
+
+    let updated = sqlx::query_scalar::<_, i64>(
+        "UPDATE screening_submissions
+        SET form_downloaded_at = COALESCE(form_downloaded_at, NOW())
+        WHERE id = $1 AND lawyer_id = $2 AND status = 'approved'
+        RETURNING id",
+    )
+    .bind(submission_id)
+    .bind(claims.user_id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
+
+    if updated.is_none() {
+        return Err(ApiError::NotFound(
+            "Submission not found, not yours, or not approved".into(),
+        ));
+    }
+
+    Ok(HttpResponse::Ok().finish())
+}
+
+/// The retention window and whether the sweep that enforces it is actually running here, so the
+/// frontend countdown stops guessing at a hardcoded 7 days and stops promising a deletion that,
+/// on a deployment without `SCREENING_RETENTION_ENABLED`, never happens.
+pub async fn get_retention_policy(_claims: Claims) -> Result<HttpResponse, ApiError> {
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "enabled": screening_retention::retention_enabled(),
+        "retention_days": screening_retention::retention_secs() / 86_400,
+    })))
 }
 
 #[cfg(test)]

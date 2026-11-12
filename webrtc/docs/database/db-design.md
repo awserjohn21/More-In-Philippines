@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-11, after `db/migrations/134_refund_mark_paid.sql`.
+2026-11-12, after `db/migrations/136_screening_form_downloaded_at.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1043,6 +1043,7 @@ into the shared Y.js editor by the in-session document picker.
 | client_country | character varying(2) | | |
 | location_check | character varying(20) | | |
 | reason | text | | |
+| form_downloaded_at | timestamptz | | |
 
 - PRIMARY KEY (id)
 - CHECK: status IN ('pending','approved','rejected')
@@ -1077,6 +1078,12 @@ into the shared Y.js editor by the in-session document picker.
 > write would reset. `signed_declaration_key` is the signed, printed declaration. It used to live
 > only inside `form_data`, but document access only presigns keys some column tracks, and
 > clearing the form would have orphaned the object.
+
+> Note: `form_downloaded_at` (migration 136) is set the first time a lawyer saves an approved
+> form's files, via `POST /screening/submissions/{id}/downloaded`. NULL means still unsaved. It
+> is stamped with `COALESCE(form_downloaded_at, NOW())`, so re-downloading an already-saved form
+> never moves it — the attorney portal's expiry countdown reads this to show which approved
+> forms still need saving before the retention sweep clears `form_data`.
 
 # Host-specific action tables
 ## **`affidavit_screening_submissions`** — lawyer verification submissions (affidavit, ID card, selfie), reviewed by the Host or a paralegal.

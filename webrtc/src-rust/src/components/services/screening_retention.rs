@@ -40,7 +40,8 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 
 /// Seven days after the decision: long enough for the lawyer to download the form and for a
 /// mistaken decision to be caught, short enough that the platform does not keep a household's
-/// income on file. The frontend notice repeats this (`FORM_RETENTION_DAYS` in `queueRows.ts`).
+/// income on file. `GET /screening/submissions/retention` serves this (and whether the sweep
+/// is enabled at all) so the frontend countdown reads it instead of guessing.
 const DEFAULT_FORM_RETENTION_SECS: i64 = 7 * 24 * 3600;
 
 /// Hourly. The window is measured in months, so there is nothing to gain from sweeping often,
@@ -65,6 +66,17 @@ fn enabled() -> bool {
         std::env::var("SCREENING_RETENTION_ENABLED").as_deref(),
         Ok("true" | "1")
     )
+}
+
+/// Whether the sweep is actually running here, read fresh so the policy endpoint agrees with
+/// `start_screening_retention_worker`'s own check at startup.
+pub fn retention_enabled() -> bool {
+    enabled()
+}
+
+/// The window in effect on this deployment, in seconds. Read at call time, same as the worker.
+pub fn retention_secs() -> i64 {
+    env_i64("SCREENING_FORM_RETENTION_SECS", DEFAULT_FORM_RETENTION_SECS)
 }
 
 /// Spawns the sweep. Never fatal: a deployment that cannot minimise should still serve, and say

@@ -5696,3 +5696,8 @@ ALTER TABLE public.refund_requests
         CHECK (status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
                           'settled', 'cancelled',
                           'needs_client_destination', 'awaiting_original_confirmation'));
+
+-- Mirror of db/migrations/136_screening_form_downloaded_at.sql. When a lawyer first saves an
+-- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
+-- before the retention sweep clears form_data.
+ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;
