@@ -22,6 +22,7 @@ export const NOTIFICATION_TYPES = [
   'refund_pending',
   'booking_created',
   'refund_settled',
+  'refund_requested',
   'booking_reminder',
   'booking_rescheduled',
   'lost_key_reported',

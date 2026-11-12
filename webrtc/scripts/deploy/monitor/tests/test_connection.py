@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from deploymon.connection import Connection, ConnectionLog, judge, parse_curl, speedtest_due
+from deploymon.connection import Connection, ConnectionLog, RecheckRefused, judge, parse_curl, speedtest_due
 
 NOW = datetime(2026, 11, 9, 10, 0, tzinfo=timezone.utc)
 
@@ -305,15 +305,6 @@ class SummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             json.dumps(self.build(tmp, [sample("down", 0, mbps=1.0)]))
 
-    def test_series_gives_seven_days_with_failures_as_gaps(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            c = connection(tmp, FakeCurl({}))
-            c.log.add(sample("down", 8 * 24 * 60, mbps=9.0))
-            c.log.add(sample("down", 60, mbps=5.0))
-            c.log.add(sample("down", 30, ok=False, error="x"))
-            series = c.series(NOW)["series"]["down"]
-            self.assertEqual([p[1] for p in series], [5.0, None])
-
 
 class LiveTest(unittest.TestCase):
     def setUp(self):
@@ -374,6 +365,76 @@ class LiveTest(unittest.TestCase):
         self.assertIsNone(self.c.summary(NOW)["live_at"])
         self.assertEqual(self.c.live(NOW)["live_at"], NOW.isoformat())
         self.assertEqual(self.c.summary(NOW)["live_every"], 30)
+
+
+
+class RecheckTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.curl = FakeCurl({"relay.ngit.dev": OK_RELAY, "nos.lol": OK_RELAY, "registry.example": REGISTRY_401,
+                              "__down": OK_DOWN, "__up": OK_UP})
+        self.c = connection(self.tmp.name, self.curl)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def speed_calls(self):
+        return [u for u in self.curl.calls if "speed.example" in u]
+
+    def test_relay_recheck_probes_even_right_after_a_live_check(self):
+        self.c.live(NOW)
+        calls = len(self.curl.calls)
+        s = self.c.recheck_relays(NOW + timedelta(seconds=11))
+        self.assertEqual(len(self.curl.calls), calls * 2)
+        self.assertEqual(s["live_at"], (NOW + timedelta(seconds=11)).isoformat())
+        self.assertEqual(self.speed_calls(), [])
+
+    def test_relay_recheck_is_refused_within_10_seconds(self):
+        self.c.recheck_relays(NOW)
+        calls = len(self.curl.calls)
+        with self.assertRaises(RecheckRefused) as e:
+            self.c.recheck_relays(NOW + timedelta(seconds=9))
+        self.assertEqual((e.exception.code, e.exception.retry_in), ("too_soon", 1))
+        self.assertEqual(len(self.curl.calls), calls)
+        self.c.recheck_relays(NOW + timedelta(seconds=10))
+        self.assertEqual(len(self.curl.calls), calls * 2)
+
+    def test_relay_recheck_does_not_write_history(self):
+        self.c.recheck_relays(NOW)
+        self.assertEqual(self.c.log.samples, [])
+
+    def test_speed_recheck_runs_and_saves_a_speed_test(self):
+        s = self.c.recheck_speed(NOW, busy=False)
+        self.assertEqual(len(self.speed_calls()), 2)
+        self.assertEqual({x["target"] for x in self.c.log.samples}, {"down", "up"})
+        self.assertTrue((Path(self.tmp.name) / "connection.json").exists())
+        self.assertEqual(s["internet"]["last_speedtest"], NOW.isoformat())
+
+    def test_speed_recheck_is_refused_while_ci_or_a_deploy_runs(self):
+        with self.assertRaises(RecheckRefused) as e:
+            self.c.recheck_speed(NOW, busy=True)
+        self.assertEqual(e.exception.code, "busy")
+        self.assertEqual(self.speed_calls(), [])
+        # A refusal for being busy does not use up the five minutes.
+        self.c.recheck_speed(NOW + timedelta(seconds=1), busy=False)
+        self.assertEqual(len(self.speed_calls()), 2)
+
+    def test_speed_recheck_is_refused_within_5_minutes(self):
+        self.c.recheck_speed(NOW, busy=False)
+        with self.assertRaises(RecheckRefused) as e:
+            self.c.recheck_speed(NOW + timedelta(minutes=4), busy=False)
+        self.assertEqual((e.exception.code, e.exception.retry_in), ("too_soon", 60))
+        self.assertEqual(len(self.speed_calls()), 2)
+        self.c.recheck_speed(NOW + timedelta(minutes=5), busy=False)
+        self.assertEqual(len(self.speed_calls()), 4)
+
+    def test_the_summary_says_when_each_button_was_last_pressed(self):
+        r = self.c.summary(NOW)["recheck"]
+        self.assertEqual(r, {"relays_at": None, "relays_every": 10, "speed_at": None, "speed_every": 300})
+        self.c.recheck_relays(NOW)
+        self.c.recheck_speed(NOW, busy=False)
+        r = self.c.summary(NOW)["recheck"]
+        self.assertEqual((r["relays_at"], r["speed_at"]), (NOW.isoformat(), NOW.isoformat()))
 
 
 class PathsTest(unittest.TestCase):

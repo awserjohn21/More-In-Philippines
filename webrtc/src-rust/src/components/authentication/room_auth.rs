@@ -98,6 +98,9 @@ pub async fn room_access(
                    AND s.client_id IS NOT NULL
                    AND s.client_id = $4
                    AND s.status = 'booked'
+                   -- A booking the lawyer has not confirmed is still a request: its client
+                   -- knocks like a walk-in instead of entering on the calendar's word.
+                   AND s.attorney_confirmed
                    AND now() >= s.start_time - make_interval(mins => $5)
                    AND now() <= s.end_time   + make_interval(mins => $6)
              )) AS "booked!",
@@ -193,4 +196,109 @@ pub async fn record_admission(
     .execute(pool)
     .await
     .map(|_| ())
+}
+
+/// Need a Postgres with the schema loaded:
+/// `DATABASE_URL=... cargo test --bins room_auth::db_tests -- --ignored`
+#[cfg(test)]
+mod db_tests {
+    use nostr::{Keys, ToBech32};
+    use sqlx::{Connection, PgPool};
+
+    use super::*;
+    use crate::components::authentication::global_auth::get_or_create_user;
+
+    /// A lawyer, a client and one booking between them, now; dropping it deletes all three.
+    struct Booking {
+        pool: PgPool,
+        lawyer_npub: String,
+        client_npub: String,
+        lawyer_id: i32,
+        client_id: i32,
+    }
+
+    impl Booking {
+        async fn now(confirmed: bool) -> Self {
+            let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+            let pool = PgPool::connect(&url).await.unwrap();
+            let npub = || Keys::generate().public_key().to_bech32().unwrap();
+            let (lawyer_npub, client_npub) = (npub(), npub());
+            let lawyer_id = get_or_create_user(&pool, &lawyer_npub).await.unwrap().id;
+            let client_id = get_or_create_user(&pool, &client_npub).await.unwrap().id;
+            sqlx::query(
+                "INSERT INTO lawyer_time_slots \
+                   (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed) \
+                 VALUES ($1, $2, now() - interval '5 minutes', now() + interval '45 minutes', \
+                         'booked', $3)",
+            )
+            .bind(i64::from(lawyer_id))
+            .bind(i64::from(client_id))
+            .bind(confirmed)
+            .execute(&pool)
+            .await
+            .unwrap();
+            Self {
+                pool,
+                lawyer_npub,
+                client_npub,
+                lawyer_id,
+                client_id,
+            }
+        }
+
+        async fn client_access(&self) -> RoomAccess {
+            let claims = Claims {
+                sub: self.client_npub.clone(),
+                user_id: self.client_id,
+                role: "client".into(),
+                token_type: "access".into(),
+                jti: None,
+                approval_status: "approved".into(),
+                exp: usize::MAX,
+            };
+            room_access(&self.pool, &claims, self.lawyer_id)
+                .await
+                .unwrap()
+        }
+    }
+
+    impl Drop for Booking {
+        // Own runtime and connection: the pool belongs to the test's runtime, which is
+        // shutting down. lawyer_time_slots has no foreign keys, so its row goes explicitly.
+        fn drop(&mut self) {
+            let (lawyer, client) = (self.lawyer_npub.clone(), self.client_npub.clone());
+            let lawyer_id = i64::from(self.lawyer_id);
+            let _ = std::thread::spawn(move || {
+                tokio::runtime::Runtime::new().unwrap().block_on(async {
+                    let url = std::env::var("DATABASE_URL").unwrap();
+                    let mut conn = sqlx::PgConnection::connect(&url).await.unwrap();
+                    sqlx::query("DELETE FROM lawyer_time_slots WHERE lawyer_id = $1")
+                        .bind(lawyer_id)
+                        .execute(&mut conn)
+                        .await
+                        .unwrap();
+                    sqlx::query("DELETE FROM users WHERE npub = ANY($1)")
+                        .bind(vec![lawyer, client])
+                        .execute(&mut conn)
+                        .await
+                        .unwrap();
+                });
+            })
+            .join();
+        }
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn an_unconfirmed_booking_does_not_let_its_client_in() {
+        let booking = Booking::now(false).await;
+        assert_eq!(booking.client_access().await, RoomAccess::Denied);
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn a_confirmed_booking_lets_its_client_in() {
+        let booking = Booking::now(true).await;
+        assert_eq!(booking.client_access().await, RoomAccess::Participant);
+    }
 }

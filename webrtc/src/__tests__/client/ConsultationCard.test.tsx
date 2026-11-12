@@ -40,6 +40,11 @@ const base: Consultation = {
   room: 'room-1',
 };
 
+const refund = (overrides: Partial<NonNullable<Consultation['pendingRefund']>> = {}): NonNullable<Consultation['pendingRefund']> => ({
+  id: 7, status: 'needs_client_destination', amountSats: 50_000, originalRail: 'onchain',
+  refundDestination: null, settledAt: null, relayed: true, ...overrides,
+});
+
 const renderCard = (overrides: Partial<Consultation> = {}) =>
   render(
     <MemoryRouter>
@@ -102,7 +107,8 @@ describe('ConsultationCard', () => {
   });
 
   it('offers Reschedule and a separate Cancel while the booking can change', () => {
-    renderCard();
+    // Two days out: inside 24 hours Cancel is closed.
+    renderCard({ startTime: new Date(2026, 10, 11, 12, 0).toISOString() });
     expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
@@ -129,5 +135,23 @@ describe('ConsultationCard', () => {
   it('labels a booking still waiting on the lawyer', () => {
     renderCard({ status: 'pending_verification' });
     expect(screen.getByRole('button', { name: 'Awaiting confirmation' })).toBeDisabled();
+  });
+
+  it('says Refunded once the refund is settled', () => {
+    renderCard({ status: 'cancelled', pendingRefund: refund({ status: 'settled' }) });
+    expect(screen.getByText('Refunded')).toBeInTheDocument();
+    expect(screen.queryByText('Refund pending')).not.toBeInTheDocument();
+  });
+
+  it('points to My Consultations while the refund needs a destination', () => {
+    renderCard({ status: 'cancelled', pendingRefund: refund() });
+    expect(screen.getByText('Refund pending')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Say where to send your refund' })).toBeInTheDocument();
+  });
+
+  it('adds no link for a refund the app verifies itself', () => {
+    renderCard({ status: 'cancelled', pendingRefund: refund({ relayed: false }) });
+    expect(screen.getByText('Refund pending')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Say where to send your refund' })).not.toBeInTheDocument();
   });
 });

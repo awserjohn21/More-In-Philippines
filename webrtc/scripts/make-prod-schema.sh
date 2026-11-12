@@ -109,13 +109,12 @@ EOF
 
   cat << 'EOF'
 
--- Single-row settings tables: the exact default rows their own migrations insert (038, 047, 068,
--- 070), NOT the test snapshot's copies, which can hold a test GitHub token, published event ids,
--- or a test user as updated_by.
+-- Single-row settings tables: the exact default rows their own migrations insert (038, 047, 068),
+-- NOT the test snapshot's copies, which can hold a test GitHub token, published event ids, or a
+-- test user as updated_by.
 INSERT INTO public.lawyer_cleanup_worker_config (id, enabled) VALUES (1, false) ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.host_github_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.host_group_roster_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.host_org_directory_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------------------------
 -- deploy_migrations, pre-filled: this schema already contains every migration below, so the

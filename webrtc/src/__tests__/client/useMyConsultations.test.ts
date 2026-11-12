@@ -131,4 +131,36 @@ describe('useMyConsultations', () => {
 
     expect(result.current.consultations[0].startTime).toBe(upcoming.start_time);
   });
+
+  it('maps the hand-paid refund fields', async () => {
+    const refund = {
+      id: 9, status: 'pending', amount_sats: 50_000, original_rail: 'onchain',
+      refund_destination: 'xbt1qdest', settled_at: null, relayed: true,
+    };
+    const withoutRelayed: Partial<typeof refund> = { ...refund };
+    delete withoutRelayed.relayed;
+    mockedGet.mockImplementation((url: string) => {
+      if (url === '/db_api/my_client_bookings/summary') {
+        return Promise.resolve({ data: { completed: 0, completed_minutes: 0, cancelled: 0 } });
+      }
+      return Promise.resolve({
+        data: url.endsWith('my_client_bookings')
+          ? [
+              { ...upcoming, pending_refund: refund },
+              { ...upcoming, id: 2, pending_refund: withoutRelayed },
+            ]
+          : [],
+      });
+    });
+
+    const { result } = renderHook(() => useMyConsultations());
+    await waitFor(() => expect(result.current.consultations).toHaveLength(2));
+
+    const byId = new Map(result.current.consultations.map((c) => [c.slotId, c]));
+    expect(byId.get(1)?.pendingRefund).toEqual({
+      id: 9, status: 'pending', amountSats: 50_000, originalRail: 'onchain',
+      refundDestination: 'xbt1qdest', settledAt: null, relayed: true,
+    });
+    expect(byId.get(2)?.pendingRefund?.relayed).toBe(false);
+  });
 });

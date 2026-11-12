@@ -28,6 +28,7 @@ export const NOTIFICATION_TONE: Record<NotificationType, NotificationTone> = {
   referral_declined: 'error',
   booking_reminder: 'warning',
   refund_pending: 'warning',
+  refund_requested: 'warning',
   room_knock: 'warning',
   lost_key_reported: 'warning',
   reschedule_requested: 'info',
@@ -110,9 +111,9 @@ export function clientNotificationAction(n: NotificationItem): string | null {
     case 'reschedule_declined':
     case 'booking_reminder':
     case 'booking_rescheduled':
+    case 'refund_settled':
       return 'View consultation';
     case 'refund_pending':
-    case 'refund_settled':
       return 'Open messages';
     default:
       return null;

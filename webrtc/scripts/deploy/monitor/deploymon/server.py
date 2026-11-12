@@ -1,8 +1,7 @@
 """Polls every source on a timer, follows CI on the relays, and serves the page,
 /api/state and /api/stream (the same state, pushed as Server-Sent Events), and on
-request a CI job's log split into steps (/api/job-log), the servers' 90 days of
-health checks (/api/health) and seven days of connection speeds (/api/connection),
-all kept out of the pushed state for their size."""
+request a CI job's log split into steps (/api/job-log), kept out of the pushed
+state for its size."""
 
 import json
 import logging
@@ -16,11 +15,11 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
-from .actions import MAX_BODY, Actions, Refused
+from .actions import MAX_BODY, Actions, Refused, nak_publish
 from .actlive import ActLogs
 from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
-from .connection import Connection
+from .connection import Connection, RecheckRefused
 from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renames, pr_title, profile_name,
                     repo_maintainers)
 from .estimate import Estimator
@@ -180,14 +179,13 @@ class Monitor:
         # Both replaced whole, never changed in place: the board thread reads them.
         self.renames, self.maintainers = {}, {}
         self.act_logs = ActLogs(cfg.act_logs)
-        self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
         self.stream = RelayStream(self.stream_command, self.on_ci_event)
         self.runs, self.manual_runs = [], []
         self.audit_cache = {}
         self.repo_owners = {repo_name(u): repo_owner(u) for u in (cfg.repo, cfg.offline_repo)}
-        self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo))
+        self.actions = Actions(cfg.requests, ActionWorld(self), repo_name(cfg.repo), publish=nak_publish(cfg.ci_relays))
         # Every git server holds the same repository at the same path, as ngit pushes to all of them.
         repo_path = sources.https_url_of(cfg.repo).split("/", 3)[3]
         self.connection = Connection(cfg.data / "connection.json", relays=[*cfg.ci_relays, *cfg.lookup_relays],
@@ -243,14 +241,19 @@ class Monitor:
         log = self.board.job_log(run_id, job) or self.act_logs.job_log(run_id, job)
         return parse_act_log(log) if log else None
 
-    def health(self):
-        return self.health_parts
-
-    def connection_series(self):
-        return self.connection.series(datetime.now(self.cfg.tz))
-
     def connection_live(self):
         self.connection_state = self.connection.live(datetime.now(self.cfg.tz))
+        self.dirty.set()
+        return self.connection_state
+
+    def connection_recheck(self, what):
+        now = datetime.now(self.cfg.tz)
+        if what == "relays":
+            self.connection_state = self.connection.recheck_relays(now)
+        elif what == "speed":
+            self.connection_state = self.connection.recheck_speed(now, self.busy())
+        else:
+            raise KeyError(what)
         self.dirty.set()
         return self.connection_state
 
@@ -298,8 +301,8 @@ class Monitor:
             try:
                 if self.act_logs.poll(self.board.unfinished()):
                     self.dirty.set()
-                running = {r["id"] for r in self.board.running()}
-                for run_id in self.actions.resend_cancels(running, self.act_logs.started):
+                # Unfinished, not just running: a cancel pressed while its run is queued must outlive the queue.
+                for run_id in self.actions.resend_cancels(self.board.unfinished(), self.act_logs.started):
                     log.info("act started on cancelled CI run %s; sent the cancel again", run_id[:8])
                     self.dirty.set()
             except Exception:  # live job states are a nicety; the relays' results still arrive
@@ -382,7 +385,6 @@ class Monitor:
         servers = {"test": sources.read_server(cfg.test_url), "production": sources.read_server(cfg.prod_url)}
         for name, srv in servers.items():
             self.history.observe_server(name, srv["version"], now)
-        self.health_parts = {name: srv["components"] for name, srv in servers.items()}
 
         try:
             self.head = self.repo.head() or self.head
@@ -486,7 +488,10 @@ class ActionWorld:
         return self.m.maintainers.get((owner, repo))
 
     def run(self, run_id):
-        return next((r for r in self.m.board.running() if r["id"] == run_id), None)
+        return self.m.board.find(run_id, datetime.now().timestamp())
+
+    def retry_template(self, run_id):
+        return self.m.board.retry_template(run_id)
 
     def running_runs(self):
         return self.m.board.running()
@@ -519,12 +524,15 @@ def handler_for(monitor):
                 q = parse_qs(self.path.partition("?")[2])
                 steps = monitor.job_steps((q.get("run") or [None])[0], (q.get("job") or [None])[0])
                 self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
-            elif path == "/api/health":
-                self.send(200, json.dumps(monitor.health()).encode(), "application/json")
-            elif path == "/api/connection":
-                self.send(200, json.dumps(monitor.connection_series()).encode(), "application/json")
             elif path == "/api/connection/live":
                 self.send(200, json.dumps(monitor.connection_live()).encode(), "application/json")
+            elif path == "/api/actions/retry-template":
+                q = parse_qs(self.path.partition("?")[2])
+                try:
+                    self.send(200, json.dumps(monitor.actions.retry_template((q.get("run") or [None])[0])).encode(),
+                              "application/json")
+                except Refused as e:
+                    self.send(e.status, json.dumps(e.body()).encode(), "application/json")
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:
@@ -532,6 +540,8 @@ def handler_for(monitor):
 
         def do_POST(self):
             path = self.path.split("?")[0]
+            if path.startswith("/api/connection/recheck/"):
+                return self.recheck(path.removeprefix("/api/connection/recheck/"))
             try:
                 if not path.startswith("/api/actions/"):
                     raise Refused(404, "not_found", "Not found.")
@@ -541,8 +551,11 @@ def handler_for(monitor):
                 body = self.rfile.read(length) if length else b""
                 # The browser signs the URL it sees, so it is rebuilt from the Host it used.
                 url = f"http://{self.headers.get('Host', '')}{path}"
-                result = monitor.actions.handle(path.removeprefix("/api/actions/"),
-                                                self.headers.get("Authorization"), url, body)
+                if path == "/api/actions/retry":
+                    result = monitor.actions.retry(body)
+                else:
+                    result = monitor.actions.handle(path.removeprefix("/api/actions/"),
+                                                    self.headers.get("Authorization"), url, body)
                 self.send(202, json.dumps(result).encode(), "application/json")
             except Refused as e:
                 if e.status == 413:
@@ -552,6 +565,21 @@ def handler_for(monitor):
                 log.exception("action %s failed", path)
                 self.send(500, json.dumps({"error": "The monitor could not take the request.",
                                            "code": "internal", "details": None}).encode(), "application/json")
+
+        def recheck(self, what):
+            # Unsigned, like the live GET it forces; the gaps in Connection are what keep it cheap.
+            status = {"too_soon": 429, "busy": 409, "running": 409}
+            try:
+                body, code = monitor.connection_recheck(what), 200
+            except KeyError:
+                body, code = {"error": "Not found.", "code": "not_found", "details": None}, 404
+            except RecheckRefused as e:
+                body, code = {"error": e.message, "code": e.code,
+                              "details": {"retry_in": e.retry_in} if e.retry_in is not None else None}, status[e.code]
+            except Exception:  # a failed check answers 500; the monitor keeps running
+                log.exception("connection recheck %s failed", what)
+                body, code = {"error": "The monitor could not run the check.", "code": "internal", "details": None}, 500
+            self.send(code, json.dumps(body).encode(), "application/json")
 
         def stream(self):
             self.send_response(200)

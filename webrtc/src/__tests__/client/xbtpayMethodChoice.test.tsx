@@ -49,6 +49,7 @@ function answerWith(options: { xbtpay: boolean; static: boolean }) {
 async function openMethodChoice() {
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
 const generateBody = () => {
@@ -150,6 +151,7 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     answerWith({ xbtpay: true, static: true });
     renderModal({ embedded: false });
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Choose how to pay")).toBeInTheDocument();
   });
 });

@@ -30,18 +30,12 @@ jest.mock("../../components/Screening/screeningApi", () => ({
   uploadScreeningImage: () => Promise.resolve("key"),
   createScreeningSubmission: () => Promise.resolve({ id: 7, status: "pending" }),
 }));
-// The declaration form is covered by its own tests; here it only has to be complete.
-jest.mock("../../components/Screening/declarationForm", () => ({
-  ...jest.requireActual("../../components/Screening/declarationForm"),
-  missingRequiredFields: () => [],
-  hasClaimedGround: () => true,
-}));
-
-const PENDING = {
-  title: "Request sent",
-  message: expect.stringContaining("You'll get a notification with the answer."),
+const sent = (title: string) => ({
+  title,
+  steps: expect.arrayContaining(["You get a notification with the answer."]),
+  message: expect.stringContaining("Consultations"),
   notice: "Request sent.",
-};
+});
 
 function renderAt(path: string) {
   return render(
@@ -51,67 +45,38 @@ function renderAt(path: string) {
   );
 }
 
-describe("certificate screening on the phone", () => {
-  beforeAll(() => {
-    URL.createObjectURL = jest.fn(() => "blob:preview");
-    URL.revokeObjectURL = jest.fn();
+async function sendReason() {
+  fireEvent.change(await screen.findByLabelText(/Why are you asking for pro bono help/), {
+    target: { value: "I lost my job and cannot pay a lawyer." },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+}
+
+describe("pro bono request on the phone", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockCountry = "PH";
+    mockCountry = "JP";
   });
 
-  it("shows the chosen lawyer as a summary instead of the picker", async () => {
+  it("starts at the lawyer the client came from, not the picker", async () => {
+    mockCountry = "PH";
     renderAt("/app/screening/certificate-indigency");
     expect(await screen.findByText("Applying to")).toBeInTheDocument();
-    expect(screen.getAllByText("Atty. Reyes").length).toBeGreaterThan(0);
-    expect(screen.queryByLabelText("Assign to Lawyer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Which lawyer are you asking?")).not.toBeInTheDocument();
   });
 
-  it("leaves the back link and the title to the sheet around it", async () => {
+  it("after sending, opens the sheet's Done page", async () => {
     renderAt("/app/screening/certificate-indigency");
-    await screen.findByText("Applying to");
-    expect(screen.queryByRole("button", { name: "Back to Home" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Certificate of Indigency Screening")).not.toBeInTheDocument();
-  });
-
-  it("keeps the picker on the normal site", async () => {
-    renderAt("/screening/certificate-indigency");
-    expect((await screen.findAllByText("Assign to Lawyer")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("Applying to")).not.toBeInTheDocument();
-  });
-
-  it("after submitting, opens the Pending review sheet", async () => {
-    const { container } = renderAt("/app/screening/certificate-indigency");
-    await screen.findByText("Applying to");
-    const input = container.querySelector('input[type="file"][accept="image/png,image/jpeg"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File(["x"], "c.png", { type: "image/png" })] } });
-    fireEvent.submit(container.querySelector("form") as HTMLFormElement);
+    await sendReason();
     await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("booking-done"), { state: PENDING }),
+      expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("booking-done"), { state: sent("Request sent to Atty. Reyes") }),
     );
   });
 
-  it("does the same after a request from outside the Philippines", async () => {
-    mockCountry = "JP";
-    renderAt("/app/screening/certificate-indigency");
-    fireEvent.change(await screen.findByLabelText("Why are you asking for Pro Bono?"), {
-      target: { value: "I lost my job and cannot pay a lawyer." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
-    await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("booking-done"), { state: PENDING }),
-    );
-  });
-
-  it("on the normal site stays put after submitting", async () => {
-    mockCountry = "JP";
+  it("on the normal site shows the same screen in place", async () => {
     renderAt("/screening/certificate-indigency");
-    fireEvent.change(await screen.findByLabelText("Why are you asking for Pro Bono?"), {
-      target: { value: "I lost my job." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send request" })).toBeEnabled());
+    await sendReason();
+    expect(await screen.findByRole("button", { name: "Go to Consultations" })).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

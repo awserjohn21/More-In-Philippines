@@ -21,7 +21,7 @@ use crate::components::services::host_registry::{
     ingest_events, MaintainerInstance, MAX_PENDING_ROWS,
 };
 use crate::components::services::nostr_keys::maintainer_pubkey;
-use crate::components::services::nostr_org_directory::{registry_relays, ORG_DIRECTORY_KIND};
+use crate::components::services::org_relays::{registry_relays, ORG_DIRECTORY_KIND};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::host_org_directory::{
     OrgDirectoryDescriptor, RepublishHostOrgDirectoryResponse,

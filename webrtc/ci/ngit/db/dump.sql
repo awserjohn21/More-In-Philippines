@@ -7108,6 +7108,10 @@ ALTER TABLE public.refund_requests
                           'settled', 'cancelled',
                           'needs_client_destination', 'awaiting_original_confirmation'));
 
+-- Mirror of db/migrations/135_drop_host_org_directory_state.sql. Retired by 109: nothing reads
+-- or writes it.
+DROP TABLE IF EXISTS public.host_org_directory_state;
+
 -- Mirror of db/migrations/136_screening_form_downloaded_at.sql. When a lawyer first saves an
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.
