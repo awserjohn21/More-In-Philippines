@@ -1863,6 +1863,8 @@
               "    pm.test(\"H and J are booked, I was refused\", function () { pm.expect(h).to.not.eql(undefined); pm.expect(j).to.not.eql(undefined); pm.expect(i).to.eql(undefined); });",
               "    pm.test(\"H: seen payment, recorded as onchain_static, waiting for confirmation\", function () { pm.expect(h.payment_tier).to.eql(\"onchain_static\"); pm.expect(h.attorney_confirmed).to.eql(false); });",
               "    pm.test(\"J: confirmed payment, recorded as onchain_static, auto-confirmed\", function () { pm.expect(j.payment_tier).to.eql(\"onchain_static\"); pm.expect(j.attorney_confirmed).to.eql(true); });",
+              "    pm.collectionVariables.set(\"slotH\", String(h.id));",
+              "    pm.collectionVariables.set(\"slotJ\", String(j.id));",
               "})();"
             ]
           }
@@ -1882,6 +1884,1216 @@
           "path": [
             "db_api",
             "lawyer_bookings"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client cancels the confirmed static on-chain booking J",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/booking/{{slotJ}}/cancel",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "booking",
+            "{{slotJ}}",
+            "cancel"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the cancelled on-chain booking shows a refund waiting for a destination",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const j = pm.response.json().find(b => String(b.id) === pm.collectionVariables.get(\"slotJ\"));",
+              "    pm.test(\"J is cancelled with an on-chain refund that needs a destination\", function () {",
+              "        pm.expect(j.status).to.eql(\"cancelled\"); pm.expect(j.pending_refund.status).to.eql(\"needs_client_destination\");",
+              "        pm.expect(j.pending_refund.original_rail).to.eql(\"onchain\"); pm.expect(j.pending_refund.amount_sats).to.eql(797);",
+              "        pm.expect(j.pending_refund.refund_destination).to.eql(null); pm.expect(j.pending_refund.settled_at).to.eql(null); pm.expect(j.pending_refund.relayed).to.eql(true); });",
+              "    pm.collectionVariables.set(\"refundJ\", String(j.pending_refund.id));",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/my_client_bookings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "my_client_bookings"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - an empty refund destination is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });",
+              "    pm.test(\"coded INVALID_DESTINATION\", function () { pm.expect(pm.response.json().code).to.eql(\"INVALID_DESTINATION\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/destination",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "destination"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"destination\": \"   \"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "409 - the lawyer cannot mark a refund paid before the client gives a destination",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    const r = pm.response.json();",
+              "    pm.test(\"coded REFUND_NOT_PAYABLE naming the status\", function () { pm.expect(r.code).to.eql(\"REFUND_NOT_PAYABLE\"); pm.expect(r.details.status).to.eql(\"needs_client_destination\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/mark-paid",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "mark-paid"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the client gives a refund destination, saved as typed",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const r = pm.response.json();",
+              "    pm.test(\"pending, destination echoed back trimmed\", function () { pm.expect(r.status).to.eql(\"pending\"); pm.expect(r.refund_destination).to.eql(\"xbt1qfixturerefunddestination\"); pm.expect(r.settled_at).to.eql(null); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/destination",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "destination"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"destination\": \"  xbt1qfixturerefunddestination \"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - another client cannot give a destination for someone else's refund",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1hxl69wauylr4f5lvr65mfn8vrrh9ew9lsx653tcjlyvty24y8fss6jym98',",
+              "        user_id: 28,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 403\", function () { pm.response.to.have.status(403); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/destination",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "destination"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"destination\": \"xbt1qstolen\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the lawyer says the refund was sent, which closes it",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const r = pm.response.json();",
+              "    pm.test(\"settled with a time, on the hand-paid rail\", function () { pm.expect(r.status).to.eql(\"settled\"); pm.expect(r.settled_at).to.not.eql(null); pm.expect(r.relayed).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/mark-paid",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "mark-paid"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "409 - the destination is locked once the refund is sent",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    pm.test(\"coded REFUND_DESTINATION_LOCKED\", function () { pm.expect(pm.response.json().code).to.eql(\"REFUND_DESTINATION_LOCKED\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/destination",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "destination"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"destination\": \"xbt1qtoolate\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "409 - the lawyer cannot mark a sent refund again",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    const r = pm.response.json();",
+              "    pm.test(\"coded REFUND_NOT_PAYABLE, naming the settled status\", function () { pm.expect(r.code).to.eql(\"REFUND_NOT_PAYABLE\"); pm.expect(r.details.status).to.eql(\"settled\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundJ}}/mark-paid",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundJ}}",
+            "mark-paid"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the client sees the refund as sent",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const j = pm.response.json().find(b => String(b.id) === pm.collectionVariables.get(\"slotJ\"));",
+              "    pm.test(\"J's refund is settled and still shown, with what the client pasted\", function () {",
+              "        pm.expect(j.pending_refund.status).to.eql(\"settled\"); pm.expect(j.pending_refund.settled_at).to.not.eql(null);",
+              "        pm.expect(j.pending_refund.refund_destination).to.not.eql(null); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/my_client_bookings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "my_client_bookings"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the lawyer looks up the refund of a booking",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const r = pm.response.json();",
+              "    pm.test(\"it is refund J, hand-paid and settled\", function () { pm.expect(String(r.id)).to.eql(pm.collectionVariables.get(\"refundJ\")); pm.expect(r.relayed).to.eql(true); pm.expect(r.status).to.eql(\"settled\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refunds/for-booking/{{slotJ}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refunds",
+            "for-booking",
+            "{{slotJ}}"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - a booking with no refund has nothing to look up",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 404\", function () { pm.response.to.have.status(404); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refunds/for-booking/999999999",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refunds",
+            "for-booking",
+            "999999999"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - a settled refund is no longer owed",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"refund J is not in the owed list\", function () { pm.expect(pm.response.json().some(r => String(r.id) === pm.collectionVariables.get(\"refundJ\"))).to.eql(false); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refunds/owed/npub1bookingclient0027000000000000000000000000000000000000",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refunds",
+            "owed",
+            "npub1bookingclient0027000000000000000000000000000000000000"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client cancels the seen-but-unconfirmed static on-chain booking H",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed once the payment confirms\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/booking/{{slotH}}/cancel",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "booking",
+            "{{slotH}}",
+            "cancel"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the cancelled seen booking shows a refund waiting for the original payment",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const h = pm.response.json().find(b => String(b.id) === pm.collectionVariables.get(\"slotH\"));",
+              "    pm.test(\"H's refund waits for the payment to confirm\", function () { pm.expect(h.pending_refund.status).to.eql(\"awaiting_original_confirmation\"); pm.expect(h.pending_refund.amount_sats).to.eql(798); });",
+              "    pm.collectionVariables.set(\"refundH\", String(h.pending_refund.id));",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/my_client_bookings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "my_client_bookings"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the client may give the destination early while the payment confirms",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"still waiting, destination kept\", function () { const r = pm.response.json(); pm.expect(r.status).to.eql(\"awaiting_original_confirmation\"); pm.expect(r.refund_destination).to.eql(\"xbt1qearly\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundH}}/destination",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundH}}",
+            "destination"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"destination\": \"xbt1qearly\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "409 - a refund waiting for the original payment cannot be marked paid",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub15qlgehyy954nweswuqyfn8edaaknn5vryzd46h0xv35t78cz5rlq35u4je',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    pm.test(\"coded REFUND_NOT_PAYABLE\", function () { pm.expect(pm.response.json().code).to.eql(\"REFUND_NOT_PAYABLE\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/refund/{{refundH}}/mark-paid",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "refund",
+            "{{refundH}}",
+            "mark-paid"
           ]
         }
       },

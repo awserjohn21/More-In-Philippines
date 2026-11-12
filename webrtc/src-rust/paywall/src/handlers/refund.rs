@@ -10,6 +10,13 @@
 //! preimage self-report) — reusing `services::btcpay`/`services::nip57` rather than a
 //! parallel implementation.
 //!
+//! Only payments made through the old Lightning invoice flow are refunded here. A payment
+//! made on-chain or over XBTPay Lightning (`source_onchain_payment_id`) is refunded by hand:
+//! the client pastes a destination, the lawyer pays it and says it was sent in the main
+//! backend's `/db_api/refund/{id}/*` routes, so `mint` refuses those rows with REFUND_WRONG_RAIL and
+//! `check` just reports their stored status. A lawyer would report "Refund says wrong rail"
+//! when their modal still tries to mint for such a booking.
+//!
 //! Only the lawyer who owns the underlying booking may call these -- checked against
 //! `refund_requests.lawyer_id`, not just "any authenticated user".
 
@@ -36,7 +43,7 @@ async fn require_owning_lawyer(
         RefundRow,
         "SELECT id, slot_id, lawyer_id, client_id, destination_lnaddr, amount_sats, status,
                 refund_bolt11, refund_payment_hash, verify_url, verification_method,
-                nip57_zapper_pubkey
+                nip57_zapper_pubkey, source_onchain_payment_id
          FROM refund_requests WHERE id = $1",
         refund_id
     )
@@ -73,6 +80,21 @@ struct RefundRow {
     verify_url: Option<String>,
     verification_method: Option<String>,
     nip57_zapper_pubkey: Option<String>,
+    source_onchain_payment_id: Option<i32>,
+}
+
+impl RefundRow {
+    /// Refunded by hand through the main backend, never minted here.
+    fn is_relayed(&self) -> bool {
+        self.source_onchain_payment_id.is_some()
+    }
+}
+
+fn wrong_rail() -> HttpResponse {
+    HttpResponse::UnprocessableEntity().json(json!({
+        "error": "This refund is paid by hand; the lawyer marks it as sent instead of minting an invoice",
+        "code": "REFUND_WRONG_RAIL"
+    }))
 }
 
 /// Same inline QR render the booking-invoice flow uses (`handlers::invoice`), so the
@@ -130,6 +152,9 @@ pub async fn mint_refund(
 
     if row.status == "settled" {
         return HttpResponse::Ok().json(json!({"status": "settled"}));
+    }
+    if row.is_relayed() {
+        return wrong_rail();
     }
 
     if let Some(bolt11) = &row.refund_bolt11 {
@@ -261,8 +286,8 @@ pub async fn check_refund(
         Err(resp) => return resp,
     };
 
-    if row.status == "settled" {
-        return HttpResponse::Ok().json(json!({"status": "settled"}));
+    if row.status == "settled" || row.is_relayed() {
+        return HttpResponse::Ok().json(json!({"status": row.status}));
     }
 
     let settled = match row.verification_method.as_deref() {

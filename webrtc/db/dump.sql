@@ -7073,3 +7073,37 @@ CREATE TRIGGER trg_referrals_app_event_update
     AFTER UPDATE ON public.referrals
     FOR EACH ROW WHEN (OLD.* IS DISTINCT FROM NEW.*)
     EXECUTE FUNCTION public.trg_fn_activity_app_event('referring_lawyer_id', 'referred_to_lawyer_id');
+
+-- Mirror of db/migrations/134_refund_mark_paid.sql. Refunds for on-chain and XBTPay Lightning
+-- payments: the client pastes a destination, the lawyer pays it and says it was sent, which
+-- closes the refund. MoreInLaw never checks the chain for these refunds.
+ALTER TABLE public.btcpay_onchain_payments
+    ADD COLUMN IF NOT EXISTS paid_via TEXT;
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_paid_via_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_paid_via_check
+        CHECK (paid_via IS NULL OR paid_via IN ('onchain', 'lightning'));
+
+-- Static-address requests (the watcher's rows) are on-chain by construction.
+UPDATE public.btcpay_onchain_payments
+   SET paid_via = 'onchain'
+ WHERE watch_status IS NOT NULL AND paid_via IS NULL;
+
+-- Exactly what the client pasted: an XBT address or a Lightning invoice. Not parsed.
+ALTER TABLE public.refund_requests
+    ADD COLUMN IF NOT EXISTS refund_destination TEXT;
+
+-- needs_client_destination -> pending (destination given, lawyer told) -> settled (the lawyer
+-- said it was sent). awaiting_original_confirmation: the original static payment was seen but not
+-- yet confirmed when the booking was cancelled; it becomes needs_client_destination or pending when
+-- the payment confirms, or cancelled when the payment request expires. The old five values stay for
+-- the LNURL rail.
+ALTER TABLE public.refund_requests
+    DROP CONSTRAINT IF EXISTS rr_status_check;
+ALTER TABLE public.refund_requests
+    ADD CONSTRAINT rr_status_check
+        CHECK (status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
+                          'settled', 'cancelled',
+                          'needs_client_destination', 'awaiting_original_confirmation'));

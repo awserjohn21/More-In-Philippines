@@ -20,7 +20,7 @@ const booking = {
 };
 
 describe("booking request inside the app's sheet", () => {
-  it("lists the times as rows and warns in a panel with no stripe or emoji", async () => {
+  it("shows the booking as a plain card and warns in a panel with no stripe or emoji", async () => {
     (api.get as jest.Mock).mockImplementation((url: string) =>
       Promise.resolve({ data: url.includes("lawyer_bookings") ? booking : { user: { id: 1 } } }));
     const { container } = render(
@@ -29,8 +29,8 @@ describe("booking request inside the app's sheet", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("Self-reported payment — verify before confirming")).toBeInTheDocument();
-    expect(screen.getByText("From")).toBeInTheDocument();
-    expect(screen.getByText("Unpaid wages")).toBeInTheDocument();
+    expect(screen.getByText("Consultation")).toBeInTheDocument();
+    expect(screen.getByText(/Unpaid wages/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Back to Dashboard/ })).not.toBeInTheDocument();
     expect(container.querySelector(".accent-edge")).toBeNull();
   });

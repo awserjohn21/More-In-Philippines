@@ -413,6 +413,68 @@ describe("Clients tab: a paged client list beside one client's file", () => {
     expect(screen.queryByRole("button", { name: /npub1jua…tail1/ })).not.toBeInTheDocument();
   });
 
+  describe("opened from a booking's Open file link (?matter=)", () => {
+    const PEDRO = { ...MARIA, id: 300, client_id: 9, client_npub: "npub1pedro", awaiting_confirmation: 0 };
+    const renderLinked = (matter: string) =>
+      render(<MemoryRouter initialEntries={[`/admin/clients?matter=${matter}`]}><ClientsPage /></MemoryRouter>);
+    const wireLinked = (found: unknown[]) =>
+      wireApi({
+        matters: (params) =>
+          Promise.resolve({ data: params.id !== undefined ? found : page([MARIA, JUAN]) }),
+        bookings: { 100: MARIA_BOOKINGS, 200: JUAN_BOOKINGS, 300: [] },
+      });
+    beforeEach(() => {
+      const names: Record<string, string> = { npub1maria: "Maria Santos", npub1pedro: "Pedro Cruz" };
+      mockedMany.mockImplementation((hexes: string[]) =>
+        Promise.resolve(new Map(hexes.filter((h) => names[h]).map((h) => [h, { display_name: names[h] }]))),
+      );
+    });
+
+    it("opens that client's file even when it is not on the first page", async () => {
+      wireLinked([PEDRO]);
+      renderLinked("300");
+
+      expect(await within(await clientFile()).findByText("Pedro Cruz")).toBeInTheDocument();
+      expect(mockedApi.get).toHaveBeenCalledWith("/api/matters", { params: { id: "300" } });
+      await waitFor(() => expect(mattersCalls().length).toBeGreaterThan(1));
+      expect(within(screen.getByRole("article", { name: "Client file" })).getByText("Pedro Cruz")).toBeInTheDocument();
+    });
+
+    it("falls back to the first client when the matter is unknown or not theirs", async () => {
+      wireLinked([]);
+      renderLinked("999");
+
+      expect(await within(await clientFile()).findByText("Maria Santos")).toBeInTheDocument();
+    });
+
+    it("falls back to the first client when the link is not a number", async () => {
+      wireLinked([]);
+      renderLinked("abc");
+
+      expect(await within(await clientFile()).findByText("Maria Santos")).toBeInTheDocument();
+      expect(mockedApi.get).not.toHaveBeenCalledWith("/api/matters", { params: { id: "abc" } });
+    });
+
+    it("moves to another client when one is picked", async () => {
+      wireLinked([PEDRO]);
+      renderLinked("300");
+      await within(await clientFile()).findByText("Pedro Cruz");
+
+      fireEvent.click(screen.getByRole("button", { name: /npub1jua…tail1/ }));
+
+      await waitFor(() => expect(within(screen.getByRole("article", { name: "Client file" })).queryByText("Pedro Cruz")).not.toBeInTheDocument());
+    });
+
+    it("on a phone, opens the file straight away instead of the list", async () => {
+      setPhone(true);
+      wireLinked([PEDRO]);
+      renderLinked("300");
+
+      expect(await within(await clientFile()).findByText("Pedro Cruz")).toBeInTheDocument();
+      setPhone(false);
+    });
+  });
+
   describe("on a phone", () => {
     beforeEach(() => setPhone(true));
     afterEach(() => setPhone(false));
