@@ -15,6 +15,9 @@ pub struct ListMattersQuery {
     pub offset: Option<String>,
     /// `all`, `verify` (a booking is waiting on the lawyer) or `booked` (a session is ahead).
     pub filter: Option<String>,
+    /// One matter by id, so a link to a client's file opens it even when it is not on the first
+    /// page. Still scoped to the caller's own caseload.
+    pub id: Option<String>,
 }
 
 /// How many matters fall under each Clients-tab filter, across every page.

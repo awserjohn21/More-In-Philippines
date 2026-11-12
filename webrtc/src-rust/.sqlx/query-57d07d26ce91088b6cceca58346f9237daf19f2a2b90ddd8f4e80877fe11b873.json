@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.client_id, cu.npub AS \"client_npub?\", m.lawyer_id, m.title,\n                  m.description, m.status, m.created_at, m.updated_at, m.closed_at,\n                  COALESCE(s.consultations, 0) AS \"consultations!\",\n                  s.last_consultation AS \"last_consultation?\",\n                  s.next_consultation AS \"next_consultation?\",\n                  COALESCE(s.awaiting_confirmation, 0) AS \"awaiting_confirmation!\"\n             FROM matters m\n             LEFT JOIN users cu ON cu.id = m.client_id\n             LEFT JOIN LATERAL (\n                   SELECT COUNT(*) AS consultations,\n                          MAX(ls.end_time)   FILTER (WHERE ls.end_time <= NOW()) AS last_consultation,\n                          MIN(ls.start_time) FILTER (WHERE ls.start_time > NOW()) AS next_consultation,\n                          COUNT(*) FILTER (WHERE ls.attorney_confirmed = false) AS awaiting_confirmation\n                     FROM lawyer_time_slots ls\n                    WHERE ls.matter_id = m.id\n                      AND ls.lawyer_id = m.lawyer_id\n                      AND ls.status = 'booked'\n                  ) s ON true\n            WHERE m.lawyer_id = $1\n              AND ($2::text IS NULL OR m.status = $2)\n            ORDER BY m.created_at DESC, m.id DESC",
+  "query": "SELECT m.id, m.client_id, cu.npub AS \"client_npub?\", m.lawyer_id, m.title,\n                  m.description, m.status, m.created_at, m.updated_at, m.closed_at,\n                  COALESCE(s.consultations, 0) AS \"consultations!\",\n                  s.last_consultation AS \"last_consultation?\",\n                  s.next_consultation AS \"next_consultation?\",\n                  COALESCE(s.awaiting_confirmation, 0) AS \"awaiting_confirmation!\"\n             FROM matters m\n             LEFT JOIN users cu ON cu.id = m.client_id\n             LEFT JOIN LATERAL (\n                   SELECT COUNT(*) AS consultations,\n                          MAX(ls.end_time)   FILTER (WHERE ls.end_time <= NOW()) AS last_consultation,\n                          MIN(ls.start_time) FILTER (WHERE ls.start_time > NOW()) AS next_consultation,\n                          COUNT(*) FILTER (WHERE ls.attorney_confirmed = false) AS awaiting_confirmation\n                     FROM lawyer_time_slots ls\n                    WHERE ls.matter_id = m.id\n                      AND ls.lawyer_id = m.lawyer_id\n                      AND ls.status = 'booked'\n                  ) s ON true\n            WHERE m.lawyer_id = $1\n              AND ($2::text IS NULL OR m.status = $2)\n              AND ($3::bigint IS NULL OR m.id = $3)\n            ORDER BY m.created_at DESC, m.id DESC",
   "describe": {
     "columns": [
       {
@@ -77,7 +77,8 @@
     "parameters": {
       "Left": [
         "Int4",
-        "Text"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -97,5 +98,5 @@
       null
     ]
   },
-  "hash": "f15124d5d6ab04e8fbdf137a2ddfb3d325f662a324248c9e6a62feecf592e45c"
+  "hash": "57d07d26ce91088b6cceca58346f9237daf19f2a2b90ddd8f4e80877fe11b873"
 }
