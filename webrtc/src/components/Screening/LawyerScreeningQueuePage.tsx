@@ -490,7 +490,14 @@ export default function LawyerScreeningQueuePage() {
 
       setCodeShortage(null);
       if (status === "approved") void checkFreeCode();
-      showAlert(`Request ${status} successfully.`, "success");
+      const label = applicantLabel(row, namesByNpub);
+      const client = label === "—" ? "The client" : label;
+      showAlert(
+        status === "approved"
+          ? `Approved. ${client} gets a notification and a pro bono code to book with.`
+          : `Declined. ${client} gets a notification with your note.`,
+        "success",
+      );
     } catch (err) {
       const message = extractApiError(err);
 
