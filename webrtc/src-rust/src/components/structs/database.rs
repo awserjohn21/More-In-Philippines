@@ -440,6 +440,14 @@ pub struct PendingRefundPreview {
     pub status: String,
     pub amount_sats: i64,
     pub original_rail: String,
+    /// What the client pasted for a hand-paid refund (migration 134). NULL on the LNURL rail
+    /// and until the client gives it.
+    pub refund_destination: Option<String>,
+    /// When the refund was closed: the lawyer said it was sent, or the LNURL rail verified it.
+    pub settled_at: Option<DateTime<Utc>>,
+    /// True when the lawyer pays by hand and says so (on-chain and XBTPay Lightning payments);
+    /// false for the old Lightning rail. The client's progress steps apply only when true.
+    pub relayed: bool,
 }
 
 /// One open refund the lawyer owes a given client, for the refund modal in their chat
@@ -453,9 +461,16 @@ pub struct OwedRefund {
     pub slot_id: i64,
     pub amount_sats: i64,
     pub status: String,
+    pub original_rail: String,
     pub destination_lnaddr: Option<String>,
     pub verification_method: Option<String>,
     pub refund_bolt11: Option<String>,
+    /// Hand-paid refunds (migration 134): the pasted destination the lawyer pays. NULL on the
+    /// LNURL rail and until the client gives it.
+    pub refund_destination: Option<String>,
+    /// True when the lawyer pays by hand and marks it sent through `/db_api/refund/{id}/mark-paid`;
+    /// false when it goes through the paywall's minted invoice.
+    pub relayed: bool,
     pub start_time: Option<DateTime<Utc>>,
 }
 

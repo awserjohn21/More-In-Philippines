@@ -1202,6 +1202,8 @@ pub async fn create_btcpay_onchain_payment(
     Ok(result.get("id"))
 }
 
+// One argument per column written; a struct for a single call site would only move the list.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_btcpay_onchain_received(
     db: &Pool<Postgres>,
     payment_id: i32,
@@ -1210,6 +1212,7 @@ pub async fn update_btcpay_onchain_received(
     platform_fee_sats: i64,
     lawyer_amount_sats: i64,
     is_settled: bool,
+    paid_via: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
@@ -1221,7 +1224,9 @@ pub async fn update_btcpay_onchain_received(
             -- Never downgrade a settled payment: a transient "not settled yet"
             -- read from BTCPay must not flip an already-paid row back to FALSE.
             paid = (paid OR $5),
-            paid_at = CASE WHEN $5 = TRUE AND paid_at IS NULL THEN CURRENT_TIMESTAMP ELSE paid_at END
+            paid_at = CASE WHEN $5 = TRUE AND paid_at IS NULL THEN CURRENT_TIMESTAMP ELSE paid_at END,
+            -- Kept once known: a refund asks the client for an address or an invoice by it.
+            paid_via = COALESCE($7, paid_via)
         WHERE id = $6
         "#
     )
@@ -1231,6 +1236,7 @@ pub async fn update_btcpay_onchain_received(
     .bind(lawyer_amount_sats)
     .bind(is_settled)
     .bind(payment_id)
+    .bind(paid_via)
     .execute(db)
     .await?;
 

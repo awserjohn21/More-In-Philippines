@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT amount_received_sats, paid, paid_via, watch_status\n             FROM btcpay_onchain_payments WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amount_received_sats",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "paid",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "paid_via",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "watch_status",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8c8e2630f6452e5400813952df72b637ee18fbebf61eb89b5a5b17d4c243a0b5"
+}

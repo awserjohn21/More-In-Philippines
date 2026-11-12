@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-11, after `db/migrations/134_drop_host_org_directory_state.sql`.
+2026-11-12, after `db/migrations/135_drop_host_org_directory_state.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -31,7 +31,7 @@ set means maintainer instance (`MaintainerInstance` in `main.rs`).
 | `host_organizations` | The registry of organizations MoreInLaw vouches for. Its worker and `/api/host/registry/*` run only on the maintainer instance. | Left out with its code; migration 109 is an empty file there. |
 | `app_download_links` | The cap on signed links to the Android APK in MoreInLaw's own R2 bucket (`GET /api/app/android`). | Left out with its route; migration 119 is an empty file there. |
 
-`host_org_directory_state`, retired by 109, was dropped everywhere by migration 134.
+`host_org_directory_state`, retired by 109, was dropped everywhere by migration 135.
 
 Everything else is per-instance and goes to every organization, `host_branding` included. That
 includes `federation_orgs`, `federation_state`, `org_verifications` and `peer_verification_lists`
@@ -555,7 +555,7 @@ kind-30000 group roster (which accounts this Host vouches for).
 
 > Note: it holds no event *content*; the roster comes from the accounts table. Only what was last
 > published, and when, is stored, so a republish can tell whether it would be a no-op. Its old
-> twin `host_org_directory_state` was dropped by migration 134: since 109 the maintainer instance
+> twin `host_org_directory_state` was dropped by migration 135: since 109 the maintainer instance
 > records each organization's directory entry in `host_organizations`.
 
 ## **`service_status_samples`** — one health probe result per component, backing the public status page.
@@ -894,6 +894,12 @@ snapshot, not a live join, since `invoices` rows are hard-deleted on expiry. Man
 payment tiers (`payment_proof_key` set, or `lud16_manual_confirm`/`external_zap_only`)
 intentionally get no row here — there is no automated verification for that rail.
 
+Two refund models share the table. An old Lightning payment (`source_invoice_id`) is refunded
+through the lawyer's LNURL mint and verified (`refund_bolt11`, `verification_method`, LUD-21 /
+NIP-57 / preimage). An on-chain or XBTPay Lightning payment (`source_onchain_payment_id`) is
+relayed, not verified: the client pastes `refund_destination`, the lawyer pays it and says it
+was sent, and that sets `settled` and `settled_at` (migration 134).
+
 | Column | Type | Nullable | Default |
 |---|---|---|---|
 | id | bigint | NOT NULL | |
@@ -916,9 +922,11 @@ intentionally get no row here — there is no automated verification for that ra
 | created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 | updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 | nip57_zapper_pubkey | text | | |
+| refund_destination | text | | |
 
 - PRIMARY KEY (id)
-- CHECK: status IN ('needs_client_lightning_address','pending','awaiting_payment','settled','cancelled')
+- CHECK `rr_status_check`: status IN ('needs_client_lightning_address','pending','awaiting_payment',
+  'settled','cancelled','needs_client_destination','awaiting_original_confirmation')
 - CHECK: original_rail IN ('lightning','onchain')
 - CHECK: cancelled_by IN ('client','lawyer')
 - UNIQUE partial INDEX `ux_rr_one_open_per_slot` ON (slot_id) WHERE status <> 'cancelled'
@@ -1343,12 +1351,14 @@ a fact about any individual invoice.
 | created_height | integer | | |
 | slot_id | bigint | | |
 | watch_status | text | | |
+| paid_via | text | | |
 
 - PRIMARY KEY (id)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
   'confirmed', 'expired', 'cancelled')
+- CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning')
 - CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
   expected_amount_sats and created_height, and forwarded = TRUE
 - UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
@@ -1360,7 +1370,9 @@ a fact about any individual invoice.
 > address by its exact expected_amount_sats, so open requests to one address never share an
 > amount, and one output can fund only one request. forwarded = TRUE keeps the custodial
 > forwarder from paying them out, since the money already went to the lawyer. Migration 127
-> adds 'cancelled': a client releasing their hold frees the amount at once.
+> adds 'cancelled': a client releasing their hold frees the amount at once. Migration 134 adds
+> paid_via, which rail actually paid an XBTPay invoice that offered both (static rows are
+> 'onchain'), so a refund knows whether to ask the client for an address or an invoice.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.
