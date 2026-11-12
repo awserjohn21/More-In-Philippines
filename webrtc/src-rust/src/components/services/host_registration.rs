@@ -475,7 +475,7 @@ mod tests {
             "https://main-org.example?x=1",
             "https://main-org.example#frag",
             "https://user:pw@main-org.example",
-            "https://main-org.miphilippines.net",
+            "https://Main-Org.example",
             "https://main-org.example:443",
             "main-org.example",
             "",

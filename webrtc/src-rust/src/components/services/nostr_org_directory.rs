@@ -171,10 +171,7 @@ mod tests {
         assert_eq!(tag_values(&ev, "d"), vec!["main-org"]);
         assert_eq!(tag_values(&ev, "p"), vec![operator.public_key().to_hex()]);
         assert_eq!(tag_values(&ev, "name"), vec!["main-org"]);
-        assert_eq!(
-            tag_values(&ev, "url"),
-            vec!["https://main-org.example"]
-        );
+        assert_eq!(tag_values(&ev, "url"), vec!["https://main-org.example"]);
         assert_eq!(
             tag_values(&ev, "api"),
             vec!["https://main-org.example/backend"]
@@ -190,10 +187,7 @@ mod tests {
         let mut o = org(&operator);
         o.api_url = Some("https://api.main-org.example".into());
         let ev = build_directory_event(&maintainer, &o, EntryStatus::Listed).unwrap();
-        assert_eq!(
-            tag_values(&ev, "api"),
-            vec!["https://api.main-org.example"]
-        );
+        assert_eq!(tag_values(&ev, "api"), vec!["https://api.main-org.example"]);
     }
 
     #[test]

@@ -68,8 +68,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(named.name.as_deref(), Some("main-org"));
-        let blank =
-            identity_from(Some("main-org".into()), Some("  ".into()), Some(&keys)).unwrap();
+        let blank = identity_from(Some("main-org".into()), Some("  ".into()), Some(&keys)).unwrap();
         assert_eq!(blank.name, None);
     }
 

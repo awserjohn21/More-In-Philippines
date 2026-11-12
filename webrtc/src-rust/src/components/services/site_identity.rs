@@ -223,12 +223,7 @@ mod tests {
         for ip in refused {
             assert!(!is_public_ip(ip.parse().unwrap()), "{ip} must be refused");
         }
-        for ip in [
-            "8.8.8.8",
-            "203.0.113.10",
-            "172.32.0.1",
-            "2606:4700:4700::1111",
-        ] {
+        for ip in ["8.8.8.8", "9.9.9.9", "172.32.0.1", "2606:4700:4700::1111"] {
             assert!(is_public_ip(ip.parse().unwrap()), "{ip} must be allowed");
         }
     }
