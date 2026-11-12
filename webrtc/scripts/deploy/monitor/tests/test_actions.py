@@ -15,6 +15,8 @@ ME = "a" * 64
 STRANGER = "b" * 64
 RUN = "1" * 64
 OTHER_RUN = "2" * 64
+FAILED_RUN = "3" * 64
+TEMPLATE = {"kind": 9840, "content": "", "tags": [["p", "f" * 64], ["c", "c" * 40], ["w", "ci.yml", "d" * 64]]}
 SHA = "c" * 40
 
 
@@ -80,7 +82,8 @@ class FakeWorld:
     def __init__(self):
         self.maint = {"MoreInLaw-Online": {ME}, "MoreInLaw-Offline": {STRANGER}}
         self.runs = {RUN: {"repo": "MoreInLaw-Online", "state": "running"},
-                     OTHER_RUN: {"repo": "MoreInLaw-Offline", "state": "running"}}
+                     OTHER_RUN: {"repo": "MoreInLaw-Offline", "state": "running"},
+                     FAILED_RUN: {"repo": "MoreInLaw-Online", "state": "failure"}}
         self.commits = {SHA}
 
     def maintainers(self, repo):
@@ -91,6 +94,9 @@ class FakeWorld:
 
     def running_runs(self):
         return [{"id": i, **r} for i, r in self.runs.items() if r["state"] == "running"]
+
+    def retry_template(self, run_id):
+        return TEMPLATE if run_id == FAILED_RUN else None
 
     def has_commit(self, sha):
         return sha in self.commits
@@ -106,7 +112,13 @@ class ActionsTest(unittest.TestCase):
         (self.spool / "ci").mkdir()
         (self.spool / "deploy").mkdir()
         self.world = FakeWorld()
-        self.actions = Actions(self.spool, self.world, "MoreInLaw-Online", verify=good_sig, now=lambda: NOW)
+        self.published = []
+        self.actions = Actions(self.spool, self.world, "MoreInLaw-Online", verify=good_sig, now=lambda: NOW,
+                               publish=self.publish)
+
+    def publish(self, event):
+        self.published.append(event)
+        return 2
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -147,10 +159,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual((e.status, e.code), (403, "not_maintainer"))
         self.assertEqual(self.requests("ci"), [])
 
-    def test_a_run_that_is_not_running_is_refused(self):
-        self.world.runs[RUN]["state"] = "queued"
-        self.assertEqual(self.refused("cancel", {"run": RUN}).status, 409)
+    def test_a_finished_or_unknown_run_is_refused(self):
+        self.world.runs[RUN]["state"] = "failure"
+        self.assertEqual(self.refused("cancel", {"run": RUN}).code, "not_running")
         self.assertEqual(self.refused("cancel", {"run": "9" * 64}, eid="e2").status, 409)
+
+    def test_a_queued_run_can_be_cancelled_and_waits_until_it_starts(self):
+        self.world.runs[RUN]["state"] = "queued"
+        self.assertEqual(self.call("cancel", {"run": RUN}), {"runs": [RUN], "skipped": 0})
+        self.assertEqual(self.actions.waiting({}.get), [RUN])
+        # Still queued: the run is unfinished, so the cancel is kept, not forgotten.
+        self.assertEqual(self.resend({}), [])
+        self.actions.now = lambda: NOW + 600
+        self.assertEqual(self.resend({RUN: NOW + 590}), [RUN])
+        self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
 
     def test_a_malformed_run_id_is_refused(self):
         e = self.refused("cancel", {"run": "1; rm -rf /"})
@@ -244,6 +266,65 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.resend({RUN: NOW + 5}), [])
         self.assertEqual(self.actions.waiting({}.get), [])
         self.assertEqual(self.actions.cancelled(), {RUN: "dev3 deployed"})
+
+
+def trigger(pubkey=ME, created_at=NOW, kind=9840, tags=None, sig="good", eid="f1"):
+    return {"id": eid, "pubkey": pubkey, "created_at": created_at, "kind": kind,
+            "tags": TEMPLATE["tags"] if tags is None else tags, "content": "", "sig": sig}
+
+
+class Retry(ActionsTest):
+    def retry(self, run=FAILED_RUN, **kw):
+        return self.actions.retry(json.dumps({"run": run, "event": trigger(**kw)}).encode())
+
+    def refused_retry(self, **kw):
+        with self.assertRaises(Refused) as cm:
+            self.retry(**kw)
+        return cm.exception
+
+    def test_a_maintainers_signed_trigger_is_published_as_signed(self):
+        self.assertEqual(self.retry(), {"run": FAILED_RUN, "trigger": "f1", "relays": 2})
+        self.assertEqual(self.published, [trigger()])
+
+    def test_the_template_is_the_runs_trigger_unsigned(self):
+        self.assertEqual(self.actions.retry_template(FAILED_RUN), TEMPLATE)
+        with self.assertRaises(Refused) as cm:
+            self.actions.retry_template(RUN)
+        self.assertEqual((cm.exception.status, cm.exception.code), (409, "not_retryable"))
+
+    def test_a_run_that_did_not_fail_is_refused(self):
+        e = self.refused_retry(run=RUN)
+        self.assertEqual((e.status, e.code), (409, "not_retryable"))
+
+    def test_someone_who_does_not_maintain_the_repository_is_refused(self):
+        e = self.refused_retry(pubkey=STRANGER)
+        self.assertEqual((e.status, e.code), (403, "not_maintainer"))
+        self.assertEqual(self.published, [])
+
+    def test_a_trigger_for_anything_else_is_refused(self):
+        self.assertEqual(self.refused_retry(kind=1).code, "bad_trigger")
+        self.assertEqual(self.refused_retry(tags=[["p", "f" * 64], ["c", "e" * 40]]).code, "bad_trigger")
+
+    def test_an_old_or_badly_signed_trigger_is_refused(self):
+        self.assertEqual(self.refused_retry(created_at=NOW - 61).code, "auth_expired")
+        self.assertEqual(self.refused_retry(sig="bad").code, "auth_bad_signature")
+        self.assertEqual(self.published, [])
+
+    def test_a_run_is_retried_once_in_ten_minutes(self):
+        self.retry()
+        e = self.refused_retry(eid="f2")
+        self.assertEqual((e.status, e.code), (409, "already_retried"))
+        self.actions.now = lambda: NOW + 601
+        self.retry(eid="f3", created_at=NOW + 600)
+        self.assertEqual(len(self.published), 2)
+
+    def test_no_relay_taking_it_is_a_502_and_the_run_can_be_retried_again(self):
+        self.actions.publish = lambda event: 0
+        e = self.refused_retry()
+        self.assertEqual((e.status, e.code), (502, "not_published"))
+        self.actions.publish = self.publish
+        self.retry(eid="f2")
+        self.assertEqual(len(self.published), 1)
 
 
 if __name__ == "__main__":

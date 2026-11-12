@@ -21,6 +21,9 @@ import time
 from pathlib import Path
 
 KIND_HTTP_AUTH = 27235
+KIND_TRIGGER = 9840
+# Two maintainers pressing Retry on the same red run would queue it twice.
+RETRY_GAP_SECS = 10 * 60
 MAX_AGE_SECS = 60
 MAX_BODY = 4096
 RUN_ID = re.compile(r"^[0-9a-f]{64}$")
@@ -66,16 +69,33 @@ def check_auth(header, method, url, body, now, verify):
     return event
 
 
+def nak_publish(relays):
+    def publish(event):
+        """How many relays took the event. nak signs an event whose signature fails with a key of
+        its own, so the event it printed must be the one it was given, or nothing counts."""
+        p = subprocess.run(["nak", "event", *relays], input=json.dumps(event), capture_output=True, text=True, timeout=30)
+        try:
+            sent = json.loads(p.stdout.splitlines()[0])
+        except (ValueError, IndexError):
+            return 0
+        if sent.get("id") != event.get("id"):
+            return 0
+        return (p.stdout + p.stderr).count("... success")
+    return publish
+
+
 class Actions:
     """`world` answers what the monitor knows: maintainers(repo), run(id), running_runs(),
-    has_commit(sha), name(pubkey)."""
+    has_commit(sha), name(pubkey), retry_template(run_id)."""
 
-    def __init__(self, spool, world, online_repo, verify=nak_verify, now=time.time):
+    def __init__(self, spool, world, online_repo, verify=nak_verify, now=time.time, publish=None):
         self.spool = Path(spool)
         self.world = world
         self.online_repo = online_repo
         self.verify = verify
         self.now = now
+        self.publish = publish
+        self._retried = {}
         self.lock = threading.Lock()
         self.seen = {}
         # run id -> who pressed Cancel, since ngit-ci shows a cancelled run only as failed.
@@ -96,11 +116,11 @@ class Actions:
         with self.lock:
             return [run_id for run_id in self._pending if started(run_id) is None]
 
-    def resend_cancels(self, running, started):
+    def resend_cancels(self, unfinished, started):
         """Sends a pending cancel again for each act started since it was sent; the run ids sent."""
         sent = []
         with self.lock:
-            self._pending = {r: p for r, p in self._pending.items() if r in running}
+            self._pending = {r: p for r, p in self._pending.items() if r in unfinished}
             for run_id, p in self._pending.items():
                 s = started(run_id)
                 if s is None or s < p["sent_at"] or s == p["act"]:
@@ -125,6 +145,54 @@ class Actions:
             raise Refused(400, "bad_request", "The request body is not a JSON object.")
         self._once(event)
         return handlers[name](event, payload)
+
+    def retry_template(self, run_id):
+        template = self.world.retry_template(run_id) if isinstance(run_id, str) and RUN_ID.match(run_id) else None
+        if not template:
+            raise Refused(409, "not_retryable", "Only a finished run that did not pass can be retried.")
+        return template
+
+    def retry(self, body):
+        """Publishes a maintainer's signed Manual Trigger for a failed run.
+
+        The trigger itself is the signature, so no NIP-98 event rides along; it is held to the
+        same minute and single use, and must be exactly the run's template, so a signature for
+        one run cannot start another. The coordinator checks the signer again on its side.
+        """
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            raise Refused(400, "bad_request", "The request body is not JSON.") from None
+        if not isinstance(payload, dict) or not isinstance(payload.get("event"), dict):
+            raise Refused(400, "bad_request", "Send the run and its signed trigger.")
+        run_id, event = payload.get("run"), payload["event"]
+        template = self.retry_template(run_id)
+        if (event.get("kind") != KIND_TRIGGER or event.get("tags") != template["tags"]
+                or event.get("content") != template["content"]):
+            raise Refused(400, "bad_trigger", "The signed trigger does not match that run.")
+        created = event.get("created_at")
+        if not isinstance(created, int) or abs(int(self.now()) - created) > MAX_AGE_SECS:
+            raise Refused(401, "auth_expired", "The signature is more than a minute old; check this computer's clock.")
+        if not EVENT_ID.match(str(event.get("id") or "")) or not isinstance(event.get("pubkey"), str):
+            raise Refused(401, "auth_malformed", "The signature could not be read.")
+        if not self.verify(event):
+            raise Refused(401, "auth_bad_signature", "The signature does not match.")
+        run = self.world.run(run_id)
+        if not run or not self._maintains(event["pubkey"], run["repo"]):
+            raise Refused(403, "not_maintainer", f"Only a maintainer of {run['repo'] if run else 'its repository'} can retry its runs.")
+        with self.lock:
+            last = self._retried.get(run_id)
+            if last is not None and self.now() - last < RETRY_GAP_SECS:
+                raise Refused(409, "already_retried", "This run was retried in the last 10 minutes; its new run is on the way.")
+        self._once(event)
+        if not self.publish:
+            raise Refused(503, "actions_off", "The monitor has no relays to publish to.")
+        relays = self.publish(event)
+        if not relays:
+            raise Refused(502, "not_published", "No relay took the trigger; try again.")
+        with self.lock:
+            self._retried[run_id] = self.now()
+        return {"run": run_id, "trigger": event["id"], "relays": relays}
 
     def _once(self, event):
         with self.lock:
@@ -167,8 +235,9 @@ class Actions:
         if not isinstance(run_id, str) or not RUN_ID.match(run_id):
             raise Refused(400, "bad_request", "A run id is 64 hex characters.")
         run = self.world.run(run_id)
-        if not run or run.get("state") != "running":
-            raise Refused(409, "not_running", "That run is not running any more.")
+        # A queued run has no act to stop yet; its cancel waits in _pending and is sent when act starts.
+        if not run or run.get("state") not in ("running", "queued"):
+            raise Refused(409, "not_running", "That run has already finished.")
         if not self._maintains(event["pubkey"], run["repo"]):
             raise Refused(403, "not_maintainer", f"Only a maintainer of {run['repo']} can cancel its runs.")
         self._write("ci", event, {"action": "cancel", "runs": [run_id]})

@@ -216,8 +216,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `133` | dev6 | `133_live_app_events.sql` — function `notify_app_event` and `AFTER` row triggers on `lawyer_time_slots`, `booking_reschedule_requests`, `refund_requests`, `notifications`, `probono_requests`, `screening_submissions` and `referrals` that `pg_notify('app_events', …)` naming the affected users; the backend forwards them over SSE (`GET /api/events`) so booking screens and bells update live. Additive only. |
 
 | `134` | dev7 | `134_refund_mark_paid.sql` — `btcpay_onchain_payments.paid_via` (`onchain`/`lightning`, backfilled `onchain` for watched rows); `refund_requests.refund_destination` (what the client pasted, unparsed); `rr_status_check` gains `needs_client_destination`, `awaiting_original_confirmation` (full list rewritten). The lawyer pays the refund and says it was sent, which settles it; the app does not verify these refunds. Additive only. |
+| `135` | dev3 | `135_drop_host_org_directory_state.sql` — drops `host_org_directory_state` (070), retired by 109: nothing reads or writes it. Its seed row leaves `make-schema.py` and `make-prod-schema.sh`. |
 
-Next free number: **135**.
+Next free number: **136**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

@@ -5,11 +5,11 @@ WebRTC video consultation, and end-to-end encrypted chat over Nostr (MLS/Marmot)
 backed by a Rust (Actix Web) API on PostgreSQL 16.
 
 **Product names.** The product is **MoreInLaw**, and that is the only name a user
-should read. Internally, **MoreInLaw - Online** (formerly MIL - Online, AD) is this app
-and **MoreInLaw - Offline** (formerly MIL - Offline, VD) is its companion mobile and
+should read. Internally, **MoreInLaw - Online** (MIL - Online, AD) is this app
+and **MoreInLaw - Offline** (MIL - Offline, VD) is its companion mobile and
 desktop app; code and older text may still write them MoreInLaw-Online and
 MoreInLaw-Offline. *Online* and *Offline* classify the two halves for developers; they
-are not product names, so do not put them, or "MIL - Online" or "MIL - Offline", in new
+are not product names, so do not put them, or their old internal names, in new
 or edited text a user reads. Say **MoreInLaw**.
 
 ```
