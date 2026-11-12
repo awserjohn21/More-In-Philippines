@@ -16,6 +16,7 @@
 import { memo, useCallback, useId, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
+import { refundChipLabel } from './refundProgress';
 import { embedSectionSx, embedTitleSx } from '../Routes/embedPatterns';
 import {
   Box,
@@ -119,7 +120,18 @@ export interface Consultation {
   /** A pending reschedule request against this booking, if any. */
   pendingReschedule?: { id: number; requestedStartTime: string; requestedEndTime: string };
   /** An open (non-cancelled) refund record against this booking, if any. */
-  pendingRefund?: { id: number; status: string; amountSats: number; originalRail: string };
+  pendingRefund?: {
+    id: number;
+    status: string;
+    amountSats: number;
+    originalRail: string;
+    /** What the client pasted for a hand-paid refund. */
+    refundDestination: string | null;
+    settledAt: string | null;
+    /** True when the lawyer pays by hand and marks it sent; false for the old Lightning rail,
+     *  which the app verifies itself. Both can have `originalRail === 'lightning'`. */
+    relayed: boolean;
+  };
 }
 
 /** Consultation cards the dashboard previews before deferring to the Consultations page.
@@ -823,9 +835,10 @@ function ConsultationFact({ icon, label, value, bg }: { icon: React.ReactNode; l
  *  can refetch the real list (see useMyConsultations' `refetch`). */
 // Shows one consultation with its status, how long until it starts, and the action that fits:
 // "Join opens at …" before the window, Join now once ready, with Reschedule and Cancel along the
-// bottom. This runs when the client opens the dashboard. A wrong label, a countdown that never
-// moves, Join staying grey at the start time, or a Reschedule or Cancel that is missing or does
-// nothing means the booking's times or status were read wrongly.
+// bottom, and a refund chip ("Refund pending", "Refunded") with a link to say where to send it.
+// This runs when the client opens the dashboard. A wrong label, a countdown that never moves, Join
+// staying grey at the start time, or a Reschedule or Cancel that is missing or does nothing means
+// the booking's times or status were read wrongly.
 export function ConsultationCard({
   consultation,
   onChanged,
@@ -834,10 +847,18 @@ export function ConsultationCard({
   onChanged?: () => void;
 }) {
   const embedded = useIsEmbedded();
+  const appNavigate = useAppNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const joinHintId = useId();
+  const refund = consultation.pendingRefund;
+  const refundLabel = refund ? refundChipLabel(refund.status) : null;
+  const refundNeedsDestination = Boolean(
+    refund?.relayed &&
+      (refund.status === 'needs_client_destination' ||
+        (refund.status === 'awaiting_original_confirmation' && !refund.refundDestination)),
+  );
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const rescheduleRequested = canManage && Boolean(consultation.pendingReschedule);
@@ -983,9 +1004,21 @@ export function ConsultationCard({
           <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>
         )}
 
-        {consultation.pendingRefund && (
-          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-            <Chip size="small" color="info" label="Refund pending" />
+        {refundLabel && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Chip size="small" color={refundLabel === 'Refunded' ? 'success' : 'info'} label={refundLabel} />
+            {/* The form needs the two-column room of the My Consultations row; this card is
+                one of three across, so it only points there. */}
+            {refundNeedsDestination && (
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => appNavigate('/consultations')}
+                sx={{ textTransform: 'none', fontWeight: 600, p: 0, minWidth: 0 }}
+              >
+                Say where to send your refund
+              </Button>
+            )}
           </Box>
         )}
 

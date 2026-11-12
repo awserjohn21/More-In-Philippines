@@ -236,6 +236,27 @@ describe('AppTopBar notifications bell', () => {
     });
   });
 
+  it('opens My Consultations from a sent refund, where its progress is shown', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/api/notifications'
+        ? Promise.resolve({
+            data: [{
+              id: 9, notif_type: 'refund_settled', title: 'Refund sent',
+              body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub', amount_sats: 50000 }),
+              reference_id: 7, created_at: '2026-08-06T00:00:00Z', read_at: null,
+            }],
+          })
+        : defaultGetImpl(url),
+    );
+    renderTopBar();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByText('Refund sent'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/consultations'));
+  });
+
   it('renders the pro bono approval with no code and routes the tap to booking', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderTopBar();

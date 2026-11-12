@@ -50,6 +50,7 @@ async function startStaticPayment() {
   });
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
   fireEvent.click(await screen.findByRole("checkbox"));
   fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));

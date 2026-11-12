@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 import AgendaRow from '../../components/Client/AgendaRow';
@@ -41,6 +42,11 @@ const base: Consultation = {
   status: 'upcoming',
   room: 'room-1',
 };
+
+const refund = (overrides: Partial<NonNullable<Consultation['pendingRefund']>> = {}): NonNullable<Consultation['pendingRefund']> => ({
+  id: 7, status: 'needs_client_destination', amountSats: 50_000, originalRail: 'onchain',
+  refundDestination: null, settledAt: null, relayed: true, ...overrides,
+});
 
 const renderRow = (overrides: Partial<Consultation> = {}) =>
   render(
@@ -120,5 +126,28 @@ describe('AgendaRow', () => {
   it('still says "Reschedule requested" when a request is open', () => {
     renderRow({ pendingReschedule: { id: 1, requestedStartTime: START.toISOString(), requestedEndTime: START.toISOString() } });
     expect(screen.getByText('Reschedule requested')).toBeInTheDocument();
+  });
+
+  it('says refunded once the refund is settled', () => {
+    renderRow({ status: 'cancelled', pendingRefund: refund({ status: 'settled', relayed: false }) });
+    expect(screen.getByText('Cancelled · refunded')).toBeInTheDocument();
+  });
+
+  it('opens the refund panel under a hand-paid refund, with a chevron to fold it', async () => {
+    jest.useRealTimers();
+    renderRow({ status: 'cancelled', pendingRefund: refund() });
+    const chevron = screen.getByRole('button', { name: 'Collapse refund for Saul Goodman' });
+    expect(chevron).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Refund address')).toBeInTheDocument();
+
+    await userEvent.click(chevron);
+    expect(screen.getByRole('button', { name: 'Expand refund for Saul Goodman' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('adds nothing for a refund the app verifies itself', () => {
+    renderRow({ status: 'cancelled', pendingRefund: refund({ relayed: false }) });
+    expect(screen.getByText('Cancelled · refund pending')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /refund for/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Refund address')).not.toBeInTheDocument();
   });
 });
