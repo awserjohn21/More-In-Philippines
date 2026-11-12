@@ -100,4 +100,15 @@ describe('NotificationList', () => {
     renderList({ items: [], emptyText: 'No activity yet.' });
     expect(screen.getByText('No activity yet.')).toBeInTheDocument();
   });
+
+  it("tells the lawyer a client asked for their refund, with the amount", () => {
+    renderList({
+      items: [{
+        id: 9, notif_type: 'refund_requested', title: 'Refund requested',
+        body: JSON.stringify({ client_npub: 'npub1client', amount_sats: 50000 }),
+        reference_id: 42, created_at: daysAgo(0), read_at: null,
+      }],
+    });
+    expect(screen.getByText('A client asked for their refund of 50,000 sats.')).toBeInTheDocument();
+  });
 });

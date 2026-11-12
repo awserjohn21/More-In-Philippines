@@ -40,6 +40,7 @@ const RELEVANT_NOTIF_TYPES = new Set([
   "reschedule_requested",
   "booking_cancelled",
   "refund_pending",
+  "refund_requested",
   "booking_created",
   "referral_accepted",
   "referral_declined",
@@ -239,6 +240,17 @@ export function useLawyerNotifications() {
                           "A client is waiting in your room",
                           `${parsedBody.client_name ?? "A client"} is waiting in your room.`,
                           "/admin/dashboard",
+                        ]
+                    : n.notif_type === "refund_requested"
+                      // The client's thread, as for refund_pending: the Refund button there opens
+                      // the dialog with where they asked for it to go.
+                      ? [
+                          "refund",
+                          "Refund requested",
+                          parsedBody.amount_sats != null
+                            ? `A client said where to send their refund of ${parsedBody.amount_sats.toLocaleString("en-US")} sats.`
+                            : "A client said where to send their refund.",
+                          clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
                         ]
                     : n.notif_type === "payment_received"
                       ? [
