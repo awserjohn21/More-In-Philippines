@@ -688,9 +688,9 @@ export default function PaymentModal({
                     start_time: ctxStartISO,
                     end_time: ctxEndISO,
                     lawyer_id: parseInt(lawyerId),
-                    // Static mode: the backend checks the watcher has seen this payment, and
-                    // records it against the booking. BTCPay mode never sent it, and still doesn't.
-                    ...(onchainStaticRef.current && onchainPaymentIdRef.current != null
+                    // The backend checks this payment was seen and records it against the
+                    // booking, in every mode: a cancelled booking finds its refund through it.
+                    ...(onchainPaymentIdRef.current != null
                         ? { onchain_payment_id: onchainPaymentIdRef.current }
                         : {}),
                 });
@@ -713,6 +713,7 @@ export default function PaymentModal({
     // which must NOT create a second payment.
     const startOnchainPoll = (paymentId: number) => {
         stopOnchainPoll();
+        onchainPaymentIdRef.current = paymentId;
         onchainPollRef.current = setInterval(async () => {
         try {
             const r = await paywallFetch(`/check-onchain-payment?payment_id=${paymentId}`);

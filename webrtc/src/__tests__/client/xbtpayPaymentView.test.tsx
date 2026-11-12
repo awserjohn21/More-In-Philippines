@@ -197,7 +197,11 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.getByText("On-chain, confirmed in 1 block")).toBeInTheDocument();
     expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
-    expect(mockApiPost).toHaveBeenCalledWith("/db_api/add_booked_slot", expect.objectContaining({ lawyer_id: 7 }));
+    // The payment id links the booking to its payment; without it a cancelled booking opens no refund.
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/db_api/add_booked_slot",
+      expect.objectContaining({ lawyer_id: 7, onchain_payment_id: XBTPAY_INVOICE.id }),
+    );
   });
 
   it("shows a settled Lightning payment with its payment hash, not a transaction", async () => {
