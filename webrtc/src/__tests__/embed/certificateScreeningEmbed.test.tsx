@@ -47,9 +47,15 @@ function renderAt(path: string) {
 }
 
 async function sendReason() {
-  fireEvent.change(await screen.findByLabelText(/Why are you asking for pro bono help/), {
+  fireEvent.change(await screen.findByLabelText(/Source\/s of income/), { target: { value: "Part-time work" } });
+  fireEvent.change(screen.getByLabelText(/Combined monthly family income/), { target: { value: "JPY 90,000" } });
+  fireEvent.change(screen.getByLabelText(/Legal aid sought/), {
+    target: { value: "My landlord kept my deposit and stopped answering." },
+  });
+  fireEvent.change(screen.getByLabelText(/Explain why you can't pay for a lawyer/), {
     target: { value: "I lost my job and cannot pay a lawyer." },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Review your request" }));
   fireEvent.click(screen.getByRole("button", { name: "Send request" }));
 }
 
