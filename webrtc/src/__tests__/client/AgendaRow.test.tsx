@@ -102,7 +102,11 @@ describe('AgendaRow', () => {
   });
 
   it('disables Reschedule but not Cancel while a reschedule is pending', () => {
-    renderRow({ pendingReschedule: { id: 1, requestedStartTime: START.toISOString(), requestedEndTime: START.toISOString() } });
+    // Two days out: inside 24 hours Cancel is closed whatever the reschedule state.
+    renderRow({
+      startTime: new Date(2026, 10, 11, 12, 0).toISOString(),
+      pendingReschedule: { id: 1, requestedStartTime: START.toISOString(), requestedEndTime: START.toISOString() },
+    });
     expect(screen.getByRole('button', { name: /Reschedule pending/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeEnabled();
   });

@@ -10,7 +10,7 @@ import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import HighlightOffOutlinedIcon from '@mui/icons-material/HighlightOffOutlined';
 import { STATUS_META, type Consultation } from './Home';
-import { formatCardDay, formatJoinOpensAt, formatTimeRange } from './consultationCardTime';
+import { CANCEL_CLOSED_TEXT, cancelClosed, formatCardDay, formatJoinOpensAt, formatTimeRange } from './consultationCardTime';
 import { getInitials } from '../Utils/LawyerPrimitives';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
@@ -60,6 +60,7 @@ export default function AgendaRow({
   const { month, day, weekday } = dateParts(consultation.startTime);
   const chip = chipFor(consultation);
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
+  const cancelIsClosed = cancelClosed(consultation.startTime);
 
   const parsedStart = consultation.startTime ? new Date(consultation.startTime) : null;
   const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
@@ -158,25 +159,31 @@ export default function AgendaRow({
       </Box>
 
       {canManage && (
-        <Box sx={{ display: 'flex', flexShrink: 0 }}>
-          <Button
-            variant="text"
-            startIcon={consultation.pendingReschedule ? <AccessTimeOutlinedIcon /> : <CalendarMonthOutlinedIcon />}
-            sx={{ ...ACTION_SX, borderRadius: '8px 0 0 8px', '&.Mui-disabled': { color: 'text.secondary' } }}
-            disabled={!!consultation.pendingReschedule}
-            onClick={() => setRescheduleOpen(true)}
-          >
-            {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
-          </Button>
-          <Button
-            variant="text"
-            color="error"
-            startIcon={<HighlightOffOutlinedIcon />}
-            sx={{ ...ACTION_SX, borderRadius: '0 8px 8px 0', borderLeft: '1px solid', borderColor: 'divider' }}
-            onClick={() => setCancelOpen(true)}
-          >
-            Cancel
-          </Button>
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0, gap: 0.5 }}>
+          <Box sx={{ display: 'flex' }}>
+            <Button
+              variant="text"
+              startIcon={consultation.pendingReschedule ? <AccessTimeOutlinedIcon /> : <CalendarMonthOutlinedIcon />}
+              sx={{ ...ACTION_SX, borderRadius: '8px 0 0 8px', '&.Mui-disabled': { color: 'text.secondary' } }}
+              disabled={!!consultation.pendingReschedule}
+              onClick={() => setRescheduleOpen(true)}
+            >
+              {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
+            </Button>
+            <Button
+              variant="text"
+              color="error"
+              startIcon={<HighlightOffOutlinedIcon />}
+              sx={{ ...ACTION_SX, borderRadius: '0 8px 8px 0', borderLeft: '1px solid', borderColor: 'divider' }}
+              disabled={cancelIsClosed}
+              onClick={() => setCancelOpen(true)}
+            >
+              Cancel
+            </Button>
+          </Box>
+          {cancelIsClosed && (
+            <Typography variant="caption" color="text.secondary">{CANCEL_CLOSED_TEXT}</Typography>
+          )}
         </Box>
       )}
 

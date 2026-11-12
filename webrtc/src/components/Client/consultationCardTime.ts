@@ -7,6 +7,16 @@
  *  from this same value, so the card's "Join opens at" never disagrees with the button. */
 export const READY_WINDOW_MS = 5 * 60 * 1000;
 
+/** The server refuses a client's cancel of a confirmed booking from 24 hours before its start
+ *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise. */
+const CANCEL_CUTOFF_MS = 24 * 60 * 60 * 1000;
+export const CANCEL_CLOSED_TEXT = 'Cancelling closes 24 hours before the consultation.';
+
+export function cancelClosed(startTime: string | undefined, now = Date.now()): boolean {
+  const start = startTime ? Date.parse(startTime) : NaN;
+  return !Number.isNaN(start) && now >= start - CANCEL_CUTOFF_MS;
+}
+
 const MINUTE = 60_000;
 
 function formatClock(d: Date): string {
