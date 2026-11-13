@@ -41,7 +41,7 @@ const STATUS: Record<ScreeningStatus, { label: string; color: "warning" | "succe
 };
 
 /** What the client sees once a request is sent: the same screen in the app's sheet and on the web. */
-function sentScreen(lawyer: LawyerOption | undefined): FinishedState {
+function sentScreen(lawyer: LawyerOption | undefined, embedded: boolean): FinishedState {
   const name = attyName(lawyer);
   return {
     title: `Request sent to ${name}`,
@@ -50,8 +50,9 @@ function sentScreen(lawyer: LawyerOption | undefined): FinishedState {
       "You get a notification with the answer.",
       "If it's approved, you choose a time and book with your pro bono code.",
     ],
-    message: "Follow your request in Consultations until it's booked.",
+    message: `Follow your request in ${embedded ? "Requests" : "Consultations"} until it's booked.`,
     notice: "Request sent.",
+    next: "requests",
   };
 }
 
@@ -248,7 +249,7 @@ export default function CertificateScreeningPage() {
       holdingBack.current = false;
       window.history.back();
     }
-    const screen = sentScreen(chosenLawyer);
+    const screen = sentScreen(chosenLawyer, embedded);
     // The phone app's sheet has its own Done page, which closes the sheet with a short notice.
     if (embedded) navigate("/booking-done", { state: screen });
     else setSent(screen);

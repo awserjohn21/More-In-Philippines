@@ -33,8 +33,9 @@ jest.mock("../../components/Screening/screeningApi", () => ({
 const sent = (title: string) => ({
   title,
   steps: expect.arrayContaining(["You get a notification with the answer."]),
-  message: expect.stringContaining("Consultations"),
+  message: expect.stringContaining("Requests"),
   notice: "Request sent.",
+  next: "requests",
 });
 
 function renderAt(path: string) {

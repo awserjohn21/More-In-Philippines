@@ -6,12 +6,14 @@ import { Box, Button, Typography } from "@mui/material";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import { useAppNavigate } from "../../hooks/useAppNavigate";
 
+// `next: "requests"` after a pro bono request: its Done leads to Requests, not Consultations.
 export type FinishedState = {
   title?: string;
   message?: string;
   notice?: string;
   steps?: string[];
   rows?: { label: string; value: string }[];
+  next?: "requests";
 };
 
 // A flow that finished (booking sent, certificate submitted) says so here instead of handing the
@@ -65,12 +67,17 @@ export function FinishedView({
   );
 }
 
-/** /app/booking-done opened as a page: no sheet to close, so Done goes to Consultations. */
+/** /app/booking-done opened as a page: no sheet to close, so Done goes to Consultations, or to
+ *  Requests after a pro bono request. */
 export default function EmbedFinishedPage() {
   const navigate = useAppNavigate();
+  const requests = (useLocation().state as FinishedState | null)?.next === "requests";
   return (
     <Box sx={{ minHeight: "70dvh", display: "grid", alignContent: "center" }}>
-      <Finished doneLabel="Go to Consultations" onDone={() => navigate("/consultations", { replace: true })} />
+      <Finished
+        doneLabel={requests ? "Go to Requests" : "Go to Consultations"}
+        onDone={() => navigate(requests ? "/requests" : "/consultations", { replace: true })}
+      />
     </Box>
   );
 }
