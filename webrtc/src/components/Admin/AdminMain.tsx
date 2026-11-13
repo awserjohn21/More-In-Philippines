@@ -2,9 +2,10 @@
 // (with a Guest link button to bring one person in without an account),
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
-// and a Today / Coming up agenda beside it. When nothing is left today, the next booked session
-// becomes a highlighted "Next session" card with an "Open booking" button, and the phone's Schedule
-// tab counts it. On a phone a Decisions / Schedule switch shows one at a time.
+// and a Today / Coming up agenda beside it. The session running now, or else the next booked one
+// (later today or on another day), becomes a highlighted "Next session" card with an "Open booking"
+// button; the rest of today sits under "Also today", ended ones greyed. The phone's Schedule tab
+// counts them. On a phone a Decisions / Schedule switch shows one at a time.
 // A reschedule request shows its current and requested slot side by side.
 //
 // This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
@@ -324,15 +325,42 @@ const AdminMain = () => {
         .filter((e) => e.status === 'booked' && !isToday(e) && new Date(e.start_time) >= now)
         .sort(byStart)
         .slice(0, 3)
-    // Only when nothing is left today: a session later today already leads the Today list.
-    const nextUpcoming = nextToday ? undefined : comingUp[0]
-    const laterUpcoming = nextUpcoming ? comingUp.slice(1) : comingUp
+    // The card follows the session, not the day: one that starts in two hours must not get less
+    // attention than tomorrow's. A running session keeps it until its end time so "Open booking"
+    // stays one click away while the lawyer is in it.
+    const isOver = (e: BookingResponse) => new Date(e.end_time) <= now
+    const nextSession = bookedToday.find((e) => !isOver(e)) ?? comingUp[0]
+    const nextIsToday = !!nextSession && isToday(nextSession)
+    const otherToday = bookedToday
+        .filter((e) => e !== nextSession)
+        .sort((a, b) => Number(isOver(a)) - Number(isOver(b)))
+    const laterUpcoming = comingUp.filter((e) => e !== nextSession)
     const { groups, counts } = groupRequests(requests, rescheduleRequests, now, filter)
     const roomMode = roomState(room, MAX_USERS)
     // The calendar rows carry a client id but no npub, so a name exists only once the same client
     // also has a pending request; otherwise the row cannot say who it is with.
     const sessionName = (e: BookingResponse) =>
         e.client_id != null && clientNames[e.client_id] ? clientLabel(clientNames[e.client_id], null) : 'Client consultation'
+    const todayRow = (e: BookingResponse, i: number) => {
+        const w = slotWhen(e.start_time, e.end_time, now)
+        const over = isOver(e)
+        return (
+            <Box
+                key={e.id}
+                data-testid="today-row"
+                sx={{ display: "flex", alignItems: "center", gap: 1.75, px: 2, py: 1.5, borderTop: i ? "1px solid" : 0, borderColor: "divider", color: over ? "text.secondary" : "text.primary" }}
+            >
+                <Typography sx={{ width: 76, flexShrink: 0, fontFamily: '"DM Mono", monospace', fontSize: 14, color: "inherit" }}>
+                    {w.time.split(" – ")[0]}
+                </Typography>
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere", color: "inherit" }}>{sessionName(e)}</Typography>
+                    <Typography variant="body2" color="text.secondary">{w.time}</Typography>
+                </Box>
+                {over && <Typography component="span" sx={{ fontSize: 12, fontWeight: 600, flexShrink: 0 }}>Ended</Typography>}
+            </Box>
+        )
+    }
     const joinSession = () => {
         if (!room) return
         if (readAlwaysShowPreference()) setPreviewOpen(true)
@@ -686,13 +714,13 @@ const AdminMain = () => {
                             <Typography
                                 variant="body2"
                                 color="text.secondary"
-                                sx={nextUpcoming ? (t) => ({ fontWeight: 600, color: t.palette.mode === "dark" ? "text.primary" : "primary.dark" }) : undefined}
+                                sx={nextToday || comingUp[0] ? (t) => ({ fontWeight: 600, color: t.palette.mode === "dark" ? "text.primary" : "primary.dark" }) : undefined}
                             >
                                 {nextToday
                                     ? `Next: ${slotWhen(nextToday.start_time, nextToday.end_time, now).time.split(" – ")[0]}`
-                                    : nextUpcoming
+                                    : comingUp[0]
                                         ? (() => {
-                                            const w = slotWhen(nextUpcoming.start_time, nextUpcoming.end_time, now)
+                                            const w = slotWhen(comingUp[0].start_time, comingUp[0].end_time, now)
                                             return `Next: ${w.day}, ${w.time.split(" – ")[0]}`
                                         })()
                                         : "Nothing else today"}
@@ -730,7 +758,7 @@ const AdminMain = () => {
                                 }}
                             >
                                 {label}
-                                {key === "schedule" && nextUpcoming && (
+                                {key === "schedule" && nextSession && (
                                     <Box aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "primary.main" }} />
                                 )}
                             </Button>
@@ -801,39 +829,33 @@ const AdminMain = () => {
                                     Full calendar &rsaquo;
                                 </Typography>
                             </Box>
-                            {bookedToday.length === 0 && nextUpcoming ? (
-                                <Typography variant="body2" color="text.secondary">No sessions today</Typography>
-                            ) : (
-                            <Box sx={panelSx}>
-                                {bookedToday.length === 0 ? (
-                                    <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>No sessions today.</Typography>
-                                ) : bookedToday.map((e, i) => {
-                                    const w = slotWhen(e.start_time, e.end_time, now)
-                                    return (
-                                        <Box key={e.id} sx={{ display: "flex", alignItems: "center", gap: 1.75, px: 2, py: 1.5, borderTop: i ? "1px solid" : 0, borderColor: "divider" }}>
-                                            <Typography sx={{ width: 76, flexShrink: 0, fontFamily: '"DM Mono", monospace', fontSize: 14 }}>
-                                                {w.time.split(" – ")[0]}
-                                            </Typography>
-                                            <Box sx={{ minWidth: 0 }}>
-                                                <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
-                                                <Typography variant="body2" color="text.secondary">{w.time}</Typography>
-                                            </Box>
-                                        </Box>
-                                    )
-                                })}
-                            </Box>
+                            {!nextIsToday && (
+                                bookedToday.length === 0 && nextSession ? (
+                                    <Typography variant="body2" color="text.secondary">No sessions today</Typography>
+                                ) : (
+                                    <Box sx={panelSx}>
+                                        {bookedToday.length === 0 ? (
+                                            <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>No sessions today.</Typography>
+                                        ) : bookedToday.map(todayRow)}
+                                    </Box>
+                                )
                             )}
 
-                            {nextUpcoming && (
+                            {nextSession && (
                                 <NextSessionCard
-                                    booking={nextUpcoming}
-                                    clientName={sessionName(nextUpcoming)}
+                                    booking={nextSession}
+                                    clientName={sessionName(nextSession)}
                                     now={now}
-                                    onOpen={() => sheet.open(`/admin/bookings/${nextUpcoming.id}`)}
+                                    onOpen={() => sheet.open(`/admin/bookings/${nextSession.id}`)}
                                 />
                             )}
 
-                            {(!nextUpcoming || laterUpcoming.length > 0) && (<>
+                            {nextIsToday && otherToday.length > 0 && (<>
+                                <Typography sx={{ ...overline, mt: 3, mb: 1.25 }}>Also today</Typography>
+                                <Box sx={panelSx}>{otherToday.map(todayRow)}</Box>
+                            </>)}
+
+                            {(!nextSession || laterUpcoming.length > 0) && (<>
                             <Typography sx={{ ...overline, mt: 3, mb: 1.25 }}>Coming up</Typography>
                             <Box sx={panelSx}>
                                 {laterUpcoming.length === 0 ? (
