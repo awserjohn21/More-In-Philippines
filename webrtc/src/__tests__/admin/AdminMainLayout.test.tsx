@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
@@ -228,12 +228,60 @@ describe('AdminMain next session', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/admin/bookings/41');
   });
 
-  it('keeps the plain Today list when a session is still ahead today', async () => {
+  it("spotlights a session later today over tomorrow's", async () => {
     mount({ ...empty, slots: [slot(42, new Date(2030, 0, 9, 15, 0)), slot(43, tomorrow4pm)] });
 
-    expect(await screen.findByText(/^Next: 3:00\sPM$/)).toBeInTheDocument();
-    expect(screen.queryByTestId('next-session-card')).not.toBeInTheDocument();
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText('Today')).toBeInTheDocument();
+    expect(within(card).getByText('In 3 h 49 min')).toBeInTheDocument();
+    expect(within(card).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Next: 3:00\sPM$/)).toBeInTheDocument();
+    expect(screen.queryByText('No sessions today')).not.toBeInTheDocument();
     expect(screen.getByText('Coming up')).toBeInTheDocument();
+    expect(screen.getByText('Tomorrow')).toBeInTheDocument();
+  });
+
+  it('lists the rest of today under Also today, with ended sessions marked', async () => {
+    mount({
+      ...empty,
+      slots: [
+        slot(45, new Date(2030, 0, 9, 9, 0)),
+        slot(42, new Date(2030, 0, 9, 15, 0)),
+        slot(46, new Date(2030, 0, 9, 17, 30)),
+      ],
+    });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    expect(within(card).queryByText('Ended')).not.toBeInTheDocument();
+    expect(screen.getByText('Also today')).toBeInTheDocument();
+
+    const evening = screen.getByText(/^5:30\sPM\s–\s6:20\sPM$/);
+    const morning = screen.getByText(/^9:00\sAM\s–\s9:50\sAM$/);
+    expect(evening.compareDocumentPosition(morning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('Ended')).toHaveLength(1);
+    expect(morning.closest('[data-testid="today-row"]')).toHaveTextContent('Ended');
+  });
+
+  it('keeps an in-progress session in the card until it ends', async () => {
+    mount({ ...empty, slots: [slot(41, new Date(2030, 0, 9, 11, 0)), slot(42, new Date(2030, 0, 9, 15, 0))] });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText('In progress')).toBeInTheDocument();
+    expect(within(card).getByText(/^11:00\sAM\s–\s11:50\sAM$/)).toBeInTheDocument();
+    await userEvent.setup({ advanceTimers: jest.advanceTimersByTime }).click(
+      within(card).getByRole('button', { name: 'Open booking', hidden: true }),
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/bookings/41');
+
+    await act(async () => {
+      jest.advanceTimersByTime(40 * 60_000);
+    });
+
+    const after = await screen.findByTestId('next-session-card');
+    expect(within(after).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    const earlier = screen.getByText(/^11:00\sAM\s–\s11:50\sAM$/);
+    expect(earlier.closest('[data-testid="today-row"]')).toHaveTextContent('Ended');
   });
 
   it('lists the rest under Coming up, and no Coming up heading when only one is booked', async () => {
