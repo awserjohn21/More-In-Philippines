@@ -3098,6 +3098,606 @@
         }
       },
       "response": []
+    },
+    {
+      "name": "400 - an XBTPay payment XBTPay has not seen cannot book",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });",
+              "    pm.test(\"message says the payment has not been received\", function () { pm.expect(pm.response.json().error).to.include(\"not been received\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-05T09:00:00Z\",\n    \"end_time\": \"2027-03-05T10:00:00Z\",\n    \"onchain_payment_id\": 9105\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - a paid XBTPay on-chain payment books with no hold",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.collectionVariables.set(\"slotXbtOnchain\", String(pm.response.json().id));",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-05T11:00:00Z\",\n    \"end_time\": \"2027-03-05T12:00:00Z\",\n    \"onchain_payment_id\": 9104\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "409 - one XBTPay payment cannot pay for a second booking",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    pm.test(\"message says the payment was already used\", function () { pm.expect(pm.response.json().error).to.include(\"already been used\"); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-05T13:00:00Z\",\n    \"end_time\": \"2027-03-05T14:00:00Z\",\n    \"onchain_payment_id\": 9104\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - a paid XBTPay Lightning payment books with no hold",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.collectionVariables.set(\"slotXbtLightning\", String(pm.response.json().id));",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-05T15:00:00Z\",\n    \"end_time\": \"2027-03-05T16:00:00Z\",\n    \"onchain_payment_id\": 9106\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client cancels the XBTPay on-chain booking",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/booking/{{slotXbtOnchain}}/cancel",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "booking",
+            "{{slotXbtOnchain}}",
+            "cancel"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the cancelled XBTPay on-chain booking shows a refund waiting for a destination",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const b = pm.response.json().find(x => String(x.id) === pm.collectionVariables.get(\"slotXbtOnchain\"));",
+              "    pm.test(\"the XBTPay onchain booking is cancelled with a refund that needs a destination\", function () {",
+              "        pm.expect(b.status).to.eql(\"cancelled\"); pm.expect(b.pending_refund.status).to.eql(\"needs_client_destination\");",
+              "        pm.expect(b.pending_refund.original_rail).to.eql(\"onchain\"); pm.expect(b.pending_refund.amount_sats).to.eql(796);",
+              "        pm.expect(b.pending_refund.relayed).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/my_client_bookings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "my_client_bookings"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client cancels the XBTPay Lightning booking",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/booking/{{slotXbtLightning}}/cancel",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "booking",
+            "{{slotXbtLightning}}",
+            "cancel"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the cancelled XBTPay Lightning booking shows a refund waiting for a destination",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "(function(){",
+              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    const b = pm.response.json().find(x => String(x.id) === pm.collectionVariables.get(\"slotXbtLightning\"));",
+              "    pm.test(\"the XBTPay lightning booking is cancelled with a refund that needs a destination\", function () {",
+              "        pm.expect(b.status).to.eql(\"cancelled\"); pm.expect(b.pending_refund.status).to.eql(\"needs_client_destination\");",
+              "        pm.expect(b.pending_refund.original_rail).to.eql(\"lightning\"); pm.expect(b.pending_refund.amount_sats).to.eql(795);",
+              "        pm.expect(b.pending_refund.relayed).to.eql(true); });",
+              "})();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/my_client_bookings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "my_client_bookings"
+          ]
+        }
+      },
+      "response": []
     }
   ],
   "event": [

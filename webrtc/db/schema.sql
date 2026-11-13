@@ -5725,6 +5725,15 @@ CREATE INDEX IF NOT EXISTS idx_refund_requests_chain_watch
     ON public.refund_requests (status)
     WHERE status IN ('pending', 'marked_paid', 'confirming');
 
+-- ============================================================
+-- Fixture: XBTPay payments (no watch_status) from the booking-client fixture (id 27) to the
+-- fixture lawyer 24, for booking_payments.json. add_booked_slot links them to the booking only
+-- once the paywall has recorded them as seen, so a cancelled booking can find its refund.
+--   9104  XBTPay on-chain, settled     -> books; cancelling opens an on-chain refund
+--   9105  XBTPay, not seen yet         -> refused (400)
+--   9106  XBTPay Lightning, settled    -> books; cancelling opens a Lightning refund
+-- ============================================================
+
 -- Mirror of db/migrations/137_screening_form_downloaded_at.sql. When a lawyer first saves an
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.

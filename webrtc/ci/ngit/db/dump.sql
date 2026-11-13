@@ -7137,6 +7137,27 @@ CREATE INDEX IF NOT EXISTS idx_refund_requests_chain_watch
     ON public.refund_requests (status)
     WHERE status IN ('pending', 'marked_paid', 'confirming');
 
+-- ============================================================
+-- Fixture: XBTPay payments (no watch_status) from the booking-client fixture (id 27) to the
+-- fixture lawyer 24, for booking_payments.json. add_booked_slot links them to the booking only
+-- once the paywall has recorded them as seen, so a cancelled booking can find its refund.
+--   9104  XBTPay on-chain, settled     -> books; cancelling opens an on-chain refund
+--   9105  XBTPay, not seen yet         -> refused (400)
+--   9106  XBTPay Lightning, settled    -> books; cancelling opens a Lightning refund
+-- ============================================================
+INSERT INTO public.btcpay_onchain_payments
+       (id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
+        amount_received_sats, lawyer_amount_sats, platform_fee_sats,
+        paid, paid_via, forwarded, created_at, expires_at)
+VALUES
+  (9104, 24, 27, 'fixture-xbtpay-9104', 'bcrt1q-fixture-xbtpay-address', 'fixture-txid-9104',
+   796, 796, 0, TRUE, 'onchain', TRUE, now(), '2099-01-01T00:00:00Z'),
+  (9105, 24, 27, 'fixture-xbtpay-9105', 'bcrt1q-fixture-xbtpay-address', NULL,
+   NULL, NULL, NULL, FALSE, NULL, TRUE, now(), '2099-01-01T00:00:00Z'),
+  (9106, 24, 27, 'fixture-xbtpay-9106', 'bcrt1q-fixture-xbtpay-address', 'fixture-payment-hash-9106',
+   795, 795, 0, TRUE, 'lightning', TRUE, now(), '2099-01-01T00:00:00Z')
+ON CONFLICT (id) DO NOTHING;
+
 -- Mirror of db/migrations/137_screening_form_downloaded_at.sql. When a lawyer first saves an
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.

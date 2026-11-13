@@ -102,6 +102,9 @@ XBTPay cannot send, so every refund is paid by the lawyer from their own wallet 
 MoreInLaw only keeps the record. How much is owed and how the client paid are snapshotted in
 `refund_requests` when a paid booking is cancelled (`services/refunds.rs`); `paid_via` on the
 payment row (migration 134) says whether an XBTPay invoice was paid on-chain or over Lightning.
+The refund finds the payment because the booking records it: the payment screen sends the
+payment's id when it books, and `add_booked_slot` links it only once the paywall has recorded
+the payment as seen by XBTPay (a `txid`, or `paid`).
 
 | How the client paid | What the client gives | How it is settled |
 |---|---|---|
