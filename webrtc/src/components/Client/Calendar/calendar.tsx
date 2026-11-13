@@ -35,7 +35,7 @@ import {
   getAvailableSlotsForDate as getAvailableSlotsForDateShared,
   getAvailabilityIndicator as getAvailabilityIndicatorShared,
 } from "./bookingAvailability";
-import { EmbedContinueBar, EmbedSlotPicker } from "./EmbedSlotPicker";
+import { EmbedContinueBar, EmbedSlotPicker, EmbedSlotPickerSkeleton } from "./EmbedSlotPicker";
 import {
   Box,
   Typography,
@@ -72,7 +72,7 @@ import SendIcon from "@mui/icons-material/Send";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import type { PaymentStep } from "./PaymentModal";
 import { usePageTitle } from "../../Chat/unreadTitle";
-import { bookedMessage } from "../../Routes/bookedMessage";
+import { bookedState } from "../../Routes/bookedMessage";
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -787,9 +787,16 @@ export default function Calendar() {
   };
 
   // ---------------------- loading skeleton ----------------------
+  if (loading && embedded) {
+    return (
+      <Box sx={{ bgcolor: "background.default", p: { xs: 2, sm: 4 } }}>
+        <EmbedSlotPickerSkeleton />
+      </Box>
+    );
+  }
   if (loading) {
     return (
-      <Box sx={{ bgcolor: "background.default", minHeight: embedded ? "auto" : "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
         <Box
           sx={{
             maxWidth: 1100,
@@ -1781,15 +1788,11 @@ export default function Calendar() {
           phoneChoice={embedded}
           onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
           // The lawyer hears about the booking from the server's booking_created notification.
-          onPaymentSuccess={async () => {
+          onPaymentSuccess={async (paid) => {
             // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
             if (embedded) {
               navigate('/booking-done', {
-                state: {
-                  title: "You're booked",
-                  message: selectedDate ? bookedMessage(selectedDate, getSelectedTimeSlotDisplay(), lawyer.name) : undefined,
-                  notice: "You're booked.",
-                },
+                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, paid),
               });
               return;
             }

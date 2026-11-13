@@ -5,6 +5,7 @@
  */
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
+import { MemoryRouter } from "react-router-dom";
 
 import WalletSettings from "../../components/ProfileSettings/components/Wallet";
 import { lightTheme } from "../../theme";
@@ -42,8 +43,9 @@ jest.mock("../../components/Utils/NostrUtilsMan", () => ({
 
 const json = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
 
-const renderWallet = () =>
+const renderWallet = (path = "/profile") =>
   render(
+    <MemoryRouter initialEntries={[path]}>
     <ThemeProvider theme={lightTheme}>
       <WalletSettings
         npub="npub1test"
@@ -61,7 +63,8 @@ const renderWallet = () =>
         bolt12Offer=""
         setBolt12Offer={() => {}}
       />
-    </ThemeProvider>,
+    </ThemeProvider>
+    </MemoryRouter>,
   );
 
 describe("Wallet tab · XBTPay", () => {
@@ -80,6 +83,14 @@ describe("Wallet tab · XBTPay", () => {
     expect(screen.queryByLabelText(/Server URL/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Store ID")).toBeInTheDocument();
     expect(screen.getByLabelText("API key")).toBeInTheDocument();
+  });
+
+  it("lists the permissions one under another inside the app, side by side on the site", () => {
+    const { unmount } = renderWallet("/app/profile");
+    expect(getComputedStyle(screen.getByText("Create invoice").closest("ul")!).flexDirection).toBe("column");
+    unmount();
+    renderWallet("/profile");
+    expect(getComputedStyle(screen.getByText("Create invoice").closest("ul")!).flexDirection).toBe("row");
   });
 
   it("explains the optional Lightning set-up", () => {

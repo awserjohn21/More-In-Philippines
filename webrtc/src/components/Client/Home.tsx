@@ -129,6 +129,14 @@ export interface Consultation {
     /** What the client pasted for a hand-paid refund. */
     refundDestination: string | null;
     settledAt: string | null;
+    /** When the lawyer said they had paid; "Not seen on the network yet" counts from it. */
+    markedPaidAt?: string | null;
+    /** The refund payment once the network has shown it. */
+    refundTxid?: string | null;
+    /** What actually arrived, whatever the amount. */
+    receivedSats?: number | null;
+    confirmations?: number;
+    confirmationsRequired?: number | null;
     /** True when the lawyer pays by hand and marks it sent; false for the old Lightning rail,
      *  which the app verifies itself. Both can have `originalRail === 'lightning'`. */
     relayed: boolean;

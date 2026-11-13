@@ -409,7 +409,11 @@ const AdminMain = () => {
                     <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
                     <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
                 </Box>
-                {roomMode === "full" ? (
+                {/* Inside the app the room opens from its Dashboard: this frame has no camera, and the
+                    app's own room screen keeps the call going in the background. */}
+                {flat ? (
+                    <Typography variant="body2" sx={{ flexBasis: "100%", fontWeight: 600 }}>Open your room from your Dashboard.</Typography>
+                ) : roomMode === "full" ? (
                     <Button variant="outlined" disabled sx={{ minHeight: 44 }}>Full</Button>
                 ) : (
                     <Button
@@ -642,15 +646,6 @@ const AdminMain = () => {
                         </Box>
                     )}
 
-                    {room && (
-                        <JoinSessionPreview
-                            open={previewOpen}
-                            room={room.room_id.toString()}
-                            counterpartName={room.host}
-                            viewerRole="lawyer"
-                            onClose={() => setPreviewOpen(false)}
-                        />
-                    )}
                 </Box>
                 {sheet.element}
             </Box>

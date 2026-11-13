@@ -4,7 +4,7 @@
 // button beside it jumps to the next day that has times. Users report "I can't pick a time" or
 // "Continue is greyed out" when no time has been tapped yet.
 import { useMemo, useState } from 'react';
-import { Box, Button, ButtonBase, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material';
 import { addDays, differenceInMinutes, format, startOfDay, startOfMonth } from 'date-fns';
 import { EmbedMonthGrid } from './EmbedMonthGrid';
 import type { TimeSlot } from './bookingAvailability';
@@ -90,6 +90,34 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
           )}
         </Box>
       )}
+    </Box>
+  );
+}
+
+// While the lawyer's times load in the app. Shaped like the picker above and the bar below,
+// so nothing jumps when they arrive; the desktop profile placeholder showed a layout the app never draws.
+export function EmbedSlotPickerSkeleton() {
+  return (
+    <Box data-testid="slot-picker-skeleton" aria-busy="true" sx={{ display: 'grid', gap: 2 }}>
+      <Box sx={{ display: 'grid', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Skeleton variant="text" width={200} sx={{ fontSize: 11, flex: 'none' }} />
+          <Box sx={{ flex: 1 }} />
+          <Skeleton variant="circular" width={30} height={30} />
+          <Skeleton variant="circular" width={30} height={30} />
+        </Box>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+          {Array.from({ length: 7 }, (_, i) => <Skeleton key={`h${i}`} variant="text" width={12} sx={{ fontSize: 10, mx: 'auto' }} />)}
+          {Array.from({ length: 35 }, (_, i) => <Skeleton key={i} variant="rounded" height={44} />)}
+        </Box>
+      </Box>
+      <Skeleton variant="text" width={140} sx={{ fontSize: 11 }} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
+        {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} variant="rounded" height={44} />)}
+      </Box>
+      <Box sx={{ mx: -2, mt: 2, px: 2, pt: 1.5, pb: 3, borderTop: 1, borderColor: 'divider' }}>
+        <Skeleton variant="rounded" height={48} />
+      </Box>
     </Box>
   );
 }

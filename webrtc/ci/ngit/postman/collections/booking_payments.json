@@ -2340,7 +2340,7 @@
       "response": []
     },
     {
-      "name": "200 - the lawyer says the refund was sent, which closes it",
+      "name": "200 - the lawyer says the on-chain refund was paid, which starts watching it",
       "event": [
         {
           "listen": "prerequest",
@@ -2378,7 +2378,7 @@
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const r = pm.response.json();",
-              "    pm.test(\"settled with a time, on the hand-paid rail\", function () { pm.expect(r.status).to.eql(\"settled\"); pm.expect(r.settled_at).to.not.eql(null); pm.expect(r.relayed).to.eql(true); });",
+              "    pm.test(\"marked paid with a time, not yet settled, on the hand-paid rail\", function () { pm.expect(r.status).to.eql(\"marked_paid\"); pm.expect(r.marked_paid_at).to.not.eql(null); pm.expect(r.settled_at).to.eql(null); pm.expect(r.relayed).to.eql(true); });",
               "})();"
             ]
           }
@@ -2406,7 +2406,7 @@
       "response": []
     },
     {
-      "name": "409 - the destination is locked once the refund is sent",
+      "name": "409 - the destination is locked once the refund is marked paid",
       "event": [
         {
           "listen": "prerequest",
@@ -2485,7 +2485,7 @@
       "response": []
     },
     {
-      "name": "409 - the lawyer cannot mark a sent refund again",
+      "name": "409 - the lawyer cannot mark a paid refund again",
       "event": [
         {
           "listen": "prerequest",
@@ -2523,7 +2523,7 @@
               "(function(){",
               "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
               "    const r = pm.response.json();",
-              "    pm.test(\"coded REFUND_NOT_PAYABLE, naming the settled status\", function () { pm.expect(r.code).to.eql(\"REFUND_NOT_PAYABLE\"); pm.expect(r.details.status).to.eql(\"settled\"); });",
+              "    pm.test(\"coded REFUND_NOT_PAYABLE, naming the marked_paid status\", function () { pm.expect(r.code).to.eql(\"REFUND_NOT_PAYABLE\"); pm.expect(r.details.status).to.eql(\"marked_paid\"); });",
               "})();"
             ]
           }
@@ -2551,7 +2551,7 @@
       "response": []
     },
     {
-      "name": "200 - the client sees the refund as sent",
+      "name": "200 - the client sees the refund as marked paid",
       "event": [
         {
           "listen": "prerequest",
@@ -2589,8 +2589,8 @@
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const j = pm.response.json().find(b => String(b.id) === pm.collectionVariables.get(\"slotJ\"));",
-              "    pm.test(\"J's refund is settled and still shown, with what the client pasted\", function () {",
-              "        pm.expect(j.pending_refund.status).to.eql(\"settled\"); pm.expect(j.pending_refund.settled_at).to.not.eql(null);",
+              "    pm.test(\"J's refund is marked paid and still shown, with what the client pasted\", function () {",
+              "        pm.expect(j.pending_refund.status).to.eql(\"marked_paid\"); pm.expect(j.pending_refund.marked_paid_at).to.not.eql(null);",
               "        pm.expect(j.pending_refund.refund_destination).to.not.eql(null); });",
               "})();"
             ]
@@ -2655,7 +2655,7 @@
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const r = pm.response.json();",
-              "    pm.test(\"it is refund J, hand-paid and settled\", function () { pm.expect(String(r.id)).to.eql(pm.collectionVariables.get(\"refundJ\")); pm.expect(r.relayed).to.eql(true); pm.expect(r.status).to.eql(\"settled\"); });",
+              "    pm.test(\"it is refund J, hand-paid and marked paid\", function () { pm.expect(String(r.id)).to.eql(pm.collectionVariables.get(\"refundJ\")); pm.expect(r.relayed).to.eql(true); pm.expect(r.status).to.eql(\"marked_paid\"); });",
               "})();"
             ]
           }
@@ -2747,7 +2747,7 @@
       "response": []
     },
     {
-      "name": "200 - a settled refund is no longer owed",
+      "name": "200 - a marked-paid refund is no longer owed",
       "event": [
         {
           "listen": "prerequest",

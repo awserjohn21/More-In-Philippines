@@ -7112,7 +7112,32 @@ ALTER TABLE public.refund_requests
 -- or writes it.
 DROP TABLE IF EXISTS public.host_org_directory_state;
 
--- Mirror of db/migrations/136_screening_form_downloaded_at.sql. When a lawyer first saves an
+-- Mirror of db/migrations/136_refund_chain_watch.sql. A hand-paid on-chain refund follows the
+-- lawyer's payment on the chain and settles when it confirms.
+ALTER TABLE public.refund_requests
+    ADD COLUMN IF NOT EXISTS destination_given_at timestamptz,
+    ADD COLUMN IF NOT EXISTS marked_paid_at timestamptz,
+    ADD COLUMN IF NOT EXISTS refund_watch_from_height integer,
+    ADD COLUMN IF NOT EXISTS refund_txid text,
+    ADD COLUMN IF NOT EXISTS refund_received_sats bigint,
+    ADD COLUMN IF NOT EXISTS refund_confirmations integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS refund_confirmations_required integer;
+
+-- Full list: the seven from 134 plus marked_paid and confirming.
+ALTER TABLE public.refund_requests
+    DROP CONSTRAINT IF EXISTS rr_status_check;
+ALTER TABLE public.refund_requests
+    ADD CONSTRAINT rr_status_check
+        CHECK (status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
+                          'settled', 'cancelled',
+                          'needs_client_destination', 'awaiting_original_confirmation',
+                          'marked_paid', 'confirming'));
+
+CREATE INDEX IF NOT EXISTS idx_refund_requests_chain_watch
+    ON public.refund_requests (status)
+    WHERE status IN ('pending', 'marked_paid', 'confirming');
+
+-- Mirror of db/migrations/137_screening_form_downloaded_at.sql. When a lawyer first saves an
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.
 ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;

@@ -92,7 +92,8 @@ function CopyField({ label, value }: { label: string; value: string }) {
  * never on the lawyer's unverified word.
  *
  * A hand-paid refund (`relayed`, on-chain or XBTPay Lightning) is the exception: nothing is
- * minted and the lawyer's word closes it, through `RefundPayPanel`.
+ * minted: a Lightning refund closes on the lawyer's word and an on-chain one is followed on the
+ * network, through `RefundPayPanel`.
  */
 export default function RefundModal({
   open,
@@ -308,7 +309,13 @@ export default function RefundModal({
           startTime={selected.start_time}
           onClose={onClose}
           onSettled={(r) => {
-            showAlert(`Refund of ${r.amount_sats.toLocaleString("en-US")} sats marked as sent. ${clientName} has been told.`, "success");
+            const sats = r.amount_sats.toLocaleString("en-US");
+            showAlert(
+              r.status === "settled"
+                ? `Refund of ${sats} sats marked as sent. ${clientName} has been told.`
+                : `Refund of ${sats} sats marked as paid. MoreInLaw will tell you both when it confirms.`,
+              "success",
+            );
             onClose();
           }}
         />

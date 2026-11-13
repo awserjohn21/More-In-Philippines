@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import WalletSettings from "../../components/ProfileSettings/components/Wallet";
 
@@ -75,7 +76,7 @@ beforeEach(() => {
 
 describe("Wallet tab: XBTPay store", () => {
   it("shows an XBTPay section with no server URL field by default", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(screen.getByText("XBTPay")).toBeInTheDocument();
     expect(screen.getByLabelText("Store ID")).toBeInTheDocument();
@@ -84,7 +85,7 @@ describe("Wallet tab: XBTPay store", () => {
   });
 
   it("names the three key permissions", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(screen.getByText("Create invoice")).toBeInTheDocument();
     expect(screen.getByText("View invoices")).toBeInTheDocument();
@@ -93,7 +94,7 @@ describe("Wallet tab: XBTPay store", () => {
   });
 
   it("shows the Lightning node note", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(
       screen.getByText(
@@ -103,13 +104,13 @@ describe("Wallet tab: XBTPay store", () => {
   });
 
   it("warns against XBTPay's built-in node", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(screen.getByText(/Never pick XBTPay.s built-in node/)).toBeInTheDocument();
   });
 
   it("shows the node steps from the connect-your-node link", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
     expect(screen.queryByText(/Install Lightning Fork on your own machine/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "How to connect your node" }));
@@ -121,21 +122,21 @@ describe("Wallet tab: XBTPay store", () => {
   });
 
   it("has no own-server link, even with a saved URL", () => {
-    render(<Harness url="https://btcpay.example.com" />);
+    render(<MemoryRouter><Harness url="https://btcpay.example.com" /></MemoryRouter>);
 
     expect(screen.queryByLabelText("BTCPay Server URL")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Using your own BTCPay server instead?" })).not.toBeInTheDocument();
   });
 
   it("keeps the Bitcoin address field", () => {
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(screen.getByLabelText("Bitcoin address")).toBeInTheDocument();
   });
 
   it("checks the store after saving with only a store ID and key", async () => {
     probeReply({ reachable: true, onchain: true, lightning: false });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     await saveWithKey("secret-key");
 
@@ -151,7 +152,7 @@ describe("Wallet tab: XBTPay store", () => {
 
   it("shows the connected store's methods inline", async () => {
     probeReply({ reachable: true, onchain: true, lightning: true });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     await saveWithKey();
 
@@ -163,7 +164,7 @@ describe("Wallet tab: XBTPay store", () => {
 
   it("shows only On-chain when the store has no Lightning", async () => {
     probeReply({ reachable: true, onchain: true, lightning: false });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     await saveWithKey();
 
@@ -176,7 +177,7 @@ describe("Wallet tab: XBTPay store", () => {
     const reason =
       "This API key can do more than MoreInLaw needs. Create a key with only Create invoice, View invoices and View store settings. Remove: btcpay.store.canmodifystoresettings";
     probeReply({ reachable: false, reason, code: "XBTPAY_KEY_TOO_POWERFUL" });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     await saveWithKey();
 
@@ -185,7 +186,7 @@ describe("Wallet tab: XBTPay store", () => {
 
   it("shows the store check on screen, not as a toast", async () => {
     probeReply({ reachable: true, onchain: true, lightning: true });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
 
     await saveWithKey();
     await screen.findByRole("status");
@@ -195,7 +196,7 @@ describe("Wallet tab: XBTPay store", () => {
 
   it("clears the store result when the store ID is edited", async () => {
     probeReply({ reachable: true, onchain: true, lightning: true });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
     await saveWithKey();
     await screen.findByRole("status");
 
@@ -206,7 +207,7 @@ describe("Wallet tab: XBTPay store", () => {
 
   it("clears the store result when the key is edited", async () => {
     probeReply({ reachable: true, onchain: true, lightning: true });
-    render(<Harness />);
+    render(<MemoryRouter><Harness /></MemoryRouter>);
     await saveWithKey();
     await screen.findByRole("status");
 

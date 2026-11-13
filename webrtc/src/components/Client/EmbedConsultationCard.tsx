@@ -1,14 +1,12 @@
 // The phone (MIL - Offline /app) consultation card: lawyer, date, time and a status pill, and
-// tapping it opens the details in place (matter, duration, Reschedule, Cancel, Join, and the refund
-// panel for a cancelled booking the lawyer refunds by hand). Join Now is marked in orange because
-// it is the one action that leaves the page for the video room. If "Join now" is greyed out the
-// session is not ready yet or has no room.
+// tapping it opens the details in place (matter, duration, Reschedule, Cancel, and the refund
+// panel for a cancelled booking the lawyer refunds by hand). There is no Join here: inside the app
+// the call is joined from its Dashboard, whose room has the camera, the background call and the
+// notifications; this frame has none of them, so a Join here opened a room with no video.
 import { useState } from 'react';
 import { Box, Button, ButtonBase, Chip, Collapse, Typography } from '@mui/material';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import { STATUS_META, type Consultation } from './Home';
-import JoinSessionPreview from '../Video/JoinSessionPreview';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
@@ -19,13 +17,11 @@ import { cancelClosed } from './consultationCardTime';
 
 export default function EmbedConsultationCard({ consultation, onChanged }: { consultation: Consultation; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const cancelIsClosed = cancelClosed(consultation.startTime);
-  const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
   const refund = consultation.pendingRefund;
   const refundLabel = refund ? refundChipLabel(refund.status) : null;
 
@@ -68,19 +64,12 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
 
           {consultation.status !== 'completed' && (
             <Box sx={{ display: 'grid', gap: 1 }}>
-              <Button
-                variant="outlined"
-                color="warning"
-                disabled={!canJoin}
-                endIcon={canJoin ? <OpenInNewIcon fontSize="small" /> : undefined}
-                onClick={() => setPreviewOpen(true)}
-                sx={{ minHeight: 48, textTransform: 'none', fontWeight: 600 }}
-              >
-                {consultation.status === 'ready' && 'Join now'}
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {consultation.status === 'ready' && 'Join from your Dashboard.'}
                 {consultation.status === 'upcoming' && 'Not yet time'}
                 {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
                 {consultation.status === 'cancelled' && 'Cancelled'}
-              </Button>
+              </Typography>
               {canManage && (
                 <Box sx={{ display: 'flex', gap: 1 }}>
                   <Button fullWidth variant="outlined" disabled={Boolean(consultation.pendingReschedule)} onClick={() => setRescheduleOpen(true)} sx={{ minHeight: 44, textTransform: 'none' }}>
@@ -97,16 +86,6 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
         </Box>
       </Collapse>
 
-      {consultation.room && (
-        <JoinSessionPreview
-          open={previewOpen}
-          room={consultation.room}
-          counterpartName={consultation.lawyerName}
-          date={consultation.date}
-          time={consultation.time}
-          onClose={() => setPreviewOpen(false)}
-        />
-      )}
       {rescheduleOpen && (
         <RescheduleDialog
           open={rescheduleOpen}

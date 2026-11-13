@@ -283,6 +283,9 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         // client back into it reads as the app not having registered the rejection.
         break;
       case 'refund_settled':
+      case 'refund_marked_paid':
+      case 'refund_seen':
+      case 'refund_confirmed':
         // My Consultations shows the refund's progress and the Okay that closes it; its
         // Message button is the way to the chat if the money did not arrive.
         setNotifAnchor(null);
