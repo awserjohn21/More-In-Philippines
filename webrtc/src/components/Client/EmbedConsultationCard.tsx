@@ -65,8 +65,9 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
           {consultation.status !== 'completed' && (
             <Box sx={{ display: 'grid', gap: 1 }}>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                {consultation.status === 'ready' && 'Join from your Dashboard.'}
-                {consultation.status === 'upcoming' && 'Not yet time'}
+                {/* The Dashboard's Join opens 15 minutes before the start, earlier than 'ready'. */}
+                {(consultation.status === 'ready' || consultation.status === 'upcoming') &&
+                  'Join from your Dashboard, from 15 minutes before the start.'}
                 {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
                 {consultation.status === 'cancelled' && 'Cancelled'}
               </Typography>

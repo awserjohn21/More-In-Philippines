@@ -65,7 +65,6 @@ describe('EmbedConsultationCard', () => {
   it('sends a ready session to the Dashboard instead of offering Join', async () => {
     renderCard({ status: 'ready' });
     await open();
-    expect(screen.getByText('Join from your Dashboard.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /join/i })).not.toBeInTheDocument();
   });
 

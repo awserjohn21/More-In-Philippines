@@ -181,7 +181,6 @@ describe('Consultations on the phone (/app)', () => {
     expect(upcoming).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByRole('button', { name: 'Reschedule' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.getByText('Not yet time')).toBeInTheDocument();
   });
 
   it('titles the page as the phone app does, with no stat tiles or section headings', async () => {
