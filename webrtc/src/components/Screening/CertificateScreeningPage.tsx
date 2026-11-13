@@ -32,9 +32,8 @@ import ProBonoSteps, { type ProBonoAnswers } from "./ProBonoSteps";
 import { attyName, LawyerCard, LawyerPicker, lawyerLabel } from "./ProBonoLawyer";
 import { InitialsAvatar } from "../Utils/LawyerPrimitives";
 import { checkLocation, getAccountCountry } from "../Utils/accountCountry";
-import { renderAnnexB, annexBFileName } from "./annexB";
-import { downloadBlob } from "../Utils/downloadFile";
-import { buildFormData, EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
+import { downloadDeclaration } from "./annexB";
+import { buildFormData } from "./declarationForm";
 import { FinishedView, type FinishedState } from "../Routes/EmbedFinished";
 import { LeaveFormDialog, LeaveGuardContext, useLeaveGuard } from "../Utils/LeaveFormDialog";
 import { LawyerOption, ScreeningSubmission, type ScreeningStatus } from "./types";
@@ -69,9 +68,11 @@ export default function CertificateScreeningPage() {
   const [lawyerId, setLawyerId] = useState<string>(
     () => String((location.state as { lawyer?: { id: string | number } } | null)?.lawyer?.id ?? ""),
   );
-  const [choosingLawyer, setChoosingLawyer] = useState(false);
+  /* The app's Requests page sends a declined request here as `again` ("Ask another lawyer"). */
+  const again = (location.state as { again?: ScreeningSubmission } | null)?.again ?? null;
+  const [choosingLawyer, setChoosingLawyer] = useState(again !== null);
   /** The declined request whose answers the form starts from ("Ask another lawyer"). */
-  const [prefillFrom, setPrefillFrom] = useState<ScreeningSubmission | null>(null);
+  const [prefillFrom, setPrefillFrom] = useState<ScreeningSubmission | null>(again);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<FinishedState | null>(null);
   const [loadingList, setLoadingList] = useState<boolean>(true);
@@ -224,25 +225,6 @@ export default function CertificateScreeningPage() {
     return () => window.clearInterval(interval);
   }, []);
 
-  /**
-   * The declaration as the paper instrument, pre-filled from what was submitted.
-   *
-   * §6 is a signature and §7 a notary's jurat — neither can be executed in a web form. Rather
-   * than deciding whether an in-app declaration stands in for the notarised one, this hands
-   * back the form already filled, so whatever notarisation turns out to be required can still
-   * happen to it. Only the signing is left in pen.
-   *
-   * `EMPTY_DECLARATION` as the base so a submission made before a field existed still renders
-   * every row, as a blank rather than as a gap.
-   */
-  const downloadDeclaration = async (formData: unknown) => {
-    const draft = { ...EMPTY_DECLARATION, ...(formData as Partial<DeclarationDraft> ?? {}) };
-    // Loaded on demand: pdfDocument is the only module that pulls in jspdf, which is ESM and
-    // large, and this page must not carry it just to render a list.
-    const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
-    const doc = renderAnnexB(createPdfDoc(), draft);
-    downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
-  };
 
   const chosenLawyer = lawyers.find((l) => String(l.id) === lawyerId);
 
@@ -404,7 +386,7 @@ export default function CertificateScreeningPage() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", lg: "7fr 5fr" },
+          gridTemplateColumns: { xs: "1fr", lg: embedded ? "1fr" : "7fr 5fr" },
           gap: 3,
           alignItems: "start",
         }}
@@ -413,108 +395,111 @@ export default function CertificateScreeningPage() {
           <CardContent sx={{ p: { xs: 2, sm: 3 } }}>{form()}</CardContent>
         </Card>
 
-        <Card
-          elevation={0}
-          sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}
-        >
-          <CardContent sx={{ p: 3 }}>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                mb: 2,
-              }}
-            >
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                Your requests
-              </Typography>
-              {pendingCount > 0 && (
-                <Chip
-                  label={`${pendingCount} waiting`}
-                  color="warning"
-                  size="small"
-                  sx={{ fontWeight: 600 }}
-                />
-              )}
-            </Box>
-
-            {loadingList && submissions.length === 0 ? (
-              <Box>
-                <LinearProgress sx={{ mb: 1, borderRadius: 1 }} />
-                <Typography variant="caption" color="text.secondary">
-                  Loading your requests…
+        {/* In the app the list is its own Requests page. */}
+        {!embedded && (
+          <Card
+            elevation={0}
+            sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}
+          >
+            <CardContent sx={{ p: 3 }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  mb: 2,
+                }}
+              >
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Your requests
                 </Typography>
+                {pendingCount > 0 && (
+                  <Chip
+                    label={`${pendingCount} waiting`}
+                    color="warning"
+                    size="small"
+                    sx={{ fontWeight: 600 }}
+                  />
+                )}
               </Box>
-            ) : submissions.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                No requests yet. Requests you send appear here with the lawyer's answer.
-              </Typography>
-            ) : (
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-                {submissions.map((submission) => {
-                  const lawyer = lawyers.find((l) => l.id === submission.lawyer_id);
-                  const status = STATUS[submission.status] ?? STATUS.pending;
-                  return (
-                    <Paper
-                      key={submission.id}
-                      variant="outlined"
-                      sx={{ p: 1.5, borderRadius: 1.5, display: "grid", gap: 1 }}
-                    >
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-                        <InitialsAvatar name={lawyer ? lawyerLabel(lawyer) : "?"} size={32} src={lawyer?.picture} />
-                        <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>
-                          {lawyer ? attyName(lawyer) : "A lawyer"}
+
+              {loadingList && submissions.length === 0 ? (
+                <Box>
+                  <LinearProgress sx={{ mb: 1, borderRadius: 1 }} />
+                  <Typography variant="caption" color="text.secondary">
+                    Loading your requests…
+                  </Typography>
+                </Box>
+              ) : submissions.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  No requests yet. Requests you send appear here with the lawyer's answer.
+                </Typography>
+              ) : (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                  {submissions.map((submission) => {
+                    const lawyer = lawyers.find((l) => l.id === submission.lawyer_id);
+                    const status = STATUS[submission.status] ?? STATUS.pending;
+                    return (
+                      <Paper
+                        key={submission.id}
+                        variant="outlined"
+                        sx={{ p: 1.5, borderRadius: 1.5, display: "grid", gap: 1 }}
+                      >
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+                          <InitialsAvatar name={lawyer ? lawyerLabel(lawyer) : "?"} size={32} src={lawyer?.picture} />
+                          <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>
+                            {lawyer ? attyName(lawyer) : "A lawyer"}
+                          </Typography>
+                          <Chip label={status.label} color={status.color} size="small" sx={{ fontWeight: 600 }} />
+                        </Box>
+                        <Typography variant="caption" color="text.secondary">
+                          Sent {new Date(submission.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                         </Typography>
-                        <Chip label={status.label} color={status.color} size="small" sx={{ fontWeight: 600 }} />
-                      </Box>
-                      <Typography variant="caption" color="text.secondary">
-                        Sent {new Date(submission.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-                      </Typography>
 
-                      {submission.reviewer_notes && (
-                        <Alert severity="info" sx={{ py: 0.5, borderRadius: 1 }}>
-                          <Typography variant="body2">Lawyer's note: {submission.reviewer_notes}</Typography>
-                        </Alert>
-                      )}
+                        {submission.reviewer_notes && (
+                          <Alert severity="info" sx={{ py: 0.5, borderRadius: 1 }}>
+                            <Typography variant="body2">Lawyer's note: {submission.reviewer_notes}</Typography>
+                          </Alert>
+                        )}
 
-                      {submission.status === "rejected" && submission.reason && country !== "PH" && (
-                        <Box>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => {
-                              setPrefillFrom(submission);
-                              setSent(null);
-                              setChoosingLawyer(true);
-                            }}
-                            sx={{ textTransform: "none", minHeight: 44 }}
-                          >
-                            Ask another lawyer
-                          </Button>
-                        </Box>
-                      )}
+                        {submission.status === "rejected" && submission.reason && country !== "PH" && (
+                          <Box>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => {
+                                setPrefillFrom(submission);
+                                setSent(null);
+                                setChoosingLawyer(true);
+                              }}
+                              sx={{ textTransform: "none", minHeight: 44 }}
+                            >
+                              Ask another lawyer
+                            </Button>
+                          </Box>
+                        )}
 
-                      {submission.form_data != null && (
-                        <Box>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => void downloadDeclaration(submission.form_data)}
-                            aria-label={`Download the declaration you sent to ${lawyer ? attyName(lawyer) : "the lawyer"} to sign`}
-                            sx={{ textTransform: "none", minHeight: 36 }}
-                          >
-                            Download to sign
-                          </Button>
-                        </Box>
-                      )}
-                    </Paper>
-                  );
-                })}
-              </Box>
-            )}
-          </CardContent>
-        </Card>
+                        {submission.form_data != null && (
+                          <Box>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => void downloadDeclaration(submission.form_data)}
+                              aria-label={`Download the declaration you sent to ${lawyer ? attyName(lawyer) : "the lawyer"} to sign`}
+                              sx={{ textTransform: "none", minHeight: 36 }}
+                            >
+                              Download to sign
+                            </Button>
+                          </Box>
+                        )}
+                      </Paper>
+                    );
+                  })}
+                </Box>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </Box>
 
       <LeaveFormDialog

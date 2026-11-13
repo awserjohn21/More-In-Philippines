@@ -9,6 +9,7 @@ import { embedEmptySx, embedTitleSx } from "../Routes/embedPatterns";
 import { EmbedCardSkeletons } from "../Routes/EmbedSkeletons";
 import { InitialsAvatar } from "../Utils/LawyerPrimitives";
 import { useAppNavigate } from "../../hooks/useAppNavigate";
+import { downloadDeclaration } from "../Screening/annexB";
 import { fetchLawyers, listScreeningSubmissions } from "../Screening/screeningApi";
 import type { ScreeningSubmission } from "../Screening/types";
 
@@ -111,6 +112,29 @@ export default function ProBonoRequests({ page = false }: { page?: boolean }) {
             )}
             {r.status === "rejected" && r.reviewer_notes && (
               <Typography variant="body2">“{r.reviewer_notes}”</Typography>
+            )}
+            {/* In the app the request sheet no longer lists requests, so its two actions live here.
+                A reason is only on non-PH requests, where the form can start again from it. */}
+            {page && r.status === "rejected" && r.reason && (
+              <Button
+                variant="outlined"
+                fullWidth
+                sx={{ minHeight: 44, textTransform: "none" }}
+                onClick={() => navigate("/screening/certificate-indigency", { state: { again: r } })}
+              >
+                Ask another lawyer
+              </Button>
+            )}
+            {page && r.form_data != null && (
+              <Button
+                variant="outlined"
+                fullWidth
+                sx={{ minHeight: 44, textTransform: "none" }}
+                onClick={() => void downloadDeclaration(r.form_data)}
+                aria-label={`Download the declaration you sent to ${name} to sign`}
+              >
+                Download to sign
+              </Button>
             )}
           </Box>
         );
