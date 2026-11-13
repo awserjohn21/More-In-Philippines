@@ -1,18 +1,28 @@
 // Shows a client where their refund stands, in three named steps, and lets them say where to
-// send it: an address, or a Lightning invoice when they paid over Lightning. Once the lawyer
-// marks it sent, an Okay hides it. This runs when the client opens a cancelled, paid
-// consultation. They would report the refund form not saving, "Enter it without spaces, up to
-// 512 characters.", a step that never moves on, or a sent refund that will not go away.
+// send it: an address, or a Lightning invoice when they paid over Lightning. Once the lawyer says
+// they paid, an on-chain refund waits to be seen on the network and shows its confirmations; when
+// it is done an Okay hides it. This runs when the client opens a cancelled, paid consultation.
+// They would report the refund form not saving, "Enter it without spaces, up to 512 characters.",
+// a step that never moves on, "Not seen on the network yet", or a sent refund that will not go away.
 
-import { useId, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, InputAdornment, TextField, Typography } from '@mui/material';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Alert, Box, Button, CircularProgress, InputAdornment, Snackbar, TextField, Typography } from '@mui/material';
 import ContentPasteOutlinedIcon from '@mui/icons-material/ContentPasteOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import api, { extractApiError, extractApiErrorCode } from '../Utils/apiClient';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import type { Consultation } from './Home';
-import { acknowledgeRefund, isRefundAcknowledged, refundStep, type RefundStep } from './refundProgress';
+import RefundConfirmations from './RefundConfirmations';
+import {
+  acknowledgeRefund,
+  isRefundAcknowledged,
+  notSeenTooLong,
+  refundStep,
+  shortAddress,
+  shortHash,
+  type RefundStep,
+} from './refundProgress';
 
 type Refund = NonNullable<Consultation['pendingRefund']>;
 
@@ -76,11 +86,11 @@ function Progress({ current, lawyer }: { current: number; lawyer: string }) {
   );
 }
 
-function NextSteps({ lawyer }: { lawyer: string }) {
+function NextSteps({ lawyer, lightning }: { lawyer: string; lightning: boolean }) {
   const items: Array<[string, string]> = [
-    [lawyer, 'Pays the address you gave from their wallet.'],
-    [lawyer, 'Marks the refund as sent.'],
-    ['You', `You are told when ${lawyer} has sent it.`],
+    [lawyer, lightning ? 'Pays the invoice you gave from their wallet.' : 'Pays the address you gave from their wallet.'],
+    [lawyer, 'Marks the refund as paid.'],
+    ['You', lightning ? `You are told when ${lawyer} has sent it.` : 'You are told when it is seen on the network, and again when it confirms.'],
   ];
   const headingId = useId();
   return (
@@ -110,7 +120,9 @@ function NextSteps({ lawyer }: { lawyer: string }) {
       <Box sx={{ display: 'flex', gap: 1, pt: 1.75, borderTop: '1px solid', borderColor: 'divider', color: 'text.secondary' }}>
         <InfoOutlinedIcon sx={{ fontSize: 16, mt: '2px' }} />
         <Typography variant="body2" color="inherit">
-          MoreInLaw only carries messages between you. It doesn't watch the payment. Anything missing is sorted out in your conversation.
+          {lightning
+            ? "MoreInLaw only carries messages between you. It doesn't watch the payment. Anything missing is sorted out in your conversation."
+            : 'MoreInLaw watches for the payment and tells you when it confirms. Anything missing is sorted out in your conversation.'}
         </Typography>
       </Box>
     </Box>
@@ -181,7 +193,7 @@ function DestinationForm({
             Refund of <Box component="b" sx={{ fontWeight: 700 }}>{formatSats(refund.amountSats)}</Box> sats
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {lawyer} will send the refund from their own wallet; MoreInLaw never holds it. Tell them where to send it.
+            {lawyer} will send it from their own wallet; MoreInLaw never holds it. Paste where it should go.
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -210,7 +222,7 @@ function DestinationForm({
             }}
           />
           <Alert id={warnId} severity="warning" icon={<WarningAmberOutlinedIcon fontSize="small" />} sx={{ mt: 1 }}>
-            Check it carefully. MoreInLaw passes this on exactly as typed and does not check it; your lawyer's wallet will.
+            Check it carefully. MoreInLaw passes this to your lawyer exactly as typed and does not check it; your lawyer's wallet will.
           </Alert>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
@@ -222,12 +234,12 @@ function DestinationForm({
             startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
             sx={{ textTransform: 'none', fontWeight: 700, minHeight: 44 }}
           >
-            Confirm refund address
+            Send to {lawyer}
           </Button>
           <Typography id={noteId} variant="caption" color="text.secondary">{lawyer} will be notified to send your refund.</Typography>
         </Box>
       </Box>
-      <NextSteps lawyer={lawyer} />
+      <NextSteps lawyer={lawyer} lightning={lightning} />
     </Box>
   );
 }
@@ -255,6 +267,15 @@ export default function RefundPanel({
   const navigate = useAppNavigate();
   const [editing, setEditing] = useState(false);
   const [hidden, setHidden] = useState(() => isRefundAcknowledged(refund.id));
+  const [seenToast, setSeenToast] = useState(false);
+  // Only a change observed while the panel is open earns the toast: opening a refund that is
+  // already confirming has nothing new to announce.
+  const previousStatus = useRef(refund.status);
+  useEffect(() => {
+    if (previousStatus.current === 'marked_paid' && refund.status === 'confirming') setSeenToast(true);
+    previousStatus.current = refund.status;
+  }, [refund.status]);
+
   const step: RefundStep | null = refundStep(refund);
   if (!refund.relayed || step === null || hidden) return null;
 
@@ -262,11 +283,28 @@ export default function RefundPanel({
   const awaitingPayment = step === 'awaiting_payment';
   const showForm = editing || step === 'destination' || (awaitingPayment && !refund.refundDestination);
   const current = step === 'sent' ? 2 : showForm ? 0 : 1;
+  const confirming = refund.status === 'confirming';
+  const watched = Boolean(refund.refundTxid);
 
   const saved = () => {
     setEditing(false);
     onChanged?.();
   };
+
+  const messageButton = lawyerNpub && (
+    <Button
+      variant="outlined"
+      onClick={() => navigate(`/messages?peer=${encodeURIComponent(lawyerNpub)}`)}
+      sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+    >
+      Message
+    </Button>
+  );
+
+  const received = refund.receivedSats;
+  const shortfall = received != null && received < refund.amountSats
+    ? `Received ${formatSats(received)} of ${formatSats(refund.amountSats)} sats.`
+    : null;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -286,7 +324,7 @@ export default function RefundPanel({
         />
       )}
 
-      {!showForm && step !== 'sent' && (
+      {!showForm && step === 'waiting_lawyer' && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>Waiting for {lawyer} to send it.</Typography>
           <Typography variant="body2" color="text.secondary">
@@ -304,14 +342,65 @@ export default function RefundPanel({
         </Box>
       )}
 
-      {step === 'sent' && (
+      {step === 'on_network' && !confirming && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Typography variant="body2">
-            {`${lawyer} marked your refund of ${formatSats(refund.amountSats)} sats as sent${formatDay(refund.settledAt) ? ` on ${formatDay(refund.settledAt)}` : ''}.`}
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {lawyer} has marked your refund as paid. Waiting to see it on the network.
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            MoreInLaw does not check the payment. If it has not reached you, message {lawyer}.
+            Refund of {formatSats(refund.amountSats)} sats, to:
           </Typography>
+          <Box
+            component="code"
+            sx={{ fontFamily: MONO, fontSize: '0.8rem', wordBreak: 'break-all', px: 1.5, py: 1, borderRadius: '6px', bgcolor: 'action.hover' }}
+          >
+            {refund.refundDestination}
+          </Box>
+          {notSeenTooLong(refund.markedPaidAt ?? null, new Date()) && (
+            <Alert severity="warning" action={messageButton || undefined}>Not seen on the network yet.</Alert>
+          )}
+        </Box>
+      )}
+
+      {step === 'on_network' && confirming && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+          <Typography variant="body2" color="text.secondary">Sent by {lawyer}. Confirmations:</Typography>
+          <RefundConfirmations confirmations={refund.confirmations ?? 0} required={refund.confirmationsRequired ?? null} />
+          <Typography variant="body2" color="text.secondary">
+            {`${refund.confirmations ?? 0} of ${refund.confirmationsRequired ?? 3}. Usually done within an hour; you will get an alert.`}
+          </Typography>
+          {shortfall && <Typography variant="body2" sx={{ fontWeight: 600 }}>{shortfall}</Typography>}
+          {refund.refundTxid && (
+            <>
+              <Typography variant="body2" color="text.secondary">Transaction</Typography>
+              <Box component="code" sx={{ fontFamily: MONO, fontSize: '0.8rem' }}>{shortHash(refund.refundTxid)}</Box>
+            </>
+          )}
+          {refund.refundDestination && (
+            <Typography variant="body2" color="text.secondary">Going to {shortAddress(refund.refundDestination)}</Typography>
+          )}
+        </Box>
+      )}
+
+      {step === 'sent' && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          {watched ? (
+            <>
+              <Typography variant="body2">{`${lawyer}'s refund of ${formatSats(refund.amountSats)} sats has confirmed.`}</Typography>
+              {shortfall && <Typography variant="body2" sx={{ fontWeight: 600 }}>{shortfall}</Typography>}
+              <Typography variant="body2" color="text.secondary">Transaction</Typography>
+              <Box component="code" sx={{ fontFamily: MONO, fontSize: '0.8rem' }}>{shortHash(refund.refundTxid ?? '')}</Box>
+            </>
+          ) : (
+            <>
+              <Typography variant="body2">
+                {`${lawyer} marked your refund of ${formatSats(refund.amountSats)} sats as sent${formatDay(refund.settledAt) ? ` on ${formatDay(refund.settledAt)}` : ''}.`}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                MoreInLaw does not check the payment. If it has not reached you, message {lawyer}.
+              </Typography>
+            </>
+          )}
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button
               variant="contained"
@@ -320,18 +409,16 @@ export default function RefundPanel({
             >
               Okay
             </Button>
-            {lawyerNpub && (
-              <Button
-                variant="outlined"
-                onClick={() => navigate(`/messages?peer=${encodeURIComponent(lawyerNpub)}`)}
-                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
-              >
-                Message
-              </Button>
-            )}
+            {messageButton}
           </Box>
         </Box>
       )}
+
+      <Snackbar open={seenToast} autoHideDuration={8000} onClose={() => setSeenToast(false)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+        <Alert severity="info" role="status" onClose={() => setSeenToast(false)}>
+          {lawyer}'s refund payment has been seen on the network. It is confirming.
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

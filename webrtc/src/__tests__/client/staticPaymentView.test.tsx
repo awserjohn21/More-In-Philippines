@@ -2,7 +2,11 @@
  * The own-wallet payment screen: the lawyer's static address in the same layout as XBTPay,
  * with no Lightning | On-chain tabs and the amount a few sats under the fee.
  */
-import { screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import { ThemeProvider } from "@mui/material";
+
+import StaticPaymentView from "../../components/Client/Calendar/StaticPaymentView";
+import { lightTheme } from "../../theme";
 
 import { json, renderModal, STATIC_INVOICE } from "../../test/xbtpayTestKit";
 
@@ -86,5 +90,28 @@ describe("Own-wallet payment screen", () => {
   it("opens the wallet with the payment link", async () => {
     await startStaticPayment();
     expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", STATIC_INVOICE.bip21);
+  });
+});
+
+describe("Own-wallet payment screen on a phone", () => {
+  it("tracks the payment as Waiting, Detected, Confirmed with short notes", () => {
+    render(
+      <ThemeProvider theme={lightTheme}>
+        <StaticPaymentView
+          compact
+          info={{
+            address: "xbt1qstaticaddress", amountSats: 49993, feeSats: 50000, amountBtc: "0.00049993",
+            bip21: "bitcoin:xbt1qstaticaddress?amount=0.00049993", qrSvg: '<svg><rect/><path/></svg>',
+            expiresAt: "2026-10-02T09:00:00Z",
+          }}
+        />
+      </ThemeProvider>,
+    );
+    const items = within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      expect.stringMatching(/^WaitingPay by\n.+\d/),
+      "DetectedBooking secured",
+      "ConfirmedOnce confirmed",
+    ]);
   });
 });

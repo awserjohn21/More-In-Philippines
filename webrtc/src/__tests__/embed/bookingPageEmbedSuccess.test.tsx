@@ -41,8 +41,11 @@ jest.mock('../../components/Chat/AttachmentPicker', () => ({ __esModule: true, A
 jest.mock('../../components/Chat/AttachmentBubble', () => ({ __esModule: true, AttachmentBubble: () => null }));
 jest.mock('../../components/Client/Calendar/PaymentModal', () => ({
   __esModule: true,
-  default: ({ onPaymentSuccess }: { onPaymentSuccess: () => Promise<void> }) => (
-    <button onClick={() => void onPaymentSuccess()}>finish payment</button>
+  default: ({ onPaymentSuccess }: { onPaymentSuccess: (paid?: unknown) => Promise<void> }) => (
+    <>
+      <button onClick={() => void onPaymentSuccess()}>finish payment</button>
+      <button onClick={() => void onPaymentSuccess({ amountSats: 1000, paidVia: 'lightning' })}>finish bitcoin payment</button>
+    </>
   ),
 }));
 jest.mock('../../components/Client/Calendar/MiniCalendar', () => ({
@@ -60,7 +63,7 @@ jest.mock('../../components/Calendar/timezone', () => ({ __esModule: true, detec
 
 const lawyer = { id: '3', name: 'Atty. Reyes', image: '', npub: 'npub1atty' };
 
-async function bookAt(path: string) {
+async function bookAt(path: string, finish = 'finish payment') {
   (api as unknown as { get: jest.Mock }).get.mockImplementation((url: string) =>
     Promise.resolve({ data: url.startsWith('/db_api/lawyer_unavailable_slots/') ? { slots: [], npub: { npub: 'npub1atty' } } : [] }),
   );
@@ -76,7 +79,7 @@ async function bookAt(path: string) {
   const slotButtons = (await screen.findAllByRole('button')).filter((b) => /\d{1,2}:\d{2}/.test(b.textContent ?? ''));
   fireEvent.click(slotButtons[0]);
   fireEvent.click(screen.getByRole('button', { name: /Continue/ }));
-  fireEvent.click(await screen.findByText('finish payment'));
+  fireEvent.click(await screen.findByText(finish));
 }
 
 describe('BookingPage after a successful booking', () => {
@@ -91,6 +94,24 @@ describe('BookingPage after a successful booking', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       expect.stringContaining('booking-done'),
       { state: expect.objectContaining({ title: "You're booked", notice: "You're booked." }) },
+    );
+  });
+
+  it('under /app lists who, when and what was paid after a Bitcoin payment', async () => {
+    await bookAt('/app/book/3', 'finish bitcoin payment');
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.stringContaining('booking-done'),
+      {
+        state: expect.objectContaining({
+          title: "You're booked",
+          message: 'A receipt has been sent and your consultation is on the calendar.',
+          rows: [
+            { label: 'With', value: 'Atty. Reyes' },
+            { label: 'When', value: expect.stringMatching(/\d{1,2}:\d{2}/) },
+            { label: 'Paid', value: '1,000 sats · Lightning' },
+          ],
+        }),
+      },
     );
   });
 

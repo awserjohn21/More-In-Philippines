@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
-import { bookedMessage } from '../Routes/bookedMessage';
+import { bookedState } from '../Routes/bookedMessage';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -804,15 +804,11 @@ export default function BookingPage() {
             onProBonoCodeRefused={() => setAutoProBonoCode(null)}
             phoneChoice={embedded}
             onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
-            onPaymentSuccess={async () => {
+            onPaymentSuccess={async (paid) => {
               // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
               if (embedded) {
                 navigate('/booking-done', {
-                  state: {
-                    title: "You're booked",
-                    message: selectedDate && selectedSlot ? bookedMessage(selectedDate, selectedSlot.display, lawyer.name) : undefined,
-                    notice: "You're booked.",
-                  },
+                  state: bookedState(selectedDate && selectedSlot ? selectedDate : null, selectedSlot?.display ?? '', lawyer.name, paid),
                 });
                 return;
               }

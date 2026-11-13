@@ -294,7 +294,12 @@ export default function BookingDetailPage() {
             <Box component="section" aria-label="Refund" sx={{ mb: 3.5 }}>
               <SectionLabel>Refund</SectionLabel>
               <Box sx={{ ...cardSx(embedded), p: 2.25 }}>
-                <RefundPayPanel refund={refund} clientName={label} onSettled={setRefund} />
+                <RefundPayPanel
+                  refund={refund}
+                  clientName={label}
+                  onSettled={setRefund}
+                  onMessageClient={clientNpub ? () => navigate(`/admin/messages?peer=${encodeURIComponent(clientNpub)}`) : undefined}
+                />
               </Box>
             </Box>
           )}

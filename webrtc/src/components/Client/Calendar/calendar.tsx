@@ -72,7 +72,7 @@ import SendIcon from "@mui/icons-material/Send";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import type { PaymentStep } from "./PaymentModal";
 import { usePageTitle } from "../../Chat/unreadTitle";
-import { bookedMessage } from "../../Routes/bookedMessage";
+import { bookedState } from "../../Routes/bookedMessage";
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -1788,15 +1788,11 @@ export default function Calendar() {
           phoneChoice={embedded}
           onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
           // The lawyer hears about the booking from the server's booking_created notification.
-          onPaymentSuccess={async () => {
+          onPaymentSuccess={async (paid) => {
             // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
             if (embedded) {
               navigate('/booking-done', {
-                state: {
-                  title: "You're booked",
-                  message: selectedDate ? bookedMessage(selectedDate, getSelectedTimeSlotDisplay(), lawyer.name) : undefined,
-                  notice: "You're booked.",
-                },
+                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, paid),
               });
               return;
             }

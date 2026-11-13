@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund_requests\n            SET refund_destination = $2, status = $3, updated_at = now(),\n                destination_given_at = now(), refund_watch_from_height = NULL\n          WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80d8e3753a3e5bfea7dc0b4d52b9cef048b4259c7b3f5fb7b82411d8e56bb592"
+}

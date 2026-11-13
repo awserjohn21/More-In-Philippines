@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, slot_id, client_id, lawyer_id, amount_sats, status, source_invoice_id,\n                refund_destination\n           FROM refund_requests WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id, slot_id, client_id, lawyer_id, amount_sats, status, source_invoice_id,\n                refund_destination, original_rail\n           FROM refund_requests WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -42,6 +42,11 @@
         "ordinal": 7,
         "name": "refund_destination",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "original_rail",
+        "type_info": "Varchar"
       }
     ],
     "parameters": {
@@ -57,8 +62,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "c2b9e5d3afbd9384c087da103e580c006019ce627ea9bfe2b585c52d027c205d"
+  "hash": "be1d0a7006d06bb11396fb324dd90b25ed02d4e33155e10ee7976b5db9e0fdc7"
 }

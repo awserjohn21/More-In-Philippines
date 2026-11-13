@@ -106,34 +106,50 @@ payment row (migration 134) says whether an XBTPay invoice was paid on-chain or 
 | How the client paid | What the client gives | How it is settled |
 |---|---|---|
 | Old Lightning invoice (`invoices` row) | nothing: their Lightning address on file | the lawyer pays a minted invoice; MoreInLaw verifies it (LUD-21, zap receipt or preimage) |
-| XBTPay on-chain, or a static address | an XBT address, pasted | the lawyer pays it and says it was sent; that closes the refund |
-| XBTPay Lightning | a Lightning invoice for the full amount, pasted | same |
+| XBTPay on-chain, or a static address | an XBT address, pasted | the lawyer pays it and says so; the paywall watcher follows the payment to that address and closes the refund when it confirms |
+| XBTPay Lightning | a Lightning invoice for the full amount, pasted | the lawyer pays it and says so; that closes the refund, because an invoice cannot be followed |
 
-For the two pasted rails MoreInLaw is a messenger, not a referee: it stores the destination exactly
-as typed (no parsing, so an XBT invoice needs no decoder), tells the lawyer the client asked for the
-refund, and closes the refund when the lawyer says it was sent. It never looks at the chain or the
-invoice and asks the client nothing afterwards. A lawyer who says "sent" without paying, or a client
-who pastes a wrong address, is a matter for the two of them in chat. Accepted while nothing real is
-being paid; a verified flow is a later change.
+For the two pasted rails MoreInLaw stores the destination exactly as typed (the main backend never
+parses it, so an XBT invoice needs no decoder) and tells the lawyer the client asked for the refund.
+A Lightning refund closes when the lawyer says it was paid; MoreInLaw never looks at the invoice and
+asks the client nothing afterwards.
+
+An on-chain refund is followed instead (migration 136, `paywall/src/services/refund_watcher.rs`,
+run by the on-chain watcher on the same Electrum snapshot). The watcher stamps the chain height when
+it first sees the destination (`refund_watch_from_height`), so a payment the lawyer made before
+pressing the button still counts. After the lawyer says it was paid, the first transaction paying
+that address, in the mempool or mined above that height, becomes the refund: any amount, summed over
+its outputs, recorded in `refund_received_sats` so the screens can say "Received X of Y sats". It
+settles at `ONCHAIN_REQUIRED_CONFIRMATIONS` confirmations. A destination the watcher cannot read as an
+address for this network settles on the lawyer's word, as before. A refund nothing arrives for stays
+on `marked_paid` for ever; the screens say "Not seen on the network yet" after 24 hours from
+`marked_paid_at`, and nothing closes it by itself. A lawyer who says "paid" without paying shows up
+there, and a wrong address the watcher can read is a matter for the two of them in chat.
 
 Routes, main backend, bearer auth. Each answers the refund as it now stands:
-`{ id, slot_id, status, original_rail, amount_sats, refund_destination, settled_at, relayed }`.
+`{ id, slot_id, status, original_rail, amount_sats, refund_destination, settled_at,
+destination_given_at, marked_paid_at, refund_txid, refund_received_sats, refund_confirmations,
+refund_confirmations_required, relayed }`.
 `relayed` is true for the two pasted rails and false for the old Lightning rail (both can have
 `original_rail = lightning`).
 
 - `POST /db_api/refund/{id}/destination` `{ destination }` — the row's client. Allowed while
-  `needs_client_destination`, `pending` or `awaiting_original_confirmation`; afterwards 409
+  `needs_client_destination`, `pending` or `awaiting_original_confirmation`; from `marked_paid` on, 409
   `REFUND_DESTINATION_LOCKED`. Empty, over 512 characters or containing whitespace: 400
   `INVALID_DESTINATION`. The lawyer gets `refund_requested`.
 - `POST /db_api/refund/{id}/mark-paid` — the row's lawyer, approved. Allowed only in `pending`
-  with a destination; otherwise 409 `REFUND_NOT_PAYABLE` with `details.status`. Sets `settled`
-  and `settled_at`. The client gets `refund_settled`, the same notification the old rail sends.
+  with a destination; otherwise 409 `REFUND_NOT_PAYABLE` with `details.status`. An on-chain refund
+  becomes `marked_paid` (sets `marked_paid_at`) and the client gets `refund_marked_paid`; a Lightning
+  one becomes `settled` and the client gets `refund_settled`, the same notification the old rail sends.
 - `GET /db_api/refunds/for-booking/{slot_id}` — an approved lawyer, for one of their own
   bookings; any rail. 404 when the booking has no refund.
 - A refund on the old Lightning rail answers 422 `REFUND_WRONG_RAIL` on the two POST routes; the
   paywall's `POST /refund/{id}/mint` answers the same for the pasted rails.
 
-Statuses: `needs_client_destination` → `pending` → `settled`. A booking cancelled while its
+Statuses: `needs_client_destination` → `pending` → `marked_paid` → `confirming` → `settled`
+(Lightning skips `marked_paid` and `confirming`; a vanished transaction sends `confirming` back to
+`marked_paid`). The watcher also sends `refund_seen` to the client when it finds the payment and
+`refund_confirmed` to both when it confirms. A booking cancelled while its
 static-address payment was seen but not confirmed opens the refund as
 `awaiting_original_confirmation`; the watcher moves it on when the payment confirms and cancels it
 if the payment request expires unpaid. The amount is the full payment; the lawyer pays the fee.
