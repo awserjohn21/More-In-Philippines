@@ -16,6 +16,7 @@
 import { memo, useCallback, useId, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
 import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
+import { refundChipLabel } from './refundProgress';
 import { embedSectionSx, embedTitleSx } from '../Routes/embedPatterns';
 import {
   Box,
@@ -61,7 +62,7 @@ import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation, type GeolocationStatus } from '../Utils/useGeolocation';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { Pager } from '../SuperAdmin/hostChrome';
-import { READY_WINDOW_MS, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
+import { CANCEL_CLOSED_TEXT, READY_WINDOW_MS, cancelClosed, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -119,7 +120,26 @@ export interface Consultation {
   /** A pending reschedule request against this booking, if any. */
   pendingReschedule?: { id: number; requestedStartTime: string; requestedEndTime: string };
   /** An open (non-cancelled) refund record against this booking, if any. */
-  pendingRefund?: { id: number; status: string; amountSats: number; originalRail: string };
+  pendingRefund?: {
+    id: number;
+    status: string;
+    amountSats: number;
+    originalRail: string;
+    /** What the client pasted for a hand-paid refund. */
+    refundDestination: string | null;
+    settledAt: string | null;
+    /** When the lawyer said they had paid; "Not seen on the network yet" counts from it. */
+    markedPaidAt?: string | null;
+    /** The refund payment once the network has shown it. */
+    refundTxid?: string | null;
+    /** What actually arrived, whatever the amount. */
+    receivedSats?: number | null;
+    confirmations?: number;
+    confirmationsRequired?: number | null;
+    /** True when the lawyer pays by hand and marks it sent; false for the old Lightning rail,
+     *  which the app verifies itself. Both can have `originalRail === 'lightning'`. */
+    relayed: boolean;
+  };
 }
 
 /** Consultation cards the dashboard previews before deferring to the Consultations page.
@@ -823,9 +843,10 @@ function ConsultationFact({ icon, label, value, bg }: { icon: React.ReactNode; l
  *  can refetch the real list (see useMyConsultations' `refetch`). */
 // Shows one consultation with its status, how long until it starts, and the action that fits:
 // "Join opens at …" before the window, Join now once ready, with Reschedule and Cancel along the
-// bottom. This runs when the client opens the dashboard. A wrong label, a countdown that never
-// moves, Join staying grey at the start time, or a Reschedule or Cancel that is missing or does
-// nothing means the booking's times or status were read wrongly.
+// bottom, and a refund chip ("Refund pending", "Refunded") with a link to say where to send it.
+// This runs when the client opens the dashboard. A wrong label, a countdown that never moves, Join
+// staying grey at the start time, or a Reschedule or Cancel that is missing or does nothing means
+// the booking's times or status were read wrongly.
 export function ConsultationCard({
   consultation,
   onChanged,
@@ -834,13 +855,22 @@ export function ConsultationCard({
   onChanged?: () => void;
 }) {
   const embedded = useIsEmbedded();
+  const appNavigate = useAppNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const joinHintId = useId();
+  const refund = consultation.pendingRefund;
+  const refundLabel = refund ? refundChipLabel(refund.status) : null;
+  const refundNeedsDestination = Boolean(
+    refund?.relayed &&
+      (refund.status === 'needs_client_destination' ||
+        (refund.status === 'awaiting_original_confirmation' && !refund.refundDestination)),
+  );
   const meta = STATUS_META[consultation.status];
   const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const rescheduleRequested = canManage && Boolean(consultation.pendingReschedule);
+  const cancelIsClosed = cancelClosed(consultation.startTime);
 
   const parsedStart = consultation.startTime ? new Date(consultation.startTime) : null;
   const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
@@ -982,9 +1012,21 @@ export function ConsultationCard({
           <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>
         )}
 
-        {consultation.pendingRefund && (
-          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-            <Chip size="small" color="info" label="Refund pending" />
+        {refundLabel && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Chip size="small" color={refundLabel === 'Refunded' ? 'success' : 'info'} label={refundLabel} />
+            {/* The form needs the two-column room of the My Consultations row; this card is
+                one of three across, so it only points there. */}
+            {refundNeedsDestination && (
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => appNavigate('/consultations')}
+                sx={{ textTransform: 'none', fontWeight: 600, p: 0, minWidth: 0 }}
+              >
+                Say where to send your refund
+              </Button>
+            )}
           </Box>
         )}
 
@@ -1054,10 +1096,16 @@ export function ConsultationCard({
             color="error"
             startIcon={<HighlightOffOutlinedIcon />}
             sx={{ ...ACTION_BAR_BUTTON_SX, borderRadius: 0, borderLeft: '1px solid', borderColor: 'divider' }}
+            disabled={cancelIsClosed}
             onClick={() => setCancelOpen(true)}
           >
             Cancel
           </Button>
+          {cancelIsClosed && (
+            <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1', px: 2, pb: 1, textAlign: 'right' }}>
+              {CANCEL_CLOSED_TEXT}
+            </Typography>
+          )}
         </Box>
       )}
       {consultation.room && (

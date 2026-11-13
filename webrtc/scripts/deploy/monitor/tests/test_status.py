@@ -337,14 +337,13 @@ class DeploySteps(Base):
 
 
 class Health(Base):
-    def test_a_server_carries_its_health_parts_without_their_history(self):
+    def test_a_server_no_longer_carries_its_health_parts(self):
         snap = self.snap(idle_run("2026-10-30T09:55:00+08:00"), ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925")
         snap.servers["test"]["components"] = [{"key": "api", "name": "API and sign-in", "status": "up", "latencyMs": 6,
                                                "uptimePercent": 99.99, "detail": None, "days": [{"date": "2026-11-02", "up": 1, "degraded": 0, "down": 0}]}]
         test = self.state(snap)["servers"]["test"]
-        self.assertEqual(test["components"], [{"key": "api", "name": "API and sign-in", "status": "up", "latencyMs": 6,
-                                               "uptimePercent": 99.99, "detail": None}])
-        self.assertIsNone(self.state(snap)["servers"]["production"]["components"])
+        self.assertNotIn("components", test)
+        self.assertNotIn("health", test)
 
 
 class Authors(Base):

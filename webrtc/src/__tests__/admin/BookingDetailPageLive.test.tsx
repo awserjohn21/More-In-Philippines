@@ -70,19 +70,19 @@ describe("BookingDetailPage live updates", () => {
 
   it("reloads when its booking changes, without hiding the page behind a spinner", async () => {
     renderPage();
-    expect(await screen.findByText("First reason")).toBeInTheDocument();
+    expect(await screen.findByText(/First reason/)).toBeInTheDocument();
 
     reason = "Second reason";
     await changeBooking(42);
 
-    expect(await screen.findByText("Second reason")).toBeInTheDocument();
+    expect(await screen.findByText(/Second reason/)).toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(bookingCalls()).toHaveLength(2);
   });
 
   it("does not reload for another booking", async () => {
     renderPage();
-    await screen.findByText("First reason");
+    await screen.findByText(/First reason/);
 
     await changeBooking(99);
 

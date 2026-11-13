@@ -186,9 +186,6 @@ class _Builder:
             "deployed_at": self.loc(deployed_at),
             "deployed_at_exact": exact,
             "deployed_by": deployed_by,
-            "health": srv.get("overall"),
-            # The 90 days of history stay out of the pushed state; the Health tab fetches them.
-            "components": [{k: v for k, v in c.items() if k != "days"} for c in srv["components"]] if srv.get("components") else None,
             "error": srv.get("error"),
         }
 

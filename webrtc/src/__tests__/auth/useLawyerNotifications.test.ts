@@ -194,6 +194,48 @@ describe('useLawyerNotifications', () => {
     expect(result.current.items[0].detail).toContain('25,000 sats');
   });
 
+  it("tells the lawyer a client said where to send their refund, linking the client's thread", async () => {
+    respond([], [], [], [], [{
+      id: 71, notif_type: 'refund_requested', title: 'Refund requested',
+      body: '{"client_npub":"npub1client","amount_sats":50000}',
+      reference_id: 42, created_at: '2026-11-12T07:10:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({
+        id: 'notification-71',
+        kind: 'refund',
+        title: 'Refund requested',
+        detail: 'A client said where to send their refund of 50,000 sats.',
+        href: '/admin/messages?peer=npub1client',
+      }),
+    ]);
+  });
+
+  it("tells the lawyer a client's refund confirmed, linking the client's thread", async () => {
+    respond([], [], [], [], [{
+      id: 72, notif_type: 'refund_confirmed', title: 'Refund confirmed',
+      body: '{"client_npub":"npub1client","amount_sats":50000}',
+      reference_id: 7, created_at: '2026-11-12T15:02:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({
+        id: 'notification-72',
+        kind: 'refund',
+        title: 'Refund confirmed',
+        detail: 'A client received their refund of 50,000 sats. Nothing more to do.',
+        href: '/admin/messages?peer=npub1client',
+      }),
+    ]);
+  });
+
   it('tells the lawyer a client is waiting in their room, by name', async () => {
     respond([], [], [], [], [{
       id: 61, notif_type: 'room_knock', title: 'A client is waiting in your room',

@@ -282,9 +282,17 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         // only screening route is the blank submission form, and dumping a just-rejected
         // client back into it reads as the app not having registered the rejection.
         break;
-      case 'refund_pending':
-      case 'refund_settled': {
-        // Unlike the other booking-status types, a refund is something the lawyer may
+      case 'refund_settled':
+      case 'refund_marked_paid':
+      case 'refund_seen':
+      case 'refund_confirmed':
+        // My Consultations shows the refund's progress and the Okay that closes it; its
+        // Message button is the way to the chat if the money did not arrive.
+        setNotifAnchor(null);
+        navigate('/consultations');
+        break;
+      case 'refund_pending': {
+        // Unlike the other booking-status types, a refund owed is something the lawyer may
         // follow up on in chat — route there (deep-linked to that lawyer's thread when
         // the notification names one) instead of the read-only /consultations page.
         setNotifAnchor(null);

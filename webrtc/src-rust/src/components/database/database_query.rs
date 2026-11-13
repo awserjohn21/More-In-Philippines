@@ -1438,6 +1438,12 @@ async fn list_client_bookings(
                        'original_rail', rf.original_rail,
                        'refund_destination', rf.refund_destination,
                        'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
                        'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
@@ -1512,6 +1518,12 @@ async fn page_client_history(
                        'original_rail', rf.original_rail,
                        'refund_destination', rf.refund_destination,
                        'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
                        'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
@@ -1793,12 +1805,15 @@ pub async fn get_booking_by_id(
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
+    // The client's key and matter ride along so the detail page can name the client and link to
+    // their file, as the list endpoint above does.
     let slot = sqlx::query_as!(
-        LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
+        LawyerTimeSlotWithClientNpub,
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id
          FROM public.lawyer_time_slots s
          LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
-         WHERE id = $1 AND lawyer_id = $2"#,
+         LEFT JOIN public.users u ON u.id = s.client_id
+         WHERE s.id = $1 AND s.lawyer_id = $2"#,
         id,
         lawyer_id
     )

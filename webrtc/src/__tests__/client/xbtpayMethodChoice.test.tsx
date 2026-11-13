@@ -49,6 +49,7 @@ function answerWith(options: { xbtpay: boolean; static: boolean }) {
 async function openMethodChoice() {
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
 const generateBody = () => {
@@ -150,6 +151,41 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     answerWith({ xbtpay: true, static: true });
     renderModal({ embedded: false });
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Choose how to pay")).toBeInTheDocument();
+  });
+});
+
+async function openPhoneMethodChoice(over: Record<string, unknown> = {}) {
+  renderModal({ phoneChoice: true, ...over });
+  fireEvent.click(await screen.findByRole("radio", { name: /Pay for this consult/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+}
+
+describe("Pay in Bitcoin · choose how to pay, on a phone", () => {
+  beforeEach(() => {
+    mockPaywallFetch.mockReset();
+    mockApiPost.mockReset();
+    mockApiPost.mockResolvedValue({ data: { id: 99 } });
+    answerWith({ xbtpay: true, static: true });
+  });
+
+  it("describes each option in one line, with no bullet points", async () => {
+    await openPhoneMethodChoice();
+    expect(await screen.findByText(/Lightning in seconds, or on-chain from any wallet\./)).toBeInTheDocument();
+    expect(screen.getByText(/You have 24 hours to pay\./)).toBeInTheDocument();
+    expect(screen.queryByText("Lightning, confirmed in seconds")).not.toBeInTheDocument();
+    expect(screen.queryByText("24 hours to pay")).not.toBeInTheDocument();
+  });
+
+  it("offers Change on this step, as on the first one", async () => {
+    await openPhoneMethodChoice();
+    await screen.findByText("XBTPay");
+    expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
+  });
+
+  it("still shows the bullet points on desktop", async () => {
+    await openMethodChoice();
+    expect(await screen.findByText("Lightning, confirmed in seconds")).toBeInTheDocument();
   });
 });

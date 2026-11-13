@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MemoryRouter,
   Route,
@@ -14,6 +14,8 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import { guardedEmbedPages } from "./embedGuards";
 import { EMBED_PREFIX } from "./embedRoutes";
 import { Finished } from "./EmbedFinished";
+import { EmbedSheetTitleContext } from "./embedSheetTitle";
+import { LeaveFormDialog, LeaveGuardContext } from "../Utils/LeaveFormDialog";
 
 // Router 7 refuses a Router inside a Router, and the app already has one. Clearing these two
 // contexts is what lets the sheet keep its own history, which is the whole point: the pages in
@@ -31,7 +33,7 @@ const PAGES: [path: string, page: keyof typeof guardedEmbedPages][] = [
 
 function titleFor(pathname: string, lawyerName?: string) {
   if (pathname.endsWith("/booking-done")) return "Done";
-  if (pathname.includes("/screening/")) return "Certificate of Indigency";
+  if (pathname.includes("/screening/")) return "Request pro bono";
   if (pathname.includes("/book/")) return "Request consult";
   if (pathname.includes("/admin/bookings/")) return "Booking request";
   if (pathname.endsWith("/admin/calendar")) return "Calendar";
@@ -42,11 +44,23 @@ function titleFor(pathname: string, lawyerName?: string) {
 function stepOf(pathname: string) {
   if (pathname.endsWith("/bookings")) return 1;
   if (pathname.includes("/book/")) return 2;
-  if (pathname.includes("/screening/")) return 3;
+  // The pro bono form shows its own "Step n of 5"; a second bar above it read as a second count.
   return 0;
 }
 
-function Header({ lawyerName, areas, onClose }: { lawyerName?: string; areas?: string; onClose: () => void }) {
+function Header({
+  lawyerName,
+  areas,
+  title,
+  onClose,
+  guard,
+}: {
+  lawyerName?: string;
+  areas?: string;
+  title?: string | null;
+  onClose: () => void;
+  guard: (go: () => void) => void;
+}) {
   const navigate = useNavigate();
   const { key, pathname } = useLocation();
   const finished = pathname.endsWith("/booking-done");
@@ -56,13 +70,13 @@ function Header({ lawyerName, areas, onClose }: { lawyerName?: string; areas?: s
     <Box sx={{ width: 40, height: 4, borderRadius: 4, bgcolor: "divider", mx: "auto", mt: 1 }} />
     <Box sx={{ display: "flex", alignItems: "center", gap: 1, pl: 1, pr: 1, py: 0.5 }}>
       {key !== "default" && !finished && (
-        <IconButton aria-label="Previous step" onClick={() => navigate(-1)}>
+        <IconButton aria-label="Previous step" onClick={() => guard(() => navigate(-1))}>
           <ArrowBackRoundedIcon />
         </IconButton>
       )}
       <Box sx={{ flex: 1, minWidth: 0, pl: 1 }}>
         <Typography component="h2" noWrap sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: 22, fontWeight: 600, lineHeight: 1.15 }}>
-          {titleFor(pathname, lawyerName)}
+          {title ?? titleFor(pathname, lawyerName)}
         </Typography>
         {step === 1 && areas && <Typography variant="body2" color="text.secondary" noWrap>{areas}</Typography>}
       </Box>
@@ -103,9 +117,20 @@ export default function EmbedSheetView({
   onClose: (notice?: string) => void;
   onLeave: (to: string, state: unknown) => void;
 }) {
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const closeRef = useRef(onClose);
   const noticeRef = useRef<string | undefined>(undefined);
   closeRef.current = onClose;
+  // A page with unsent answers sets this; every way out of the sheet asks first.
+  const dirtyRef = useRef(false);
+  const [askLeave, setAskLeave] = useState<(() => void) | null>(null);
+  const setDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+  }, []);
+  const guard = useCallback((go: () => void) => {
+    if (dirtyRef.current) setAskLeave(() => go);
+    else go();
+  }, []);
 
   // The sheet takes one history entry of its own, so the phone's back button closes it first
   // and only a second press leaves the page. Every close goes through history.back() so there
@@ -113,11 +138,19 @@ export default function EmbedSheetView({
   // undo the navigation it just made.
   useEffect(() => {
     window.history.pushState(window.history.state, "");
-    const onPop = () => closeRef.current(noticeRef.current);
+    const onPop = () => {
+      // The phone's back has already popped the entry: put it back and ask instead.
+      if (dirtyRef.current) {
+        window.history.pushState(window.history.state, "");
+        setAskLeave(() => () => window.history.back());
+        return;
+      }
+      closeRef.current(noticeRef.current);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const closeViaHistory = () => window.history.back();
+  const closeViaHistory = () => guard(() => window.history.back());
   const finish = (notice?: string) => {
     noticeRef.current = notice;
     window.history.back();
@@ -138,16 +171,31 @@ export default function EmbedSheetView({
       <UNSAFE_LocationContext.Provider value={null as never}>
         <UNSAFE_RouteContext.Provider value={NO_ROUTE}>
           <MemoryRouter initialEntries={[{ pathname: to, state }]}>
-            <Header lawyerName={lawyerName} areas={areas} onClose={closeViaHistory} />
-            <Box sx={{ flex: 1, overflowY: "auto" }}>
-              <Routes>
-                {PAGES.map(([path, page]) => (
-                  <Route key={path} path={`${EMBED_PREFIX}/${path}`} element={guardedEmbedPages[page]} />
-                ))}
-                <Route path={`${EMBED_PREFIX}/booking-done`} element={<Finished onDone={finish} />} />
-                <Route path="*" element={<HandOff onLeave={onLeave} />} />
-              </Routes>
-            </Box>
+            <EmbedSheetTitleContext.Provider value={setTitleOverride}>
+              <Header lawyerName={lawyerName} areas={areas} title={titleOverride} onClose={closeViaHistory} guard={guard} />
+              <Box sx={{ flex: 1, overflowY: "auto" }}>
+                <LeaveGuardContext.Provider value={setDirty}>
+                  <Routes>
+                    {PAGES.map(([path, page]) => (
+                      <Route key={path} path={`${EMBED_PREFIX}/${path}`} element={guardedEmbedPages[page]} />
+                    ))}
+                    <Route path={`${EMBED_PREFIX}/booking-done`} element={<Finished onDone={finish} />} />
+                    <Route path="*" element={<HandOff onLeave={onLeave} />} />
+                  </Routes>
+                </LeaveGuardContext.Provider>
+              </Box>
+            </EmbedSheetTitleContext.Provider>
+            <LeaveFormDialog
+              open={askLeave !== null}
+              onStay={() => setAskLeave(null)}
+              onLeave={() => {
+                const go = askLeave;
+                setAskLeave(null);
+                // Leaving discards them, so the history pop this may cause must not ask again.
+                dirtyRef.current = false;
+                go?.();
+              }}
+            />
           </MemoryRouter>
         </UNSAFE_RouteContext.Provider>
       </UNSAFE_LocationContext.Provider>

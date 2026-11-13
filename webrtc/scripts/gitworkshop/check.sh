@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The checks CLAUDE.md asks for before a push, in one command: typecheck, lint,
-# the Rust unit tests and the migration check (needs Docker). Every step runs even after one fails, and a
+# the Rust unit tests, the migration check (needs Docker) and the private-names check. Every step runs even after one fails, and a
 # PASS/FAIL summary comes last. pr.sh push runs this before it sends anything.
 #
 # Usage: webrtc/scripts/gitworkshop/check.sh
@@ -30,6 +30,9 @@ step tsc in_dir "$WEBRTC" npx tsc -b
 step lint in_dir "$WEBRTC" npm run lint
 step "cargo test" in_dir "$WEBRTC/src-rust" env SQLX_OFFLINE=true cargo test --workspace --lib --bins
 step migrations migrations
+# Passes as "skipped" for anyone without the private names file: the list itself must never be
+# committed, so only its holders can check against it.
+step "private names" python3 "$WEBRTC/scripts/gitworkshop/private_names.py" check "$WEBRTC/.."
 
 echo "summary"
 printf '%s\n' "${SUMMARY[@]}"

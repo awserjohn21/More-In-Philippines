@@ -3,8 +3,9 @@
 // Verify and Reject), their reschedule requests (Accept and Decline), their sessions past and
 // upcoming (each with its time range, today's marked "Today"), and a Message button that opens Chat.
 //
-// This runs when a lawyer opens the Clients tab, changes page or filter (All, To verify, Booked)
-// or picks a client. It goes wrong as: "Could not load your clients." (the page request failed),
+// This runs when a lawyer opens the Clients tab, changes page or filter (All, To verify, Booked),
+// picks a client, or follows "Open file" from a booking. It goes wrong as: "Open file" landing on
+// the wrong client, "Could not load your clients." (the page request failed),
 // "No matters yet" shown to a lawyer who has clients, a client shown by a short key instead of a
 // name (no profile could be found), "Could not load this client's sessions.", "View payment
 // proof" reporting "That proof is no longer stored.", a request that stays after Verify or Reject,
@@ -12,7 +13,7 @@
 // the answer is sent.
 
 import { useEffect, useRef, useState } from "react";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import {
   Alert, Avatar, Box, Button, ButtonBase, Chip, Container, IconButton, InputAdornment, Skeleton, TextField,
   ToggleButton, ToggleButtonGroup, Typography, alpha, useMediaQuery, useTheme,
@@ -48,8 +49,9 @@ import {
   type MatterPage,
 } from "./clientRoster";
 import { EmbedRowSkeletons } from "../../Routes/EmbedSkeletons";
-import { formatCardDay, formatTimeRange } from "../../Client/consultationCardTime";
+import { formatTimeRange } from "../../Client/consultationCardTime";
 import SlotMove from "../SlotMove";
+import { SESSION_PILL_SX, SessionDate } from "../sessionDate";
 import RescheduleActionButtons from "../Calendar/RescheduleActionButtons";
 import type { RescheduleRequest } from "../dashboardRequests";
 
@@ -66,9 +68,7 @@ const FILTERS: { key: MatterFilter; label: string }[] = [
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
-const monthFmt = new Intl.DateTimeFormat(undefined, { month: "short" });
 const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 
 const srOnly = {
   position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
@@ -80,11 +80,10 @@ const ACTION_SX = {
   "@media (pointer: coarse)": { minHeight: 44 },
 } as const;
 
-const PILL_SX = {
-  display: "inline-flex", alignItems: "center", gap: 0.75, minHeight: 24, px: 1.25,
-  border: "1px dashed", borderColor: "divider", borderRadius: 999,
-  fontSize: "0.72rem", fontWeight: 600, color: "text.secondary", whiteSpace: "nowrap", fontFamily: "inherit",
-} as const;
+/** The matter a `?matter=` link names, or null for a missing or non-numeric value. */
+function matterFromLink(value: string | null): number | null {
+  return value !== null && /^\d{1,15}$/.test(value) ? Number(value) : null;
+}
 
 /** The start-to-end range, or the start alone when the end is missing or not after it. */
 function sessionTimes(b: LawyerBooking) {
@@ -101,23 +100,6 @@ function TimeLine({ booking }: { booking: LawyerBooking }) {
       <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>{sessionTimes(booking)}</Box>
       {" · Virtual Room"}{booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
     </Typography>
-  );
-}
-
-/** Month, day and weekday; filled and reading "Today" on the day itself so it stands out in the list. */
-function SessionDate({ start, now }: { start: Date; now: number }) {
-  const nowDate = new Date(now);
-  const isToday = formatCardDay(start, nowDate).relative === "Today";
-  const third = isToday
-    ? "Today"
-    : start.getFullYear() !== nowDate.getFullYear() ? String(start.getFullYear()) : weekdayFmt.format(start);
-  const caption = { display: "block", lineHeight: 1.4, color: isToday ? "inherit" : "text.secondary", opacity: isToday ? 0.8 : 1 } as const;
-  return (
-    <Box sx={{ width: 52, flexShrink: 0, textAlign: "center", py: 0.75, borderRadius: "12px", ...(isToday && { bgcolor: "primary.main", color: "primary.contrastText" }) }}>
-      <Typography variant="caption" sx={{ ...caption, textTransform: "uppercase", letterSpacing: "0.08em" }}>{monthFmt.format(start)}</Typography>
-      <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", lineHeight: 1 }}>{start.getDate()}</Typography>
-      <Typography variant="caption" sx={caption}>{third}</Typography>
-    </Box>
   );
 }
 
@@ -198,13 +180,13 @@ function PendingRequest({
           {showPassedTag && <Chip size="small" color="error" variant="outlined" label="Date passed" />}
           {booking.payment_proof_key ? (
             !proofUrl && (
-              <ButtonBase onClick={showProof} disabled={loadingProof} sx={PILL_SX}>
+              <ButtonBase onClick={showProof} disabled={loadingProof} sx={SESSION_PILL_SX}>
                 <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
                 {loadingProof ? "Loading proof…" : "View payment proof"}
               </ButtonBase>
             )
           ) : (
-            <Box component="span" sx={PILL_SX}>
+            <Box component="span" sx={SESSION_PILL_SX}>
               <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
               No payment proof attached
             </Box>
@@ -263,7 +245,7 @@ function SessionRow({ booking, status, now, movingTo }: { booking: LawyerBooking
             }}
           />
           {movingTo && (
-            <Box component="span" sx={PILL_SX}>
+            <Box component="span" sx={SESSION_PILL_SX}>
               <AccessTimeIcon sx={{ fontSize: 13 }} />
               Moving to {monthDayFmt.format(new Date(movingTo))}
             </Box>
@@ -529,7 +511,13 @@ export default function ClientsPage() {
   const [loadError, setLoadError] = useState(false);
   /** Bumped after a booking is answered, so the counts and badges come back from the server. */
   const [reload, setReload] = useState(0);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [searchParams] = useSearchParams();
+  // A booking's "Open file" link names the client's matter. Read once, and dropped when the lawyer
+  // picks someone else, so a later reload does not pull them back to it.
+  const linkedRef = useRef<number | null>(matterFromLink(searchParams.get("matter")));
+  const [linkedMatter, setLinkedMatter] = useState<Matter | null>(null);
+  const firstIdRef = useRef<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(linkedRef.current);
   const [phoneView, setPhoneView] = useState<"list" | "file">("list");
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const requested = useRef(new Set<string>());
@@ -553,7 +541,10 @@ export default function ClientsPage() {
         }
         setData(next);
         setLoadError(false);
-        setSelectedId((cur) => (cur !== null && next.items.some((m) => m.id === cur) ? cur : next.items[0]?.id ?? null));
+        firstIdRef.current = next.items[0]?.id ?? null;
+        setSelectedId((cur) =>
+          cur !== null && (cur === linkedRef.current || next.items.some((m) => m.id === cur)) ? cur : firstIdRef.current,
+        );
       })
       .catch((err) => {
         if (seq !== requestSeq.current) return;
@@ -562,10 +553,37 @@ export default function ClientsPage() {
       });
   }, [filter, page, reload, pageSize]);
 
+  // The linked client may sit on a later page, or not be this lawyer's at all (the server answers
+  // an empty list then), so it is fetched by id instead of searched for in the page on screen.
+  useEffect(() => {
+    const id = linkedRef.current;
+    if (id === null) return;
+    let live = true;
+    const drop = () => {
+      linkedRef.current = null;
+      setSelectedId((cur) => (cur === id ? firstIdRef.current : cur));
+    };
+    api.get<Matter[]>("/api/matters", { params: { id: String(id) } })
+      .then(({ data: rows }) => {
+        if (!live) return;
+        const row = Array.isArray(rows) ? rows.find((m) => m.id === id) : undefined;
+        if (!row) return drop();
+        setLinkedMatter(row);
+        setPhoneView("file");
+      })
+      .catch((err) => {
+        if (!live) return;
+        console.warn("Could not open the linked client's file", err);
+        drop();
+      });
+    return () => { live = false; };
+  }, []);
+
   // Names for this page only, each looked up once per visit. One batched query: one request
   // per client is refused by public relays ("too many concurrent REQs").
   useEffect(() => {
-    const fresh = [...new Set((data?.items ?? []).map((m) => m.client_npub))]
+    const shown = linkedMatter ? [...(data?.items ?? []), linkedMatter] : data?.items ?? [];
+    const fresh = [...new Set(shown.map((m) => m.client_npub))]
       .filter((n): n is string => !!n && !requested.current.has(n));
     if (fresh.length === 0) return;
     fresh.forEach((n) => requested.current.add(n));
@@ -585,7 +603,7 @@ export default function ClientsPage() {
         return next;
       }))
       .catch((err) => console.warn("Could not look up client profiles", err));
-  }, [data]);
+  }, [data, linkedMatter]);
 
   const allItems = data?.items ?? [];
   // Search runs over the page on screen: the server has no name search, and names live on relays.
@@ -593,7 +611,8 @@ export default function ClientsPage() {
   const items = embedded && needle
     ? allItems.filter((m) => clientLabel(m, names).text.toLowerCase().includes(needle))
     : allItems;
-  const selected = allItems.find((m) => m.id === selectedId) ?? null;
+  const selected = allItems.find((m) => m.id === selectedId)
+    ?? (linkedMatter && linkedMatter.id === selectedId ? linkedMatter : null);
   const total = data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const rangeText = items.length
@@ -720,7 +739,7 @@ export default function ClientsPage() {
                         <ButtonBase
                           key={m.id}
                           data-testid="client-card"
-                          onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
+                          onClick={() => { linkedRef.current = null; setSelectedId(m.id); setPhoneView("file"); }}
                           sx={[embedRowSx, { "& + &": { borderTop: 1, borderColor: "divider" } }]}
                         >
                           <Box component="span" sx={embedMedallionSx}>{label.text.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</Box>
@@ -741,7 +760,7 @@ export default function ClientsPage() {
                       <ButtonBase
                         key={m.id}
                         aria-current={on ? "true" : undefined}
-                        onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
+                        onClick={() => { linkedRef.current = null; setSelectedId(m.id); setPhoneView("file"); }}
                         sx={{
                           width: "100%", display: "flex", justifyContent: "flex-start", textAlign: "left", gap: 1.5,
                           minHeight: 64, px: 2, py: 1.25, borderTop: 1, borderColor: "divider",

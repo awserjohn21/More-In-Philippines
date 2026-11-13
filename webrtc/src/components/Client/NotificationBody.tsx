@@ -165,6 +165,11 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Caption>
       );
 
+    case 'refund_requested': {
+      const amount = typeof parsed.amount_sats === 'number' ? ` of ${parsed.amount_sats.toLocaleString('en-US')} sats` : '';
+      return <Caption>{`${clientName ?? 'A client'} asked for their refund${amount}.`}</Caption>;
+    }
+
     case 'booking_created':
       return (
         <Caption>
@@ -210,6 +215,31 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
               {parsed.amount_sats.toLocaleString()} sats
             </Typography>
           ) : null}
+        </Box>
+      );
+
+    case 'refund_marked_paid':
+      return (
+        <Caption>
+          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid. Waiting to see it on the network.`}
+        </Caption>
+      );
+
+    case 'refund_seen':
+      return (
+        <Caption>
+          {`${lawyerName ? `Atty. ${lawyerName}'s` : 'Your'} refund payment has been seen on the network. It is confirming.`}
+        </Caption>
+      );
+
+    case 'refund_confirmed':
+      return (
+        <Box>
+          <Caption>
+            {typeof parsed.amount_sats === 'number'
+              ? `Your refund of ${parsed.amount_sats.toLocaleString('en-US')} sats has confirmed.`
+              : 'Your refund has confirmed.'}
+          </Caption>
         </Box>
       );
 

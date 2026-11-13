@@ -3,7 +3,8 @@
 //! This runs when a lawyer opens the Clients tab or the Counsel tab. It goes wrong as: "No matters
 //! yet" for a lawyer who has clients, "Could not load your clients." when the page request fails,
 //! the Clients tab's page buttons or To verify / Booked filters showing the wrong clients, no
-//! matter offered to refer, or a 403 because the account is not an approved lawyer.
+//! matter offered to refer, "Open file" on a booking landing on the wrong client, or a 403 because
+//! the account is not an approved lawyer.
 //!
 //! Matters: the case entity that ties a client to the lawyer handling their work.
 //!
@@ -69,6 +70,9 @@ fn parse_matter_page(query: &ListMattersQuery) -> Result<Option<MatterPageParams
 ///
 /// GET /api/matters -- the matters the caller is handling now, newest first.
 ///
+/// With `id` it answers only that matter (an empty array if it is not the caller's), which is how
+/// a booking's "Open file" link lands on the right client.
+///
 /// With `limit`, `offset` or `filter` it answers one page instead (`{ items, total, counts,
 /// awaiting }`): the Clients tab loads ten clients at a time this way, waiting ones first.
 ///
@@ -84,6 +88,7 @@ pub async fn list_matters(
             return Err(ApiError::BadRequest("Invalid status filter".into()));
         }
     }
+    let matter_id = parse_matter_id(&query)?;
     if let Some(page) = parse_matter_page(&query)? {
         return matter_page(
             pool.get_ref(),
@@ -119,9 +124,11 @@ pub async fn list_matters(
                   ) s ON true
             WHERE m.lawyer_id = $1
               AND ($2::text IS NULL OR m.status = $2)
+              AND ($3::bigint IS NULL OR m.id = $3)
             ORDER BY m.created_at DESC, m.id DESC"#,
         claims.user_id,
-        query.status.as_deref()
+        query.status.as_deref(),
+        matter_id
     )
     .fetch_all(pool.get_ref())
     .await
@@ -230,6 +237,23 @@ async fn matter_page(
     }))
 }
 
+/// `None` when no `id` is sent. Refused with a paging option: an id answers one matter, and a page
+/// of one would carry counts that look like the caller's whole caseload.
+fn parse_matter_id(query: &ListMattersQuery) -> Result<Option<i64>, ApiError> {
+    let Some(raw) = query.id.as_deref() else {
+        return Ok(None);
+    };
+    if query.limit.is_some() || query.offset.is_some() || query.filter.is_some() {
+        return Err(ApiError::BadRequest(
+            "id cannot be combined with limit, offset or filter".into(),
+        ));
+    }
+    raw.trim()
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| ApiError::BadRequest("Invalid id".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +322,45 @@ mod tests {
     fn an_unknown_filter_is_refused() {
         assert!(matches!(
             parse_matter_page(&query(None, None, Some("everyone"))),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    fn id_query(id: Option<&str>, limit: Option<&str>) -> ListMattersQuery {
+        ListMattersQuery {
+            id: id.map(String::from),
+            limit: limit.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn no_id_is_none() {
+        assert_eq!(parse_matter_id(&id_query(None, None)).ok().flatten(), None);
+    }
+
+    #[test]
+    fn id_parses() {
+        assert_eq!(
+            parse_matter_id(&id_query(Some(" 42 "), None))
+                .ok()
+                .flatten(),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn non_numeric_id_is_rejected() {
+        assert!(matches!(
+            parse_matter_id(&id_query(Some("abc"), None)),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn id_with_paging_is_rejected() {
+        assert!(matches!(
+            parse_matter_id(&id_query(Some("42"), Some("10"))),
             Err(ApiError::BadRequest(_))
         ));
     }

@@ -106,7 +106,8 @@ export function PaymentPaidView({ when, amountSats, paidVia, reference, forwardE
           <Box sx={{ ...rowSx, display: "flex", flexDirection: "column", gap: 0.5 }}>
             <Row label="Reference"><Box component="span" sx={{ ...monoSx, fontSize: 14, wordBreak: "break-all" }}>{reference}</Box></Row>
             <Typography variant="body2" color="text.secondary" sx={{ textAlign: "right", lineHeight: 1.5 }}>
-              {lightning ? "The Lightning payment hash. Lightning has no blockchain transaction." : "The Bitcoin transaction ID."}
+              {lightning ? "The Lightning payment hash. Lightning has no blockchain transaction."
+                : paidVia === "onchain" ? "The XBT transaction ID." : "The Bitcoin transaction ID."}
             </Typography>
           </Box>
         )}

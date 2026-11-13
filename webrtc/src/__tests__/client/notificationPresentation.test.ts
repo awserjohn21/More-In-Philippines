@@ -133,9 +133,17 @@ describe('clientNotificationAction', () => {
     }
   });
 
-  it('offers Open messages for refunds', () => {
-    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('Open messages');
+  it('offers Open messages for a refund owed, and View consultation once sent', () => {
     expect(clientNotificationAction(item(NOW, { notif_type: 'refund_pending' }))).toBe('Open messages');
+    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('View consultation');
+  });
+
+  it('offers View consultation for each step of a watched refund', () => {
+    for (const notif_type of ['refund_marked_paid', 'refund_seen', 'refund_confirmed'] as const) {
+      expect(clientNotificationAction(item(NOW, { notif_type }))).toBe('View consultation');
+    }
+    expect(NOTIFICATION_TONE.refund_confirmed).toBe('success');
+    expect(NOTIFICATION_TONE.refund_seen).toBe('info');
   });
 
   it('offers nothing for a decline', () => {

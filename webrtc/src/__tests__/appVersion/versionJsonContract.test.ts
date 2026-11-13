@@ -36,7 +36,7 @@ describe('public/app/version.json (release contract with the Android app)', () =
 
   it('notes say MoreInLaw, never the internal product names', () => {
     const notes = parsed.notes as string;
-    expect(notes).not.toMatch(/visiondrafter|autodrafter/i);
+    expect(notes).not.toMatch(/vision\s?drafter|auto\s?drafter/i);
     expect(notes).not.toMatch(/\b(Offline|Online)\b/);
   });
 });

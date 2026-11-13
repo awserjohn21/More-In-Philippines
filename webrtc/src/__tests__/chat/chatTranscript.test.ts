@@ -72,7 +72,7 @@ describe("white-labelled exports", () => {
 
   it("names the file after the host too", () => {
     expect(transcriptFileName("room-abc", EXPORTED_AT, "main-dev Law & Co.")).toBe(
-      "main-org-co-chat-room-abc-20260922-1403.txt",
+      "main-dev-law-co-chat-room-abc-20260922-1403.txt",
     );
   });
 });

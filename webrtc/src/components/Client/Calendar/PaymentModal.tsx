@@ -34,6 +34,8 @@ import XbtpayPaymentView from "./XbtpayPaymentView";
 import StaticPaymentView, { type OnchainStaticInfo } from "./StaticPaymentView";
 import { PaymentDetectedView, PaymentPaidView } from "./PaymentOutcomeViews";
 import { THICK_BAR } from "./paymentQrStyle";
+import { PinnedFooter } from "./paymentScreenParts";
+import { useEmbedSheetTitle } from "../../Routes/embedSheetTitle";
 
 
 interface PaymentModalProps {
@@ -53,7 +55,8 @@ interface PaymentModalProps {
 	slotStartTime: Date | null;
 	slotEndTime: Date | null;
     resume?: PendingPayment | null;
-	onPaymentSuccess?: () => Promise<void>;
+	/** `paid` is set for a Bitcoin payment, so a phone host can show what was paid. */
+	onPaymentSuccess?: (paid?: PaidSummary) => Promise<void>;
 	/** Render inline as page content instead of a Dialog. The booking page shows
 	 *  payment as its own steps (matching its schedule step) rather than an overlay;
 	 *  the legacy calendar keeps the dialog. Same flow either way — only the shell
@@ -83,6 +86,8 @@ interface PaymentModalProps {
 	 */
 	onProBonoCodeRefused?: () => void;
 }
+
+export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null };
 
 interface GenerateResponse {
 	id: number;
@@ -175,35 +180,38 @@ interface OnchainStatusResponse {
 }
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
-/** One selectable way to pay on the "Choose how to pay" step. */
-function MethodCard({ checked, onPick, icon, title, about, points }: {
-	checked: boolean; onPick: () => void; icon: ReactNode; title: string; about: string; points: string[];
+/** One radio card on the pro bono / Bitcoin step and the "Choose how to pay" step. */
+function MethodCard({ name, checked, onPick, icon, title, about, points, disabled, note, compact = false }: {
+	name: string; checked: boolean; onPick: () => void; icon: ReactNode; title: string; about: string; points: string[];
+	disabled?: boolean; note?: ReactNode; compact?: boolean;
 }) {
 	return (
 		<Box
 			component="label"
 			sx={{
-				display: "flex", alignItems: "flex-start", gap: 1.75, p: 2.5, borderRadius: 1, cursor: "pointer",
+				display: "flex", alignItems: "flex-start", gap: 1.75, p: 2.5, borderRadius: 1,
+				cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
 				border: 1, borderColor: checked ? "primary.main" : (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.35 : 0.5),
 				boxShadow: checked ? (t) => `0 0 0 1px ${t.palette.primary.main}` : "none",
 				bgcolor: checked ? (t) => alpha(t.palette.primary.main, 0.06) : "background.paper",
 			}}
 		>
-			<Radio checked={checked} onChange={onPick} name="bitcoin-method" sx={{ p: 0, mt: "2px", flex: "none" }} />
+			<Radio checked={checked} onChange={onPick} name={name} disabled={disabled} sx={{ p: 0, mt: "2px", flex: "none" }} />
 			<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
 				<Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 					{icon}
 					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600 }}>{title}</Typography>
 				</Box>
 				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>{about}</Typography>
-				<Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, pt: 0.25 }}>
+				{!compact && <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, pt: 0.25 }}>
 					{points.map((point) => (
 						<Box key={point} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 							<CheckCircleOutlineIcon aria-hidden color="success" sx={{ fontSize: 18 }} />
 							<Typography variant="body2">{point}</Typography>
 						</Box>
 					))}
-				</Box>
+				</Box>}
+				{note}
 			</Box>
 		</Box>
 	);
@@ -231,6 +239,10 @@ export default function PaymentModal({
 }: PaymentModalProps) {
 	const theme = useTheme();
 	const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
+	// The phone layouts of the design: a full-screen dialog on a phone browser, the booking sheet
+	// inside the app.
+	const compact = isNarrow || phoneChoice;
+	const pinBg = phoneChoice ? "background.default" : "background.paper";
 	// Start on the applying screen when a code was handed to us, so the payment-method choice
 	// never flashes up before being replaced.
 	// PAYMENT_GATE: with payments off a pro bono code is the only route, so skip the choice.
@@ -271,7 +283,9 @@ export default function PaymentModal({
 	// resume or a retry that never saw the choice, so no `method` is sent and the paywall decides).
 	const [xbtpayInvoice, setXbtpayInvoice] = useState<XbtpayInvoice | null>(null);
 	const [onchainPaidVia, setOnchainPaidVia] = useState<'onchain' | 'lightning' | null>(null);
+	const settledHandedOffRef = useRef(false);
 	const [onchainMethod, setOnchainMethod] = useState<'xbtpay' | 'static' | null>(null);
+	const [coverChoice, setCoverChoice] = useState<'probono' | 'bitcoin' | null>(null);
 	const [onchainOptions, setOnchainOptions] = useState<OnchainOptions | null>(null);
 	const [optionsFailed, setOptionsFailed] = useState(false);
 	const onchainStaticRef = useRef(false);
@@ -319,6 +333,15 @@ export default function PaymentModal({
     };
     // The card selected on the choice step: the client's pick while that route still works,
     // else the first one on offer, so Continue always has something to continue with.
+    // Preselect only when one route is open: with both, pre-ticking either would choose for
+    // the client whether they pay.
+    const canUseProBono = lawyerBadged && Boolean(userId);
+    const chosenCover: 'probono' | 'bitcoin' | null =
+        coverChoice === 'probono' && canUseProBono ? 'probono'
+        : coverChoice === 'bitcoin' && PAYMENTS_ENABLED ? 'bitcoin'
+        : canUseProBono && !PAYMENTS_ENABLED ? 'probono'
+        : PAYMENTS_ENABLED && !canUseProBono ? 'bitcoin'
+        : null;
     const chosenMethod: 'xbtpay' | 'static' | null =
         !onchainOptions ? null
         : onchainMethod && onchainOptions[onchainMethod] ? onchainMethod
@@ -581,6 +604,7 @@ export default function PaymentModal({
         holdIdRef.current = null;
         confirmedRef.current = false;
         paymentStartedRef.current = false;
+        settledHandedOffRef.current = false;
         onClose();
         //window.location.reload();
     };
@@ -832,19 +856,13 @@ export default function PaymentModal({
 
 
 
-    if (!isOpen) return null;
-
-    const bookingWhen = ctxDateISO ? new Date(ctxDateISO)?.toLocaleDateString("en-US", {
-        weekday: "long", year: "numeric", month: "long", day: "numeric",
-    }): undefined;
-
     const awaitingPayment = step === "onchain-wait" && onchainStatus === "waiting";
     const paymentSettled = step === "onchain-wait" && onchainStatus === "settled";
 
     const title =
         step === "payment-choice" ? "Choose booking method"
         : step === "btcpay-method" ? "Choose how to pay"
-        : awaitingPayment && xbtpayInvoice ? "Pay with XBTPay"
+        : awaitingPayment && xbtpayInvoice ? (xbtpayInvoice.address ? "Pay with XBTPay" : "Pay with Lightning")
         : awaitingPayment && onchainStatic ? "Send from your wallet"
         : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment detected"
         : step === "slot-unavailable" ? "Time slot unavailable"
@@ -852,6 +870,24 @@ export default function PaymentModal({
         : isProBono ? "Pro bono booking"
         : isOnchain ? "On-chain Bitcoin payment"
         : "Lightning Network payment";
+
+    useEmbedSheetTitle(phoneChoice ? title : null);
+
+    // The phone has no result screen of its own: the app's Done sheet is the confirmation, so a
+    // settled payment goes straight there instead of waiting for a tap on "Done".
+    useEffect(() => {
+        if (!isOpen || !phoneChoice || !paymentSettled || settledHandedOffRef.current) return;
+        settledHandedOffRef.current = true;
+        void finishOnchain();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, phoneChoice, paymentSettled]);
+
+    if (!isOpen) return null;
+
+    const bookingWhen = ctxDateISO ? new Date(ctxDateISO)?.toLocaleDateString("en-US", {
+        weekday: "long", year: "numeric", month: "long", day: "numeric",
+    }): undefined;
+
 
     // Mirrors the booking page's step eyebrow so the handoff reads as one journey
     // rather than a separate dialog appearing over it.
@@ -874,7 +910,9 @@ export default function PaymentModal({
 
     const finishOnchain = async () => {
         stopOnchainPoll();
-        if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } }
+        if (onPaymentSuccess) {
+            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia }); } catch (e) { console.error(e); }
+        }
         handleClose();
     };
 
@@ -885,7 +923,7 @@ export default function PaymentModal({
             <Typography variant="body2">
                 {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
             </Typography>
-            {phoneChoice && step === "payment-choice" && (
+            {phoneChoice && (step === "payment-choice" || step === "btcpay-method") && (
                 <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0, textTransform: "none" }}>Change</Button>
             )}
             </Box>
@@ -912,58 +950,58 @@ export default function PaymentModal({
             {/* payment-choice */}
             {step === "payment-choice" && !phoneChoice && (
             <>
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <Box component="fieldset" sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
+                <Typography component="legend" sx={{ p: 0, mb: 1.5, fontSize: 13, fontWeight: 600, color: "text.secondary" }}>
+                    How do you want to book?
+                </Typography>
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: lawyerBadged ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" } }}>
                 {lawyerBadged && (
-                <Card
-                    variant="outlined"
-                    sx={{
-                    flex: 1, p: 3,
-                    cursor: userId ? "pointer" : "not-allowed",
-                    opacity: userId ? 1 : 0.6,
-                    "&:hover": userId ? { borderColor: "success.main" } : undefined,
-                    }}
-                    onClick={() => { if (!userId) return; setIsProBono(true); setStep("probono-entry"); }}
-                >
-                    <VolunteerActivismIcon color="success" sx={{ fontSize: 32, mb: 1 }} />
-                    <Typography variant="h6" sx={{ fontWeight: 600 }}>Pro Bono Code</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Book a free consultation with a lawyer-provided code.
-                    </Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ No payment required</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Lawyer-provided code</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ One-time use code</Typography>
-                    {!userId && (
-                    <Typography variant="caption" color="warning.main" sx={{ display: "block", mt: 1 }}>
-                        Log in to use a pro bono code.
-                    </Typography>
+                <MethodCard
+                    name="cover-method"
+                    checked={chosenCover === "probono"} onPick={() => setCoverChoice("probono")}
+                    disabled={!userId}
+                    icon={<VolunteerActivismIcon aria-hidden color="success" sx={{ fontSize: 20 }} />}
+                    title="Pro Bono Code" about="Book a free consultation with a lawyer-provided code."
+                    points={["No payment required", "Lawyer-provided code", "One-time use code"]}
+                    note={!userId && (
+                        <Typography variant="body2" color="warning.main">Log in to use a pro bono code.</Typography>
                     )}
-                </Card>
+                />
                 )}
 
                 {/* PAYMENT_GATE: the paid route, replaced by a notice while it is withheld. */}
                 {PAYMENTS_ENABLED ? (
-                <Card
-                    variant="outlined"
-                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
-                    onClick={() => setStep("btcpay-method")}
-                >
-                    <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
-                    <Typography variant="h6" sx={{ fontWeight: 600 }}>Payment Mode in Bitcoin</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Pay in Bitcoin — settled securely on BTC Pay Server.
-                    </Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Self-hosted, no middleman</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ Secure hosted checkout</Typography>
-                    <Typography variant="caption" sx={{ display: "block" }}>✓ No processing fees</Typography>
-                </Card>
+                <MethodCard
+                    name="cover-method"
+                    checked={chosenCover === "bitcoin"} onPick={() => setCoverChoice("bitcoin")}
+                    icon={<CurrencyBitcoinIcon aria-hidden color="warning" sx={{ fontSize: 20 }} />}
+                    title="Payment Mode in Bitcoin" about="Pay in Bitcoin — settled securely on BTC Pay Server."
+                    points={["Self-hosted, no middleman", "Secure hosted checkout", "No processing fees"]}
+                />
                 ) : (
-                <Alert severity="info" sx={{ flex: 1 }}>
+                <Alert severity="info">
                     <AlertTitle>{PAYMENTS_DISABLED_TITLE}</AlertTitle>
                     {lawyerBadged ? PAYMENTS_DISABLED_BODY : NO_BOOKING_ROUTE_BODY}
                 </Alert>
                 )}
-                </Stack>
-                <Button onClick={handleClose} sx={{ textTransform: "none", mt: 3 }}>← Cancel</Button>
+                </Box>
+                </Box>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>
+                <Button onClick={handleClose} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                Cancel
+                </Button>
+                {chosenCover && (
+                <Button
+                    variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
+                    onClick={() => {
+                        if (chosenCover === "probono") { setIsProBono(true); setStep("probono-entry"); }
+                        else setStep("btcpay-method");
+                    }}
+                >
+                    Continue
+                </Button>
+                )}
+                </Box>
             </>
             )}
 
@@ -989,17 +1027,27 @@ export default function PaymentModal({
                 <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: onchainOptions.xbtpay && onchainOptions.static ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" } }}>
                 {onchainOptions.xbtpay && (
                 <MethodCard
+                    name="bitcoin-method"
                     checked={chosenMethod === "xbtpay"} onPick={() => setOnchainMethod("xbtpay")}
                     icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
-                    title="XBTPay" about="Pay through the lawyer's own XBTPay store."
+                    compact={compact}
+                    title="XBTPay"
+                    about={phoneChoice ? "Lightning in seconds, or on-chain from any wallet."
+                        : compact ? "Through the lawyer's own XBTPay store: Lightning in seconds, or on-chain from any wallet."
+                        : "Pay through the lawyer's own XBTPay store."}
                     points={["Lightning, confirmed in seconds", "Or on-chain from any wallet"]}
                 />
                 )}
                 {onchainOptions.static && (
                 <MethodCard
+                    name="bitcoin-method"
                     checked={chosenMethod === "static"} onPick={() => setOnchainMethod("static")}
                     icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
-                    title="Your own Bitcoin wallet" about="Send on-chain straight to the lawyer's address."
+                    compact={compact}
+                    title="Your own Bitcoin wallet"
+                    about={phoneChoice ? "On-chain to the lawyer's address. You have 24 hours to pay."
+                        : compact ? "Send on-chain straight to the lawyer's address. You have 24 hours to pay."
+                        : "Send on-chain straight to the lawyer's address."}
                     points={["Scan a QR code or copy the address", "24 hours to pay"]}
                 />
                 )}
@@ -1009,19 +1057,26 @@ export default function PaymentModal({
                 </Typography>
                 </Box>
                 )}
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>
-                <Button onClick={() => setStep("payment-choice")} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
-                Back
-                </Button>
-                {chosenMethod && (
-                <Button
-                    variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
-                    onClick={() => { setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
-                >
-                    Continue
-                </Button>
-                )}
-                </Box>
+                {(() => {
+                    const buttons = (
+                    <>
+                    <Button onClick={() => setStep("payment-choice")} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                    Back
+                    </Button>
+                    {chosenMethod && (
+                    <Button
+                        variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
+                        onClick={() => { setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
+                    >
+                        Continue
+                    </Button>
+                    )}
+                    </>
+                    );
+                    return compact
+                        ? <PinnedFooter bg={pinBg}>{buttons}</PinnedFooter>
+                        : <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>{buttons}</Box>;
+                })()}
             </>
             )}
 
@@ -1055,20 +1110,27 @@ export default function PaymentModal({
                     sx={{ mx: 0 }}
                 />
                 </Box>
-                <Stack spacing={1}>
-                {/* Label still states WHY it's disabled rather than just greying out. */}
-                <Button
-                    variant="contained" size="large"
-                    disabled={!agreeToTerms}
-                    onClick={handleProceedToPayment}
-                    sx={{ textTransform: "none", fontWeight: 600 }}
-                >
-                    {agreeToTerms ? "Proceed to payment" : "Accept the terms to continue"}
-                </Button>
-                <Button onClick={() => setStep("btcpay-method")} sx={{ textTransform: "none" }}>
-                    ← Choose a different method
-                </Button>
-                </Stack>
+                {(() => {
+                    const buttons = (
+                    <>
+                    {/* Label still states WHY it's disabled rather than just greying out. */}
+                    <Button
+                        variant="contained" size="large"
+                        disabled={!agreeToTerms}
+                        onClick={handleProceedToPayment}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                        {agreeToTerms ? "Proceed to payment" : "Accept the terms to continue"}
+                    </Button>
+                    <Button onClick={() => setStep("btcpay-method")} sx={{ textTransform: "none" }}>
+                        ← Choose a different method
+                    </Button>
+                    </>
+                    );
+                    return compact
+                        ? <PinnedFooter bg={pinBg}><Stack spacing={1} sx={{ width: "100%" }}>{buttons}</Stack></PinnedFooter>
+                        : <Stack spacing={1}>{buttons}</Stack>;
+                })()}
             </>
             )}
 
@@ -1144,9 +1206,9 @@ export default function PaymentModal({
 
             {step === "onchain-wait" && (
             <Box sx={{ textAlign: "center", py: 1 }}>
-                {onchainStatus === "waiting" && onchainStatic && !xbtpayInvoice && <StaticPaymentView info={onchainStatic} />}
+                {onchainStatus === "waiting" && onchainStatic && !xbtpayInvoice && <StaticPaymentView info={onchainStatic} compact={compact} footerBg={pinBg} />}
 
-                {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} />}
+                {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} compact={compact} footerBg={pinBg} />}
 
                 {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && (
                 <>
