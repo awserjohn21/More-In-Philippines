@@ -90,6 +90,12 @@ describe('startsIn', () => {
     expect(startsIn(later(23 * HOUR), NOW)).toBe('In 23 h');
   });
 
+  it('adds the leftover minutes inside the day, and leaves them out when there are none', () => {
+    expect(startsIn(later(2 * HOUR + 30 * MIN), NOW)).toBe('In 2 h 30 min');
+    expect(startsIn(later(23 * HOUR + 5 * MIN), NOW)).toBe('In 23 h 5 min');
+    expect(startsIn(later(3 * HOUR + 30_000), NOW)).toBe('In 3 h 1 min');
+  });
+
   it('counts calendar days beyond that, so 4 PM tomorrow is 1 day even from 11 AM', () => {
     expect(startsIn(at(29, 16), NOW)).toBe('In 1 day');
     expect(startsIn(at(31, 9), NOW)).toBe('In 3 days');

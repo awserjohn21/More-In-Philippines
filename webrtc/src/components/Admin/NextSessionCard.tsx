@@ -1,10 +1,10 @@
-// A highlighted card on the lawyer's dashboard for the next booked consultation when nothing is left
-// today: the date, how long until it starts, who it is with, and an "Open booking" button.
-// Without it a session booked for tomorrow was only a small grey line and was easy to miss.
+// A highlighted card on the lawyer's dashboard for the consultation that is running now or booked
+// next, today or on a later day: the date, how long until it starts, who it is with, and an "Open
+// booking" button. Without it the next session was only a small grey line and was easy to miss.
 //
-// This runs when the lawyer opens the dashboard with no session left today but one booked later. They
-// would report that the card is missing, shows the wrong day or countdown, or that "Open booking" opens
-// the wrong booking or nothing.
+// This runs when the lawyer opens the dashboard with a session still to come or in progress. They
+// would report that the card is missing, sits on a later day than the session due first today, shows
+// the wrong countdown, or that "Open booking" opens the wrong booking or nothing.
 
 import { Box, Button, Typography } from "@mui/material"
 import { alpha, type Theme } from "@mui/material/styles"
@@ -60,7 +60,7 @@ export default function NextSessionCard({ booking, clientName, now, onOpen }: Ne
                                     bgcolor: tint(t), color: accentText(t.palette.mode),
                                 })}
                             >
-                                {startsIn(booking.start_time, now)}
+                                {new Date(booking.start_time) <= now ? "In progress" : startsIn(booking.start_time, now)}
                             </Box>
                         </Box>
                         <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 15 }}>{when.time}</Typography>

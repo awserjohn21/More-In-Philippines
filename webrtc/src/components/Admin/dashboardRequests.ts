@@ -104,7 +104,11 @@ export function startsIn(startIso: string, now: Date): string {
 
   const minutes = Math.ceil(ms / 60_000);
   if (minutes < 60) return `In ${minutes} min`;
-  if (ms < 24 * 3_600_000) return `In ${Math.floor(ms / 3_600_000)} h`;
+  if (ms < 24 * 3_600_000) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `In ${hours} h ${rest} min` : `In ${hours} h`;
+  }
 
   const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((midnight(start) - midnight(now)) / 86_400_000);
