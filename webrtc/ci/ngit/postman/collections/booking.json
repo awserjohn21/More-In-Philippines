@@ -8292,7 +8292,7 @@
               "pm.test('names the cutoff', function () {",
               "    const body = pm.response.json();",
               "    pm.expect(body.code).to.eql('CANCEL_WINDOW_CLOSED');",
-              "    pm.expect(body.error).to.eql('Cancelling closes 24 hours before the consultation.');",
+              "    pm.expect(body.error).to.eql('Cancelling closes the day before the consultation.');",
               "});"
             ],
             "type": "text/javascript"
