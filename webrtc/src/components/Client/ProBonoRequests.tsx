@@ -1,8 +1,12 @@
-// A client's pro bono requests on Consultations, until each is booked: waiting for the lawyer,
-// approved with a button to book the free consultation, or declined with the lawyer's note.
-// After sending a request the client had no place to see it was waiting.
+// A client's pro bono requests, until each is booked: waiting for the lawyer, approved with a
+// button to book the free consultation, or declined with the lawyer's note. On the web they sit on
+// Consultations; in the phone app they are their own Requests page (/app/requests), which says
+// "No requests yet" with "Find a pro bono lawyer" when there are none, or "Could not load your
+// requests" when loading fails. After sending a request the client had no place to see it was waiting.
 import { useEffect, useState } from "react";
-import { Box, Button, Chip, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Typography } from "@mui/material";
+import { embedEmptySx, embedTitleSx } from "../Routes/embedPatterns";
+import { EmbedCardSkeletons } from "../Routes/EmbedSkeletons";
 import { InitialsAvatar } from "../Utils/LawyerPrimitives";
 import { useAppNavigate } from "../../hooks/useAppNavigate";
 import { fetchLawyers, listScreeningSubmissions } from "../Screening/screeningApi";
@@ -28,27 +32,54 @@ function visibleRequests(rows: ScreeningSubmission[], now = Date.now()): Screeni
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-export default function ProBonoRequests() {
+/** The app's Requests page: the same list with its own title, loading, failure and empty states. */
+export function RequestsPage() {
+  return (
+    <Box sx={{ p: 2 }}>
+      <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Requests</Typography>
+      <ProBonoRequests page />
+    </Box>
+  );
+}
+
+export default function ProBonoRequests({ page = false }: { page?: boolean }) {
   const navigate = useAppNavigate();
   const [rows, setRows] = useState<ScreeningSubmission[]>([]);
   const [names, setNames] = useState<Record<number, string>>({});
+  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
 
   useEffect(() => {
     let mounted = true;
     listScreeningSubmissions("client")
-      .then((r) => mounted && setRows(visibleRequests(r)))
-      .catch((err) => console.warn("[ProBonoRequests] could not load requests:", err));
+      .then((r) => { if (mounted) { setRows(visibleRequests(r)); setState("loaded"); } })
+      .catch((err) => {
+        console.warn("[ProBonoRequests] could not load requests:", err);
+        if (mounted) setState("failed");
+      });
     fetchLawyers()
       .then((ls) => mounted && setNames(Object.fromEntries(ls.map((l) => [l.id, l.name ?? ""]))))
       .catch(() => {});
     return () => { mounted = false; };
   }, []);
 
+  if (page && state === "loading") return <EmbedCardSkeletons count={3} height={76} />;
+  if (page && state === "failed") return <Alert severity="warning">Could not load your requests. Please try again later.</Alert>;
+  if (page && rows.length === 0) {
+    return (
+      <Box sx={[embedEmptySx, { display: "grid", gap: 1.5, justifyItems: "center" }]}>
+        <Typography sx={{ fontSize: 16, fontWeight: 600, color: "text.primary" }}>No requests yet</Typography>
+        <Typography variant="body2">Ask a lawyer for a free consultation. Your request and its answer show here.</Typography>
+        <Button variant="contained" fullWidth sx={{ minHeight: 48, textTransform: "none" }} onClick={() => navigate("/lawyers")}>
+          Find a pro bono lawyer
+        </Button>
+      </Box>
+    );
+  }
   if (rows.length === 0) return null;
 
   return (
     <Box component="section" sx={{ display: "grid", gap: 1.5, mb: 3 }}>
-      <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700 }}>Pro bono requests</Typography>
+      {!page && <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700 }}>Pro bono requests</Typography>}
       {rows.map((r) => {
         const name = names[r.lawyer_id] || "Your lawyer";
         const status = STATUS[r.status];

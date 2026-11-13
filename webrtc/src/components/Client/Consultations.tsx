@@ -205,7 +205,7 @@ export default function ConsultationsPage() {
         ) : (
           <>
             {embedded && <Typography component="h1" sx={[embedTitleSx, { mb: 2 }]}>Consultations</Typography>}
-            <ProBonoRequests />
+            {!embedded && <ProBonoRequests />}
             {embedded && (
               <ToggleButtonGroup
                 exclusive

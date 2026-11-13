@@ -20,6 +20,7 @@ export const EMBED_PATHS = [
   "/lawyers",
   "/lawyers/:lawyerId/bookings",
   "/booking-done",
+  "/requests",
 ] as const;
 
 // What Routes.tsx mounts under EMBED_PREFIX, by layout. Every EMBED_PATHS entry needs a name here
@@ -34,6 +35,7 @@ export const EMBED_ROUTES = {
     "screening/certificate-indigency",
     "lawyers/:lawyerId/bookings",
     "booking-done",
+    "requests",
   ],
   lawyer: [
     "admin/dashboard",

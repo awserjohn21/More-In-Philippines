@@ -35,7 +35,7 @@ import {
   getAvailableSlotsForDate as getAvailableSlotsForDateShared,
   getAvailabilityIndicator as getAvailabilityIndicatorShared,
 } from "./bookingAvailability";
-import { EmbedContinueBar, EmbedSlotPicker } from "./EmbedSlotPicker";
+import { EmbedContinueBar, EmbedSlotPicker, EmbedSlotPickerSkeleton } from "./EmbedSlotPicker";
 import {
   Box,
   Typography,
@@ -787,9 +787,16 @@ export default function Calendar() {
   };
 
   // ---------------------- loading skeleton ----------------------
+  if (loading && embedded) {
+    return (
+      <Box sx={{ bgcolor: "background.default", p: { xs: 2, sm: 4 } }}>
+        <EmbedSlotPickerSkeleton />
+      </Box>
+    );
+  }
   if (loading) {
     return (
-      <Box sx={{ bgcolor: "background.default", minHeight: embedded ? "auto" : "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
         <Box
           sx={{
             maxWidth: 1100,
