@@ -1,5 +1,7 @@
 import {
   READY_WINDOW_MS,
+  cancelClosed,
+  cancelDeadlineText,
   formatCardDay,
   formatJoinOpensAt,
   formatStartsIn,
@@ -13,6 +15,53 @@ describe('consultationCardTime', () => {
   it('opens the join window five minutes before the start', () => {
     expect(READY_WINDOW_MS).toBe(5 * 60 * 1000);
     expect(formatJoinOpensAt(at(12, 0))).toMatch(/^Join opens at 11:55\s?AM$/);
+  });
+
+  describe('cancelClosed', () => {
+    // Built from UTC so the lock day is Philippine whatever TZ the test machine runs in.
+    const pht = (day: number, h: number, m: number) => Date.UTC(2026, 10, day, h - 8, m);
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const now = pht(13, 8, 30);
+
+    it('closes for a session tomorrow early in the morning', () => {
+      expect(cancelClosed(iso(pht(14, 2, 50)), now)).toBe(true);
+    });
+
+    it('closes for a session late tomorrow night', () => {
+      expect(cancelClosed(iso(pht(14, 23, 30)), now)).toBe(true);
+    });
+
+    it('stays open for a session two days out from midnight', () => {
+      expect(cancelClosed(iso(pht(15, 0, 0)), now)).toBe(false);
+    });
+
+    it('counts the day in Philippine time, not UTC', () => {
+      expect(cancelClosed(iso(pht(14, 9, 0)), pht(13, 7, 0))).toBe(true);
+    });
+
+    it('stays open when the start time is missing or unparseable', () => {
+      expect(cancelClosed(undefined, now)).toBe(false);
+      expect(cancelClosed('not a date', now)).toBe(false);
+    });
+
+    describe('cancelDeadlineText', () => {
+      it('names the last day, two days before the session', () => {
+        expect(cancelDeadlineText(iso(pht(17, 9, 0)), now)).toBe('Last day to cancel: Sun, Nov 15.');
+      });
+
+      it('says today on the last day', () => {
+        expect(cancelDeadlineText(iso(pht(15, 9, 0)), now)).toBe('Last day to cancel: today.');
+      });
+
+      it('names the Philippine date, not the UTC one', () => {
+        expect(cancelDeadlineText(iso(pht(16, 3, 0)), pht(13, 7, 0))).toBe('Last day to cancel: Sat, Nov 14.');
+      });
+
+      it('gives nothing once Cancel is locked or the start is unknown', () => {
+        expect(cancelDeadlineText(iso(pht(14, 23, 30)), now)).toBeNull();
+        expect(cancelDeadlineText(undefined, now)).toBeNull();
+      });
+    });
   });
 
   describe('formatStartsIn', () => {

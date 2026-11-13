@@ -1,20 +1,43 @@
-// Works out the wording on a client's consultation card: when Join unlocks, how long until the
-// session, which day it is and the time range. This runs when the client opens the dashboard or
-// My Consultations. A wrong "Join opens at" time, a countdown stuck on an old value, or "Today"
-// on a session that is tomorrow means the booking's start time was read wrongly.
+// Works out the times a client's card shows: Join unlocking, the countdown, the day, the last day to cancel.
+// This runs when the client opens the dashboard or My Consultations. A wrong "Join opens at" time,
+// a stuck countdown, "Today" on tomorrow's session, or Cancel greyed out on the wrong day means the
+// booking's start time was read wrongly.
 
 /** How long before the start a client may join. useMyConsultations marks a booking "ready"
  *  from this same value, so the card's "Join opens at" never disagrees with the button. */
 export const READY_WINDOW_MS = 5 * 60 * 1000;
 
-/** The server refuses a client's cancel of a confirmed booking from 24 hours before its start
- *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise. */
-const CANCEL_CUTOFF_MS = 24 * 60 * 60 * 1000;
-export const CANCEL_CLOSED_TEXT = 'Cancelling closes 24 hours before the consultation.';
+/** The server refuses a client's cancel of a confirmed booking dated today or tomorrow
+ *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise.
+ *  Days are Philippine (UTC+8, no daylight saving) for every viewer, matching the server, so a
+ *  client abroad never sees Cancel enabled on a day the server refuses it. */
+const PH_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 86_400_000;
+export const CANCEL_CLOSED_TEXT = 'Cancelling closes the day before the consultation.';
+
+const phDay = (ms: number) => Math.floor((ms + PH_OFFSET_MS) / DAY_MS);
 
 export function cancelClosed(startTime: string | undefined, now = Date.now()): boolean {
   const start = startTime ? Date.parse(startTime) : NaN;
-  return !Number.isNaN(start) && now >= start - CANCEL_CUTOFF_MS;
+  return !Number.isNaN(start) && phDay(start) - phDay(now) <= 1;
+}
+
+/** Shown while Cancel still works, so the lock never arrives unannounced: the last Philippine
+ *  day to cancel, two days before the session's. `null` once locked or for an unknown start. */
+export function cancelDeadlineText(startTime: string | undefined, now = Date.now()): string | null {
+  const start = startTime ? Date.parse(startTime) : NaN;
+  if (Number.isNaN(start) || cancelClosed(startTime, now)) return null;
+  const lastDay = phDay(start) - 2;
+  if (lastDay === phDay(now)) return 'Last day to cancel: today.';
+  // A Philippine day number times DAY_MS is that date's midnight read as UTC, so formatting in
+  // UTC names the Philippine date whatever the viewer's own timezone.
+  const label = new Date(lastDay * DAY_MS).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `Last day to cancel: ${label}.`;
 }
 
 const MINUTE = 60_000;

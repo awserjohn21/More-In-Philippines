@@ -5,8 +5,7 @@
 //! where reschedule requests wait. It goes wrong as: a reschedule request the lawyer never sees, a
 //! request that stays after being answered or after the client cancelled the booking, a booking
 //! whose time did not change after the lawyer accepted, "not found" for a booking the client
-//! does own, or a cancel refused (or allowed) on the wrong side of the 24-hour cutoff for a
-//! confirmed booking.
+//! does own, or a cancel refused (or allowed) on the wrong day for a confirmed booking.
 //!
 //! Client-initiated booking reschedule requests and client-initiated cancellation.
 //!
@@ -532,7 +531,7 @@ pub async fn decline_reschedule(
 }
 
 /// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright, refused
-/// with 409 `CANCEL_WINDOW_CLOSED` once a confirmed booking is 24 hours or less from its start.
+/// with 409 `CANCEL_WINDOW_CLOSED` from the day before a confirmed booking's date (Philippine time).
 /// Distinct from `decline_booking`, which is lawyer-scoped and checked against `lawyer_id`;
 /// this is checked against `client_id` so a client cannot cancel someone else's booking. If
 /// the booking was paid on an automatically-refundable rail, opens a `refund_requests` row
@@ -569,7 +568,7 @@ pub async fn cancel_booking_as_client(
 
     if client_cancel_closed(start_time, attorney_confirmed, Utc::now()) {
         return Err(ApiError::ConflictWithCode(
-            "Cancelling closes 24 hours before the consultation.".into(),
+            "Cancelling closes the day before the consultation.".into(),
             "CANCEL_WINDOW_CLOSED",
         ));
     }
@@ -868,16 +867,22 @@ pub async fn lawyer_reschedule(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "rescheduled" })))
 }
 
-/// Clients may cancel a confirmed booking only until this long before it starts.
-const CLIENT_CANCEL_CUTOFF: chrono::Duration = chrono::Duration::hours(24);
+/// The cancel lock counts calendar days in Philippine time for every user. The Philippines keeps
+/// no daylight saving, so a fixed offset is exact; `consultationCardTime.ts` uses the same one.
+const CANCEL_DAY_OFFSET_SECS: i32 = 8 * 3600;
 
-/// Whether a client may no longer cancel: the lawyer confirmed and the start is 24 h away or less.
+/// Whether a client may no longer cancel: the lawyer confirmed and the booking's date is today or
+/// tomorrow (or already past), whatever the hour.
 fn client_cancel_closed(
     start: chrono::DateTime<Utc>,
     attorney_confirmed: bool,
     now: chrono::DateTime<Utc>,
 ) -> bool {
-    attorney_confirmed && now >= start - CLIENT_CANCEL_CUTOFF
+    let offset =
+        chrono::FixedOffset::east_opt(CANCEL_DAY_OFFSET_SECS).expect("UTC+8 is a valid offset");
+    let start_day = start.with_timezone(&offset).date_naive();
+    let today = now.with_timezone(&offset).date_naive();
+    attorney_confirmed && start_day <= today + chrono::Days::new(1)
 }
 
 #[cfg(test)]
@@ -885,32 +890,33 @@ mod tests {
     use super::*;
     use chrono::{Duration, TimeZone};
 
+    /// A Philippine wall-clock time as the UTC instant the database stores.
+    fn pht(day: u32, hour: u32, min: u32) -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, day, hour, min, 0).unwrap() - Duration::hours(8)
+    }
+
     fn now() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 12, 0, 20, 0).unwrap()
+        pht(13, 8, 30)
     }
 
     #[test]
-    fn open_at_24h_and_a_second_before() {
-        let start = now() + Duration::hours(24) + Duration::seconds(1);
-        assert!(!client_cancel_closed(start, true, now()));
+    fn closed_tomorrow_early() {
+        assert!(client_cancel_closed(pht(14, 2, 50), true, now()));
     }
 
     #[test]
-    fn closed_at_exactly_24h() {
-        assert!(client_cancel_closed(
-            now() + Duration::hours(24),
-            true,
-            now()
-        ));
+    fn closed_tomorrow_late_night() {
+        assert!(client_cancel_closed(pht(14, 23, 30), true, now()));
     }
 
     #[test]
-    fn closed_an_hour_before() {
-        assert!(client_cancel_closed(
-            now() + Duration::hours(1),
-            true,
-            now()
-        ));
+    fn open_from_midnight_two_days_out() {
+        assert!(!client_cancel_closed(pht(15, 0, 0), true, now()));
+    }
+
+    #[test]
+    fn closed_later_today() {
+        assert!(client_cancel_closed(pht(13, 15, 0), true, now()));
     }
 
     #[test]
@@ -923,11 +929,12 @@ mod tests {
     }
 
     #[test]
-    fn unconfirmed_open_an_hour_before() {
-        assert!(!client_cancel_closed(
-            now() + Duration::hours(1),
-            false,
-            now()
-        ));
+    fn counts_days_in_philippine_time_not_utc() {
+        assert!(client_cancel_closed(pht(14, 9, 0), true, pht(13, 7, 0)));
+    }
+
+    #[test]
+    fn unconfirmed_open_later_today() {
+        assert!(!client_cancel_closed(pht(13, 15, 0), false, now()));
     }
 }
