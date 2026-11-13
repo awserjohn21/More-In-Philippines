@@ -269,6 +269,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       case 'reschedule_accepted':
       case 'reschedule_declined':
       case 'booking_reminder':
+      case 'booking_reminder_soon':
       case 'booking_rescheduled':
         // Rejections/reschedule decisions land here too: /consultations is where the
         // client sees the booking's current state (new time, or that it's unchanged) and

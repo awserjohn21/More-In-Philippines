@@ -1792,7 +1792,7 @@ export default function Calendar() {
             // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
             if (embedded) {
               navigate('/booking-done', {
-                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, paid),
+                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, getSelectedTimeSlotTimes().start, paid),
               });
               return;
             }

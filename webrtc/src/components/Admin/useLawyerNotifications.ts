@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import api from "../Utils/apiClient";
 import { fetchNotifications, markNotificationRead, type NotificationItem } from "../Utils/notificationsApi";
 import { useActivityRevision, useBookingRevision } from "../Utils/realtime/useLiveRevision";
+import { reminderWhen } from "../Client/notificationPresentation";
 
 /**
  * The lawyer's actionable inbox: things waiting on a decision from them.
@@ -27,6 +28,13 @@ import { useActivityRevision, useBookingRevision } from "../Utils/realtime/useLi
 
 export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder" | "payment" | "room";
 
+function reminderDetail(startTime: string | undefined): string {
+  const start = startTime ? new Date(startTime) : null;
+  if (!start || Number.isNaN(start.getTime())) return "A booked consultation is about to begin.";
+  const when = reminderWhen(start);
+  return `Starts ${when}. Open your room from the dashboard.`;
+}
+
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
  *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
  *  sent to the client, not the lawyer. `booking_created` IS included, but only conditionally: a
@@ -37,6 +45,7 @@ export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "resc
  *  lawyer anything landed on their calendar at all. */
 const RELEVANT_NOTIF_TYPES = new Set([
   "booking_reminder",
+  "booking_reminder_soon",
   "reschedule_requested",
   "booking_cancelled",
   "refund_pending",
@@ -206,16 +215,16 @@ export function useLawyerNotifications() {
         }
         const parsedBody = (() => {
           try {
-            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number; client_name?: string }) : {};
+            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number; client_name?: string; start_time?: string }) : {};
           } catch { return {}; }
         })();
         const clientNpub = parsedBody.client_npub;
         const [kind, title, detail, href]: [LawyerNotificationKind, string, string, string] =
-          n.notif_type === "booking_reminder"
+          n.notif_type === "booking_reminder" || n.notif_type === "booking_reminder_soon"
             ? [
                 "reminder",
-                "Consultation starts within the hour",
-                "A booked consultation is about to begin.",
+                n.title,
+                reminderDetail(parsedBody.start_time),
                 n.reference_id != null ? `/admin/bookings/${n.reference_id}` : "/admin/dashboard",
               ]
             : n.notif_type === "reschedule_requested"
