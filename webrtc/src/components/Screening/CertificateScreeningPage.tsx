@@ -272,9 +272,7 @@ export default function CertificateScreeningPage() {
       setSending(true);
       setError(null);
       const certificateKey = await uploadScreeningImage(certificate);
-      // Uploaded only if they have one: the signed copy legitimately lags the application by
-      // however long printing, signing and notarising takes.
-      const signedKey = signedCopy ? await uploadScreeningImage(signedCopy) : undefined;
+      const signedKey = await uploadScreeningImage(signedCopy);
       const created = await createScreeningSubmission({
         lawyer_id: Number(lawyerId),
         certificate_key: certificateKey,
@@ -394,7 +392,7 @@ export default function CertificateScreeningPage() {
         <Typography variant="body2" color="text.secondary" sx={{ mb: embedded ? 2 : 4 }}>
           {country && country !== "PH"
             ? "Ask a lawyer to help you for free. Tell them why you are asking, and they grant or decline it."
-            : "Ask a lawyer to help you for free. Have a photo of your barangay Certificate of Indigency ready."}
+            : "Ask a lawyer to help you for free. Have a photo of your barangay Certificate of Indigency ready. You'll also print, sign and upload your declaration."}
           {country === "PH" && !choosingCountry && (
             <Button size="small" onClick={() => setChoosingCountry(true)} sx={{ textTransform: "none", ml: 1 }}>
               Not in the Philippines?
