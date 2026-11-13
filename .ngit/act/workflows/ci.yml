@@ -337,11 +337,11 @@ jobs:
           cargo test --workspace --lib --bins
           cargo test --workspace --no-run
 
-      - name: Native session DB tests
+      - name: Native session and room DB tests
         env:
           SQLX_OFFLINE: "true"
           JWT_SECRET: ci-native-session-tests
-        run: cargo test --bins native_session_tests -- --ignored
+        run: cargo test --bins -- --ignored native_session_tests room_auth::db_tests
 
       - name: Remove this run's throwaway Postgres
         if: always()

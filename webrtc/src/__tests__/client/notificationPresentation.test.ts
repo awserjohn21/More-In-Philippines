@@ -133,9 +133,9 @@ describe('clientNotificationAction', () => {
     }
   });
 
-  it('offers Open messages for refunds', () => {
-    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('Open messages');
+  it('offers Open messages for a refund owed, and View consultation once sent', () => {
     expect(clientNotificationAction(item(NOW, { notif_type: 'refund_pending' }))).toBe('Open messages');
+    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('View consultation');
   });
 
   it('offers nothing for a decline', () => {

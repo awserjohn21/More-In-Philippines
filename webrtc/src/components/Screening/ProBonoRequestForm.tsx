@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { countryWithFlag, isCountryMismatch } from "../Utils/countryChoice";
-import { Box, Button, Card, CardContent, FormControl, InputLabel, MenuItem, Select, TextField, Typography } from "@mui/material";
+import { Box, Button, CircularProgress, TextField, Typography } from "@mui/material";
 import { createScreeningSubmission } from "./screeningApi";
-import type { LawyerOption, ScreeningSubmission } from "./types";
+import type { ScreeningSubmission } from "./types";
 import { checkLocation } from "../Utils/accountCountry";
 import { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
@@ -14,47 +14,46 @@ import { showAlert } from "../Utils/AlertContext";
  */
 export default function ProBonoRequestForm({
   country,
-  lawyers,
-  loadingLawyers,
-  initialLawyerId,
+  lawyerId,
+  lawyerCard,
+  embedded,
   onChangeCountry,
   onSubmitted,
   onCountryMismatch,
+  onDirtyChange,
 }: {
   country: string;
-  lawyers: LawyerOption[];
-  loadingLawyers: boolean;
-  initialLawyerId: string;
+  lawyerId: number;
+  lawyerCard: ReactNode;
+  embedded: boolean;
   onChangeCountry: () => void;
   onSubmitted: (created: ScreeningSubmission) => void;
   /** The server wanted the other country's form: the page reloads the account's country. */
   onCountryMismatch?: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
-  const [lawyerId, setLawyerId] = useState(initialLawyerId);
   const [reason, setReason] = useState("");
+  const [touched, setTouched] = useState(false);
   const [sending, setSending] = useState(false);
+  const missing = !reason.trim();
+
+  useEffect(() => onDirtyChange(reason.trim() !== ""), [reason, onDirtyChange]);
 
   const submit = async () => {
-    const id = Number(lawyerId);
-    if (!id) {
-      showAlert("Choose the lawyer you are asking.", "warning");
-      return;
-    }
-    if (!reason.trim()) {
-      showAlert("Tell the lawyer why you are asking for Pro Bono.", "warning");
+    if (missing) {
+      setTouched(true);
+      document.getElementById("pb-reason")?.focus();
       return;
     }
     setSending(true);
     try {
       const created = await createScreeningSubmission({
-        lawyer_id: id,
+        lawyer_id: lawyerId,
         reason: reason.trim(),
         location_check: await checkLocation(),
       });
-      const lawyerName = lawyers.find((l) => l.id === id)?.name || "the lawyer";
       setReason("");
       onSubmitted(created);
-      showAlert(`Request sent to ${lawyerName}. You will be notified when they decide.`, "success");
     } catch (err) {
       const message = extractApiError(err);
       if (isCountryMismatch(message) && onCountryMismatch) {
@@ -69,54 +68,56 @@ export default function ProBonoRequestForm({
   };
 
   return (
-    <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
-      <CardContent sx={{ p: 3 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
-          Request Pro Bono
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Based in {countryWithFlag(country)}. Pro Bono here asks for
-          a short note about your situation.{" "}
-          <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
-            Change country
-          </Button>
-        </Typography>
-        <FormControl fullWidth sx={{ mb: 3 }} disabled={sending || loadingLawyers}>
-          <InputLabel id="probono-lawyer-label">Lawyer</InputLabel>
-          <Select
-            labelId="probono-lawyer-label"
-            label="Lawyer"
-            value={lawyerId}
-            onChange={(e) => setLawyerId(e.target.value)}
-          >
-            {lawyers.map((l) => (
-              <MenuItem key={l.id} value={String(l.id)}>
-                {l.name || `${l.npub.slice(0, 12)}…`}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-        <TextField
-          label="Why are you asking for Pro Bono?"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          helperText="Describe your situation, for example your income and the legal problem. The lawyer reads this to decide."
-          multiline
-          minRows={3}
+    <Box sx={{ display: "grid", gap: 2.5 }}>
+      {lawyerCard}
+      <Typography variant="body2">
+        Based in {countryWithFlag(country)}. Outside the Philippines you only tell the lawyer why you're asking.{" "}
+        <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0, verticalAlign: "baseline" }}>
+          Change country
+        </Button>
+      </Typography>
+      <TextField
+        id="pb-reason"
+        label="Why are you asking for pro bono help?"
+        required
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        onBlur={() => setTouched(true)}
+        error={touched && missing}
+        helperText={
+          touched && missing
+            ? "Tell the lawyer why you're asking, so they can decide."
+            : "Tell the lawyer about your situation, for example your income and the legal problem."
+        }
+        multiline
+        minRows={4}
+        fullWidth
+        disabled={sending}
+      />
+      <Typography variant="body2" color="text.secondary">
+        The lawyer reviews your request. If they approve it, you get a pro bono code to book with.
+      </Typography>
+      <Box
+        sx={embedded ? { position: "sticky", bottom: 0, zIndex: 3, bgcolor: "background.paper", pt: 1.5, pb: 2, borderTop: 1, borderColor: "divider" } : undefined}
+      >
+        <Button
+          variant="contained"
           fullWidth
+          disableElevation
+          onClick={() => void submit()}
           disabled={sending}
-          sx={{ mb: 2 }}
-        />
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          The lawyer reviews your request. If they approve it, your Pro Bono code appears in MoreInLaw
-          and you can book with it.
-        </Typography>
-        <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-          <Button variant="contained" onClick={() => void submit()} disabled={sending}>
-            {sending ? "Sending…" : "Send request"}
-          </Button>
-        </Box>
-      </CardContent>
-    </Card>
+          sx={{ minHeight: 48, textTransform: "none", fontWeight: 600 }}
+        >
+          {sending ? (
+            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}>
+              <CircularProgress size={18} color="inherit" />
+              Sending…
+            </Box>
+          ) : (
+            "Send request"
+          )}
+        </Button>
+      </Box>
+    </Box>
   );
 }

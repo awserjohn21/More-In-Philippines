@@ -20,6 +20,7 @@ import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import ConsultationsPage from '../Client/Consultations';
+import { RequestsPage } from '../Client/ProBonoRequests';
 import ClientMessages from '../Client/ClientMessages';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
@@ -163,6 +164,11 @@ const embedPage: Record<EmbedRoute, ReactElement> = {
   "booking-done": (
     <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
       <EmbedFinishedPage />
+    </ProtectedRoute>
+  ),
+  requests: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <RequestsPage />
     </ProtectedRoute>
   ),
   "admin/dashboard": guarded.adminDashboard,

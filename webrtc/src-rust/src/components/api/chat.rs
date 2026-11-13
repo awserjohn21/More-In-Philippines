@@ -13,7 +13,6 @@ use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::api::chat_gate;
 use crate::components::authentication::chat_auth::{
     chat_pair_allowed, chat_party, chat_party_of, resolve_chat_peer, ChatParty,
 };
@@ -150,14 +149,6 @@ pub async fn list_conversations(
         ApiError::Db(e)
     })?;
 
-    let silenced = if my_party == Some(ChatParty::Lawyer) {
-        chat_gate::silenced_clients(pool.get_ref(), me)
-            .await
-            .map_err(ApiError::Db)?
-    } else {
-        Default::default()
-    };
-
     let conversations: Vec<_> = rows
         .into_iter()
         .filter_map(|r| {
@@ -193,7 +184,6 @@ pub async fn list_conversations(
                 "last_message_body": last_body,
                 "last_message_sender_user_id": r.last_sender_user_id,
                 "unread_count": r.unread_count,
-                "silenced": silenced.contains(&r.peer_user_id),
             }))
         })
         .collect();
@@ -355,12 +345,6 @@ pub async fn send_message(
     }
 
     let recipient = resolve_chat_peer(pool.get_ref(), sender, &body.peer_npub).await?;
-    let refused = chat_gate::client_send_refused(pool.get_ref(), sender, recipient)
-        .await
-        .map_err(ApiError::Db)?;
-    if refused {
-        return Err(ApiError::chat_gated());
-    }
 
     let conversation_id = get_or_create_conversation(pool.get_ref(), sender, recipient)
         .await

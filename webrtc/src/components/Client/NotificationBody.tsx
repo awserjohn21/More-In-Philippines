@@ -165,6 +165,11 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Caption>
       );
 
+    case 'refund_requested': {
+      const amount = typeof parsed.amount_sats === 'number' ? ` of ${parsed.amount_sats.toLocaleString('en-US')} sats` : '';
+      return <Caption>{`${clientName ?? 'A client'} asked for their refund${amount}.`}</Caption>;
+    }
+
     case 'booking_created':
       return (
         <Caption>

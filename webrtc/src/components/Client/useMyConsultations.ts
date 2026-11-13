@@ -29,7 +29,15 @@ interface ClientBooking {
   reason: string | null;
   attorney_confirmed: boolean;
   pending_reschedule: { id: number; requested_start_time: string; requested_end_time: string } | null;
-  pending_refund: { id: number; status: string; amount_sats: number; original_rail: string } | null;
+  pending_refund: {
+    id: number;
+    status: string;
+    amount_sats: number;
+    original_rail: string;
+    refund_destination: string | null;
+    settled_at: string | null;
+    relayed: boolean;
+  } | null;
 }
 
 export type HistoryKind = 'completed' | 'cancelled';
@@ -105,6 +113,10 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
           status: b.pending_refund.status,
           amountSats: b.pending_refund.amount_sats,
           originalRail: b.pending_refund.original_rail,
+          refundDestination: b.pending_refund.refund_destination ?? null,
+          settledAt: b.pending_refund.settled_at ?? null,
+          // A server without the hand-paid flow omits it; those refunds are the old rail.
+          relayed: b.pending_refund.relayed === true,
         }
       : undefined,
   };

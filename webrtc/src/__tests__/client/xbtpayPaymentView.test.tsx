@@ -7,6 +7,7 @@ import { render, screen, fireEvent, waitFor, act, within } from "@testing-librar
 import { ThemeProvider } from "@mui/material";
 
 import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentView";
+import { PaymentPaidView } from "../../components/Client/Calendar/PaymentOutcomeViews";
 import type { XbtpayInvoice } from "../../components/Client/Calendar/pendingPayment";
 import { lightTheme } from "../../theme";
 import { json, renderModal, XBTPAY_INVOICE } from "../../test/xbtpayTestKit";
@@ -78,7 +79,7 @@ describe("XbtpayPaymentView", () => {
     view(BOTH);
     expect(screen.getByText("You pay")).toBeInTheDocument();
     expect(screen.getByText("50,000 sats")).toBeInTheDocument();
-    expect(screen.getByText("0.00050000 BTC · the full consultation fee")).toBeInTheDocument();
+    expect(screen.getByText("0.00050000 XBT · the full consultation fee")).toBeInTheDocument();
     expect(screen.getByLabelText("Lightning invoice")).toHaveValue("lnxbt1bolt11invoice");
     expect(screen.getByText(/Paid straight to the lawyer's own XBTPay store\. Your wallet must support XBT Lightning\./)).toBeInTheDocument();
     expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
@@ -97,11 +98,12 @@ describe("XbtpayPaymentView", () => {
     fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
     expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
     expect(screen.queryByTestId("ln-qr")).not.toBeInTheDocument();
-    expect(screen.getByText("Send exactly")).toBeInTheDocument();
+    expect(screen.getByText("0.00050000 XBT · the full consultation fee")).toBeInTheDocument();
     expect(screen.getByLabelText("Lawyer's XBTPay address")).toHaveValue("xbt1qlawyeraddress");
-    expect(screen.getByRole("button", { name: "Copy amount in BTC" })).toBeInTheDocument();
     expect(screen.getByText(/Send exactly 50,000 sats, in one payment\. This address is unique to your booking, so the full fee is shown\./)).toBeInTheDocument();
-    expect(screen.getByText("Scan with any Bitcoin wallet")).toBeInTheDocument();
+    expect(screen.getByText("Scan with a wallet that holds XBT")).toBeInTheDocument();
+    expect(screen.getByText("A regular Bitcoin wallet will send the wrong coin.")).toBeInTheDocument();
+    expect(screen.queryByText(/BTC/)).not.toBeInTheDocument();
   });
 
   it("tracks an on-chain payment in three steps, confirmed after 1 block", () => {
@@ -157,6 +159,7 @@ describe("XBTPay payment through the modal", () => {
   async function startPayment() {
     renderModal();
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
@@ -195,7 +198,7 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.getByText("Payment received")).toBeInTheDocument();
     expect(screen.getByText("50,000 sats")).toBeInTheDocument();
     expect(screen.getByText("On-chain, confirmed in 1 block")).toBeInTheDocument();
-    expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
+    expect(screen.getByText("The XBT transaction ID.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
     expect(mockApiPost).toHaveBeenCalledWith("/db_api/add_booked_slot", expect.objectContaining({ lawyer_id: 7 }));
   });
@@ -208,7 +211,7 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.getByText("Lightning, straight to the lawyer's own node")).toBeInTheDocument();
     expect(screen.getByText("hash999")).toBeInTheDocument();
     expect(screen.getByText("The Lightning payment hash. Lightning has no blockchain transaction.")).toBeInTheDocument();
-    expect(screen.queryByText("The Bitcoin transaction ID.")).not.toBeInTheDocument();
+    expect(screen.queryByText("The XBT transaction ID.")).not.toBeInTheDocument();
   });
 
   it("shows the expired state when the invoice lapses unpaid", async () => {
@@ -216,5 +219,17 @@ describe("XBTPay payment through the modal", () => {
     status = { ...status, status: "expired", expired: true };
     await poll();
     await waitFor(() => expect(screen.getByText(/Payment expired before any transaction/i)).toBeInTheDocument());
+  });
+});
+
+describe("PaymentPaidView for a static-address payment", () => {
+  it("keeps calling the reference a Bitcoin transaction, since only XBTPay sends paidVia", () => {
+    render(
+      <ThemeProvider theme={lightTheme}>
+        <PaymentPaidView when="" amountSats={50000} paidVia={null} reference="abc123" forwardError={null} onDone={() => {}} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
+    expect(screen.queryByText("The XBT transaction ID.")).not.toBeInTheDocument();
   });
 });
