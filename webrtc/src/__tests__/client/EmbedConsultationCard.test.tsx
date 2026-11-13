@@ -1,5 +1,6 @@
-// Checks the phone app's consultation card: the refund chip reads "Refunded" once settled, and
-// opening the card shows the refund panel only for a refund the lawyer pays by hand.
+// Checks the phone app's consultation card: the refund chip reads "Refunded" once settled, opening
+// the card shows the refund panel only for a refund the lawyer pays by hand, and a ready session
+// sends the client to the app's Dashboard rather than into a room this frame cannot run.
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -60,6 +61,13 @@ const open = () => userEvent.click(screen.getByRole('button', { name: /Saul Good
 
 describe('EmbedConsultationCard', () => {
   afterEach(() => localStorage.clear());
+
+  it('sends a ready session to the Dashboard instead of offering Join', async () => {
+    renderCard({ status: 'ready' });
+    await open();
+    expect(screen.getByText('Join from your Dashboard.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /join/i })).not.toBeInTheDocument();
+  });
 
   it('shows the refund panel when opened', async () => {
     renderCard({ pendingRefund: refund() });
