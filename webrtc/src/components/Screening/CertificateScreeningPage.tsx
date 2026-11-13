@@ -1,3 +1,8 @@
+// The client's page for asking a lawyer for pro bono help, with the list of requests already sent and how
+// each was decided. A declined request from outside the Philippines can be sent again to another lawyer.
+// This runs when the client opens pro bono and when they report "I don't know what happened to my
+// request" or "how do I ask a different lawyer".
+
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { isCountryMismatch } from "../Utils/countryChoice";
 import { useLocation } from "react-router-dom";
@@ -65,6 +70,8 @@ export default function CertificateScreeningPage() {
     () => String((location.state as { lawyer?: { id: string | number } } | null)?.lawyer?.id ?? ""),
   );
   const [choosingLawyer, setChoosingLawyer] = useState(false);
+  /** The declined request whose answers the form starts from ("Ask another lawyer"). */
+  const [prefillFrom, setPrefillFrom] = useState<ScreeningSubmission | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<FinishedState | null>(null);
   const [loadingList, setLoadingList] = useState<boolean>(true);
@@ -335,6 +342,9 @@ export default function CertificateScreeningPage() {
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
             {country !== "PH" ? (
               <ProBonoRequestForm
+                // A new key per declined request: the form keeps its own draft, so it must restart.
+                key={prefillFrom?.id ?? "new"}
+                prefillReason={prefillFrom?.reason ?? null}
                 country={country}
                 lawyerId={chosenLawyer.id}
                 lawyerCard={lawyerCard}
@@ -468,6 +478,23 @@ export default function CertificateScreeningPage() {
                         <Alert severity="info" sx={{ py: 0.5, borderRadius: 1 }}>
                           <Typography variant="body2">Lawyer's note: {submission.reviewer_notes}</Typography>
                         </Alert>
+                      )}
+
+                      {submission.status === "rejected" && submission.reason && country !== "PH" && (
+                        <Box>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => {
+                              setPrefillFrom(submission);
+                              setSent(null);
+                              setChoosingLawyer(true);
+                            }}
+                            sx={{ textTransform: "none", minHeight: 44 }}
+                          >
+                            Ask another lawyer
+                          </Button>
+                        </Box>
                       )}
 
                       {submission.form_data != null && (
