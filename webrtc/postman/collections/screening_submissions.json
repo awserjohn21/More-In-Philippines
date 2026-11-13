@@ -1660,7 +1660,7 @@
               "});",
               "pm.test(\"Body reports error contract\", function () {",
               "    const body = pm.response.json();",
-              "    pm.expect(body.error).to.eql(\"Only lawyers can mark a form downloaded\");",
+              "    pm.expect(body.error).to.eql(\"Lawyer access required\");",
               "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
               "});"
             ],
@@ -1973,6 +1973,12 @@
           "path": [
             "screening",
             "submissions"
+          ],
+          "query": [
+            {
+              "key": "role",
+              "value": "lawyer"
+            }
           ]
         },
         "auth": {
@@ -2150,6 +2156,12 @@
           "path": [
             "screening",
             "submissions"
+          ],
+          "query": [
+            {
+              "key": "role",
+              "value": "lawyer"
+            }
           ]
         },
         "auth": {
