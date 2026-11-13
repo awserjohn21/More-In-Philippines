@@ -5724,3 +5724,8 @@ ALTER TABLE public.refund_requests
 CREATE INDEX IF NOT EXISTS idx_refund_requests_chain_watch
     ON public.refund_requests (status)
     WHERE status IN ('pending', 'marked_paid', 'confirming');
+
+-- Mirror of db/migrations/137_screening_form_downloaded_at.sql. When a lawyer first saves an
+-- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
+-- before the retention sweep clears form_data.
+ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;

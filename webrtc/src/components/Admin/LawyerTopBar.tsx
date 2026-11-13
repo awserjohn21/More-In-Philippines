@@ -48,6 +48,7 @@ import { useThemeState } from '../States/ThemeState';
 import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { lawyerActivityRow } from './lawyerActivity';
 import ActivityPanel from '../Client/ActivityPanel';
+import ProBonoExpiryChip from '../Screening/ProBonoExpiryChip';
 import { useLoginState, useOwnPictureState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
@@ -343,6 +344,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
           {!isMobile && (
             <>
+              <ProBonoExpiryChip variant="desktop" />
+
               {/* One icon: approvals and certificate screening are now the same queue. */}
               <IconButton
                 sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}

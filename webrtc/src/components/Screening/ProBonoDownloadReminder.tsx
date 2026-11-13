@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useAppNavigate } from "../../hooks/useAppNavigate";
 import { Alert, Box, Container, Link } from "@mui/material";
-import { listScreeningSubmissions } from "./screeningApi";
-import { formsAwaitingDownload } from "./queueRows";
+import { fetchRetentionPolicyOrDefault, listScreeningSubmissions } from "./screeningApi";
+import { formsAwaitingDownload, URGENT_WINDOW_MS } from "./queueRows";
 
 /** Session-scoped: dismissing hides it until the next visit, or until another approval. */
 const DISMISSED_KEY = "autodrafter.probonoReminderDismissed";
@@ -17,24 +17,38 @@ function readDismissed(): number[] {
   }
 }
 
+interface ProBonoDownloadReminderProps {
+  /** Shows regardless of the 48-hour window. Only for embed, which has no top-bar chip, so this
+   *  banner is a lawyer's only standing warning there. */
+  alwaysShow?: boolean;
+}
+
 /**
- * Warns a lawyer that approved pro bono forms are about to be removed from the platform, on
- * every lawyer page. Clicking it opens the queue on Approved, where each row has its downloads.
+ * Warns a lawyer that approved pro bono forms are about to be removed from the platform. The
+ * top-bar chip (`ProBonoExpiryChip`) is the standing reminder; this only reappears, on every
+ * lawyer page, inside the last 48 hours, when a dismissible chip is not warning enough.
+ * Clicking it opens the queue on Approved, where each row has its downloads.
  */
-export default function ProBonoDownloadReminder() {
+export default function ProBonoDownloadReminder({ alwaysShow = false }: ProBonoDownloadReminderProps) {
   const navigate = useAppNavigate();
   const [ids, setIds] = useState<number[]>([]);
   const [earliest, setEarliest] = useState<Date | null>(null);
+  const [sweepEnabled, setSweepEnabled] = useState(false);
   const [dismissed, setDismissed] = useState<number[]>(readDismissed);
 
   useEffect(() => {
     let cancelled = false;
-    listScreeningSubmissions("lawyer")
-      .then((items) => {
+    fetchRetentionPolicyOrDefault()
+      .then((policy) => {
         if (cancelled) return;
-        const pending = formsAwaitingDownload(items);
-        setIds(pending.ids);
-        setEarliest(pending.earliest);
+        setSweepEnabled(policy.enabled);
+        if (!policy.enabled) return;
+        return listScreeningSubmissions("lawyer").then((items) => {
+          if (cancelled) return;
+          const pending = formsAwaitingDownload(items, policy.retention_days);
+          setIds(pending.ids);
+          setEarliest(pending.earliest);
+        });
       })
       // A reminder is not worth an error: the queue itself reports load failures.
       .catch(() => {});
@@ -44,7 +58,8 @@ export default function ProBonoDownloadReminder() {
   }, []);
 
   const outstanding = ids.filter((id) => !dismissed.includes(id));
-  if (outstanding.length === 0) return null;
+  const urgent = alwaysShow || (earliest !== null && earliest.getTime() - Date.now() <= URGENT_WINDOW_MS);
+  if (!sweepEnabled || outstanding.length === 0 || !urgent) return null;
 
   const dismiss = () => {
     setDismissed(ids);
@@ -55,7 +70,9 @@ export default function ProBonoDownloadReminder() {
     }
   };
 
-  const count = ids.length;
+  // The undismissed count, not the raw fetch — a lawyer who dismissed some of these forms
+  // should not see a number that still includes them.
+  const count = outstanding.length;
   return (
     <Container maxWidth="lg">
       <Box sx={{ pt: 1.5 }}>

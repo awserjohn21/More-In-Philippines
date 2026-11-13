@@ -1,3 +1,4 @@
+import { differenceInCalendarDays, startOfDay } from "date-fns";
 import { LocationCheck, ScreeningStatus, ScreeningSubmission } from "./types";
 import { countryWithFlag } from "../Utils/countryChoice";
 
@@ -44,6 +45,8 @@ export interface QueueRow {
   signedDeclarationKey: string | null;
   /** When the form was soft-deleted (the decision); null if it was never stamped. */
   formDeletedAt: string | null;
+  /** When the lawyer first saved this form's files; null means still unsaved. */
+  formDownloadedAt: string | null;
   reviewerNotes: string | null;
   /**
    * A Pro Bono request from outside the Philippines (migration 113): no certificate, so the
@@ -93,6 +96,7 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
     signedDeclarationKey: item.signed_declaration_key ?? null,
     formDeletedAt: item.form_soft_deleted_at ?? null,
+    formDownloadedAt: item.form_downloaded_at ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
     withoutCertificate: !item.certificate_key,
     clientCountry: item.client_country ?? null,
@@ -119,6 +123,7 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     ),
     signedDeclarationKey: null,
     formDeletedAt: null,
+    formDownloadedAt: null,
     reviewerNotes: null,
     withoutCertificate: false,
     clientCountry: null,
@@ -140,16 +145,30 @@ export function buildQueue(submissions: ScreeningSubmission[], approvals: Legacy
 /** What `pro_bono_upload` issues. Anything else is a URL or a path the client made up. */
 const UPLOAD_KEY = /^pro-bono-uploads\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
-/** Days after the decision that the backend hard-deletes the form. Keep in step with
- * `DEFAULT_FORM_RETENTION_SECS` in `services/screening_retention.rs`. */
+/** Fallback only, used until `GET /screening/submissions/retention` answers: the real window
+ * (and whether the sweep is even running) lives on the backend, `DEFAULT_FORM_RETENTION_SECS`
+ * in `services/screening_retention.rs`, which is env-overridable per deployment. */
 export const FORM_RETENTION_DAYS = 7;
 
 /** When the form will be removed, or null if the row was never stamped. */
-export function formRemovalDate(row: QueueRow): Date | null {
+export function formRemovalDate(row: QueueRow, retentionDays: number = FORM_RETENTION_DAYS): Date | null {
   if (!row.formDeletedAt) return null;
   const at = new Date(row.formDeletedAt);
   if (Number.isNaN(at.getTime())) return null;
-  return new Date(at.getTime() + FORM_RETENTION_DAYS * 24 * 3600 * 1000);
+  return new Date(at.getTime() + retentionDays * 24 * 3600 * 1000);
+}
+
+/** The expiry chip and the page banner both turn urgent inside this window before the soonest
+ * batch's removal — real elapsed time, not calendar days, so "the last 48 hours" means exactly
+ * that regardless of where in the day it is read. */
+export const URGENT_WINDOW_MS = 48 * 3600 * 1000;
+
+/** "today" / "tomorrow" / "N days" — the wording the expiry chip and panel share, so the two
+ * never disagree on how a count of days reads. */
+export function daysLeftLabel(daysLeft: number): string {
+  if (daysLeft <= 0) return "today";
+  if (daysLeft === 1) return "tomorrow";
+  return `${daysLeft} days`;
 }
 
 /** Every uploaded file a reviewer may need to keep: the stored documents plus the signed
@@ -170,14 +189,79 @@ export function savableFiles(row: QueueRow): { key: string; label: string }[] {
  * Approved applications whose form is still held, so the lawyer can still download it, and the
  * earliest removal date among them. Drives the lawyer-wide download reminder.
  */
-export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: number[]; earliest: Date | null } {
+export function formsAwaitingDownload(
+  items: ScreeningSubmission[],
+  retentionDays: number = FORM_RETENTION_DAYS,
+): { ids: number[]; earliest: Date | null } {
   const rows = items
     .filter((item) => normaliseStatus(item.status) === "approved")
     .map(submissionRow)
     .filter((row) => row.hasForm && row.formDeletedAt);
-  const dates = rows.map(formRemovalDate).filter((d): d is Date => d !== null);
+  const dates = rows
+    .map((row) => formRemovalDate(row, retentionDays))
+    .filter((d): d is Date => d !== null);
   const earliest = dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
   return { ids: rows.map((row) => row.id), earliest };
+}
+
+/** One day's worth of approved forms due for removal. */
+export interface ExpiryBatch {
+  removalDate: Date;
+  /** Approved forms removed on this date. */
+  total: number;
+  /** Of those, how many the lawyer has not yet downloaded. */
+  left: number;
+  /** Calendar days from `now` to `removalDate` — never a raw millisecond division, which drifts
+   * a day near midnight and would disagree with the date shown beside it. */
+  daysLeft: number;
+}
+
+/**
+ * Approved, held forms grouped by the date they will be removed, for the top-bar countdown's
+ * panel. Every batch is kept, even one the lawyer has fully saved (`left === 0`), so the panel
+ * can show it as done rather than make it vanish; `soonest` skips those when picking what the
+ * chip itself should read.
+ */
+export function expiryBatches(
+  items: ScreeningSubmission[],
+  now: Date,
+  retentionDays: number = FORM_RETENTION_DAYS,
+): {
+  batches: ExpiryBatch[];
+  totalLeft: number;
+  totalForms: number;
+  soonest: ExpiryBatch | null;
+} {
+  const rows = items
+    .filter((item) => normaliseStatus(item.status) === "approved")
+    .map(submissionRow)
+    .filter((row) => row.hasForm && row.formDeletedAt);
+
+  // Keyed by calendar day, not the exact instant: two forms decided minutes apart land on the
+  // same removal day but never the same millisecond, and the panel means one row per day, not
+  // one row per form.
+  const byDate = new Map<number, { removalDate: Date; total: number; left: number }>();
+  for (const row of rows) {
+    const removalDate = formRemovalDate(row, retentionDays);
+    if (!removalDate) continue;
+    const day = startOfDay(removalDate);
+    const key = day.getTime();
+    const entry = byDate.get(key) ?? { removalDate: day, total: 0, left: 0 };
+    entry.total += 1;
+    if (!row.formDownloadedAt) entry.left += 1;
+    byDate.set(key, entry);
+  }
+
+  const batches: ExpiryBatch[] = [...byDate.values()]
+    .sort((a, b) => a.removalDate.getTime() - b.removalDate.getTime())
+    .map((entry) => ({ ...entry, daysLeft: differenceInCalendarDays(entry.removalDate, now) }));
+
+  return {
+    batches,
+    totalLeft: batches.reduce((sum, b) => sum + b.left, 0),
+    totalForms: rows.length,
+    soonest: batches.find((b) => b.left > 0) ?? null,
+  };
 }
 
 

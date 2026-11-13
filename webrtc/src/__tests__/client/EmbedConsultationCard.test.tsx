@@ -81,6 +81,22 @@ describe('EmbedConsultationCard', () => {
     expect(screen.getByText('Refunded')).toBeInTheDocument();
   });
 
+  it('names when Cancel closes on a booking that can still be cancelled', async () => {
+    renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 10 * 86_400_000).toISOString() });
+    await open();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(screen.getByText(/^Cancel by \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\.$/)).toBeInTheDocument();
+    expect(screen.getByTestId('AccessTimeOutlinedIcon')).toBeInTheDocument();
+  });
+
+  it('shows the closing rule with a lock on a booking that can no longer be cancelled', async () => {
+    renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 3_600_000).toISOString() });
+    await open();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByText('Cancelling closes 36 hours before the consultation.')).toBeInTheDocument();
+    expect(screen.getByTestId('LockOutlinedIcon')).toBeInTheDocument();
+  });
+
   it('adds no panel for a refund the app verifies itself', async () => {
     renderCard({ pendingRefund: refund({ relayed: false }) });
     await open();

@@ -1,20 +1,33 @@
-// Works out the wording on a client's consultation card: when Join unlocks, how long until the
-// session, which day it is and the time range. This runs when the client opens the dashboard or
-// My Consultations. A wrong "Join opens at" time, a countdown stuck on an old value, or "Today"
-// on a session that is tomorrow means the booking's start time was read wrongly.
+// Works out the times a client's card shows: Join unlocking, the countdown, the day, when Cancel closes.
+// This runs when the client opens the dashboard or My Consultations. A wrong "Join opens at" time,
+// a stuck countdown, "Today" on tomorrow's session, or Cancel greyed out on the wrong day means the
+// booking's start time was read wrongly.
 
 /** How long before the start a client may join. useMyConsultations marks a booking "ready"
  *  from this same value, so the card's "Join opens at" never disagrees with the button. */
 export const READY_WINDOW_MS = 5 * 60 * 1000;
 
-/** The server refuses a client's cancel of a confirmed booking from 24 hours before its start
- *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise. */
-const CANCEL_CUTOFF_MS = 24 * 60 * 60 * 1000;
-export const CANCEL_CLOSED_TEXT = 'Cancelling closes 24 hours before the consultation.';
+/** The server refuses a client's cancel of a confirmed booking from 36 hours before its start
+ *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise.
+ *  Hours, not calendar days, so the cutoff is one instant for every viewer whatever their timezone. */
+const CANCEL_CUTOFF_MS = 36 * 60 * 60 * 1000;
+export const CANCEL_CLOSED_TEXT = 'Cancelling closes 36 hours before the consultation.';
 
 export function cancelClosed(startTime: string | undefined, now = Date.now()): boolean {
   const start = startTime ? Date.parse(startTime) : NaN;
   return !Number.isNaN(start) && now >= start - CANCEL_CUTOFF_MS;
+}
+
+/** Shown while Cancel still works, so the lock never arrives unannounced: when it closes, in the
+ *  viewer's own clock. `null` once locked or for an unknown start. */
+export function cancelDeadlineText(startTime: string | undefined, now = Date.now()): string | null {
+  const start = startTime ? Date.parse(startTime) : NaN;
+  if (Number.isNaN(start) || cancelClosed(startTime, now)) return null;
+  const deadline = new Date(start - CANCEL_CUTOFF_MS);
+  const time = formatClock(deadline);
+  if (dayNumber(deadline) === dayNumber(new Date(now))) return `Cancel by ${time} today.`;
+  const day = deadline.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `Cancel by ${day}, ${time}.`;
 }
 
 const MINUTE = 60_000;

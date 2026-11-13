@@ -2,7 +2,9 @@
 // (with a Guest link button to bring one person in without an account),
 // "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
 // "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
-// and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
+// and a Today / Coming up agenda beside it. When nothing is left today, the next booked session
+// becomes a highlighted "Next session" card with an "Open booking" button, and the phone's Schedule
+// tab counts it. On a phone a Decisions / Schedule switch shows one at a time.
 // A reschedule request shows its current and requested slot side by side.
 //
 // This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
@@ -40,6 +42,7 @@ import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessi
 import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 import SlotMove from "./SlotMove"
+import NextSessionCard from "./NextSessionCard"
 // Lazy: the @event-calendar library is ESM-only and only the embedded Calendar switch needs it.
 const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
@@ -321,6 +324,9 @@ const AdminMain = () => {
         .filter((e) => e.status === 'booked' && !isToday(e) && new Date(e.start_time) >= now)
         .sort(byStart)
         .slice(0, 3)
+    // Only when nothing is left today: a session later today already leads the Today list.
+    const nextUpcoming = nextToday ? undefined : comingUp[0]
+    const laterUpcoming = nextUpcoming ? comingUp.slice(1) : comingUp
     const { groups, counts } = groupRequests(requests, rescheduleRequests, now, filter)
     const roomMode = roomState(room, MAX_USERS)
     // The calendar rows carry a client id but no npub, so a name exists only once the same client
@@ -677,8 +683,19 @@ const AdminMain = () => {
                                 <Box component="span" sx={{ fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{bookedToday.length}</Box>
                                 {bookedToday.length === 1 ? " session" : " sessions"}
                             </Typography>
-                            <Typography variant="body2" color="text.secondary">
-                                {nextToday ? `Next: ${slotWhen(nextToday.start_time, nextToday.end_time, now).time.split(" – ")[0]}` : "Nothing else today"}
+                            <Typography
+                                variant="body2"
+                                color="text.secondary"
+                                sx={nextUpcoming ? (t) => ({ fontWeight: 600, color: t.palette.mode === "dark" ? "text.primary" : "primary.dark" }) : undefined}
+                            >
+                                {nextToday
+                                    ? `Next: ${slotWhen(nextToday.start_time, nextToday.end_time, now).time.split(" – ")[0]}`
+                                    : nextUpcoming
+                                        ? (() => {
+                                            const w = slotWhen(nextUpcoming.start_time, nextUpcoming.end_time, now)
+                                            return `Next: ${w.day}, ${w.time.split(" – ")[0]}`
+                                        })()
+                                        : "Nothing else today"}
                             </Typography>
                         </Box>
                         <Box sx={{ display: { xs: "none", md: "block" }, px: 2, py: 1.75, borderRadius: "12px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
@@ -700,19 +717,22 @@ const AdminMain = () => {
                         aria-label="Show"
                         sx={{ display: { xs: "grid", md: "none" }, gridTemplateColumns: "1fr 1fr", gap: 0.5, p: 0.5, mt: 2, borderRadius: "12px", bgcolor: "brand.surface2" }}
                     >
-                        {([["decisions", `Decisions · ${counts.all}`], ["schedule", `Schedule · ${bookedToday.length}`]] as const).map(([key, label]) => (
+                        {([["decisions", `Decisions · ${counts.all}`], ["schedule", `Schedule · ${bookedToday.length + comingUp.length}`]] as const).map(([key, label]) => (
                             <Button
                                 key={key}
                                 aria-pressed={phoneTab === key}
                                 onClick={() => setPhoneTab(key)}
                                 sx={{
-                                    minHeight: 44, borderRadius: "9px", textTransform: "none", fontWeight: 600, color: "text.primary",
+                                    minHeight: 44, borderRadius: "9px", textTransform: "none", fontWeight: 600, color: "text.primary", gap: 0.75,
                                     bgcolor: phoneTab === key ? "background.paper" : "transparent",
                                     boxShadow: phoneTab === key ? 1 : 0,
                                     "&:hover": { bgcolor: phoneTab === key ? "background.paper" : "action.hover" },
                                 }}
                             >
                                 {label}
+                                {key === "schedule" && nextUpcoming && (
+                                    <Box aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "primary.main" }} />
+                                )}
                             </Button>
                         ))}
                     </Box>
@@ -781,6 +801,9 @@ const AdminMain = () => {
                                     Full calendar &rsaquo;
                                 </Typography>
                             </Box>
+                            {bookedToday.length === 0 && nextUpcoming ? (
+                                <Typography variant="body2" color="text.secondary">No sessions today</Typography>
+                            ) : (
                             <Box sx={panelSx}>
                                 {bookedToday.length === 0 ? (
                                     <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>No sessions today.</Typography>
@@ -799,12 +822,23 @@ const AdminMain = () => {
                                     )
                                 })}
                             </Box>
+                            )}
 
+                            {nextUpcoming && (
+                                <NextSessionCard
+                                    booking={nextUpcoming}
+                                    clientName={sessionName(nextUpcoming)}
+                                    now={now}
+                                    onOpen={() => sheet.open(`/admin/bookings/${nextUpcoming.id}`)}
+                                />
+                            )}
+
+                            {(!nextUpcoming || laterUpcoming.length > 0) && (<>
                             <Typography sx={{ ...overline, mt: 3, mb: 1.25 }}>Coming up</Typography>
                             <Box sx={panelSx}>
-                                {comingUp.length === 0 ? (
+                                {laterUpcoming.length === 0 ? (
                                     <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>Nothing booked yet.</Typography>
-                                ) : comingUp.map((e, i) => {
+                                ) : laterUpcoming.map((e, i) => {
                                     const w = slotWhen(e.start_time, e.end_time, now)
                                     return (
                                         <Box key={e.id} sx={{ px: 2, py: 1.5, borderTop: i ? "1px solid" : 0, borderColor: "divider" }}>
@@ -815,6 +849,7 @@ const AdminMain = () => {
                                     )
                                 })}
                             </Box>
+                            </>)}
                         </Box>
                     </Box>
 

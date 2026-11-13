@@ -67,6 +67,9 @@ services:
       # tight 2/sec-burst-10 default; only .env.test loosens this for the Newman auth suite.
       CHALLENGE_RATE_PER_SECOND: ${CHALLENGE_RATE_PER_SECOND:-}
       CHALLENGE_RATE_BURST: ${CHALLENGE_RATE_BURST:-30} # test compose only: auth.json asks for more than the production burst of 10 (an env value still wins)
+      # /signup rate limit, arranged like the challenge pair above.
+      SIGNUP_RATE_PER_SECOND: ${SIGNUP_RATE_PER_SECOND:-}
+      SIGNUP_RATE_BURST: ${SIGNUP_RATE_BURST:-30} # test compose only: the Newman suites sign up in bursts (an env value still wins)
       # Object storage (uploads) — AWS creds are the default path; STORAGE_* vars are
       # optional overrides for a non-AWS S3-compatible provider (GCS-interop/DO Spaces)
       # or custom bucket names. All default to empty so `docker compose up` still works

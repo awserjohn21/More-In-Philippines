@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO users (npub, role, profile_pic_url)\n            VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END, $3)\n            ON CONFLICT (npub)\n            DO UPDATE SET\n                role = CASE\n                    WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'\n                    ELSE users.role\n                END\n            RETURNING id, npub, role\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "69321444d3be6fa9cacc33082d9c93ffd774a5b4c908021ebad953c91afa937a"
+}

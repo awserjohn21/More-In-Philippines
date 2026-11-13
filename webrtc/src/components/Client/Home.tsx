@@ -62,7 +62,8 @@ import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation, type GeolocationStatus } from '../Utils/useGeolocation';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { Pager } from '../SuperAdmin/hostChrome';
-import { CANCEL_CLOSED_TEXT, READY_WINDOW_MS, cancelClosed, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
+import CancelNote from './CancelNote';
+import { READY_WINDOW_MS, cancelClosed, formatCardDay, formatJoinOpensAt, formatStartsIn, formatTimeRange } from './consultationCardTime';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -1101,11 +1102,10 @@ export function ConsultationCard({
           >
             Cancel
           </Button>
-          {cancelIsClosed && (
-            <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1', px: 2, pb: 1, textAlign: 'right' }}>
-              {CANCEL_CLOSED_TEXT}
-            </Typography>
-          )}
+          <CancelNote
+            startTime={consultation.startTime}
+            sx={{ gridColumn: '1 / -1', justifySelf: 'center', mx: 2, mb: 1.25, textAlign: 'center' }}
+          />
         </Box>
       )}
       {consultation.room && (

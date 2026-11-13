@@ -5,7 +5,7 @@
 //! where reschedule requests wait. It goes wrong as: a reschedule request the lawyer never sees, a
 //! request that stays after being answered or after the client cancelled the booking, a booking
 //! whose time did not change after the lawyer accepted, "not found" for a booking the client
-//! does own, or a cancel refused (or allowed) on the wrong side of the 24-hour cutoff for a
+//! does own, or a cancel refused (or allowed) on the wrong side of the 36-hour cutoff for a
 //! confirmed booking.
 //!
 //! Client-initiated booking reschedule requests and client-initiated cancellation.
@@ -532,7 +532,7 @@ pub async fn decline_reschedule(
 }
 
 /// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright, refused
-/// with 409 `CANCEL_WINDOW_CLOSED` once a confirmed booking is 24 hours or less from its start.
+/// with 409 `CANCEL_WINDOW_CLOSED` once a confirmed booking is 36 hours or less from its start.
 /// Distinct from `decline_booking`, which is lawyer-scoped and checked against `lawyer_id`;
 /// this is checked against `client_id` so a client cannot cancel someone else's booking. If
 /// the booking was paid on an automatically-refundable rail, opens a `refund_requests` row
@@ -569,7 +569,7 @@ pub async fn cancel_booking_as_client(
 
     if client_cancel_closed(start_time, attorney_confirmed, Utc::now()) {
         return Err(ApiError::ConflictWithCode(
-            "Cancelling closes 24 hours before the consultation.".into(),
+            "Cancelling closes 36 hours before the consultation.".into(),
             "CANCEL_WINDOW_CLOSED",
         ));
     }
@@ -868,10 +868,12 @@ pub async fn lawyer_reschedule(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "rescheduled" })))
 }
 
-/// Clients may cancel a confirmed booking only until this long before it starts.
-const CLIENT_CANCEL_CUTOFF: chrono::Duration = chrono::Duration::hours(24);
+/// Clients may cancel a confirmed booking only until this long before it starts. Hours, not
+/// calendar days: a day boundary needs a timezone, and the server's UTC day turns at 8 AM in the
+/// Philippines, so a day rule would lock bookings on the wrong day. `consultationCardTime.ts` mirrors it.
+const CLIENT_CANCEL_CUTOFF: chrono::Duration = chrono::Duration::hours(36);
 
-/// Whether a client may no longer cancel: the lawyer confirmed and the start is 24 h away or less.
+/// Whether a client may no longer cancel: the lawyer confirmed and the start is 36 h away or less.
 fn client_cancel_closed(
     start: chrono::DateTime<Utc>,
     attorney_confirmed: bool,
@@ -886,28 +888,37 @@ mod tests {
     use chrono::{Duration, TimeZone};
 
     fn now() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 12, 0, 20, 0).unwrap()
+        Utc.with_ymd_and_hms(2026, 11, 13, 0, 30, 0).unwrap()
     }
 
     #[test]
-    fn open_at_24h_and_a_second_before() {
-        let start = now() + Duration::hours(24) + Duration::seconds(1);
+    fn open_36h_and_a_second_before() {
+        let start = now() + Duration::hours(36) + Duration::seconds(1);
         assert!(!client_cancel_closed(start, true, now()));
     }
 
     #[test]
-    fn closed_at_exactly_24h() {
+    fn closed_at_exactly_36h() {
         assert!(client_cancel_closed(
-            now() + Duration::hours(24),
+            now() + Duration::hours(36),
             true,
             now()
         ));
     }
 
     #[test]
-    fn closed_an_hour_before() {
+    fn closed_tomorrow_early() {
         assert!(client_cancel_closed(
-            now() + Duration::hours(1),
+            now() + Duration::hours(18) + Duration::minutes(20),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn open_tomorrow_late_night_39h_away() {
+        assert!(!client_cancel_closed(
+            now() + Duration::hours(39),
             true,
             now()
         ));

@@ -1,5 +1,7 @@
 import {
   READY_WINDOW_MS,
+  cancelClosed,
+  cancelDeadlineText,
   formatCardDay,
   formatJoinOpensAt,
   formatStartsIn,
@@ -13,6 +15,45 @@ describe('consultationCardTime', () => {
   it('opens the join window five minutes before the start', () => {
     expect(READY_WINDOW_MS).toBe(5 * 60 * 1000);
     expect(formatJoinOpensAt(at(12, 0))).toMatch(/^Join opens at 11:55\s?AM$/);
+  });
+
+  describe('cancelClosed', () => {
+    const HOUR = 3_600_000;
+    const iso = (d: Date | number) => new Date(d).toISOString();
+    const now = at(8, 30, 13).getTime();
+
+    it('closes exactly 36 hours before the start, and not a minute earlier', () => {
+      expect(cancelClosed(iso(now + 36 * HOUR), now)).toBe(true);
+      expect(cancelClosed(iso(now + 36 * HOUR + 60_000), now)).toBe(false);
+    });
+
+    it('closes for a session tomorrow early in the morning', () => {
+      expect(cancelClosed(iso(at(2, 50, 14)), now)).toBe(true);
+    });
+
+    it('stays open for a session late tomorrow night, more than 36 hours away', () => {
+      expect(cancelClosed(iso(at(23, 30, 14)), now)).toBe(false);
+    });
+
+    it('stays open when the start time is missing or unparseable', () => {
+      expect(cancelClosed(undefined, now)).toBe(false);
+      expect(cancelClosed('not a date', now)).toBe(false);
+    });
+
+    describe('cancelDeadlineText', () => {
+      it('names the day and time Cancel closes, 36 hours before the start', () => {
+        expect(cancelDeadlineText(iso(at(9, 0, 17)), now)).toMatch(/^Cancel by Sun, Nov 15, 9:00\sPM\.$/);
+      });
+
+      it('says today when Cancel closes later today', () => {
+        expect(cancelDeadlineText(iso(at(23, 30, 14)), now)).toMatch(/^Cancel by 11:30\sAM today\.$/);
+      });
+
+      it('gives nothing once Cancel is locked or the start is unknown', () => {
+        expect(cancelDeadlineText(iso(at(2, 50, 14)), now)).toBeNull();
+        expect(cancelDeadlineText(undefined, now)).toBeNull();
+      });
+    });
   });
 
   describe('formatStartsIn', () => {
