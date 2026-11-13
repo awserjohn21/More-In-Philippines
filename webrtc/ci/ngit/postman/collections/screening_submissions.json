@@ -1485,6 +1485,776 @@
       "response": []
     },
     {
+      "name": "401 - no token on screening submission downloaded",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/1/downloaded",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "1",
+            "downloaded"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on screening submission retention",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/retention",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "retention"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - non-lawyer cannot mark form downloaded",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxcl49',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Lawyer access required\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/{{screeningSubmissionId}}/downloaded",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "{{screeningSubmissionId}}",
+            "downloaded"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - downloaded on nonexistent submission",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Submission not found, not yours, or not approved\");",
+              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/999999/downloaded",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "999999",
+            "downloaded"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - lawyer marks an approved form downloaded",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/{{screeningSubmissionId}}/downloaded",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "{{screeningSubmissionId}}",
+            "downloaded"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - list shows form_downloaded_at after marking downloaded",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"The marked submission carries a non-null form_downloaded_at\", function () {",
+              "    const rows = pm.response.json();",
+              "    const id = parseInt(pm.collectionVariables.get('screeningSubmissionId'), 10);",
+              "    const row = rows.find(function (r) { return r.id === id; });",
+              "    if (!row) { pm.expect.fail('expected the approved submission in the lawyer list'); }",
+              "    pm.expect(row.form_downloaded_at).to.be.a('string').and.not.empty;",
+              "    pm.collectionVariables.set('firstDownloadedAt', row.form_downloaded_at);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions?role=lawyer",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions"
+          ],
+          "query": [
+            {
+              "key": "role",
+              "value": "lawyer"
+            }
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - marking downloaded again is idempotent",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/{{screeningSubmissionId}}/downloaded",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "{{screeningSubmissionId}}",
+            "downloaded"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - form_downloaded_at is unchanged by the second mark",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"The stamp did not move on the repeat call\", function () {",
+              "    const rows = pm.response.json();",
+              "    const id = parseInt(pm.collectionVariables.get('screeningSubmissionId'), 10);",
+              "    const row = rows.find(function (r) { return r.id === id; });",
+              "    if (!row) { pm.expect.fail('expected the approved submission in the lawyer list'); }",
+              "    pm.expect(row.form_downloaded_at).to.eql(pm.collectionVariables.get('firstDownloadedAt'));",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions?role=lawyer",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions"
+          ],
+          "query": [
+            {
+              "key": "role",
+              "value": "lawyer"
+            }
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - retention policy reports the disabled default",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub10xnwrzj2scr0xxa994fjx0ry0rxdqzxuks3t7ay62uw0qkle63eqk27der',",
+              "        user_id: 106,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Sweep is off and the window is the 7-day default\", function () {",
+              "    // .env.test leaves SCREENING_RETENTION_ENABLED and _FORM_RETENTION_SECS unset.",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.enabled).to.eql(false);",
+              "    pm.expect(body.retention_days).to.eql(7);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions/retention",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions",
+            "retention"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
       "name": "200 - client reads the code reserved by the approval",
       "event": [
         {

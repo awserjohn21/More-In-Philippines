@@ -93,8 +93,8 @@ use crate::components::api::affidavit_screening::{
 use crate::components::api::matters::list_matters;
 use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
-    check_pro_bono_availability, create_screening_submission, list_screening_submissions,
-    update_screening_decision,
+    check_pro_bono_availability, create_screening_submission, get_retention_policy,
+    list_screening_submissions, mark_form_downloaded, update_screening_decision,
 };
 use crate::components::api::session_documents::{
     delete_session_document, download_session_document, list_session_documents,
@@ -518,6 +518,21 @@ async fn main() -> std::io::Result<()> {
     let challenge_limiter = IpRateLimiter::new(
         std::time::Duration::from_secs(challenge_rate_per_second),
         challenge_rate_burst,
+    );
+    // /signup is public and creates an account (and a room for a lawyer) per request, so without a
+    // cap one address can fill the database. Overridable for the same reason as the challenge
+    // limiter: the Newman suites sign up in bursts from one container IP.
+    let signup_rate_per_second = std::env::var("SIGNUP_RATE_PER_SECOND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2);
+    let signup_rate_burst = std::env::var("SIGNUP_RATE_BURST")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
+    let signup_limiter = IpRateLimiter::new(
+        std::time::Duration::from_secs(signup_rate_per_second),
+        signup_rate_burst,
     );
 
     // App factory closure
@@ -1105,7 +1120,14 @@ async fn main() -> std::io::Result<()> {
                             }))
                             .route("", web::get().to(get_challenge)),
                     )
-                    .route("/signup", web::post().to(register_user))
+                    .service(
+                        web::resource("/signup")
+                            .wrap(from_fn({
+                                let l = signup_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route(web::post().to(register_user)),
+                    )
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
                     // "refresh_token" cookie no login path has ever set (each role sets its
                     // own refresh_token_<role> cookie), so it could only ever 401. Its one
@@ -1444,6 +1466,9 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("", web::post().to(create_screening_submission))
                     .route("", web::get().to(list_screening_submissions))
+                    // Reports the retention window and whether the sweep is enabled, not
+                    // per-lawyer data, so bearer auth alone is enough — no approval guard.
+                    .route("/retention", web::get().to(get_retention_policy))
                     // Approving/rejecting a certificate is a privileged lawyer action, so it
                     // needs the approval guard on top of bearer auth — the handler itself only
                     // checks `claims.role == "lawyer"`, which a pending/rejected lawyer passes.
@@ -1453,6 +1478,11 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/{id}/decision")
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
+                    )
+                    .service(
+                        web::resource("/{id}/downloaded")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .route(web::post().to(mark_form_downloaded)),
                     ),
             )
             // A client's own reserved codes / a lawyer's issued codes, recomputed on demand.

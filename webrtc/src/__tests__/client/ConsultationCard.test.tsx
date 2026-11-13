@@ -107,10 +107,24 @@ describe('ConsultationCard', () => {
   });
 
   it('offers Reschedule and a separate Cancel while the booking can change', () => {
-    // Two days out: inside 24 hours Cancel is closed.
+    // Two days out: outside the 36-hour cutoff, Cancel is open.
     renderCard({ startTime: new Date(2026, 10, 11, 12, 0).toISOString() });
     expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('names when Cancel closes while it still works', () => {
+    renderCard({ startTime: new Date(2026, 10, 12, 12, 0).toISOString() });
+    expect(screen.getByText(/^Cancel by Wed, Nov 11, 12:00\sAM\.$/)).toBeInTheDocument();
+    expect(screen.queryByTestId('LockOutlinedIcon')).not.toBeInTheDocument();
+  });
+
+  it('gives the closing rule with a lock, not a deadline, once Cancel is locked', () => {
+    renderCard();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByText('Cancelling closes 36 hours before the consultation.')).toBeInTheDocument();
+    expect(screen.getByTestId('LockOutlinedIcon')).toBeInTheDocument();
+    expect(screen.queryByText(/^Cancel by/)).not.toBeInTheDocument();
   });
 
   it('locks Reschedule while a request is waiting on the lawyer', () => {

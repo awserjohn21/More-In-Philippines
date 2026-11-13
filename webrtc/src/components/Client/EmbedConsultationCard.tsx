@@ -12,7 +12,8 @@ import { currentBookingWindow } from './Calendar/bookingAvailability';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
 import RefundPanel from './RefundPanel';
 import { refundChipLabel } from './refundProgress';
-import { CANCEL_CLOSED_TEXT, cancelClosed } from './consultationCardTime';
+import CancelNote from './CancelNote';
+import { cancelClosed } from './consultationCardTime';
 
 export default function EmbedConsultationCard({ consultation, onChanged }: { consultation: Consultation; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -80,9 +81,7 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
                   </Button>
                 </Box>
               )}
-              {canManage && cancelIsClosed && (
-                <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>{CANCEL_CLOSED_TEXT}</Typography>
-              )}
+              {canManage && <CancelNote startTime={consultation.startTime} sx={{ justifySelf: 'end', textAlign: 'right' }} />}
             </Box>
           )}
         </Box>

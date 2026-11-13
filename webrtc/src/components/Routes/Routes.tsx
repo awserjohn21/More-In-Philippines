@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactElement } from 'react';
 import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate } from 'react-router-dom';
+import { useMediaQuery, useTheme } from '@mui/material';
 import { NewMessageCard } from '../Chat/NewMessageCard';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
@@ -42,6 +43,7 @@ import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import NotFoundPage from '../Misc/NotFoundPage';
 import BugTestingPage from '../BugTesting/BugTestingPage';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
+import ProBonoExpiryChip from '../Screening/ProBonoExpiryChip';
 import { EmbedClientLayout, EmbedLawyerLayout } from './EmbedLayouts';
 import { EMBED_PREFIX, EMBED_ROUTES, type EmbedRoute } from './embedRoutes';
 import EmbedFinishedPage from './EmbedFinished';
@@ -85,6 +87,10 @@ function ClientLayout() {
  */
 function LawyerLayout() {
   const location = useLocation();
+  // LawyerTopBar mounts the chip inline for its own desktop layout; at phone width there is no
+  // room for it there, so it becomes a full-width strip under the bar instead of hiding behind
+  // the hamburger drawer like the other desktop-only controls.
+  const isMobile = useMediaQuery(useTheme().breakpoints.down('md'));
   const activeTab: LawyerTab | null = location.pathname.startsWith('/admin/calendar')
     ? 'schedule'
     : location.pathname.startsWith('/admin/clients')
@@ -101,6 +107,7 @@ function LawyerLayout() {
   return (
     <>
       <LawyerTopBar activeTab={activeTab} />
+      {isMobile && <ProBonoExpiryChip variant="mobile" />}
       <LawyerPresencePing />
       <ProBonoDownloadReminder />
       <NewMessageCard messagesPath="/admin/messages" />

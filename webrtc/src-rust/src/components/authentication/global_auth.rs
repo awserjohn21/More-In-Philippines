@@ -52,9 +52,15 @@ pub async fn register_user(
     // `verify_lawyer_login` surfaces the pending state to the applicant. Clients
     // are approved on creation. The badge (platform + Nostr) is issued only from
     // the approval chokepoint — never at signup — so no unvetted account is ever
-    // attested as a verified lawyer. On conflict we do NOT touch approval_status,
-    // so an already-approved client upgrading to lawyer is not silently demoted
-    // (the dedicated `promote_user` path handles that transition).
+    // attested as a verified lawyer.
+    //
+    // This route takes no token and no proof of the key, and lawyers' npubs are public, so a post
+    // for an account that already exists must not change what it holds: an approved lawyer is left
+    // alone, the profile picture is only ever set when the account is created, and the live-check
+    // photo is written only while empty (the sign-up wizard posts it in a second request). Anything
+    // looser let a stranger suspend every approved lawyer, or swap their identity-review photo, with
+    // one request each. A client applying as a lawyer still goes to 'pending' (the phone app relies
+    // on that).
     //
     // `role` holds one value, so only a client (or an existing lawyer) can apply as a lawyer. A
     // paralegal or Host who tries is refused up front with 409 `ROLE_CONFLICT`, before anything
@@ -99,10 +105,24 @@ pub async fn register_user(
     // 'approved' -- into the request row the moment the users row exists, and the upsert below is what
     // makes it 'pending'. Outside a transaction that 'approved' would be briefly observable.
     //
-    // Registering as a lawyer resets the request to 'pending' even for an existing lawyer; that is what
-    // the single-column version of this statement always did, preserved as it was.
+    // Whether the lawyer is already approved is read first, and the row locked, instead of adding
+    // `WHERE approval_status <> 'approved'` to the upsert below: on the trigger path above a new
+    // lawyer's row already reads 'approved' inside this transaction and must still become 'pending',
+    // which that WHERE would skip. The lock keeps a Host's approval from landing between the read and
+    // the write and being undone.
     let user_result = async {
         let mut tx = pool.begin().await?;
+
+        let already_approved = sqlx::query_scalar::<_, String>(
+            "SELECT lar.approval_status FROM users u
+             JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+             WHERE u.npub = $1
+             FOR UPDATE OF lar",
+        )
+        .bind(&form.npub)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some_and(|status| status == "approved");
 
         let user = sqlx::query!(
             "
@@ -113,8 +133,7 @@ pub async fn register_user(
                 role = CASE
                     WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'
                     ELSE users.role
-                END,
-                profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+                END
             RETURNING id, npub, role
             ",
             form.npub,
@@ -124,7 +143,7 @@ pub async fn register_user(
         .fetch_one(&mut *tx)
         .await?;
 
-        if form.is_lawyer && user.role == "lawyer" {
+        if form.is_lawyer && user.role == "lawyer" && !already_approved {
             // Every lawyer owns a profile row (fee and pro bono limit live there, and the lawyer_id
             // foreign keys point at it) and exactly one approval request.
             sqlx::query!(
@@ -139,8 +158,8 @@ pub async fn register_user(
                  VALUES ($1, 'pending', $2)
                  ON CONFLICT (user_id) DO UPDATE
                     SET approval_status  = 'pending',
-                        live_check_photo = COALESCE(EXCLUDED.live_check_photo,
-                                                    lawyer_approval_requests.live_check_photo),
+                        live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,
+                                                    EXCLUDED.live_check_photo),
                         updated_at       = now()",
                 user.id,
                 form.live_check_photo.as_deref()

@@ -13,7 +13,8 @@ import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import HighlightOffOutlinedIcon from '@mui/icons-material/HighlightOffOutlined';
 import { STATUS_META, type Consultation } from './Home';
-import { CANCEL_CLOSED_TEXT, cancelClosed, formatCardDay, formatJoinOpensAt, formatTimeRange } from './consultationCardTime';
+import CancelNote from './CancelNote';
+import { cancelClosed, formatCardDay, formatJoinOpensAt, formatTimeRange } from './consultationCardTime';
 import { getInitials } from '../Utils/LawyerPrimitives';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import { currentBookingWindow } from './Calendar/bookingAvailability';
@@ -190,9 +191,7 @@ export default function AgendaRow({
               Cancel
             </Button>
           </Box>
-          {cancelIsClosed && (
-            <Typography variant="caption" color="text.secondary">{CANCEL_CLOSED_TEXT}</Typography>
-          )}
+          <CancelNote startTime={consultation.startTime} sx={{ textAlign: 'right' }} />
         </Box>
       )}
 
