@@ -18,6 +18,7 @@ import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { paywallFetch } from "../../Utils/paywallClient";
+import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 
 // The paywall refuses a key with any other scope, so these are the whole list, not examples.
 const XBTPAY_KEY_PERMISSIONS = ["Create invoice", "View invoices", "View store settings"];
@@ -64,6 +65,7 @@ export default function WalletSettings({
   //setBolt12Offer,
   onchainAddress,
 }: Props) {
+  const embedded = useIsEmbedded();
   const [saving, setSaving] = useState(false);
   // Editable copy of the saved address; follows the parent's value whenever it (re)loads.
   const [onchainAddressInput, setOnchainAddressInput] = useState(onchainAddress ?? "");
@@ -429,7 +431,7 @@ export default function WalletSettings({
               <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
                 Give the key exactly these permissions, for this store only
               </Typography>
-              <Stack component="ul" direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: "8px 24px", listStyle: "none", m: 0, p: 0 }}>
+              <Stack component="ul" direction={embedded ? "column" : "row"} useFlexGap sx={{ flexWrap: "wrap", gap: embedded ? "8px" : "8px 24px", listStyle: "none", m: 0, p: 0 }}>
                 {XBTPAY_KEY_PERMISSIONS.map((name) => (
                   <Stack component="li" key={name} direction="row" spacing={1} sx={{ alignItems: "center" }}>
                     <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />

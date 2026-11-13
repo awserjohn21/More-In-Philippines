@@ -41,6 +41,7 @@ const RELEVANT_NOTIF_TYPES = new Set([
   "booking_cancelled",
   "refund_pending",
   "refund_requested",
+  "refund_confirmed",
   "booking_created",
   "referral_accepted",
   "referral_declined",
@@ -250,6 +251,15 @@ export function useLawyerNotifications() {
                           parsedBody.amount_sats != null
                             ? `A client said where to send their refund of ${parsedBody.amount_sats.toLocaleString("en-US")} sats.`
                             : "A client said where to send their refund.",
+                          clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                        ]
+                    : n.notif_type === "refund_confirmed"
+                      ? [
+                          "refund",
+                          "Refund confirmed",
+                          parsedBody.amount_sats != null
+                            ? `A client received their refund of ${parsedBody.amount_sats.toLocaleString("en-US")} sats. Nothing more to do.`
+                            : "A client received their refund. Nothing more to do.",
                           clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
                         ]
                     : n.notif_type === "payment_received"

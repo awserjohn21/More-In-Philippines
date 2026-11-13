@@ -1,5 +1,5 @@
 // Checks that the lawyer's Refund dialog in Messages never mints an invoice for a refund paid by
-// hand, and shows "I have sent this refund" instead, while the old Lightning refund still mints.
+// hand, and shows "I have paid this refund" instead, while the old Lightning refund still mints.
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,22 +56,37 @@ describe('RefundModal', () => {
     mockedApi.get.mockResolvedValueOnce({ data: [owed({})] });
     renderModal();
 
-    expect(await screen.findByRole('button', { name: 'I have sent this refund' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'I have paid this refund' })).toBeInTheDocument();
     expect(screen.getByText('xbt1qdestination')).toBeInTheDocument();
     expect(mockedPaywall).not.toHaveBeenCalled();
     expect(screen.queryByText(/hasn't saved a Lightning/)).not.toBeInTheDocument();
   });
 
-  it('closes with a message once marked sent', async () => {
+  it('closes with a message once a Lightning refund is marked sent', async () => {
     const onClose = jest.fn();
-    mockedApi.get.mockResolvedValueOnce({ data: [owed({})] });
-    mockedApi.post.mockResolvedValueOnce({ data: { ...owed({}), status: 'settled' } });
+    mockedApi.get.mockResolvedValueOnce({ data: [owed({ original_rail: 'lightning' })] });
+    mockedApi.post.mockResolvedValueOnce({ data: { ...owed({ original_rail: 'lightning' }), status: 'settled' } });
     renderModal(onClose);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'I have sent this refund' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'I have paid this refund' }));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(showAlert).toHaveBeenCalledWith('Refund of 50,000 sats marked as sent. Maria Santos has been told.', 'success');
+  });
+
+  it('says an on-chain refund will be watched once marked paid', async () => {
+    const onClose = jest.fn();
+    mockedApi.get.mockResolvedValueOnce({ data: [owed({})] });
+    mockedApi.post.mockResolvedValueOnce({ data: { ...owed({}), status: 'marked_paid' } });
+    renderModal(onClose);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'I have paid this refund' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(showAlert).toHaveBeenCalledWith(
+      'Refund of 50,000 sats marked as paid. MoreInLaw will tell you both when it confirms.',
+      'success',
+    );
   });
 
   it('still mints for the old Lightning refund', async () => {
@@ -79,6 +94,6 @@ describe('RefundModal', () => {
     renderModal();
 
     await waitFor(() => expect(mockedPaywall).toHaveBeenCalledWith('/refund/7/mint', { method: 'POST' }));
-    expect(screen.queryByRole('button', { name: 'I have sent this refund' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'I have paid this refund' })).not.toBeInTheDocument();
   });
 });

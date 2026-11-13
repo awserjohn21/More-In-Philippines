@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_badges\n                 SET nip58_award_event_id = $1, nip58_badge_coordinate = $2\n                 WHERE npub = $3 AND badge_type = 'lawyer' AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "11362d836a063bee5dd6ba80ad6ed5179e63b83d25c466174d3967d519ed33e2"
+}

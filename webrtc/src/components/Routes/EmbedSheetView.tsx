@@ -14,6 +14,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import { guardedEmbedPages } from "./embedGuards";
 import { EMBED_PREFIX } from "./embedRoutes";
 import { Finished } from "./EmbedFinished";
+import { EmbedSheetTitleContext } from "./embedSheetTitle";
 import { LeaveFormDialog, LeaveGuardContext } from "../Utils/LeaveFormDialog";
 
 // Router 7 refuses a Router inside a Router, and the app already has one. Clearing these two
@@ -50,11 +51,13 @@ function stepOf(pathname: string) {
 function Header({
   lawyerName,
   areas,
+  title,
   onClose,
   guard,
 }: {
   lawyerName?: string;
   areas?: string;
+  title?: string | null;
   onClose: () => void;
   guard: (go: () => void) => void;
 }) {
@@ -73,7 +76,7 @@ function Header({
       )}
       <Box sx={{ flex: 1, minWidth: 0, pl: 1 }}>
         <Typography component="h2" noWrap sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: 22, fontWeight: 600, lineHeight: 1.15 }}>
-          {titleFor(pathname, lawyerName)}
+          {title ?? titleFor(pathname, lawyerName)}
         </Typography>
         {step === 1 && areas && <Typography variant="body2" color="text.secondary" noWrap>{areas}</Typography>}
       </Box>
@@ -114,6 +117,7 @@ export default function EmbedSheetView({
   onClose: (notice?: string) => void;
   onLeave: (to: string, state: unknown) => void;
 }) {
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const closeRef = useRef(onClose);
   const noticeRef = useRef<string | undefined>(undefined);
   closeRef.current = onClose;
@@ -167,18 +171,20 @@ export default function EmbedSheetView({
       <UNSAFE_LocationContext.Provider value={null as never}>
         <UNSAFE_RouteContext.Provider value={NO_ROUTE}>
           <MemoryRouter initialEntries={[{ pathname: to, state }]}>
-            <Header lawyerName={lawyerName} areas={areas} onClose={closeViaHistory} guard={guard} />
-            <Box sx={{ flex: 1, overflowY: "auto" }}>
-              <LeaveGuardContext.Provider value={setDirty}>
-              <Routes>
-                {PAGES.map(([path, page]) => (
-                  <Route key={path} path={`${EMBED_PREFIX}/${path}`} element={guardedEmbedPages[page]} />
-                ))}
-                <Route path={`${EMBED_PREFIX}/booking-done`} element={<Finished onDone={finish} />} />
-                <Route path="*" element={<HandOff onLeave={onLeave} />} />
-              </Routes>
-              </LeaveGuardContext.Provider>
-            </Box>
+            <EmbedSheetTitleContext.Provider value={setTitleOverride}>
+              <Header lawyerName={lawyerName} areas={areas} title={titleOverride} onClose={closeViaHistory} guard={guard} />
+              <Box sx={{ flex: 1, overflowY: "auto" }}>
+                <LeaveGuardContext.Provider value={setDirty}>
+                  <Routes>
+                    {PAGES.map(([path, page]) => (
+                      <Route key={path} path={`${EMBED_PREFIX}/${path}`} element={guardedEmbedPages[page]} />
+                    ))}
+                    <Route path={`${EMBED_PREFIX}/booking-done`} element={<Finished onDone={finish} />} />
+                    <Route path="*" element={<HandOff onLeave={onLeave} />} />
+                  </Routes>
+                </LeaveGuardContext.Provider>
+              </Box>
+            </EmbedSheetTitleContext.Provider>
             <LeaveFormDialog
               open={askLeave !== null}
               onStay={() => setAskLeave(null)}
