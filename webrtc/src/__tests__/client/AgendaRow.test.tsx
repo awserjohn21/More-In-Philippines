@@ -108,7 +108,7 @@ describe('AgendaRow', () => {
   });
 
   it('disables Reschedule but not Cancel while a reschedule is pending', () => {
-    // Two days out: from the day before, Cancel is closed whatever the reschedule state.
+    // Two days out: outside the 36-hour cutoff, Cancel is open whatever the reschedule state.
     renderRow({
       startTime: new Date(2026, 10, 11, 12, 0).toISOString(),
       pendingReschedule: { id: 1, requestedStartTime: START.toISOString(), requestedEndTime: START.toISOString() },
@@ -117,18 +117,18 @@ describe('AgendaRow', () => {
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeEnabled();
   });
 
-  it('names the last day to cancel while Cancel still works', () => {
+  it('names when Cancel closes while it still works', () => {
     renderRow({ startTime: new Date(2026, 10, 12, 12, 0).toISOString() });
-    expect(screen.getByText('Last day to cancel: Tue, Nov 10.')).toBeInTheDocument();
+    expect(screen.getByText(/^Cancel by Wed, Nov 11, 12:00\sAM\.$/)).toBeInTheDocument();
     expect(screen.queryByTestId('LockOutlinedIcon')).not.toBeInTheDocument();
   });
 
-  it('gives the closing rule with a lock, not a last day, once Cancel is locked', () => {
+  it('gives the closing rule with a lock, not a deadline, once Cancel is locked', () => {
     renderRow();
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeDisabled();
-    expect(screen.getByText('Cancelling closes the day before the consultation.')).toBeInTheDocument();
+    expect(screen.getByText('Cancelling closes 36 hours before the consultation.')).toBeInTheDocument();
     expect(screen.getByTestId('LockOutlinedIcon')).toBeInTheDocument();
-    expect(screen.queryByText(/Last day to cancel/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Cancel by/)).not.toBeInTheDocument();
   });
 
   it('gives a completed booking no actions', () => {

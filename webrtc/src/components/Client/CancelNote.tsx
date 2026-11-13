@@ -1,6 +1,6 @@
-// The small note under a client's Reschedule and Cancel buttons: the last day to cancel, or that
+// The small note under a client's Reschedule and Cancel buttons: when cancelling closes, or that
 // cancelling has closed. This runs when the client views a confirmed booking on the dashboard,
-// My Consultations or the phone app. A note naming the wrong day, a lock on a booking that can
+// My Consultations or the phone app. A note naming the wrong time, a lock on a booking that can
 // still be cancelled, or no note at all means the booking's start time was read wrongly.
 import { Box, type SxProps, type Theme } from '@mui/material';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';

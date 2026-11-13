@@ -82,11 +82,11 @@ describe('EmbedConsultationCard', () => {
     expect(screen.getByText('Refunded')).toBeInTheDocument();
   });
 
-  it('names the last day to cancel on a booking that can still be cancelled', async () => {
+  it('names when Cancel closes on a booking that can still be cancelled', async () => {
     renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 10 * 86_400_000).toISOString() });
     await open();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-    expect(screen.getByText(/^Last day to cancel: \w{3}, \w{3} \d{1,2}\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Cancel by \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\.$/)).toBeInTheDocument();
     expect(screen.getByTestId('AccessTimeOutlinedIcon')).toBeInTheDocument();
   });
 
@@ -94,7 +94,7 @@ describe('EmbedConsultationCard', () => {
     renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 3_600_000).toISOString() });
     await open();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    expect(screen.getByText('Cancelling closes the day before the consultation.')).toBeInTheDocument();
+    expect(screen.getByText('Cancelling closes 36 hours before the consultation.')).toBeInTheDocument();
     expect(screen.getByTestId('LockOutlinedIcon')).toBeInTheDocument();
   });
 

@@ -18,25 +18,21 @@ describe('consultationCardTime', () => {
   });
 
   describe('cancelClosed', () => {
-    // Built from UTC so the lock day is Philippine whatever TZ the test machine runs in.
-    const pht = (day: number, h: number, m: number) => Date.UTC(2026, 10, day, h - 8, m);
-    const iso = (ms: number) => new Date(ms).toISOString();
-    const now = pht(13, 8, 30);
+    const HOUR = 3_600_000;
+    const iso = (d: Date | number) => new Date(d).toISOString();
+    const now = at(8, 30, 13).getTime();
+
+    it('closes exactly 36 hours before the start, and not a minute earlier', () => {
+      expect(cancelClosed(iso(now + 36 * HOUR), now)).toBe(true);
+      expect(cancelClosed(iso(now + 36 * HOUR + 60_000), now)).toBe(false);
+    });
 
     it('closes for a session tomorrow early in the morning', () => {
-      expect(cancelClosed(iso(pht(14, 2, 50)), now)).toBe(true);
+      expect(cancelClosed(iso(at(2, 50, 14)), now)).toBe(true);
     });
 
-    it('closes for a session late tomorrow night', () => {
-      expect(cancelClosed(iso(pht(14, 23, 30)), now)).toBe(true);
-    });
-
-    it('stays open for a session two days out from midnight', () => {
-      expect(cancelClosed(iso(pht(15, 0, 0)), now)).toBe(false);
-    });
-
-    it('counts the day in Philippine time, not UTC', () => {
-      expect(cancelClosed(iso(pht(14, 9, 0)), pht(13, 7, 0))).toBe(true);
+    it('stays open for a session late tomorrow night, more than 36 hours away', () => {
+      expect(cancelClosed(iso(at(23, 30, 14)), now)).toBe(false);
     });
 
     it('stays open when the start time is missing or unparseable', () => {
@@ -45,20 +41,16 @@ describe('consultationCardTime', () => {
     });
 
     describe('cancelDeadlineText', () => {
-      it('names the last day, two days before the session', () => {
-        expect(cancelDeadlineText(iso(pht(17, 9, 0)), now)).toBe('Last day to cancel: Sun, Nov 15.');
+      it('names the day and time Cancel closes, 36 hours before the start', () => {
+        expect(cancelDeadlineText(iso(at(9, 0, 17)), now)).toMatch(/^Cancel by Sun, Nov 15, 9:00\sPM\.$/);
       });
 
-      it('says today on the last day', () => {
-        expect(cancelDeadlineText(iso(pht(15, 9, 0)), now)).toBe('Last day to cancel: today.');
-      });
-
-      it('names the Philippine date, not the UTC one', () => {
-        expect(cancelDeadlineText(iso(pht(16, 3, 0)), pht(13, 7, 0))).toBe('Last day to cancel: Sat, Nov 14.');
+      it('says today when Cancel closes later today', () => {
+        expect(cancelDeadlineText(iso(at(23, 30, 14)), now)).toMatch(/^Cancel by 11:30\sAM today\.$/);
       });
 
       it('gives nothing once Cancel is locked or the start is unknown', () => {
-        expect(cancelDeadlineText(iso(pht(14, 23, 30)), now)).toBeNull();
+        expect(cancelDeadlineText(iso(at(2, 50, 14)), now)).toBeNull();
         expect(cancelDeadlineText(undefined, now)).toBeNull();
       });
     });
