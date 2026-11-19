@@ -132,6 +132,18 @@ test("broadcasts onGroupJoined to every registered welcome listener", () => {
 	expect(l2).toHaveBeenCalledWith({ mlsGroupId: "g1" });
 });
 
+test("broadcasts a left-out invitation to every registered welcome listener", () => {
+	const session = makeSession([]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
+	const l1 = jest.fn();
+	const l2 = jest.fn();
+	shared.registerWelcomeListener({ onInvitationForOtherDevice: l1 });
+	shared.registerWelcomeListener({ onInvitationForOtherDevice: l2 });
+	capturedHandlers.onInvitationForOtherDevice({ from: "peer", createdAt: 5 });
+	expect(l1).toHaveBeenCalledWith({ from: "peer", createdAt: 5 });
+	expect(l2).toHaveBeenCalledWith({ from: "peer", createdAt: 5 });
+});
+
 test("closes the real inbox only once every listener (group + welcome) has unregistered", () => {
 	const session = makeSession([]);
 	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);

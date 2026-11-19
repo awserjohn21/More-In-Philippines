@@ -15,7 +15,7 @@ import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
 import { createDmCatchUp } from "../../components/Chat/dmCatchUp";
 import api from "../../components/Utils/apiClient";
-import { getCachedPeerInvite, putCachedPeerInvite } from "../../components/Utils/mlsStateCache";
+import { getCachedPeerInvite, putCachedPeerInvite, putLeftOut } from "../../components/Utils/mlsStateCache";
 import { useChatOwnership } from "../../components/Chat/chatOwnership";
 import { ensureChatOwnership } from "../../components/Chat/chatTabLock";
 import { resetChatSigner, resumeChatSigner } from "../../components/Utils/chatSignerAccount";
@@ -31,6 +31,7 @@ jest.mock("../../config/api", () => ({
 		return mockOfflineDelivery;
 	},
 	CHAT_EXTENSION_SIGNER: true,
+	CHAT_MULTI_DEVICE: true,
 }));
 
 const mockEnqueue = jest.fn();
@@ -47,6 +48,7 @@ jest.mock("../../components/Utils/apiClient", () => ({ __esModule: true, default
 jest.mock("../../components/Utils/mlsStateCache", () => ({
 	getCachedPeerInvite: jest.fn(async () => null),
 	putCachedPeerInvite: jest.fn(async () => {}),
+	putLeftOut: jest.fn(async () => null),
 }));
 
 jest.mock("../../components/Utils/mlsEngine", () => ({
@@ -126,7 +128,12 @@ const flush = async () => {
 
 let registerWelcomeListener: jest.Mock;
 const retryRefusedMock = jest.fn();
-let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void } | undefined;
+let welcomeHandlers:
+	| {
+			onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
+			onInvitationForOtherDevice?: (info: { from: string; createdAt?: number }) => void;
+	  }
+	| undefined;
 let unroutedHandler: UnroutedMessageHandler | undefined;
 let session: { createMessage: jest.Mock } & Record<string, unknown>;
 let sessionMessages: Record<string, { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }[]>;
@@ -615,6 +622,27 @@ describe("MlsPresence", () => {
 			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1", welcomeCreatedAt: 500 });
 			await flush();
 			expect(putCachedPeerInvite).not.toHaveBeenCalled();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+
+		it("an invitation into a room without this device is remembered and its conversation caught up", async () => {
+			(putLeftOut as jest.Mock).mockResolvedValue({ at: 500, answered: false });
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onInvitationForOtherDevice?.({ from: "peer", createdAt: 500 });
+			await flush();
+			expect(putLeftOut).toHaveBeenCalledWith("npub-ownhex", "peer", 500);
+			expect(mockEnqueue).toHaveBeenCalledWith("npub-peer", { urgent: true });
+		});
+
+		it("one already answered with a room that includes this device is not caught up again", async () => {
+			(putLeftOut as jest.Mock).mockResolvedValue({ at: 500, answered: true });
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onInvitationForOtherDevice?.({ from: "peer", createdAt: 500 });
+			await flush();
 			expect(mockEnqueue).not.toHaveBeenCalled();
 		});
 

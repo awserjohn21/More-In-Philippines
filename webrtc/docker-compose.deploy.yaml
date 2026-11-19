@@ -197,6 +197,9 @@ services:
       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
       # "false"/"0" refuses the old web lawyer signup endpoints with 410 (VD does it now); unset = on.
       WEB_LAWYER_SIGNUP: ${WEB_LAWYER_SIGNUP:-}
+      # Checks a lawyer's static on-chain address is for this network (database_admin.rs).
+      # Unset only checks its length. Same value as the paywall's.
+      ONCHAIN_NETWORK: ${ONCHAIN_NETWORK:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
@@ -238,13 +241,30 @@ services:
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
-      # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them
-      # and serves pro bono codes); all four are required once it is on, or the paywall refuses
-      # to start. Set them in .env.deploy when a server starts taking payments.
+      # The platform's own BTCPay: optional, payments on or off. Only old platform-custodial
+      # invoices are read from it; XBTPay receives into lawyers' own stores (config.rs test
+      # payments_on_no_longer_requires_platform_btcpay).
       PLATFORM_WALLET: ${PLATFORM_WALLET:-}
       BTCPAY_URL: ${BTCPAY_URL:-}
       BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
       BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+      # The paywall decrypts each lawyer's stored XBTPay key with it (encrypt.rs); without it every
+      # XBTPay invoice fails 500 CRYPTO_KEY_UNAVAILABLE and NWC wallets can't connect. Must equal
+      # the backend's value, which encrypted them.
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
+      # On-chain and XBTPay (paywall/src/config.rs). Empty = unset for every one of them.
+      ONCHAIN_PAYMENT_MODE: ${ONCHAIN_PAYMENT_MODE:-}
+      XBTPAY_URL: ${XBTPAY_URL:-}
+      # Test only: lets XBTPAY_URL use plain http to these hosts (services/btcpay.rs).
+      BTCPAY_SSRF_ALLOW_HOSTS: ${BTCPAY_SSRF_ALLOW_HOSTS:-}
+      ELECTRUM_URL: ${ELECTRUM_URL:-}
+      ONCHAIN_NETWORK: ${ONCHAIN_NETWORK:-}
+      ELECTRUM_TLS_VALIDATE: ${ELECTRUM_TLS_VALIDATE:-}
+      ONCHAIN_REQUIRED_CONFIRMATIONS: ${ONCHAIN_REQUIRED_CONFIRMATIONS:-}
+      ONCHAIN_POLL_SECONDS: ${ONCHAIN_POLL_SECONDS:-}
+      ONCHAIN_MAX_AMOUNT_OFFSET_SATS: ${ONCHAIN_MAX_AMOUNT_OFFSET_SATS:-}
+      ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS: ${ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS:-}
+      PLATFORM_FEE_PERCENTAGE: ${PLATFORM_FEE_PERCENTAGE:-}
       NO_COLOR: "1" # same reason as the backend
     logging: *logging
     healthcheck:
@@ -367,6 +387,9 @@ services:
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
         # Mirror of WEB_LAWYER_SIGNUP; baked at build. "false"/"0" hides the web lawyer signup screens.
         VITE_WEB_LAWYER_SIGNUP: ${VITE_WEB_LAWYER_SIGNUP:-}
+        # PAYMENT_GATE, baked at build. Follows the paywall's switch for a local build; CD uses
+        # the repo variable PAYMENTS_ENABLED instead (ci.yaml).
+        VITE_PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
     command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile
