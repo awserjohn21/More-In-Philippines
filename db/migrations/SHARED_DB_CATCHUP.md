@@ -1,6 +1,6 @@
 # Shared DB catch-up (local → shared LAN DB)
 
-**Goal:** bring the shared team dev DB (`auto_admin@192.168.1.74:5432/auto_db`) up to the schema
+**Goal:** bring the shared team dev DB (`auto_admin@192.168.1.90:5432/auto_db`) up to the schema
 that development has been running against locally, so every dev on `./scripts/switch-env.sh lan`
 gets a working schema.
 
@@ -56,7 +56,7 @@ is mandatory, not optional.
 ```bash
 # Shared connection — take from webrtc/.env's "# LAN" line (never commit the password).
 # Example shape (fill in the real password):
-SHARED='postgresql://auto_admin:<PW>@192.168.1.74:5432/auto_db'
+SHARED='postgresql://auto_admin:<PW>@192.168.1.90:5432/auto_db'
 
 # 1. BACKUP shared first (schema + data). Keep this file until the team confirms shared is healthy.
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M).dump
@@ -879,3 +879,22 @@ objects they create or remove, not by any tracking table:
 
 Not applied: `114_lawyer_profile_geohash_years.sql` (PR #380 is still open, so its number can change before it
 merges) and `112_refresh_tokens_per_session.sql` (on `john-dev`, unmerged).
+
+## Found missing on shared 2026-11-19: 110 — NOT applied yet
+
+The shared DB now answers at `192.168.1.90` (it was `192.168.1.74`). Signing in against it fails with Postgres error
+`42P01` (undefined_table): `110_lost_key_reports.sql` was never applied there, so `public.lost_key_reports` does not
+exist, and the login path, which checks the lost-key list, errors.
+
+To apply (idempotent; back up first):
+
+```bash
+SHARED='postgresql://auto_admin:<PW>@192.168.1.90:5432/auto_db'
+pg_dump -Fc "$SHARED" > ~/db_backups/shared_auto_db_$(date +%Y%m%d_%H%M)_pre110.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 --single-transaction -f db/migrations/110_lost_key_reports.sql
+```
+
+Check: `SELECT to_regclass('public.lost_key_reports');` returns `lost_key_reports`, not NULL.
+
+Not yet checked against shared: 114–132. Check each by the objects it creates before assuming it is present.
+Update this section with the date once 110 is applied.
