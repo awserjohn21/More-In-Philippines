@@ -420,7 +420,10 @@ describe("an invitation that holds none of this device's keys", () => {
 	let inbox: { close: () => void } | undefined;
 	afterEach(() => inbox?.close());
 
-	const deliver = async (join: () => Promise<{ mlsGroupId: string }>) => {
+	const deliver = async (
+		join: () => Promise<{ mlsGroupId: string }>,
+		rumor: { pubkey: string; created_at: number } = { pubkey: "own", created_at: Math.floor(Date.now() / 1000) },
+	) => {
 		let onevent: ((e: NostrEvent) => void) | undefined;
 		const pool: RelayPool = {
 			publish: () => [],
@@ -430,9 +433,9 @@ describe("an invitation that holds none of this device's keys", () => {
 			},
 		};
 		const session = { getGroups: jest.fn(async () => []), joinGroup: jest.fn(join) } as unknown as MlsSession;
-		const handlers = { onError: jest.fn(), onGroupJoined: jest.fn() };
+		const handlers = { onError: jest.fn(), onGroupJoined: jest.fn(), onInvitationForOtherDevice: jest.fn() };
 		inbox = openInbox(session, secretKeySigner(new Uint8Array(32)), ["wss://r"], handlers, pool);
-		(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, pubkey: "own", created_at: Math.floor(Date.now() / 1000) });
+		(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, ...rumor });
 		onevent?.({ id: "wrap-1", kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
 		await new Promise((r) => setTimeout(r, 0));
 		return handlers;
@@ -451,6 +454,27 @@ describe("an invitation that holds none of this device's keys", () => {
 			throw new Error("Missing required encoding tag");
 		});
 		expect(handlers.onError).toHaveBeenCalledWith("MLS_JOIN_FAILED");
+	});
+
+	const notOurs = async () => {
+		throw new Error('Error previewing welcome: Welcome("No matching key package was found in the key store.")');
+	};
+
+	test("one the other person built is reported, so this device can build a room that includes it", async () => {
+		const created_at = Math.floor(Date.now() / 1000);
+		const handlers = await deliver(notOurs, { pubkey: "peerhex", created_at });
+		expect(handlers.onInvitationForOtherDevice).toHaveBeenCalledWith({ from: "peerhex", createdAt: created_at });
+		expect(handlers.onError).not.toHaveBeenCalled();
+	});
+
+	test("one this account's own devices built is not reported", async () => {
+		const handlers = await deliver(notOurs);
+		expect(handlers.onInvitationForOtherDevice).not.toHaveBeenCalled();
+	});
+
+	test("a stale one is not reported", async () => {
+		const handlers = await deliver(notOurs, { pubkey: "peerhex", created_at: Math.floor(Date.now() / 1000) - 10 * 24 * 3600 });
+		expect(handlers.onInvitationForOtherDevice).not.toHaveBeenCalled();
 	});
 
 	test("a joined room says who built it", async () => {
