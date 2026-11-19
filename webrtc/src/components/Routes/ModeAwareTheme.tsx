@@ -3,7 +3,8 @@ import { ThemeProvider } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
 import { useBrandingState } from "../States/BrandingState";
 import { useTokenState } from "../States/AuthStates";
-import { lightTheme, darkTheme, embedTheme, applyBranding } from "../../theme";
+import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { useEmbedTheme } from "./useEmbedTheme";
 import { isEmbedPath } from "./embedRoutes";
 
 /**
@@ -16,9 +17,10 @@ export default function ModeAwareTheme({ children }: { children: ReactNode }) {
   const signedIn = useTokenState((s) => !!s.accessToken);
   const branding = useBrandingState((s) => s.branding);
   const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
+  const embed = useEmbedTheme();
   const theme = useMemo(
-    () => (embedded ? embedTheme : applyBranding(dark && signedIn ? darkTheme : lightTheme, branding)),
-    [embedded, dark, signedIn, branding],
+    () => (embedded ? embed.theme : applyBranding(dark && signedIn ? darkTheme : lightTheme, branding)),
+    [embedded, embed.theme, dark, signedIn, branding],
   );
   return <ThemeProvider theme={theme}>{children}</ThemeProvider>;
 }
