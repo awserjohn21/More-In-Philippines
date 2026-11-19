@@ -10,7 +10,7 @@
 try { const t = localStorage.getItem("deploy-monitor-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
 </script>
 <style>
-/* Sidebar of three tabs beside one column; GitHub's Primer palette, where colour only ever means status. */
+/* Sidebar of four tabs beside one column; GitHub's Primer palette, where colour only ever means status. */
 :root {
   color-scheme: light;
   --bg: #ffffff; --bg-subtle: #f6f8fa; --hover: #eff2f5; --selected: #e7ebef; --border: #d1d9e0; --border-muted: #e5e9ed;
@@ -145,13 +145,6 @@ button { font: inherit; color: inherit; }
 .tile-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 
-.strip { display: flex; gap: 2px; height: 28px; }
-.strip i { flex: 1 1 0; min-width: 2px; border-radius: 2px; background: var(--bar-none); }
-.strip.thin { height: 20px; gap: 1px; }
-.strip i.d-up { background: var(--success-em); }
-.strip i.d-degraded { background: var(--attention-em); }
-.strip i.d-down { background: var(--danger-em); }
-.strip i:hover { opacity: .7; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
 .row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 16px;
@@ -177,13 +170,6 @@ a.row:hover .row-title { color: var(--accent); }
 .stage-meta li { display: flex; align-items: center; gap: 6px; }
 .server-sum { padding: 12px 16px; border-bottom: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 13px; }
 .server-sum b { color: var(--fg); font-weight: 600; }
-.parts { list-style: none; margin: 0; padding: 4px 16px 12px; display: grid; }
-.part { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border-muted); }
-.part:first-child { border-top: 0; }
-.part-head { display: flex; align-items: center; gap: 8px; }
-.part-name { flex: 1; min-width: 0; font-weight: 600; }
-.part-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
-.part-detail { font-size: 12px; color: var(--fg-muted); }
 .empty { padding: 24px 16px; text-align: center; color: var(--fg-muted); }
 
 details.deploy > summary { list-style: none; cursor: pointer; grid-template-columns: 16px 16px minmax(0, 1fr) auto; }
@@ -265,12 +251,30 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .btn-go.btn-danger { background: var(--danger-em); color: #fff; }
 .runner-line .btn { margin-left: auto; }
 .run-head .btn { margin-left: auto; flex: none; }
+.head-act { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.recheck-note { font-weight: 400; font-size: 12px; color: var(--fg-muted); }
+.recheck-note.k-failure { color: var(--danger); }
 .stage-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 /* A whole-row link cannot hold a button, so the button sits beside it and the li draws the rule. */
 .rows > li.with-act { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--border-muted); }
 .rows > li.with-act:first-child { border-top: 0; }
 .rows > li.with-act > .row, .rows > li.with-act > details > .row { border-top: 0; }
 .rows > li.with-act > .btn { margin: 10px 16px 0 0; }
+/* Every row of a list with actions keeps the slot, filled or not, so the time column stays straight. */
+.rows > li.with-act > .act-menu, .rows > li.with-act > .act-slot { margin: 14px 12px 0 0; }
+.rows.runs > li.with-act { align-items: center; }
+.rows.runs > li.with-act > .act-menu, .rows.runs > li.with-act > .act-slot { margin-top: 0; }
+.act-slot { display: block; width: 28px; }
+.act-menu { position: relative; }
+.act-toggle { width: 28px; height: 28px; }
+.act-toggle[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+.act-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 160px; display: grid; padding: 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
+.menu-item { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: var(--fg);
+  font: 13px/1.4 var(--font); text-align: left; cursor: pointer; white-space: nowrap; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--hover); }
+.menu-item.danger { color: var(--danger); }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--danger-subtle); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
 .dialog-error { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-border); border-radius: 6px; background: var(--danger-subtle); color: var(--fg); }
 .check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--fg); font-weight: 600; cursor: pointer; }
@@ -278,6 +282,20 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
 .check-note { margin: 4px 0 0 24px !important; font-size: 12px; }
 .cmd { display: flex; gap: 8px; align-items: stretch; margin: 8px 0; }
 .cmd input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-subtle); color: var(--fg); font: 12px/1.5 var(--mono); }
+
+.speeds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.speed { padding: 12px 16px; border-left: 1px solid var(--border-muted); min-width: 0; display: grid; gap: 2px; align-content: start; }
+.speed:first-child { border-left: 0; }
+.speed .k { font-size: 12px; color: var(--fg-muted); display: flex; align-items: center; gap: 6px; }
+.speed .v { font-size: 24px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.speed .v small { font-size: 13px; font-weight: 400; color: var(--fg-muted); }
+.speed .n { font-size: 12px; color: var(--fg-muted); }
+.probe-grid { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; }
+.probe-grid .row-side { min-width: 120px; }
+.path-busy { display: flex; align-items: center; gap: 8px; }
+.path-grid { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; }
+.path-grid .row-side { font-size: 13px; color: var(--fg); font-variant-numeric: tabular-nums; }
+.path-grid .row-side span + span { font-size: 12px; color: var(--fg-muted); }
 
 @container (max-width: 860px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -287,6 +305,9 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
   .filter a { border: 1px solid var(--border); }
   .filter a[aria-current="page"]::after { display: none; }
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .speeds { grid-template-columns: minmax(0, 1fr); }
+  .speed { border-left: 0; border-top: 1px solid var(--border-muted); }
+  .speed:first-child { border-top: 0; }
   .summary > div:nth-child(3) { border-left: 0; }
   .summary > div:nth-child(n+3) { border-top: 1px solid var(--border-muted); }
 }
@@ -330,6 +351,10 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
   html { scroll-padding-top: 110px; }
   .content { padding-block: 16px 40px; }
 }
+/* Four labelled tabs do not fit a phone; the icons carry each tab's name and status as its title. */
+@media (max-width: 480px) {
+  .nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ico .spin { animation: none; }
   .bar > div, .chev { transition: none; }
@@ -347,8 +372,8 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
     <nav class="nav" aria-label="Tabs">
       <a href="#overview" data-tab="overview"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="1.75" width="5" height="5" rx="1"/><rect x="9.25" y="1.75" width="5" height="5" rx="1"/><rect x="1.75" y="9.25" width="5" height="5" rx="1"/><rect x="9.25" y="9.25" width="5" height="5" rx="1"/></svg><span class="nav-label">Overview</span><span class="nav-note"></span></a>
       <a href="#servers" data-tab="servers"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="2" width="12.5" height="5" rx="1.2"/><rect x="1.75" y="9" width="12.5" height="5" rx="1.2"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg><span class="nav-label">Servers</span><span class="nav-note"></span></a>
-      <a href="#health" data-tab="health"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h2.5l1.5-3 2.5 6 2-4 1 1h3.5"/></svg><span class="nav-label">Health</span><span class="nav-note"></span></a>
       <a href="#ci" data-tab="ci"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M6.6 5.6v4.8L10.3 8Z"/></svg><span class="nav-label">CI</span><span class="nav-note"></span></a>
+      <a href="#connection" data-tab="connection"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 6a9.5 9.5 0 0 1 13 0M3.75 8.75a6.25 6.25 0 0 1 8.5 0M6 11.5a3 3 0 0 1 4 0"/><path d="M8 13.75h.01"/></svg><span class="nav-label">Connection</span><span class="nav-note"></span></a>
     </nav>
     <div class="side-foot">
       <button class="btn-plain" type="button" id="about-open"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.3v4M8 4.9v.1"/></svg><span class="lbl">About this page</span></button>
@@ -364,9 +389,9 @@ dialog::backdrop { background: rgba(1, 4, 9, .45); }
     <div class="column">
       <section class="view" id="view-overview" aria-label="Overview"><h1 class="page-title">Overview</h1><div class="flash k-neutral"><div class="flash-body"><h2>Connecting to the monitor…</h2></div></div></section>
       <section class="view" id="view-servers" aria-label="Servers" hidden></section>
-      <section class="view" id="view-health" aria-label="Health" hidden></section>
       <section class="view" id="view-ci" aria-label="CI" hidden></section>
       <section class="view" id="view-run" aria-label="CI run" hidden></section>
+      <section class="view" id="view-connection" aria-label="Connection" hidden></section>
     </div>
   </main>
 </div>
@@ -409,6 +434,7 @@ const UI = {
   calendar: '<rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>',
   stopwatch: '<circle cx="8" cy="9" r="5.25"/><path d="M8 9V6.5M6.5 1.75h3"/>',
   chevron: '<path d="M6 4l4 4-4 4"/>',
+  dots: '<circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/>',
   back: '<path d="M13 8H3M7 4L3 8l4 4"/>',
   commit: '<circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/>',
   deploy: '<path d="M8 10.5V2.5M4.75 5.75 8 2.5l3.25 3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/>',
@@ -447,6 +473,7 @@ const RUN_WORD = {success: "Success", failure: "Failure", timed_out: "Timed out"
 const runKind = (s) => RUN_KIND[s] || "neutral";
 const JOB_KIND = (s) => s === "pending" ? "queued" : s === "not-run" ? "neutral" : runKind(s);
 const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
+const retryable = (r) => !!r.finished_at && !["success", "skipped", "neutral"].includes(r.state);
 
 const PIPE = {
   deploying: ["info", "running", "Deploying to the test server"], retrying: ["warning", "running", "Retrying the deploy"],
@@ -459,7 +486,7 @@ const PIPE = {
 const PIPE_SHORT = {deploying: "Deploying", retrying: "Retrying", "waiting-ci": "Waiting", "waiting-check": "Waiting", idle: "All good", stuck: "Stuck",
   "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", unreachable: "No answer", held: "Set by hand"};
 
-// Servers and Overview show what a server runs; how well it runs belongs to the Health tab.
+// Servers and Overview show what a server runs; a server reporting itself not up raises an Overview notice.
 function serverKind(s) {
   if (!s) return "neutral";
   return s.status.level === "error" ? "failure" : s.status.key === "deploying" ? "info" : s.status.level === "warn" ? "warning" : "success";
@@ -469,56 +496,6 @@ function serverWord(s) {
   if (s.status.key === "deploying") return "Deploying";
   return s.status.level === "warn" ? s.status.label : "Live";
 }
-function healthKind(s) {
-  if (!s || s.status.level === "error") return "failure";
-  return s.health === "up" ? "success" : s.health === "down" ? "failure" : s.health ? "warning" : "neutral";
-}
-function healthWord(s) {
-  if (s.status.level === "error") return "Not answering";
-  return s.health ? s.health[0].toUpperCase() + s.health.slice(1) : "Unknown";
-}
-const PART_KIND = {up: "success", degraded: "warning", down: "failure"};
-
-// A part runs ~400 checks a day, and a deploy's restart fails a few of them. Colouring a day
-// by any failed check painted almost every day red, so a day turns red at 1% down and yellow
-// at 5% not up; the tooltip still gives the counts.
-const KIND_RANK = {none: 0, up: 1, degraded: 2, down: 3};
-function partDayKind(d) {
-  const all = d.up + d.degraded + d.down;
-  if (!all) return "none";
-  if (d.down / all >= .01) return "down";
-  return (d.degraded + d.down) / all >= .05 ? "degraded" : "up";
-}
-function serverDays(s, n) {
-  const comps = (s && s.components) || [];
-  if (!comps.length) return [];
-  const len = Math.min(...comps.map((c) => (c.days || []).length));
-  const out = [];
-  for (let i = Math.max(0, len - n); i < len; i++) {
-    const d = {date: comps[0].days[i].date, up: 0, degraded: 0, down: 0, kind: "none"};
-    for (const c of comps) {
-      const cd = c.days[i], k = partDayKind(cd);
-      d.up += cd.up; d.degraded += cd.degraded; d.down += cd.down;
-      if (KIND_RANK[k] > KIND_RANK[d.kind]) d.kind = k;
-    }
-    out.push(d);
-  }
-  return out;
-}
-const dayKind = (d) => d.kind || partDayKind(d);
-function dayText(d) {
-  const date = new Date(d.date + "T12:00:00").toLocaleDateString([], {month: "short", day: "numeric"});
-  if (!d.up && !d.degraded && !d.down) return `${date}: no checks`;
-  if (!d.down && !d.degraded) return `${date}: no problems`;
-  return `${date}: ${[d.degraded && `${d.degraded} degraded`, d.down && `${d.down} down`].filter(Boolean).join(", ")} checks`;
-}
-function uptimeOf(days) {
-  let ok = 0, all = 0;
-  for (const d of days) { ok += d.up + d.degraded; all += d.up + d.degraded + d.down; }
-  return all ? `${(Math.floor(ok / all * 10000) / 100).toFixed(2)}% up` : "no checks yet";
-}
-const strip = (days, label, thin) => `<div class="strip${thin ? " thin" : ""}" role="img" aria-label="${esc(label)}">${
-  days.map((d) => `<i class="d-${dayKind(d)}" title="${esc(dayText(d))}"></i>`).join("")}</div>`;
 
 function allRuns() {
   const b = state && state.ci_board;
@@ -541,7 +518,7 @@ function runMeta(r) {
   const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
   const cancelled = cancelledBy(r);
   return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}${
-    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? ", waits for the jobs to start" : ""}` : ""}`;
+    cancelled ? ` · cancel asked by ${people(cancelled)}${cancelWaits(r) ? (r.state === "queued" ? ", stops it when it starts" : ", waits for the jobs to start") : ""}` : ""}`;
 }
 function runWhen(r) {
   if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
@@ -572,7 +549,8 @@ function deployIds() {
 // it hands the request to a helper on the mini PC (see README.md).
 const canAct = () => !!(state && state.actions && state.actions.enabled);
 const FULL_SHA = /^[0-9a-f]{40}$/;
-const cancelWaits = (r) => r.state === "running" && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
+const cancellable = (r) => r.state === "running" || r.state === "queued";
+const cancelWaits = (r) => cancellable(r) && !!(state && state.actions && (state.actions.cancel_waiting || []).includes(r.id));
 const cancelledBy = (r) => (state && state.actions && state.actions.cancelled && state.actions.cancelled[r.id]) || null;
 
 // crypto.subtle exists only on HTTPS or localhost, and this page is plain http://serverlan.local.
@@ -651,8 +629,10 @@ const ACTIONS = {
   cancel(el) {
     const r = allRuns().find((x) => x.id === el.dataset.run);
     if (!r) return;
-    openConfirm({title: "Cancel this run?", go: "Cancel run", danger: true,
-      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${CANCEL_NOTE}`,
+    // ngit-ci cannot take a run out of its queue; the cancel is held and stops the run's act as it starts.
+    const queuedNote = r.state === "queued" ? "<p>This run is still <strong>queued</strong>, and the queue cannot be edited, so the cancel waits: the run starts, clones for about a minute, and is stopped as soon as its jobs begin. It then shows as <strong>failed</strong>: ngit-ci has no cancelled state.</p>" : "";
+    openConfirm({title: r.state === "queued" ? "Cancel this queued run?" : "Cancel this run?", go: "Cancel run", danger: true,
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>${queuedNote || CANCEL_NOTE}`,
       run: async () => { await signedPost("cancel", {run: r.id}); return `Cancel sent for “${runTitle(r)}”.`; }});
   },
   "cancel-all"() {
@@ -663,6 +643,25 @@ const ACTIONS = {
       run: async () => {
         const res = await signedPost("cancel-all", {});
         return `Cancel sent for ${res.runs.length} run${res.runs.length === 1 ? "" : "s"}${res.skipped ? `; ${res.skipped} left running (not your repository)` : ""}.`;
+      }});
+  },
+  retry(el) {
+    const r = allRuns().find((x) => x.id === el.dataset.run);
+    if (!r) return;
+    openConfirm({title: "Retry this run?", go: "Retry run",
+      body: `<p><strong>${esc(runTitle(r))}</strong><br>${esc(r.label)} · <span class="mono">${esc(r.short || "")}</span>${by(r.author || (r.pr && r.pr.author))}</p>
+        <p>The coordinator runs the same workflow on the same commit again, as a new run that joins the queue${r.pr ? " and shows on the pull request" : ""}.
+        Your Nostr extension signs the request; only a maintainer of ${esc(r.repo || r.label)} can retry its runs.</p>`,
+      run: async () => {
+        if (!window.nostr) throw new Error("This button needs a Nostr browser extension, such as nos2x or Alby, signed in with a maintainer's key.");
+        const t = await fetch(`api/actions/retry-template?run=${encodeURIComponent(r.id)}`, {cache: "no-store"});
+        const template = await t.json().catch(() => ({}));
+        if (!t.ok) throw new Error(template.error || `The monitor answered ${t.status}.`);
+        const event = await window.nostr.signEvent({...template, created_at: Math.floor(Date.now() / 1000)});
+        const res = await fetch("api/actions/retry", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run: r.id, event})});
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `The monitor answered ${res.status}.`);
+        return `Retry sent for “${runTitle(r)}”; it shows in the queue once the coordinator takes it.`;
       }});
   },
   "deploy-test"(el) {
@@ -710,6 +709,35 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   e.stopPropagation();
   ACTIONS[el.dataset.act](el);
+});
+// Rows keep their actions behind one button so the history reads as a list, not a column of buttons.
+// The open menu is remembered by id because every pushed state redraws the tab.
+let openMenu = null;
+const actMenu = (id, items, label) => !items ? ACT_SLOT : `<div class="act-menu"><button class="icon-btn act-toggle" type="button" data-menu="${esc(id)}"
+  aria-haspopup="menu" aria-expanded="${openMenu === id}" aria-label="${esc(label)}" title="Actions">${ui("dots")}</button>${
+  openMenu === id ? `<div class="menu" role="menu">${items}</div>` : ""}</div>`;
+const ACT_SLOT = '<span class="act-slot" aria-hidden="true"></span>';
+const runActions = (r, prefix) => actMenu(`${prefix}-${r.id}`, [
+  cancellable(r) && actBtn("cancel", "Cancel run", `role="menuitem" data-run="${esc(r.id)}"`, "menu-item danger"),
+  retryable(r) && actBtn("retry", "Retry run", `role="menuitem" data-run="${esc(r.id)}"`, "menu-item"),
+].filter(Boolean).join(""), `Actions for ${runTitle(r)}`);
+function setMenu(id) {
+  if (openMenu === id) return;
+  openMenu = id;
+  render();
+  if (id) document.querySelector(`[data-menu="${CSS.escape(id)}"] + .menu .menu-item`)?.focus();
+}
+document.addEventListener("click", (e) => {
+  const toggle = e.target.closest("[data-menu]");
+  if (toggle) setMenu(openMenu === toggle.dataset.menu ? null : toggle.dataset.menu);
+  else if (openMenu && !e.target.closest(".menu")) setMenu(null);
+  else if (openMenu && e.target.closest(".menu-item")) setMenu(null);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !openMenu) return;
+  const id = openMenu;
+  setMenu(null);
+  document.querySelector(`[data-menu="${CSS.escape(id)}"]`)?.focus();
 });
 const actBtn = (act, label, attrs = "", cls = "btn btn-sm") => `<button class="${cls}" type="button" data-act="${act}" ${attrs}>${esc(label)}</button>`;
 
@@ -776,37 +804,168 @@ function renderOverview() {
   if (more) more.onclick = () => { noticeOpen = !noticeOpen; renderOverview(); };
 }
 
-// The 90 days of each part come from /api/health, fetched only while this tab is open.
-let healthData = null, healthTimer = null;
-async function loadHealth() {
+
+
+// The mini PC's line is the CI coordinator's line: both run there.
+let liveTimer = null;
+// Asking for the live summary makes the server recheck the relays, git servers and
+// registry, at most once every live_every seconds however many tabs ask.
+async function loadLive() {
   try {
-    const res = await fetch("api/health", {cache: "no-store"});
-    healthData = await res.json();
+    const res = await fetch("api/connection/live", {cache: "no-store"});
+    const live = await res.json();
+    if (state) state.connection = live;
   } catch (e) { /* keep the last answer */ }
-  if (view === "health") renderHealth();
+  if (view === "connection") renderConnection();
 }
-function healthCard(env, name) {
-  const s = state.servers[env], k = healthKind(s);
-  const comps = s.status.level === "error" ? [] : (healthData && healthData[env]) || s.components || [];
-  const parts = comps.map((c) => {
-    const pk = PART_KIND[c.status] || "neutral";
-    const days = (c.days || []).slice(-90);
-    return `<li class="part"><div class="part-head">${st(pk)}<span class="part-name">${esc(c.name)}</span>
-        <span class="part-meta">${c.latencyMs != null ? `${c.latencyMs} ms · ` : ""}${c.uptimePercent != null ? `${c.uptimePercent}% up` : ""}</span></div>
-      ${c.detail ? `<div class="part-detail">${esc(c.detail)}</div>` : ""}
-      ${days.length ? strip(days, `${c.name}, last 90 days`, true) : ""}</li>`;
-  }).join("");
-  const days = serverDays({components: comps}, 90);
-  return `<section class="box"><div class="box-head"><span style="display:flex;align-items:center;gap:8px">${st(k)}
-      <a href="${esc(s.url)}" target="_blank" rel="noopener" style="color:inherit">${name}</a></span><span class="label k-${k}">${esc(healthWord(s))}</span></div>
-    ${days.length ? `<div class="server-sum">${uptimeOf(days)} over 90 days</div>` : ""}
-    ${parts ? `<ul class="parts">${parts}</ul><div class="box-foot"><span>90 days ago</span><span>Today</span></div>`
-      : `<div class="empty">${s.status.level === "error" ? `Not answering${s.error ? `: ${esc(s.error)}` : ""}.` : "No health checks to show."}</div>`}</section>`;
+// The buttons force a check now. The server refuses a relay check within 10 s of the last and a speed test
+// within 5 min or while CI or a deploy runs; the button counts down whatever wait it was told.
+const recheck = {relays: {pending: false, until: 0, note: "", bad: false}, speed: {pending: false, until: 0, note: "", bad: false}};
+const RECHECK_LABEL = {relays: "Recheck relays", speed: "Run speed test"};
+const RECHECK_PENDING = {relays: "Checking…", speed: "Testing… up to a minute"};
+let recheckTimer = null;
+function recheckBtn(what) {
+  const r = recheck[what], left = Math.ceil((r.until - Date.now()) / 1000);
+  const label = r.pending ? RECHECK_PENDING[what] : left > 0 ? `${RECHECK_LABEL[what]} (${left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`})` : RECHECK_LABEL[what];
+  return `<span class="head-act" data-recheck-slot="${what}">${r.note ? `<span class="recheck-note${r.bad ? " k-failure" : ""}">${esc(r.note)}</span>` : ""}<button class="btn btn-sm" type="button" data-recheck="${what}"${r.pending || left > 0 ? " disabled" : ""}>${esc(label)}</button></span>`;
 }
-function renderHealth() {
-  const el = $("view-health");
-  if (!state || !state.servers) { el.innerHTML = `<h1 class="page-title">Health</h1><div class="box empty">Reading the servers…</div>`; return; }
-  el.innerHTML = `<h1 class="page-title">Health</h1><div class="grid2">${healthCard("test", "Test server")}${healthCard("production", "Production")}</div>`;
+function paintRecheck() {
+  let waiting = false;
+  for (const what of ["relays", "speed"]) {
+    const slot = document.querySelector(`[data-recheck-slot="${what}"]`);
+    if (slot) slot.outerHTML = recheckBtn(what);
+    if (recheck[what].until > Date.now()) waiting = true;
+  }
+  if (!waiting) { clearInterval(recheckTimer); recheckTimer = null; }
+}
+async function runRecheck(what) {
+  const r = recheck[what];
+  r.pending = true; r.note = ""; r.bad = false;
+  paintRecheck();
+  try {
+    const res = await fetch(`api/connection/recheck/${what}`, {method: "POST", cache: "no-store"});
+    const body = await res.json();
+    if (res.ok) {
+      if (state) state.connection = body;
+      const gap = body.recheck && body.recheck[what === "speed" ? "speed_every" : "relays_every"];
+      r.until = Date.now() + (gap || 0) * 1000;
+      r.note = `Checked ${clock(new Date().toISOString())}`;
+    } else {
+      const retry = body.details && body.details.retry_in;
+      if (retry) r.until = Date.now() + retry * 1000;
+      r.note = body.error || `The check failed (${res.status}).`;
+      r.bad = res.status >= 500;
+    }
+  } catch (e) {
+    r.note = "The monitor did not answer."; r.bad = true;
+  }
+  r.pending = false;
+  if (r.until > Date.now() && !recheckTimer) recheckTimer = setInterval(paintRecheck, 1000);
+  if (view === "connection") renderConnection();
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-recheck]");
+  if (btn && !btn.disabled) runRecheck(btn.dataset.recheck);
+});
+const CONN_KIND = {ok: "success", new: "success", slow: "warning", down: "failure", unknown: "neutral"};
+const CONN_WORD = {ok: "Normal", new: "Measuring", slow: "Slower than usual", down: "Not answering", unknown: "Not measured yet"};
+const mbps = (v) => v == null ? "—" : v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
+const msText = (v) => v == null ? "—" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`;
+const fmt = (metric, v) => metric === "mbps" ? `${mbps(v)} Mbps` : msText(v);
+const NOT_YET = "Normal appears after about 6 measurements";
+
+function normalText(e) {
+  const n = e.normal;
+  if (!n) return NOT_YET;
+  return `Normal ${fmt(e.metric, n.median)} · usual ${fmt(e.metric, n.low).replace(/ \S+$/, "")}–${fmt(e.metric, n.high)}`;
+}
+// A single miss shows the answer before it, as the server judged it.
+const shown = (e) => e.judged || null;
+
+
+function speedCell(label, e, extra) {
+  const l = shown(e), k = CONN_KIND[e.status] || "neutral";
+  const v = l ? (e.metric === "mbps" ? `${mbps(l.mbps)} <small>Mbps</small>` : esc(msText(l.ms))) : "—";
+  return `<div class="speed"><span class="k">${st(k)}${esc(label)} · ${esc(CONN_WORD[e.status] || e.status)}</span>
+    <span class="v">${v}</span><span class="n">${esc(normalText(e))}</span>${extra || ""}</div>`;
+}
+function probeRow(e) {
+  const l = e.latest, k = CONN_KIND[e.status] || "neutral";
+  const value = l && l.ok ? (e.metric === "mbps" ? `${mbps(l.mbps)} Mbps · ${msText(l.ms)}` : msText(l.ms)) : "no answer";
+  const detail = l && !l.ok ? esc(l.error || "no answer")
+    : `${esc(normalText(e))}${l && l.dns_ms >= 1000 ? ` · name lookup ${msText(l.dns_ms)}` : ""}`;
+  return `<li><div class="row probe-grid">${st(k)}<span><span class="row-title">${esc(e.name)}</span><br><span class="row-meta">${detail}</span></span>
+    <span class="row-side"><span>${esc(value)}</span><span>${l ? ago(l.at) : ""}</span></span></div></li>`;
+}
+
+const PATHS = {
+  ci: {title: "CI", sub: "what a CI run reaches over the line", why: {
+    down: "Downloads packages and images", up: "Sends results and logs",
+    relay: "Hears about pushes and posts results", git: "Clones the code"}},
+  deploy: {title: "Deployment", sub: "what a deploy to the test server reaches", why: {
+    up: "Pushes the four images, the longest step", down: "Pulls the base images",
+    registry: "Where the images are pushed", git: "Clones the code", relay: "Checks that CI passed"}},
+};
+function pathRow(target, e, why, i) {
+  const kind = target.split(":")[0], k = CONN_KIND[e.status] || "neutral";
+  const internet = kind === "down" || kind === "up";
+  const name = internet ? (kind === "down" ? "Internet download" : "Internet upload")
+    : `${e.name} <span class="muted">${kind === "relay" ? "relay" : kind === "git" ? "git server" : "image registry"}</span>`;
+  const l = internet ? shown(e) : e.latest;
+  let value, when;
+  if (!l) { value = "—"; when = "not measured yet"; }
+  else if (!l.ok) { value = "no answer"; when = esc(l.error || ""); }
+  else {
+    value = e.metric === "mbps" ? `${mbps(l.mbps)} Mbps${kind === "git" ? ` · ${msText(l.ms)}` : ""}` : msText(l.ms);
+    when = internet ? `speed test ${clock(i.last_speedtest || l.at)}` : ago(l.at);
+  }
+  const normal = e.normal ? ` · normal ${fmt(e.metric, e.normal.median)}` : "";
+  return `<li><div class="row path-grid">${st(k)}<span><span class="row-title">${name}</span><br>
+    <span class="row-meta">${esc(why)}${esc(normal)}</span></span>
+    <span class="row-side"><span>${esc(value)}</span><span>${when}</span></span></div></li>`;
+}
+function pathColumn(key, c, byTarget, running) {
+  const p = PATHS[key], targets = (c.paths && c.paths[key]) || [];
+  const entries = targets.map((t) => [t, byTarget[t]]).filter(([, e]) => e);
+  const RANK = {down: 4, slow: 3, unknown: 2, new: 1, ok: 0};
+  const worst = entries.map(([, e]) => e.status).sort((a, b) => (RANK[b] ?? 0) - (RANK[a] ?? 0))[0] || "unknown";
+  return `<section class="box"><div class="box-head"><span>${p.title} <span class="muted">${esc(p.sub)}</span></span>
+      <span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span></div>
+    ${running ? `<div class="server-sum path-busy">${st("running")}${key === "ci" ? "CI is running now" : "A deploy is running now"}, so the speed test waits.</div>` : ""}
+    <ul class="rows">${entries.map(([t, e]) => pathRow(t, e, p.why[t.split(":")[0]], c.internet)).join("") || `<li class="empty">Nothing measured yet.</li>`}</ul></section>`;
+}
+function renderPaths(c) {
+  const byTarget = {down: c.internet.down, up: c.internet.up};
+  for (const e of [...c.relays, ...c.git, ...(c.registry ? [c.registry] : [])]) byTarget[e.target] = e;
+  const ciRunning = !!(state.ci_board && state.ci_board.runners && state.ci_board.runners.some((r) => r.run));
+  const deploying = ["deploying", "retrying"].includes(state.pipeline && state.pipeline.state);
+  const checked = c.live_at ? `Checked ${clock(c.live_at)}, again every ${c.live_every} s while this tab is open` : "Checking…";
+  return `<div class="grid2">${pathColumn("ci", c, byTarget, ciRunning)}${pathColumn("deploy", c, byTarget, deploying)}</div>
+    <p class="muted" style="margin:-4px 0 0;font-size:12px">${esc(checked)}. Internet speeds come from the speed test every ${Math.round(c.internet.every_secs / 60)} min: testing it more often would slow CI.</p>`;
+}
+
+function renderConnection() {
+  const el = $("view-connection"), c = state && state.connection;
+  if (!c) { el.innerHTML = `<h1 class="page-title">Connection</h1><div class="box empty">Measuring the connection…</div>`; return; }
+  const i = c.internet;
+  const lat = shown(i.latency);
+  const when = i.last_speedtest ? `Last speed test ${clock(i.last_speedtest)}` : "No speed test yet";
+  const wait = i.waiting_for_quiet ? " · the next one waits until CI and deploys finish" : "";
+  const RANK = {down: 4, slow: 3, unknown: 2, new: 1, ok: 0};
+  const worst = [i.down.status, i.up.status].sort((a, b) => (RANK[b] ?? 0) - (RANK[a] ?? 0))[0];
+  const failed = i.down.latest && !i.down.latest.ok ? `<div class="server-sum">The last speed test failed: ${esc(i.down.latest.error || "no answer")}</div>` : "";
+  el.innerHTML = `<h1 class="page-title">Connection</h1>
+    ${c.paths ? renderPaths(c) : ""}
+    <section class="box"><div class="box-head"><span>Internet on the mini PC <span class="muted">where the CI coordinator runs</span></span><span class="head-act"><span class="label k-${CONN_KIND[worst] || "neutral"}">${esc(CONN_WORD[worst] || "")}</span>${recheckBtn("speed")}</span></div>
+      ${failed}
+      <div class="speeds">${speedCell("Download", i.down)}${speedCell("Upload", i.up)}
+        ${speedCell("Response time", i.latency, lat && lat.dns_ms >= 1000 ? `<span class="n">Name lookup ${esc(msText(lat.dns_ms))}</span>` : "")}</div>
+      <div class="box-foot"><span>${when}${wait}</span><span>Every ${Math.round(i.every_secs / 60)} min, about ${Math.round(10 + i.up_bytes / 1e6)} MB</span></div></section>
+    <section class="box"><div class="box-head"><span>Relays <span class="muted">response time, checked every few minutes</span></span>${recheckBtn("relays")}</div>
+      <ul class="rows">${c.relays.map((e) => probeRow(e)).join("") || `<li class="empty">No relays.</li>`}</ul></section>
+    <section class="box"><div class="box-head">Git servers <span class="muted">download speed of the branch list, which is small, so a rough figure</span></div>
+      <ul class="rows">${c.git.map((e) => probeRow(e)).join("") || `<li class="empty">No git servers.</li>`}</ul></section>
+    <p class="muted" style="margin:0;font-size:12px">Normal is the middle value of the last 7 days.</p>`;
 }
 
 const ARROW = '<svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h35M31 3l6 5-6 5"/></svg>';
@@ -845,8 +1004,8 @@ function renderServers() {
     const meta = `${d.env === "production" ? "Production" : "Test server"} · <span class="mono">${esc(d.short || "—")}</span>${by(d.author)} · ${
       d.result === "seen" ? "version changed" : esc(d.by || "")}`;
     const side = `<span class="row-side"><span>${ui("calendar")}${ago(d.at)}</span>${d.duration_secs != null ? `<span>${ui("stopwatch")}${dur(d.duration_secs)}</span>` : ""}</span>`;
-    const redeploy = canAct() && FULL_SHA.test(d.sha || "")
-      ? actBtn("deploy-test", "Deploy to test", `data-sha="${esc(d.sha)}" aria-label="Deploy ${esc(d.short)} to the test server"`) : "";
+    const redeploy = !canAct() ? "" : actMenu(`deploy-${id}`, FULL_SHA.test(d.sha || "")
+      ? actBtn("deploy-test", "Deploy to test", `role="menuitem" data-sha="${esc(d.sha)}"`, "menu-item") : "", `Actions for ${d.short || "this version"}`);
     const li = redeploy ? '<li class="with-act"' : "<li";
     if (!d.steps || !d.steps.length) {
       return `${li} id="${id}"><div class="row static"><span></span>${st(k, k === "info" ? "info" : undefined)}<span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</div>${redeploy}</li>`;
@@ -880,8 +1039,8 @@ function renderCi() {
         <div class="runner-line">${line}</div>
         ${renderQueue(b)}
         <section class="box"><div class="box-head">${shown.length} run${shown.length === 1 ? "" : "s"} <span class="muted">last two days</span></div>
-          <ul class="rows">${shown.map((r) => {
-            const cancel = r.state === "running" && canAct() ? actBtn("cancel", "Cancel", `data-run="${esc(r.id)}" aria-label="Cancel ${esc(runTitle(r))}"`, "btn btn-sm btn-danger") : "";
+          <ul class="rows runs">${shown.map((r) => {
+            const cancel = canAct() ? runActions(r, "run") : "";
             return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
             <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
             ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
@@ -895,13 +1054,16 @@ function renderQueue(b) {
   const waiting = b.queue.map((r, i) => ({r, pos: i + 1})).filter(({r}) => ciFilter === "all" || r.label === ciFilter);
   if (!waiting.length) return "";
   const live = b.coordinator.online;
-  const rows = waiting.map(({r, pos}) => `<li><a class="row run-grid" href="${runHref(r)}"><span class="qpos" title="Place in the queue">${pos}</span>
+  const rows = waiting.map(({r, pos}) => {
+    const cancel = canAct() ? runActions(r, "queue") : "";
+    return `<li${cancel ? ' class="with-act"' : ""}><a class="row run-grid" href="${runHref(r)}"><span class="qpos" title="Place in the queue">${pos}</span>
     <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
     ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
     <span class="row-side">${live ? `<span>${ui("calendar")}${Date.parse(r.eta_start) <= Date.now() + 30000 ? "starts next" : `starts ~${clock(r.eta_start)}`}</span>
-      <span>${ui("calendar")}ends ~${clock(r.eta_finish)}</span>` : ""}<span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span></span></a></li>`).join("");
+      <span>${ui("calendar")}ends ~${clock(r.eta_finish)}</span>` : ""}<span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span></span></a>${cancel}</li>`;
+  }).join("");
   return `<section class="box"><div class="box-head">Queue <span class="muted">${waiting.length} waiting</span></div>
-    <ul class="rows">${rows}</ul>
+    <ul class="rows runs">${rows}</ul>
     <div class="box-foot">${live ? "Start and end times are estimates from recent runs." : "The CI coordinator has gone quiet, so nothing here starts until it is back."}</div></section>`;
 }
 
@@ -929,8 +1091,9 @@ function renderRun() {
       <div id="run-top"></div><div class="run-body"><nav class="jobs" aria-label="Jobs" id="run-jobs"></nav><section class="job-panel" id="job-panel"></section></div></div>`;
   }
   $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1>${
-      r.state === "running" && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger") : ""}</div>
-    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? ". It waits for the run's jobs to start, then stops them" : ""}.</p>` : ""}
+      cancellable(r) && canAct() ? actBtn("cancel", "Cancel run", `data-run="${esc(r.id)}"`, "btn btn-danger")
+        : retryable(r) && canAct() ? actBtn("retry", "Retry run", `data-run="${esc(r.id)}"`, "btn") : ""}</div>
+    ${cancelledBy(r) ? `<p class="muted">Cancel asked by ${people(cancelledBy(r))}${cancelWaits(r) ? (r.state === "queued" ? ". It is still queued; it stops the run as soon as it starts" : ". It waits for the run's jobs to start, then stops them") : ""}.</p>` : ""}
     <section class="box summary" style="margin-top:16px">
       <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
       <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>
@@ -1006,17 +1169,23 @@ function renderNav() {
   set("overview", p ? (PIPE[p.state] || ["info"])[0] : null, p ? PIPE_SHORT[p.state] || p.state : "");
   if (state && state.servers) {
     const sv = [state.servers.test, state.servers.production];
-    const kinds = sv.map(serverKind), health = sv.map(healthKind);
+    const kinds = sv.map(serverKind);
     set("servers", kinds.includes("failure") ? "failure" : kinds.includes("info") ? "info" : "success",
       kinds.includes("failure") ? "not answering" : kinds.includes("info") ? "deploying" : "live");
-    const bad = health.filter((k) => k === "warning" || k === "failure").length;
-    set("health", health.includes("failure") ? "failure" : bad ? "warning" : "success", bad ? `${bad} not up` : "all up");
-  } else { set("servers", null, ""); set("health", null, ""); }
+  } else set("servers", null, "");
   const b = state && state.ci_board;
   if (b && b.runners) {
     const red = b.mains.some((m) => runKind(m.state) === "failure"), busy = b.runners.filter((s) => s.run).length;
     set("ci", red ? "failure" : busy ? "running" : "success", red ? "main red" : busy ? `${busy} running` : "green");
   } else set("ci", null, "");
+  const c = state && state.connection;
+  if (c && c.internet) {
+    const all = [c.internet.down, c.internet.up, ...c.relays, ...c.git];
+    const down = all.filter((e) => e.status === "down").length, slow = all.filter((e) => e.status === "slow").length;
+    const l = shown(c.internet.down);
+    set("connection", down ? "failure" : slow ? "warning" : l ? "success" : "neutral",
+      down ? `${down} down` : slow ? "slow" : l ? `${mbps(l.mbps)} Mbps` : "measuring");
+  } else set("connection", null, "");
   const current = view === "run" ? "ci" : view;
   document.querySelectorAll(".nav a").forEach((a) => {
     if (a.dataset.tab === current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -1048,8 +1217,8 @@ function render() {
   renderNav();
   if (view === "overview") renderOverview();
   else if (view === "servers") renderServers();
-  else if (view === "health") renderHealth();
   else if (view === "ci") renderCi();
+  else if (view === "connection") renderConnection();
   else renderRun();
   counts();
   tick();
@@ -1060,13 +1229,15 @@ function route() {
   const before = view;
   // "#deploy" is the old page's deploy tab; links to it still land on the versions.
   if (h === "servers" || h === "deploy" || h.startsWith("deploy-")) view = "servers";
-  else if (h === "health") view = "health";
+  else if (h === "connection") view = "connection";
   else if (h === "ci" || h === "ci-online" || h === "ci-offline") { view = "ci"; ciFilter = h === "ci-online" ? "Online" : h === "ci-offline" ? "Offline" : "all"; }
   else if (h.startsWith("run-")) { view = "run"; runKey = h.slice(4); }
   else view = "overview";
-  for (const v of ["overview", "servers", "health", "ci", "run"]) $(`view-${v}`).hidden = v !== view;
-  clearInterval(healthTimer);
-  if (view === "health") { loadHealth(); healthTimer = setInterval(loadHealth, 60000); }
+  for (const v of ["overview", "servers", "ci", "run", "connection"]) $(`view-${v}`).hidden = v !== view;
+  clearInterval(liveTimer);
+  if (view === "connection") {
+    loadLive(); liveTimer = setInterval(loadLive, ((state && state.connection && state.connection.live_every) || 30) * 1000);
+  }
   if (h.startsWith("deploy-")) openDeploys.add(h);
   render();
   const target = h.startsWith("deploy-") && $(h);

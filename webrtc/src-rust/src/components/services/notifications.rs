@@ -16,11 +16,14 @@
 /// union (`webrtc/src/components/Utils/notificationsApi.ts`) -- changing one means
 /// changing the other.
 ///
-/// `onchain_success` and `refund_settled` are deliberately absent: they're emitted only by
-/// the `paywall` crate, which is a separate workspace member with no dependency on this one
-/// and so passes the literals directly (see `paywall/src/services/notifications.rs`, and
-/// `paywall/src/handlers/refund.rs` for the refund one). Keep them in the frontend's
-/// `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
+/// `onchain_success` is deliberately absent: it is emitted only by the `paywall` crate, which
+/// is a separate workspace member with no dependency on this one and so passes the literal
+/// directly (see `paywall/src/services/notifications.rs`). `refund_settled` is written from
+/// both crates: here when a lawyer says a hand-paid refund was sent, and as a literal in
+/// `paywall/src/handlers/refund.rs` when an old Lightning refund is verified. Keep them in the
+/// frontend's `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
+/// `refund_requested` (migration 134) is not in that union yet: it joins it, and the lawyer's
+/// bell, with the refund UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifType {
     ProBonoApproved,
@@ -41,12 +44,24 @@ pub enum NotifType {
     BookingCancelled,
     /// A refund_requests row was opened for a cancelled paid booking.
     RefundPending,
+    /// The client asked for an on-chain or XBTPay Lightning refund by pasting where it should
+    /// go (or changed that); sent to the lawyer, who pays it from their own wallet.
+    RefundRequested,
+    /// The lawyer said an on-chain refund was paid and MoreInLaw is now waiting to see it on the
+    /// network; sent to the client.
+    RefundMarkedPaid,
+    /// A refund is closed: a Lightning refund on the lawyer's word, or an on-chain one once the
+    /// network confirmed it; sent to the client.
+    RefundSettled,
     /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
     /// payment cleared; this tells the LAWYER a new booking exists at all.
     BookingCreated,
-    /// A booked consultation starts within the hour; sent to both parties.
+    /// A booked consultation starts in 31 to 60 minutes; sent to both parties.
     BookingReminder,
+    /// A booked consultation starts within 30 minutes; sent to both parties. Marks that
+    /// booking's `BookingReminder` read, so the bell shows one live reminder.
+    BookingReminderSoon,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
     /// A lawyer reported a lost key; sent to the Host and paralegals for review.
@@ -60,6 +75,8 @@ pub enum NotifType {
     /// A client knocked on the lawyer's video room while nobody was in it, so the lawyer
     /// hears of them wherever they are in the app.
     RoomKnock,
+    /// A client sent a pro bono request; sent to the lawyer it was sent to, who had no other sign.
+    ProBonoRequested,
 }
 
 impl NotifType {
@@ -76,14 +93,19 @@ impl NotifType {
             Self::RescheduleDeclined => "reschedule_declined",
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
+            Self::RefundRequested => "refund_requested",
+            Self::RefundMarkedPaid => "refund_marked_paid",
+            Self::RefundSettled => "refund_settled",
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
+            Self::BookingReminderSoon => "booking_reminder_soon",
             Self::BookingRescheduled => "booking_rescheduled",
             Self::LostKeyReported => "lost_key_reported",
             Self::LostKeyDecided => "lost_key_decided",
             Self::ReferralAccepted => "referral_accepted",
             Self::ReferralDeclined => "referral_declined",
             Self::RoomKnock => "room_knock",
+            Self::ProBonoRequested => "probono_requested",
         }
     }
 
@@ -102,14 +124,19 @@ impl NotifType {
             Self::RescheduleDeclined => "Reschedule declined",
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
+            Self::RefundRequested => "Refund requested",
+            Self::RefundMarkedPaid => "Refund marked paid",
+            Self::RefundSettled => "Refund sent",
             Self::BookingCreated => "New booking",
-            Self::BookingReminder => "Consultation starts within the hour",
+            Self::BookingReminder => "Consultation in 1 hour",
+            Self::BookingReminderSoon => "Consultation in 30 minutes",
             Self::BookingRescheduled => "Booking rescheduled",
             Self::LostKeyReported => "Lawyer reported a lost key",
             Self::LostKeyDecided => "Your lost-key report was reviewed",
             Self::ReferralAccepted => "Referral accepted",
             Self::ReferralDeclined => "Referral declined",
             Self::RoomKnock => "A client is waiting in your room",
+            Self::ProBonoRequested => "New pro bono request",
         }
     }
 }
@@ -129,13 +156,17 @@ pub struct CreateNotificationParams<'a> {
     pub reference_id: Option<i64>,
 }
 
-/// `ON CONFLICT DO NOTHING` guards the `idx_notifications_dedupe` unique index
+/// `ON CONFLICT` guards the `idx_notifications_dedupe` unique index
 /// (`db/migrations/archive/062_notifications_dedupe_unique_index.sql`) on
 /// `(recipient_user_id, notif_type, reference_id)`. Without it, a duplicate call for the
 /// same event (e.g. a double-submitted approve/reject click racing two requests) would
 /// raise a unique-violation error here and roll back the whole transaction this runs
-/// in -- exactly the atomic-with-the-event contract described above -- instead of just
-/// silently no-oping the redundant notification.
+/// in -- exactly the atomic-with-the-event contract described above.
+///
+/// The conflict re-arms the existing row (unread, new time and body) rather than doing
+/// nothing: `reference_id` is the booking, so `DO NOTHING` silently dropped every later
+/// event of the same kind on it -- a client's second reschedule request never reached the
+/// lawyer's bell. A double-submit still leaves one row.
 pub async fn create_notification<'e, E>(
     executor: E,
     params: CreateNotificationParams<'_>,
@@ -146,7 +177,8 @@ where
     sqlx::query!(
         "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING",
+         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO UPDATE
+         SET read_at = NULL, created_at = now(), title = EXCLUDED.title, body = EXCLUDED.body",
         params.recipient_user_id,
         params.notif_type.as_str(),
         params.notif_type.title(),
@@ -157,4 +189,15 @@ where
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NotifType;
+
+    // Wire contract: the MoreInLaw app's bell and the website's notification list switch on it.
+    #[test]
+    fn a_pro_bono_request_is_probono_requested() {
+        assert_eq!(NotifType::ProBonoRequested.as_str(), "probono_requested");
+    }
 }

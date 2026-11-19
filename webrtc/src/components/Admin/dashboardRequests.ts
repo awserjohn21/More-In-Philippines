@@ -94,6 +94,36 @@ export function slotWhen(startIso: string, endIso: string, now: Date): { day: st
   return { day, time: `${fmtTime(start)} – ${fmtTime(end)}` };
 }
 
+// Whole days are counted on the calendar, not in 24-hour blocks: at 11 AM a 4 PM session tomorrow
+// is 29 hours away, and "In 1 day" is what the lawyer means by it. Rounding the midnight gap keeps
+// a daylight-saving change from turning 1 day into 0 or 2.
+export function startsIn(startIso: string, now: Date): string {
+  const start = new Date(startIso);
+  const ms = start.getTime() - now.getTime();
+  if (isNaN(ms) || ms <= 0) return 'Starting now';
+
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes < 60) return `In ${minutes} min`;
+  if (ms < 24 * 3_600_000) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `In ${hours} h ${rest} min` : `In ${hours} h`;
+  }
+
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(start) - midnight(now)) / 86_400_000);
+  return days === 1 ? 'In 1 day' : `In ${days} days`;
+}
+
+export function dateTile(startIso: string): { weekday: string; day: string; month: string } {
+  const start = new Date(startIso);
+  return {
+    weekday: start.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase(),
+    day: String(start.getDate()),
+    month: start.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
+  };
+}
+
 export type RoomState = 'none' | 'empty' | 'occupied' | 'full';
 
 // `active` is deliberately not read: it only says the lawyer is signed in, which is always true on

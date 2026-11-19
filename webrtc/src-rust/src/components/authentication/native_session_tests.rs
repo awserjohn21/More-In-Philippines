@@ -15,7 +15,7 @@ use sqlx::{Connection, PgPool};
 use crate::components::api::user_invites::redeem_invite;
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
-    get_or_create_user, refresh_token as refresh_handler,
+    get_or_create_user, refresh_token as refresh_handler, register_user,
 };
 use crate::components::authentication::lawyer_auth::verify_lawyer_login;
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
@@ -450,4 +450,167 @@ async fn a_hex_or_uppercase_spelling_logs_into_the_same_account() {
         .await
         .unwrap();
     assert_eq!(hex_rows, 0);
+}
+
+/// `/signup` takes no token and no proof of the key, so anyone can post any public npub. These
+/// tests pin what such a post may and may not change on an account that already exists.
+async fn signup(fx: &Fixture, body: serde_json::Value) -> StatusCode {
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(fx.pool.clone()))
+            .route("/signup", web::post().to(register_user)),
+    )
+    .await;
+    test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/signup")
+            .set_json(body)
+            .to_request(),
+    )
+    .await
+    .status()
+}
+
+async fn lawyer_state(fx: &Fixture) -> (String, Option<String>, Option<String>) {
+    sqlx::query_as(
+        "SELECT lar.approval_status, lar.live_check_photo, u.profile_pic_url \
+         FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id \
+         WHERE u.npub = $1",
+    )
+    .bind(&fx.npub)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap()
+}
+
+async fn role_of(fx: &Fixture) -> String {
+    sqlx::query_scalar("SELECT role FROM users WHERE npub = $1")
+        .bind(&fx.npub)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap()
+}
+
+#[actix_web::test]
+#[ignore]
+async fn signup_does_not_reset_an_approved_lawyer() {
+    let fx = Fixture::new().await;
+    let npub = &fx.npub;
+    assert_eq!(
+        signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await,
+        StatusCode::OK
+    );
+    sqlx::query(
+        "UPDATE lawyer_approval_requests SET approval_status = 'approved', \
+         live_check_photo = 'original-photo' \
+         WHERE user_id = (SELECT id FROM users WHERE npub = $1)",
+    )
+    .bind(npub)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE users SET profile_pic_url = 'https://example.test/original.png' WHERE npub = $1",
+    )
+    .bind(npub)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let status = signup(
+        &fx,
+        serde_json::json!({
+            "npub": npub,
+            "is_lawyer": true,
+            "profile_pic_url": "https://example.invalid/attacker.png",
+            "live_check_photo": "attacker-photo",
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let (approval, live_photo, picture) = lawyer_state(&fx).await;
+    assert_eq!(approval, "approved");
+    assert_eq!(live_photo.as_deref(), Some("original-photo"));
+    assert_eq!(
+        picture.as_deref(),
+        Some("https://example.test/original.png")
+    );
+}
+
+#[actix_web::test]
+#[ignore]
+async fn signup_attaches_live_check_photo_to_a_pending_lawyer_once() {
+    let fx = Fixture::new().await;
+    let npub = &fx.npub;
+    signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
+    assert_eq!(lawyer_state(&fx).await.1, None);
+
+    // The sign-up wizard posts again for the same key to save the liveness photo.
+    let status = signup(
+        &fx,
+        serde_json::json!({ "npub": npub, "is_lawyer": true, "live_check_photo": "first" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (approval, live_photo, _) = lawyer_state(&fx).await;
+    assert_eq!(approval, "pending");
+    assert_eq!(live_photo.as_deref(), Some("first"));
+
+    signup(
+        &fx,
+        serde_json::json!({ "npub": npub, "is_lawyer": true, "live_check_photo": "second" }),
+    )
+    .await;
+    assert_eq!(lawyer_state(&fx).await.1.as_deref(), Some("first"));
+}
+
+#[actix_web::test]
+#[ignore]
+async fn signup_still_upgrades_a_client_to_a_pending_lawyer() {
+    let fx = Fixture::new().await;
+    let body = serde_json::json!({ "npub": fx.npub, "is_lawyer": true });
+    assert_eq!(role_of(&fx).await, "client");
+
+    assert_eq!(signup(&fx, body.clone()).await, StatusCode::OK);
+    assert_eq!(role_of(&fx).await, "lawyer");
+    assert_eq!(lawyer_state(&fx).await.0, "pending");
+
+    // The phone app posts this blindly on every retry; it must stay a quiet success.
+    assert_eq!(signup(&fx, body).await, StatusCode::OK);
+    assert_eq!(account_rows(&fx).await, 1);
+    assert_eq!(lawyer_state(&fx).await.0, "pending");
+}
+
+#[actix_web::test]
+#[ignore]
+async fn signup_never_changes_the_picture_of_an_existing_account() {
+    async fn picture_of(fx: &Fixture) -> Option<String> {
+        sqlx::query_scalar("SELECT profile_pic_url FROM users WHERE npub = $1")
+            .bind(&fx.npub)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    }
+    let attacker = "https://example.invalid/attacker.png";
+
+    // An account with no picture must not gain one from a stranger's post.
+    let fx = Fixture::new().await;
+    let body =
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": false, "profile_pic_url": attacker });
+    assert_eq!(signup(&fx, body).await, StatusCode::OK);
+    assert_eq!(picture_of(&fx).await, None);
+
+    // A picture given when the account is created is kept against any later post.
+    let fx = Fixture::without_user().await;
+    for url in ["https://example.test/first.png", attacker] {
+        let body =
+            serde_json::json!({ "npub": fx.npub, "is_lawyer": false, "profile_pic_url": url });
+        assert_eq!(signup(&fx, body).await, StatusCode::OK);
+    }
+    assert_eq!(
+        picture_of(&fx).await.as_deref(),
+        Some("https://example.test/first.png")
+    );
 }

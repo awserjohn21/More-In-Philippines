@@ -375,7 +375,9 @@ const LawyersPage: React.FC = () => {
         sx={{
           // Literal fallback for the bare MUI theme this page's test suite
           // renders under, which has no custom palette group.
-          bgcolor: (t) => t.palette.brand?.desk ?? '#E2D2BF',
+          // In the app, `desk` striped the screen: title, sticky search and list alternated
+          // with the app's ground below the last card. One ground there.
+          bgcolor: (t) => embedded ? t.palette.background.default : t.palette.brand?.desk ?? '#E2D2BF',
           minHeight: embedded ? undefined : "100vh",
           py: embedded ? 0 : { xs: 5, md: 7 },
         }}

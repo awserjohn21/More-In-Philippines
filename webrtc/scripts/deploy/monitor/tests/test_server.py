@@ -6,6 +6,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from deploymon.actions import Refused
+from deploymon.connection import RecheckRefused
 from deploymon.server import ActionWorld, Hub, handler_for
 
 
@@ -61,6 +62,15 @@ class FakeActions:
             raise Refused(401, "auth_missing", "Sign the request with your Nostr extension.")
         return {"runs": ["r1"], "skipped": 0}
 
+    def retry_template(self, run_id):
+        if run_id != "r1":
+            raise Refused(409, "not_retryable", "Only a finished run that did not pass can be retried.")
+        return {"kind": 9840, "content": "", "tags": [["c", "abc"]]}
+
+    def retry(self, body):
+        self.calls.append(("retry", None, None, body))
+        return {"run": "r1", "trigger": "f1", "relays": 2}
+
 
 class FakeMonitor:
     def __init__(self):
@@ -71,8 +81,15 @@ class FakeMonitor:
     def job_steps(self, run, job):
         return [{"name": "Install", "state": "success", "secs": 1.0, "lines": ["ok"]}] if (run, job) == ("r1", "build") else None
 
-    def health(self):
-        return {"test": [{"key": "api"}], "production": None}
+    def connection_live(self):
+        return {"paths": {"ci": ["down"], "deploy": ["up"]}, "live_at": "2026-11-11T09:00:00+08:00"}
+
+    def connection_recheck(self, what):
+        if what == "speed":
+            raise RecheckRefused("too_soon", "Wait 5 minutes between speed tests.", retry_in=120)
+        if what == "relays":
+            return {"live_at": "2026-11-11T09:00:10+08:00"}
+        raise KeyError(what)
 
 
 class Endpoints(unittest.TestCase):
@@ -109,8 +126,18 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.get_json("/api/job-log?run=r1&job=nope"), {"steps": None})
         self.assertEqual(self.get_json("/api/job-log"), {"steps": None})
 
-    def test_health_returns_both_servers_parts(self):
-        self.assertEqual(self.get_json("/api/health"), {"test": [{"key": "api"}], "production": None})
+    def test_the_health_endpoint_is_gone(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_json("/api/health")
+        self.assertEqual(e.exception.code, 404)
+
+    def test_the_seven_day_connection_series_is_gone(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_json("/api/connection")
+        self.assertEqual(e.exception.code, 404)
+
+    def test_connection_live_returns_the_checked_now_summary(self):
+        self.assertEqual(self.get_json("/api/connection/live")["paths"], {"ci": ["down"], "deploy": ["up"]})
 
     def post(self, path, body, headers=None):
         req = urllib.request.Request(f"{self.base}{path}", data=body, method="POST", headers=headers or {})
@@ -119,6 +146,29 @@ class Endpoints(unittest.TestCase):
                 return r.status, json.load(r)
         except urllib.error.HTTPError as e:
             return e.code, json.load(e)
+
+    def test_relay_recheck_returns_the_summary(self):
+        self.assertEqual(self.post("/api/connection/recheck/relays", b""),
+                         (200, {"live_at": "2026-11-11T09:00:10+08:00"}))
+
+    def test_a_refused_recheck_answers_429_with_when_to_retry(self):
+        self.assertEqual(self.post("/api/connection/recheck/speed", b""),
+                         (429, {"error": "Wait 5 minutes between speed tests.", "code": "too_soon",
+                                "details": {"retry_in": 120}}))
+
+    def test_an_unknown_recheck_is_not_found(self):
+        self.assertEqual(self.post("/api/connection/recheck/everything", b"")[0], 404)
+
+    def test_the_retry_template_is_served_for_a_failed_run(self):
+        self.assertEqual(self.get_json("/api/actions/retry-template?run=r1")["kind"], 9840)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_json("/api/actions/retry-template?run=r2")
+        self.assertEqual((e.exception.code, json.load(e.exception)["code"]), (409, "not_retryable"))
+
+    def test_a_retry_needs_no_authorization_header(self):
+        status, body = self.post("/api/actions/retry", b'{"run":"r1","event":{}}')
+        self.assertEqual((status, body["trigger"]), (202, "f1"))
+        self.assertEqual(self.monitor.actions.calls[-1], ("retry", None, None, b'{"run":"r1","event":{}}'))
 
     def test_a_signed_action_is_accepted_with_202(self):
         status, body = self.post("/api/actions/cancel", b'{"run":"r1"}', {"Authorization": "Nostr abc"})

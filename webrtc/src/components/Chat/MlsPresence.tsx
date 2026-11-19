@@ -7,7 +7,7 @@ import { nip19 } from "nostr-tools";
 import { useTokenState } from "../States/AuthStates";
 import { getChatSigner, hasChatKey, subscribeChatSignerPaused } from "../Utils/chatSignerAccount";
 import type { ChatSigner } from "../Utils/chatSigner";
-import { CHAT_OFFLINE_DELIVERY, CHAT_TRANSPORT } from "../../config/api";
+import { CHAT_MULTI_DEVICE, CHAT_OFFLINE_DELIVERY, CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
@@ -21,11 +21,10 @@ import { showAlert } from "../Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { isChatOpenWith } from "./openChats";
 import { announceNewMessage } from "./newMessageNotice";
-import { isSilencedPeer } from "./chatGate";
 import { createDmCatchUp, type DmCatchUp } from "./dmCatchUp";
 import { adoptConversation, resetConversationAdoption } from "./conversationAdoption";
 import api from "../Utils/apiClient";
-import { getCachedPeerInvite, putCachedPeerInvite } from "../Utils/mlsStateCache";
+import { getCachedPeerInvite, putCachedPeerInvite, putLeftOut } from "../Utils/mlsStateCache";
 import type { ChatMessage } from "../Utils/chatSocket";
 import { chatMayRunHere } from "./chatOwnership";
 import { useChatOwnerGate } from "./useChatOwnerGate";
@@ -198,8 +197,7 @@ export default function MlsPresence() {
         // No pop-up for the chat already on screen: the message shows there itself. The
         // card in the client/lawyer layouts can open the chat; a page without one gets the
         // plain alert, so no message goes unannounced.
-        // A pro bono client the lawyer hasn't let write: listed, but no alert (`chatGate.ts`).
-        if (createdAtMs >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex) && !isSilencedPeer(peerNpub)) {
+        if (createdAtMs >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex)) {
           if (!announceNewMessage({ peerHex, peerNpub })) {
             toastNewMessage();
           }
@@ -255,6 +253,16 @@ export default function MlsPresence() {
         void ensureOwnKeyPackagePublished(ownSigner, relays);
       });
       unregisterWelcome = inbox.registerWelcomeListener({
+        // The other person built a room this device is not in. Written down because the chat
+        // that can answer it is usually not open yet: it reads this when it opens.
+        onInvitationForOtherDevice: ({ from, createdAt }) => {
+          if (!CHAT_MULTI_DEVICE || cancelled) return;
+          void putLeftOut(ownNpub, from, createdAt ?? Math.floor(Date.now() / 1000)).then((record) => {
+            if (record && !record.answered && catchUp && !cancelled) {
+              catchUp.enqueue(nip19.npubEncode(from), { urgent: true });
+            }
+          });
+        },
         onGroupJoined: ({ mlsGroupId, welcomeCreatedAt }) => {
           void (async () => {
             // Every welcome reaches this listener, including each video-room chat

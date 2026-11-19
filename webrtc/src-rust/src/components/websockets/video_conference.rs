@@ -3,6 +3,7 @@ use actix::{
 };
 use actix_web::{web, HttpRequest, HttpResponse};
 use actix_web_actors::ws;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
@@ -13,7 +14,7 @@ use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
-    account_is_active, record_admission, room_access,
+    account_is_active, booking_ends_at, record_admission, room_access, RoomAccess,
 };
 use crate::components::errors::ApiError;
 use crate::components::services::notifications::{
@@ -119,6 +120,12 @@ pub struct WebSocketManager {
 /// a suspended VM resuming) can't shorten or extend a live session.
 struct SessionClock {
     started: Instant,
+    /// How long this session may run: to the booking's end for a booked session, the walk-in
+    /// cap otherwise. Sent as `totalSeconds`, which clients count down against.
+    total: Duration,
+    /// Whether `total` came from a booking. A walk-in clock switches to the first booked
+    /// joiner's booking; a booked one never changes, so the next client cannot stretch it.
+    booked: bool,
     /// Whether the "5 minutes remaining" warning has already gone out. Without this the sweep
     /// would re-send it on every tick for the whole final stretch.
     warned: bool,
@@ -186,6 +193,15 @@ fn session_max_duration() -> Duration {
             .filter(|v| *v > 0)
             .unwrap_or(50 * 60),
     )
+}
+
+/// Time from now to a booking's end, or `None` without one or once it has passed (a socket held
+/// open past its booking must not start a session that ends on arrival).
+fn time_until(deadline: Option<DateTime<Utc>>) -> Option<Duration> {
+    (deadline? - Utc::now())
+        .to_std()
+        .ok()
+        .filter(|d| !d.is_zero())
 }
 
 /// How long before the cap participants are warned. Clamped below the cap itself: a lead equal to
@@ -555,11 +571,10 @@ impl WebSocketManager {
     /// `warned` is flipped inside the collecting lock, so the warning goes out exactly once even
     /// if a later tick overlaps.
     fn enforce_session_time_limit(&self) {
-        let max = session_max_duration();
         let lead = session_warning_lead();
         let now = Instant::now();
 
-        let mut to_warn: Vec<(String, u64)> = Vec::new();
+        let mut to_warn: Vec<(String, u64, u64)> = Vec::new();
         let mut to_end: Vec<String> = Vec::new();
 
         {
@@ -568,35 +583,32 @@ impl WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             for (room_id, clock) in clocks.iter_mut() {
-                match session_clock_action(clock, now, max, lead) {
+                match session_clock_action(clock, now, clock.total, lead) {
                     ClockAction::End => to_end.push(room_id.clone()),
                     ClockAction::Warn => {
                         clock.warned = true;
-                        let remaining = max
+                        let remaining = clock
+                            .total
                             .saturating_sub(now.saturating_duration_since(clock.started))
                             .as_secs();
-                        to_warn.push((room_id.clone(), remaining));
+                        to_warn.push((room_id.clone(), remaining, clock.total.as_secs()));
                     }
                     ClockAction::Idle => {}
                 }
             }
         }
 
-        for (room_id, remaining) in to_warn {
+        for (room_id, remaining, total) in to_warn {
             info!(
                 room_id,
                 remaining_secs = remaining,
                 "[session] approaching time limit — warning participants"
             );
-            self.broadcast_time_warning(&room_id, remaining, max.as_secs());
+            self.broadcast_time_warning(&room_id, remaining, total);
         }
 
         for room_id in to_end {
-            info!(
-                room_id,
-                max_secs = max.as_secs(),
-                "[session] time limit reached — ending session"
-            );
+            info!(room_id, "[session] time limit reached — ending session");
             self.end_session_for_room(&room_id, "session-time-limit");
         }
     }
@@ -707,6 +719,9 @@ pub struct WebSocketSession {
     /// admits it live. Without it the knock lobby was advisory: any authenticated account that
     /// sent `join` was put on the roster and dialled by every peer.
     admitted: bool,
+    /// End of the booking this socket entered on, looked up at upgrade (`booking_ends_at`).
+    /// Sets the session clock: the host's starts it, a client's switches a walk-in clock.
+    booking_ends_at: Option<DateTime<Utc>>,
     /// Has `join` been accepted on this socket? Room signals are ignored until it has, so a
     /// socket that has only knocked cannot broadcast into a room it is not in.
     joined: bool,
@@ -797,6 +812,8 @@ pub struct RegisterSession {
     /// Stable Nostr identity (npub) of the joining peer, if known — opaque
     /// pass-through, not validated. Used by the frontend for pairwise room-chat.
     pub npub: Option<String>,
+    /// End of the joiner's booking, from the socket's upgrade-time lookup.
+    pub booking_ends_at: Option<DateTime<Utc>>,
 }
 
 /// Actix message: admin requests to end the session for all participants.
@@ -1210,19 +1227,22 @@ impl Handler<RegisterSession> for WebSocketManager {
             // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
             // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
             // here, and none of them may hand the session a fresh cap.
-            let clock_is_new = {
+            let (clock_is_new, clock_total) = {
                 let mut clocks = self
                     .session_clocks
                     .lock()
                     .unwrap_or_else(|p| p.into_inner());
                 let is_new = !clocks.contains_key(&msg.room_id);
-                clocks
-                    .entry(msg.room_id.clone())
-                    .or_insert_with(|| SessionClock {
+                let clock = clocks.entry(msg.room_id.clone()).or_insert_with(|| {
+                    let booked = time_until(msg.booking_ends_at);
+                    SessionClock {
                         started: Instant::now(),
+                        total: booked.unwrap_or_else(session_max_duration),
+                        booked: booked.is_some(),
                         warned: false,
-                    });
-                is_new
+                    }
+                });
+                (is_new, clock.total)
             };
 
             // Anyone already waiting in the room has been showing a timer counting from their own
@@ -1242,7 +1262,7 @@ impl Handler<RegisterSession> for WebSocketManager {
                     let content = json!({
                         "type": "session-time",
                         "elapsedSeconds": 0,
-                        "totalSeconds": session_max_duration().as_secs(),
+                        "totalSeconds": clock_total.as_secs(),
                     })
                     .to_string();
                     for peer_id in room.keys() {
@@ -1416,12 +1436,42 @@ impl Handler<RegisterSession> for WebSocketManager {
         // joining at minute 26 would otherwise be disconnected four minutes later having never
         // been told a limit existed.
         {
-            let clocks = self
+            let mut clocks = self
                 .session_clocks
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
+            if let (Some(clock), Some(left)) = (
+                clocks.get_mut(&msg.room_id),
+                time_until(msg.booking_ends_at),
+            ) {
+                // A booked client joining a walk-in session (the lawyer opened the room before
+                // any window) moves it onto their booking, for everyone in the room.
+                if !is_admin && !clock.booked {
+                    clock.total = clock.started.elapsed() + left;
+                    clock.booked = true;
+                    clock.warned = false;
+                    let content = json!({
+                        "type": "session-time",
+                        "elapsedSeconds": clock.started.elapsed().as_secs(),
+                        "totalSeconds": clock.total.as_secs(),
+                    })
+                    .to_string();
+                    if let Some(room) = rooms.get(&msg.room_id) {
+                        for peer_id in room.keys().filter(|p| **p != msg.id) {
+                            if let Some(addr) = sessions.get(peer_id) {
+                                let _ = addr.try_send(WebRTCMessage {
+                                    from: "server".to_string(),
+                                    to: Some(peer_id.clone()),
+                                    room_id: msg.room_id.clone(),
+                                    content: content.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(clock) = clocks.get(&msg.room_id) {
-                let max = session_max_duration();
+                let max = clock.total;
                 let elapsed = clock.started.elapsed();
                 let remaining = max.saturating_sub(elapsed);
 
@@ -2363,6 +2413,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                     None
                                 },
                                 npub: join.npub,
+                                booking_ends_at: self.booking_ends_at,
                             });
                             if let Some(old) = replaced {
                                 self.manager.do_send(UnregisterSession {
@@ -2846,9 +2897,14 @@ pub async fn ws_index(
     // lobby). `Denied` still connects, to knock. A lookup failure fails the upgrade and the
     // client's backoff retries it — it must never be read as "not admitted", which would bounce
     // a legitimate participant back into the lobby mid-call.
-    let admitted = room_access(pool.get_ref(), &claims, room_id_i32)
-        .await?
-        .allowed();
+    let access = room_access(pool.get_ref(), &claims, room_id_i32).await?;
+    let admitted = access.allowed();
+    let booking_ends_at = if admitted {
+        let client = (access != RoomAccess::Host).then_some(claims.user_id);
+        booking_ends_at(pool.get_ref(), room_id_i32, client).await?
+    } else {
+        None
+    };
 
     info!(
         room_id,
@@ -2865,6 +2921,7 @@ pub async fn ws_index(
             hb: Instant::now(),
             user_id: claims.user_id,
             admitted,
+            booking_ends_at,
             joined: false,
         },
         &req,
@@ -2941,7 +2998,15 @@ mod tests {
         // Subtracting from `now` rather than sleeping keeps these tests instant and
         // deterministic; `started` is only ever read through `duration_since`.
         let started = now.checked_sub(age).expect("test age fits before now");
-        (SessionClock { started, warned }, now)
+        (
+            SessionClock {
+                started,
+                total: MAX,
+                booked: false,
+                warned,
+            },
+            now,
+        )
     }
 
     const MAX: Duration = Duration::from_secs(1800);
@@ -3377,6 +3442,7 @@ mod tests {
                     display_name: peer_id.to_string(),
                     role: role.map(str::to_string),
                     npub: None,
+                    booking_ends_at: None,
                 },
                 &mut Context::new(),
             );

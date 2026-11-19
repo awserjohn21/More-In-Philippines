@@ -1,0 +1,82 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.slot_id, s.client_id, u.npub AS \"client_npub?\",\n                  s.start_time AS current_start_time, s.end_time AS current_end_time,\n                  r.requested_start_time, r.requested_end_time, r.reason,\n                  r.status, r.created_at\n           FROM public.booking_reschedule_requests r\n           JOIN public.lawyer_time_slots s ON s.id = r.slot_id\n           LEFT JOIN public.users u ON u.id = s.client_id\n           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND s.status = 'booked'\n             AND r.requested_start_time > now()\n           ORDER BY r.created_at ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "client_npub?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "current_start_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "current_end_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "requested_start_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "requested_end_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "2f4e36fe196792aef95301af004b6214366791fae34bc06251b5a578225eaea3"
+}

@@ -63,7 +63,7 @@ make_gitworkshop() {
   put "$T/work" webrtc/src/app.ts "one"
   commit_all "$T/work" "chore: start"
   OLD=$(git -C "$T/work" rev-parse HEAD)
-  git -C "$T/work" tag -a v0.9.0 -m "MIL - Online 0.9.0 (alpha)"
+  git -C "$T/work" tag -a v0.9.0 -m "MoreInLaw 0.9.0 (alpha)"
   put "$T/work" webrtc/src/app.ts "two"
   commit_all "$T/work" "feat(chat): add read receipts"
   put "$T/work" webrtc/src/app.ts "three"
@@ -274,7 +274,7 @@ t_the_first_release_names_the_product() {
   msg=$(tag_message v0.9.1)
   grep -q "Continues from v0.9.0" <<<"$msg" || { fail "$msg"; return; }
   grep -q "First tagged release of MoreInLaw\." <<<"$msg" || { fail "$msg"; return; }
-  if grep -q "MIL - Online" <<<"$msg"; then fail "$msg"; fi
+  if grep -qiE "auto ?drafter|MIL - Online" <<<"$msg"; then fail "$msg"; fi
 }
 
 # GitHub's compare page does not hold gitworkshop's commits.

@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
 import api from '../../components/Utils/apiClient';
@@ -55,8 +55,22 @@ const reschedule = {
   created_at: '2026-10-20T00:00:00Z',
 };
 
+const slot = (id: number, start: Date, minutes = 50) => ({
+  id,
+  client_id: null,
+  start_time: start.toISOString(),
+  end_time: new Date(start.getTime() + minutes * 60_000).toISOString(),
+  status: 'booked',
+  reason: null,
+});
+
+function LocationProbe() {
+  return <div data-testid="location">{useLocation().pathname}</div>;
+}
+
 function mount({
   bookings = [passedBooking, laterBooking],
+  slots = [] as Record<string, unknown>[],
   reschedules = [reschedule],
   userCount = 0,
   names = { 'hex-npub1clienta': 'Client Ana', 'hex-npub1clientb': 'Client Ben', 'hex-npub1clientc': 'Client Cam' } as Record<string, string>,
@@ -67,14 +81,14 @@ function mount({
   mockedGet.mockImplementation((url: string) => {
     if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: bookings });
     if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: reschedules });
-    if (url === '/db_api/lawyer_unavailable_slots') return Promise.resolve({ data: [] });
+    if (url === '/db_api/lawyer_unavailable_slots') return Promise.resolve({ data: slots });
     if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
     if (url === '/db_api/user_room') {
       return Promise.resolve({ data: { room_id: 1, room_name: 'npub1lawyer', active: true, user_count: userCount } });
     }
     return Promise.resolve({ data: [] });
   });
-  return render(<MemoryRouter><AdminMain /></MemoryRouter>);
+  return render(<MemoryRouter><AdminMain /><LocationProbe /></MemoryRouter>);
 }
 
 describe('AdminMain decision inbox', () => {
@@ -96,6 +110,14 @@ describe('AdminMain decision inbox', () => {
 
     expect(await screen.findByText('A client is in Room 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Join session' })).toBeInTheDocument();
+  });
+
+  it('draws a reschedule as its current slot and its requested slot', async () => {
+    mount();
+
+    await screen.findByText('Client Ben');
+    // The slot cards sit in the wide-screen column, which jsdom treats as hidden.
+    expect(await screen.findByRole('group', { name: /From Fri, Jan 11.*to Sat, Jan 12/, hidden: true })).toBeInTheDocument();
   });
 
   it('says the proof-check sentence once, not on every booking', async () => {
@@ -164,5 +186,136 @@ describe('AdminMain decision inbox', () => {
     mount({ bookings: [], reschedules: [] });
 
     expect(await screen.findByText("You're all caught up.")).toBeInTheDocument();
+  });
+});
+
+describe('AdminMain next session', () => {
+  // Wednesday 9 January 2030, 11:11. Pinned so "Tomorrow" and "In 1 day" mean the same on every run.
+  const NOW = new Date(2030, 0, 9, 11, 11);
+  const tomorrow4pm = new Date(2030, 0, 10, 16, 0);
+
+  beforeEach(() => {
+    mockedGet.mockReset();
+    mockedMany.mockReset();
+    jest.useFakeTimers({ advanceTimers: true, now: NOW });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const empty = { bookings: [], reschedules: [] };
+
+  it('spotlights the next session when nothing is left today', async () => {
+    mount({ ...empty, slots: [slot(41, tomorrow4pm)] });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText('Next session')).toBeInTheDocument();
+    expect(within(card).getByText('Tomorrow')).toBeInTheDocument();
+    expect(within(card).getByText('In 1 day')).toBeInTheDocument();
+    expect(within(card).getByText(/^4:00\sPM\s–\s4:50\sPM$/)).toBeInTheDocument();
+    expect(within(card).getAllByText(/Client consultation/)).toHaveLength(1);
+    expect(screen.getByText('No sessions today')).toBeInTheDocument();
+  });
+
+  it('opens the booking when Open booking is pressed', async () => {
+    mount({ ...empty, slots: [slot(41, tomorrow4pm)] });
+
+    const card = await screen.findByTestId('next-session-card');
+    await userEvent.setup({ advanceTimers: jest.advanceTimersByTime }).click(
+      within(card).getByRole('button', { name: 'Open booking', hidden: true }),
+    );
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/bookings/41');
+  });
+
+  it("spotlights a session later today over tomorrow's", async () => {
+    mount({ ...empty, slots: [slot(42, new Date(2030, 0, 9, 15, 0)), slot(43, tomorrow4pm)] });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText('Today')).toBeInTheDocument();
+    expect(within(card).getByText('In 3 h 49 min')).toBeInTheDocument();
+    expect(within(card).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Next: 3:00\sPM$/)).toBeInTheDocument();
+    expect(screen.queryByText('No sessions today')).not.toBeInTheDocument();
+    expect(screen.getByText('Coming up')).toBeInTheDocument();
+    expect(screen.getByText('Tomorrow')).toBeInTheDocument();
+  });
+
+  it('lists the rest of today under Also today, with ended sessions marked', async () => {
+    mount({
+      ...empty,
+      slots: [
+        slot(45, new Date(2030, 0, 9, 9, 0)),
+        slot(42, new Date(2030, 0, 9, 15, 0)),
+        slot(46, new Date(2030, 0, 9, 17, 30)),
+      ],
+    });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    expect(within(card).queryByText('Ended')).not.toBeInTheDocument();
+    expect(screen.getByText('Also today')).toBeInTheDocument();
+
+    const evening = screen.getByText(/^5:30\sPM\s–\s6:20\sPM$/);
+    const morning = screen.getByText(/^9:00\sAM\s–\s9:50\sAM$/);
+    expect(evening.compareDocumentPosition(morning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('Ended')).toHaveLength(1);
+    expect(morning.closest('[data-testid="today-row"]')).toHaveTextContent('Ended');
+  });
+
+  it('keeps an in-progress session in the card until it ends', async () => {
+    mount({ ...empty, slots: [slot(41, new Date(2030, 0, 9, 11, 0)), slot(42, new Date(2030, 0, 9, 15, 0))] });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(within(card).getByText('In progress')).toBeInTheDocument();
+    expect(within(card).getByText(/^11:00\sAM\s–\s11:50\sAM$/)).toBeInTheDocument();
+    await userEvent.setup({ advanceTimers: jest.advanceTimersByTime }).click(
+      within(card).getByRole('button', { name: 'Open booking', hidden: true }),
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/bookings/41');
+
+    await act(async () => {
+      jest.advanceTimersByTime(40 * 60_000);
+    });
+
+    const after = await screen.findByTestId('next-session-card');
+    expect(within(after).getByText(/^3:00\sPM\s–\s3:50\sPM$/)).toBeInTheDocument();
+    const earlier = screen.getByText(/^11:00\sAM\s–\s11:50\sAM$/);
+    expect(earlier.closest('[data-testid="today-row"]')).toHaveTextContent('Ended');
+  });
+
+  it('lists the rest under Coming up, and no Coming up heading when only one is booked', async () => {
+    const { unmount } = mount({ ...empty, slots: [slot(41, tomorrow4pm), slot(44, new Date(2030, 0, 11, 10, 0))] });
+
+    const card = await screen.findByTestId('next-session-card');
+    expect(screen.getByText('Coming up')).toBeInTheDocument();
+    expect(screen.getByText(/^Fri,?\sJan\s11$/)).toBeInTheDocument();
+    expect(within(card).queryByText(/Jan\s11/)).not.toBeInTheDocument();
+    unmount();
+
+    mockedGet.mockReset();
+    mount({ ...empty, slots: [slot(41, tomorrow4pm)] });
+    await screen.findByTestId('next-session-card');
+    expect(screen.queryByText('Coming up')).not.toBeInTheDocument();
+  });
+
+  it('counts upcoming sessions on the phone Schedule tab', async () => {
+    mount({ ...empty, slots: [slot(41, tomorrow4pm)] });
+
+    expect(await screen.findByRole('button', { name: /^Schedule · 1$/ })).toBeInTheDocument();
+  });
+
+  it('says when the next session is in the summary card', async () => {
+    mount({ ...empty, slots: [slot(41, tomorrow4pm)] });
+
+    expect(await screen.findByText(/^Next: Tomorrow, 4:00\sPM$/)).toBeInTheDocument();
+  });
+
+  it('shows the old empty lines when nothing is booked at all', async () => {
+    mount(empty);
+
+    expect(await screen.findByText('No sessions today.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing booked yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('next-session-card')).not.toBeInTheDocument();
   });
 });

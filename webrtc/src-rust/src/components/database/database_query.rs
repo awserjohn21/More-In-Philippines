@@ -990,15 +990,23 @@ pub async fn add_booked_slot(
     // the paywall's watcher: ownership alone would let a client book with a request they
     // never paid. It books as 'onchain_static', confirmed only once the payment is; the
     // watcher confirms a booking made while the payment was merely seen when it confirms.
-    // BTCPay rows (watch_status NULL) keep the ownership-only contract they always had.
+    // An XBTPay row (watch_status NULL) must likewise have been seen by XBTPay, which the
+    // paywall records as a txid or paid; linking it is how a cancelled booking finds its refund.
     let mut onchain_tier: Option<String> = None;
     let mut onchain_confirmed = false;
     if let Some(onchain_payment_id) = slot.onchain_payment_id {
-        let (payment_lawyer_id, payment_client_id, watch_status) = sqlx::query_as::<
+        let (payment_lawyer_id, payment_client_id, watch_status, txid, paid) = sqlx::query_as::<
             _,
-            (i32, Option<i64>, Option<String>),
+            (
+                i32,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<bool>,
+            ),
         >(
-            "SELECT lawyer_id, client_id, watch_status FROM btcpay_onchain_payments WHERE id = $1",
+            "SELECT lawyer_id, client_id, watch_status, txid, paid
+             FROM btcpay_onchain_payments WHERE id = $1",
         )
         .bind(onchain_payment_id)
         .fetch_optional(pool.get_ref())
@@ -1030,6 +1038,10 @@ pub async fn add_booked_slot(
                 }
             }
             onchain_tier = Some("onchain_static".to_string());
+        } else if !unwatched_payment_seen(paid.unwrap_or(false), txid.as_deref()) {
+            return Err(ApiError::BadRequest(
+                "On-chain payment has not been received yet".into(),
+            ));
         }
     }
     let payment_tier = payment_tier.or(onchain_tier);
@@ -1274,6 +1286,12 @@ pub async fn add_booked_slot(
     }
 }
 
+/// Whether XBTPay has seen a payment the paywall tracks without a watcher. The paywall writes
+/// `txid` and `paid` only from XBTPay's own answer, never from the client.
+fn unwatched_payment_seen(paid: bool, txid: Option<&str>) -> bool {
+    paid || txid.is_some()
+}
+
 /// Records how a booking was paid, in `slot_payments`. A booking with none of the five (a pro bono
 /// booking) gets no row. Called inside the booking's own transaction, so the unique indexes on
 /// `invoice_id` / `onchain_payment_id` -- the replay guard that stops one payment funding two
@@ -1417,7 +1435,16 @@ async fn list_client_bookings(
                        'id', rf.id,
                        'status', rf.status,
                        'amount_sats', rf.amount_sats,
-                       'original_rail', rf.original_rail
+                       'original_rail', rf.original_rail,
+                       'refund_destination', rf.refund_destination,
+                       'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
+                       'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
                     LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
@@ -1488,7 +1515,16 @@ async fn page_client_history(
                        'id', rf.id,
                        'status', rf.status,
                        'amount_sats', rf.amount_sats,
-                       'original_rail', rf.original_rail
+                       'original_rail', rf.original_rail,
+                       'refund_destination', rf.refund_destination,
+                       'settled_at', rf.settled_at,
+                       'destination_given_at', rf.destination_given_at,
+                       'marked_paid_at', rf.marked_paid_at,
+                       'refund_txid', rf.refund_txid,
+                       'refund_received_sats', rf.refund_received_sats,
+                       'refund_confirmations', rf.refund_confirmations,
+                       'refund_confirmations_required', rf.refund_confirmations_required,
+                       'relayed', rf.source_onchain_payment_id IS NOT NULL
                    ) FROM public.refund_requests rf
                     WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
                     LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
@@ -1769,12 +1805,15 @@ pub async fn get_booking_by_id(
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
+    // The client's key and matter ride along so the detail page can name the client and link to
+    // their file, as the list endpoint above does.
     let slot = sqlx::query_as!(
-        LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
+        LawyerTimeSlotWithClientNpub,
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id
          FROM public.lawyer_time_slots s
          LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
-         WHERE id = $1 AND lawyer_id = $2"#,
+         LEFT JOIN public.users u ON u.id = s.client_id
+         WHERE s.id = $1 AND s.lawyer_id = $2"#,
         id,
         lawyer_id
     )
@@ -2644,5 +2683,26 @@ mod lawyer_page_tests {
             page(&[("exclude", "npub1me")]).exclude.as_deref(),
             Some("npub1me")
         );
+    }
+}
+
+#[cfg(test)]
+mod unwatched_payment_tests {
+    use super::unwatched_payment_seen;
+
+    #[test]
+    fn xbtpay_payment_with_txid_counts_as_seen() {
+        assert!(unwatched_payment_seen(false, Some("73aff035e57eca3e")));
+    }
+
+    // A Lightning payment is settled at once; paid alone must book even if no txid was stored.
+    #[test]
+    fn xbtpay_paid_payment_counts_as_seen() {
+        assert!(unwatched_payment_seen(true, None));
+    }
+
+    #[test]
+    fn xbtpay_payment_without_txid_or_paid_is_not_seen() {
+        assert!(!unwatched_payment_seen(false, None));
     }
 }

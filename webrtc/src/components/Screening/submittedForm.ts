@@ -98,8 +98,32 @@ function fieldFor(label: string, value: unknown, depth: number): FormField {
 export function toFormFields(data: unknown, depth = 0): FormField[] {
   if (!isPlainObject(data)) return [];
   return Object.entries(data).map(([key, value]) =>
-    fieldFor(humanizeFieldName(key), value, depth),
+    key === "grounds" && isGroundsGroup(value)
+      ? groundsField(value)
+      : fieldFor(humanizeFieldName(key), value, depth),
   );
+}
+
+function isGroundsGroup(value: unknown): value is Record<string, boolean> {
+  return isPlainObject(value) && Object.values(value).every((v) => typeof v === "boolean");
+}
+
+/**
+ * The §3 grounds, the one place this reader knows a field by name: a bare "No" beside "No real
+ * property over PHP 300000" read as owning property. Claimed first, so the lawyer reads the case
+ * being made before what was left unticked.
+ */
+function groundsField(grounds: Record<string, boolean>): FormField {
+  const rows = Object.entries(grounds).map(([key, claimed]) => ({
+    kind: "value" as const,
+    label: humanizeFieldName(key),
+    value: claimed ? "Claimed" : "Not claimed",
+  }));
+  return {
+    kind: "group",
+    label: "Grounds",
+    fields: [...rows.filter((r) => r.value === "Claimed"), ...rows.filter((r) => r.value !== "Claimed")],
+  };
 }
 
 /**

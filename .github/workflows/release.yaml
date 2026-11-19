@@ -1,7 +1,7 @@
 name: Release
 
 # Cuts a versioned release of MoreInLaw - Online, following MoreInLaw - Offline's convention: tag vX.Y.Z
-# (Semantic Versioning, https://semver.org), release title "MIL - Online X.Y.Z (alpha)", and a
+# (Semantic Versioning, https://semver.org), release title "MoreInLaw X.Y.Z (alpha)", and a
 # version without a pre-release part becomes the repo's "latest" release, so anything can ask
 # GitHub for the latest MoreInLaw - Online and get it.
 #
@@ -26,7 +26,7 @@ on:
         description: "Version without the v, e.g. 0.9.0 or 1.0.0-rc.1"
         required: true
       stage:
-        description: "Shown in the release title, e.g. MIL - Online 0.9.0 (alpha)"
+        description: "Shown in the release title, e.g. MoreInLaw 0.9.0 (alpha)"
         type: choice
         options: [alpha, beta, release candidate, stable]
         default: alpha
@@ -132,7 +132,7 @@ jobs:
           script: |
             const { VERSION: version, TAG: tag, SHA: sha, STAGE: stage } = process.env;
             const prerelease = version.includes('-');
-            const name = stage === 'stable' ? `MIL - Online ${version}` : `MIL - Online ${version} (${stage})`;
+            const name = stage === 'stable' ? `MoreInLaw ${version}` : `MoreInLaw ${version} (${stage})`;
             const body = require('fs').readFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, 'utf8');
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,

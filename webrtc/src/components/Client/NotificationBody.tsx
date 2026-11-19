@@ -1,5 +1,7 @@
 import { Box, Typography } from '@mui/material';
 import { NotificationItem, parseNotificationBody } from '../Utils/notificationsApi';
+import { READY_WINDOW_MS } from './consultationCardTime';
+import { reminderWhen } from './notificationPresentation';
 import { useLawyerDisplayName } from './useLawyerDisplayName';
 import ProBonoNotificationBody from './ProBonoNotificationBody';
 
@@ -165,6 +167,11 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Caption>
       );
 
+    case 'refund_requested': {
+      const amount = typeof parsed.amount_sats === 'number' ? ` of ${parsed.amount_sats.toLocaleString('en-US')} sats` : '';
+      return <Caption>{`${clientName ?? 'A client'} asked for their refund${amount}.`}</Caption>;
+    }
+
     case 'booking_created':
       return (
         <Caption>
@@ -174,12 +181,18 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Caption>
       );
 
-    case 'booking_reminder': {
-      const at = parsed.start_time ? new Date(parsed.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+    case 'booking_reminder':
+    case 'booking_reminder_soon': {
+      const start = parsed.start_time ? new Date(parsed.start_time) : null;
       const who = clientName ?? (lawyerName ? `Atty. ${lawyerName}` : null);
+      if (!start || Number.isNaN(start.getTime())) {
+        return <Caption>{`Your consultation${who ? ` with ${who}` : ''} starts soon.`}</Caption>;
+      }
+      const opens = new Date(start.getTime() - READY_WINDOW_MS).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const when = reminderWhen(start);
       return (
         <Caption>
-          {`Your consultation${who ? ` with ${who}` : ''} starts${at ? ` at ${at}` : ' within the hour'}.`}
+          {`${who ? `With ${who}, ${when}` : `${when[0].toUpperCase()}${when.slice(1)}`}. The room opens at ${opens}.`}
         </Caption>
       );
     }
@@ -210,6 +223,31 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
               {parsed.amount_sats.toLocaleString()} sats
             </Typography>
           ) : null}
+        </Box>
+      );
+
+    case 'refund_marked_paid':
+      return (
+        <Caption>
+          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid. Waiting to see it on the network.`}
+        </Caption>
+      );
+
+    case 'refund_seen':
+      return (
+        <Caption>
+          {`${lawyerName ? `Atty. ${lawyerName}'s` : 'Your'} refund payment has been seen on the network. It is confirming.`}
+        </Caption>
+      );
+
+    case 'refund_confirmed':
+      return (
+        <Box>
+          <Caption>
+            {typeof parsed.amount_sats === 'number'
+              ? `Your refund of ${parsed.amount_sats.toLocaleString('en-US')} sats has confirmed.`
+              : 'Your refund has confirmed.'}
+          </Caption>
         </Box>
       );
 

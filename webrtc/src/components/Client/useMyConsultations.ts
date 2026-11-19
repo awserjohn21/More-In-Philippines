@@ -1,6 +1,6 @@
 // Loads the client's consultations and works out each one's status and the lawyer's name for My
-// Consultations and the Dashboard. Upcoming and unconfirmed ones refresh every 30 seconds; past and
-// cancelled ones load 20 at a time behind "Load more", with the totals for the tiles.
+// Consultations and the Dashboard. Upcoming and unconfirmed ones update as soon as the lawyer acts;
+// past and cancelled ones load 20 at a time behind "Load more", with the totals for the tiles.
 //
 // This runs when a client opens the Dashboard or My Consultations. It goes wrong as: the message
 // "Could not load your consultations. Please refresh to try again.", a lawyer shown by a short key
@@ -14,6 +14,8 @@ import api from '../Utils/apiClient';
 import { fetchMetadataMany } from '../Utils/NostrUtilsGlobal';
 import { shortNpub } from '../Utils/npubDisplay';
 import type { Consultation } from './Home';
+import { READY_WINDOW_MS } from './consultationCardTime';
+import { useBookingRevision } from '../Utils/realtime/useLiveRevision';
 
 /** Real shape of a row from GET /db_api/my_client_bookings — mirrors the backend's
  *  ClientBookingWithLawyerNpub (structs/database.rs), no camelCase rename applied there. */
@@ -27,7 +29,21 @@ interface ClientBooking {
   reason: string | null;
   attorney_confirmed: boolean;
   pending_reschedule: { id: number; requested_start_time: string; requested_end_time: string } | null;
-  pending_refund: { id: number; status: string; amount_sats: number; original_rail: string } | null;
+  pending_refund: {
+    id: number;
+    status: string;
+    amount_sats: number;
+    original_rail: string;
+    refund_destination: string | null;
+    settled_at: string | null;
+    // The chain-watch fields are absent from a server older than migration 136.
+    marked_paid_at?: string | null;
+    refund_txid?: string | null;
+    refund_received_sats?: number | null;
+    refund_confirmations?: number;
+    refund_confirmations_required?: number | null;
+    relayed: boolean;
+  } | null;
 }
 
 export type HistoryKind = 'completed' | 'cancelled';
@@ -38,13 +54,13 @@ interface HistoryPage { items: ClientBooking[]; next_cursor: HistoryCursor | nul
 export interface ConsultationTotals { completed: number; completedMinutes: number; cancelled: number }
 
 const BOOKINGS_URL = '/db_api/my_client_bookings';
-const POLL_MS = 30_000;
+/** Local only: moves "Upcoming" to "Ready to join" on time without asking the server. */
+const CLOCK_TICK_MS = 30_000;
 const HISTORY_PAGE = 20;
 
 /** "Ready to join" means the session has started (or starts within a few minutes)
  *  and hasn't ended — not simply "some day in the future." Everything else before
  *  the window is 'upcoming', everything after end_time is 'completed'. */
-const READY_WINDOW_MS = 5 * 60 * 1000;
 
 function classifyStatus(start: Date, end: Date, now: Date): Consultation['status'] {
   if (now.getTime() >= start.getTime() - READY_WINDOW_MS && now < end) return 'ready';
@@ -103,6 +119,15 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
           status: b.pending_refund.status,
           amountSats: b.pending_refund.amount_sats,
           originalRail: b.pending_refund.original_rail,
+          refundDestination: b.pending_refund.refund_destination ?? null,
+          settledAt: b.pending_refund.settled_at ?? null,
+          markedPaidAt: b.pending_refund.marked_paid_at ?? null,
+          refundTxid: b.pending_refund.refund_txid ?? null,
+          receivedSats: b.pending_refund.refund_received_sats ?? null,
+          confirmations: b.pending_refund.refund_confirmations ?? 0,
+          confirmationsRequired: b.pending_refund.refund_confirmations_required ?? null,
+          // A server without the hand-paid flow omits it; those refunds are the old rail.
+          relayed: b.pending_refund.relayed === true,
         }
       : undefined,
   };
@@ -112,8 +137,9 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
  * The authenticated client's consultations across every lawyer, shared by the Dashboard's
  * upcoming strip and the full Consultations page so both read one source.
  *
- * Only the active list (upcoming, in progress, or still awaiting the lawyer) is refreshed every
- * 30 seconds. With `history`, past and cancelled consultations load once, a page at a time, plus
+ * Only the active list (upcoming, in progress, or still awaiting the lawyer) is refetched, when the
+ * server announces a booking change. With `history`, past and cancelled consultations load once,
+ * a page at a time, plus
  * the server's totals, since a paged list can no longer be counted here. Lawyer names come from
  * the shared profile cache and each lawyer is looked up once per visit, not on every refresh.
  */
@@ -208,9 +234,19 @@ export function useMyConsultations({ history = false }: { history?: boolean } = 
     Promise.all([fetchActive(), loadHistory()]).finally(() => {
       if (alive.current) setLoading(false);
     });
-    const interval = setInterval(() => { void fetchActive(); }, POLL_MS);
-    return () => { alive.current = false; clearInterval(interval); };
+    return () => { alive.current = false; };
   }, [fetchActive, loadHistory]);
+
+  const bookingRevision = useBookingRevision();
+  useEffect(() => {
+    if (bookingRevision > 0) void fetchActive();
+  }, [bookingRevision, fetchActive]);
+
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = setInterval(() => setNow(new Date()), CLOCK_TICK_MS);
+    return () => clearInterval(tick);
+  }, []);
 
   const loadMore = useCallback(async (kind: HistoryKind) => {
     const cursor = cursors[kind];
@@ -238,13 +274,12 @@ export function useMyConsultations({ history = false }: { history?: boolean } = 
   }, [fetchActive, loadHistory]);
 
   const named = useCallback((rows: ClientBooking[]) => {
-    const now = new Date();
     return rows.map((b) => {
       const c = toConsultation(b, now);
       const name = b.lawyer_npub ? names[b.lawyer_npub] : undefined;
       return name ? { ...c, lawyerName: name } : c;
     });
-  }, [names]);
+  }, [names, now]);
 
   const consultations = useMemo(() => named(active), [named, active]);
   const completed = useMemo(() => named(past.completed), [named, past.completed]);

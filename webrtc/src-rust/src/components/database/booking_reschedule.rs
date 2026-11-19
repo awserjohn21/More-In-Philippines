@@ -3,8 +3,10 @@
 //!
 //! This runs when a client asks to reschedule or cancel, and when a lawyer opens the home dashboard
 //! where reschedule requests wait. It goes wrong as: a reschedule request the lawyer never sees, a
-//! request that stays after being answered, a booking whose time did not change after the lawyer
-//! accepted, or "not found" for a booking the client does own.
+//! request that stays after being answered or after the client cancelled the booking, a booking
+//! whose time did not change after the lawyer accepted, "not found" for a booking the client
+//! does own, or a cancel refused (or allowed) on the wrong side of the 36-hour cutoff for a
+//! confirmed booking.
 //!
 //! Client-initiated booking reschedule requests and client-initiated cancellation.
 //!
@@ -80,13 +82,33 @@ async fn slot_conflicts(
     Ok(calendar_conflict)
 }
 
-/// The dedupe index allows one reminder per booking, so a moved booking must lose its old one
-/// to be reminded again at the new time.
+/// The dedupe index allows one reminder of each kind per booking, so a moved booking must lose
+/// its old ones to be reminded again at the new time.
 async fn clear_reminders(conn: &mut sqlx::PgConnection, slot_id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM public.notifications WHERE notif_type = 'booking_reminder' AND reference_id = $1")
+    sqlx::query("DELETE FROM public.notifications WHERE notif_type IN ('booking_reminder', 'booking_reminder_soon') AND reference_id = $1")
         .bind(slot_id)
         .execute(&mut *conn)
         .await?;
+    Ok(())
+}
+
+/// Marks the lawyer's "reschedule requested" alert read once the request it announces is gone.
+/// Read, not deleted: the bell lists unread rows only, and `create_notification` re-arms the
+/// same row if the client files another request on this booking.
+async fn retire_reschedule_alert(
+    conn: &mut sqlx::PgConnection,
+    lawyer_id: i64,
+    slot_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE public.notifications SET read_at = now()
+         WHERE recipient_user_id = $1 AND notif_type = 'reschedule_requested'
+           AND reference_id = $2 AND read_at IS NULL",
+    )
+    .bind(lawyer_id as i32)
+    .bind(slot_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -215,29 +237,42 @@ pub async fn withdraw_reschedule(
     let client_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin withdraw_reschedule tx");
+        ApiError::Db(e)
+    })?;
+
     let updated = sqlx::query!(
         "UPDATE public.booking_reschedule_requests r
          SET status = 'withdrawn', decided_at = now(), updated_at = now()
          FROM public.lawyer_time_slots s
          WHERE r.slot_id = s.id AND r.slot_id = $1 AND r.status = 'pending'
            AND s.client_id = $2
-         RETURNING r.id",
+         RETURNING r.id, s.lawyer_id",
         id,
         client_id
     )
-    .fetch_optional(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to withdraw reschedule request");
         ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("No pending reschedule request found".into()))?;
+
+    retire_reschedule_alert(&mut tx, updated.lawyer_id, id)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to retire reschedule alert on withdraw");
+            ApiError::Db(e)
+        })?;
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "withdraw_reschedule commit failed");
+        ApiError::Db(e)
     })?;
 
-    match updated {
-        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "withdrawn" }))),
-        None => Err(ApiError::NotFound(
-            "No pending reschedule request found".into(),
-        )),
-    }
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "withdrawn" })))
 }
 
 /// Lists the reschedule requests waiting on this lawyer, oldest first. A request whose new time has
@@ -264,7 +299,8 @@ pub async fn list_reschedule_requests(
            FROM public.booking_reschedule_requests r
            JOIN public.lawyer_time_slots s ON s.id = r.slot_id
            LEFT JOIN public.users u ON u.id = s.client_id
-           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND r.requested_start_time > now()
+           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND s.status = 'booked'
+             AND r.requested_start_time > now()
            ORDER BY r.created_at ASC"#,
         lawyer_id
     )
@@ -318,7 +354,8 @@ pub async fn accept_reschedule(
         "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id
          FROM public.booking_reschedule_requests r
          JOIN public.lawyer_time_slots s ON s.id = r.slot_id
-         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND r.requested_start_time > now()
+         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND s.status = 'booked'
+           AND r.requested_start_time > now()
          FOR UPDATE OF r",
         id,
         lawyer_id
@@ -455,6 +492,7 @@ pub async fn decline_reschedule(
          SET status = 'declined', decided_at = now(), updated_at = now()
          FROM public.lawyer_time_slots s
          WHERE r.slot_id = s.id AND r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending'
+           AND s.status = 'booked'
          RETURNING r.slot_id, s.client_id",
         id,
         lawyer_id
@@ -493,7 +531,8 @@ pub async fn decline_reschedule(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "declined" })))
 }
 
-/// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright.
+/// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright, refused
+/// with 409 `CANCEL_WINDOW_CLOSED` once a confirmed booking is 36 hours or less from its start.
 /// Distinct from `decline_booking`, which is lawyer-scoped and checked against `lawyer_id`;
 /// this is checked against `client_id` so a client cannot cancel someone else's booking. If
 /// the booking was paid on an automatically-refundable rail, opens a `refund_requests` row
@@ -512,6 +551,29 @@ pub async fn cancel_booking_as_client(
         ApiError::Db(e)
     })?;
 
+    // Locked so a reschedule accepted at the same moment cannot move the start past the check.
+    let (start_time, attorney_confirmed): (chrono::DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT start_time, attorney_confirmed FROM public.lawyer_time_slots
+         WHERE id = $1 AND client_id = $2 AND status = 'booked'
+         FOR UPDATE",
+    )
+    .bind(id)
+    .bind(client_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to read booking for client cancel");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Booking not found".into()))?;
+
+    if client_cancel_closed(start_time, attorney_confirmed, Utc::now()) {
+        return Err(ApiError::ConflictWithCode(
+            "Cancelling closes 36 hours before the consultation.".into(),
+            "CANCEL_WINDOW_CLOSED",
+        ));
+    }
+
     let updated = sqlx::query!(
         "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
          WHERE id = $1 AND client_id = $2 AND status = 'booked'
@@ -526,6 +588,28 @@ pub async fn cancel_booking_as_client(
         ApiError::Db(e)
     })?
     .ok_or_else(|| ApiError::NotFound("Booking not found".into()))?;
+
+    // A request left pending on a cancelled booking kept showing Accept/Decline to the lawyer,
+    // and Accept would move the cancelled booking's time.
+    sqlx::query(
+        "UPDATE public.booking_reschedule_requests
+            SET status = 'withdrawn', decided_at = now(), updated_at = now()
+          WHERE slot_id = $1 AND status = 'pending'",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to withdraw pending reschedule request on cancel");
+        ApiError::Db(e)
+    })?;
+
+    retire_reschedule_alert(&mut tx, updated.lawyer_id, id)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to retire reschedule alert on cancel");
+            ApiError::Db(e)
+        })?;
 
     let refund_id = refunds::open_refund_for_slot(&mut tx, id, "client")
         .await
@@ -594,14 +678,17 @@ pub async fn list_owed_refunds(
 
     let rows = sqlx::query_as!(
         OwedRefund,
-        r#"SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status,
+        r#"SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status, rr.original_rail,
                   rr.destination_lnaddr, rr.verification_method, rr.refund_bolt11,
+                  rr.refund_destination,
+                  (rr.source_onchain_payment_id IS NOT NULL) AS "relayed!",
                   s.start_time AS "start_time?"
            FROM public.refund_requests rr
            JOIN public.users c ON c.id = rr.client_id
            LEFT JOIN public.lawyer_time_slots s ON s.id = rr.slot_id
            WHERE rr.lawyer_id = $1 AND c.npub = $2
-             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment')
+             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',
+                               'needs_client_destination', 'awaiting_original_confirmation')
            ORDER BY s.start_time DESC NULLS LAST, rr.id DESC"#,
         lawyer_id,
         client_npub.into_inner()
@@ -779,4 +866,79 @@ pub async fn lawyer_reschedule(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "rescheduled" })))
+}
+
+/// Clients may cancel a confirmed booking only until this long before it starts. Hours, not
+/// calendar days: a day boundary needs a timezone, and the server's UTC day turns at 8 AM in the
+/// Philippines, so a day rule would lock bookings on the wrong day. `consultationCardTime.ts` mirrors it.
+const CLIENT_CANCEL_CUTOFF: chrono::Duration = chrono::Duration::hours(36);
+
+/// Whether a client may no longer cancel: the lawyer confirmed and the start is 36 h away or less.
+fn client_cancel_closed(
+    start: chrono::DateTime<Utc>,
+    attorney_confirmed: bool,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    attorney_confirmed && now >= start - CLIENT_CANCEL_CUTOFF
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 13, 0, 30, 0).unwrap()
+    }
+
+    #[test]
+    fn open_36h_and_a_second_before() {
+        let start = now() + Duration::hours(36) + Duration::seconds(1);
+        assert!(!client_cancel_closed(start, true, now()));
+    }
+
+    #[test]
+    fn closed_at_exactly_36h() {
+        assert!(client_cancel_closed(
+            now() + Duration::hours(36),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn closed_tomorrow_early() {
+        assert!(client_cancel_closed(
+            now() + Duration::hours(18) + Duration::minutes(20),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn open_tomorrow_late_night_39h_away() {
+        assert!(!client_cancel_closed(
+            now() + Duration::hours(39),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn closed_after_start() {
+        assert!(client_cancel_closed(
+            now() - Duration::minutes(5),
+            true,
+            now()
+        ));
+    }
+
+    #[test]
+    fn unconfirmed_open_an_hour_before() {
+        assert!(!client_cancel_closed(
+            now() + Duration::hours(1),
+            false,
+            now()
+        ));
+    }
 }

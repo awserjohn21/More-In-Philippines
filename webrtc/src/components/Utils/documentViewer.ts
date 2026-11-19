@@ -10,7 +10,7 @@ import { downloadBlob } from "./downloadFile";
  * URL out of the browser chrome entirely — it's scoped to this tab/session
  * and dies when revoked or the page unloads.
  */
-async function fetchDocumentBlob(fileKey: string): Promise<Blob | undefined> {
+export async function fetchDocumentBlob(fileKey: string): Promise<Blob | undefined> {
   let url: string | undefined;
 
   if (/^https?:\/\//i.test(fileKey)) {
@@ -38,11 +38,15 @@ const EXTENSIONS: Record<string, string> = {
   "image/webp": "webp",
 };
 
+export function fileNameFor(blob: Blob, baseName: string): string {
+  const ext = EXTENSIONS[blob.type];
+  return ext ? `${baseName}.${ext}` : baseName;
+}
+
 /** Saves a stored file to disk. Returns false when the key resolves to nothing. */
 export async function downloadStoredDocument(fileKey: string, baseName: string): Promise<boolean> {
   const blob = await fetchDocumentBlob(fileKey);
   if (!blob) return false;
-  const ext = EXTENSIONS[blob.type];
-  downloadBlob(blob, ext ? `${baseName}.${ext}` : baseName);
+  downloadBlob(blob, fileNameFor(blob, baseName));
   return true;
 }

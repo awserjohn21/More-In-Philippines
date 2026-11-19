@@ -1,4 +1,9 @@
-// src/services/onchain_watcher.rs
+//! Moves a client's Bitcoin payment from waiting to detected to confirmed, and keeps their slot.
+//! When it stops, the payment screen stays on waiting and the lawyer's booking never confirms.
+//! A booking cancelled while its payment was only detected keeps a refund waiting here: it goes
+//! ahead once the payment confirms and is dropped if the payment request expires unpaid. It also
+//! follows a lawyer's on-chain refund to the client's address until it confirms.
+//! This runs when the user pays a lawyer's Bitcoin address and keeps the payment screen open.
 //
 // Confirms on-chain payments to lawyers' static addresses. Every few seconds it reads the open
 // requests (watch_status 'awaiting' or 'seen') from btcpay_onchain_payments, asks the private
@@ -13,6 +18,7 @@
 // pure `plan` function, so it can be tested without a database or an Electrum server.
 
 use crate::services::electrum::{self, ChainSnapshot, ElectrumSettings};
+use crate::services::refund_watcher;
 use electrum_client::bitcoin::{Network, ScriptBuf, Transaction, Txid};
 use serde_json::json;
 use sqlx::{Pool, Postgres, Row};
@@ -114,8 +120,8 @@ pub async fn create_request(
         let inserted = sqlx::query_scalar::<_, i32>(
             "INSERT INTO btcpay_onchain_payments
                 (lawyer_id, client_id, address, expected_amount_sats, created_height, slot_id,
-                 watch_status, paid, forwarded, created_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'awaiting', FALSE, TRUE, CURRENT_TIMESTAMP, $7)
+                 watch_status, paid, forwarded, created_at, expires_at, paid_via)
+             VALUES ($1, $2, $3, $4, $5, $6, 'awaiting', FALSE, TRUE, CURRENT_TIMESTAMP, $7, 'onchain')
              RETURNING id",
         )
         .bind(req.lawyer_id)
@@ -289,18 +295,36 @@ async fn run_once(db: &Pool<Postgres>, settings: &OnchainSettings) -> Result<(),
     expire_stale(db).await?;
     confirm_bookings(db).await?;
 
+    // Refund trouble is logged and skipped: it must never stop booking payments confirming.
+    if let Err(e) = refund_watcher::settle_unwatchable(db, settings.network()).await {
+        eprintln!("[onchain watcher] {e}");
+    }
     let requests = load_open_requests(db, settings.network()).await?;
-    if requests.is_empty() {
+    let refunds = refund_watcher::load_watched(db, settings.network())
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("[onchain watcher] {e}");
+            Vec::new()
+        });
+    let needs_stamp = refund_watcher::needs_stamp(db).await.unwrap_or_else(|e| {
+        eprintln!("[onchain watcher] {e}");
+        false
+    });
+    if requests.is_empty() && refunds.is_empty() && !needs_stamp {
         return Ok(());
     }
 
-    // One history lookup per address, going back to its oldest open request.
+    // One history lookup per address, going back to its oldest open request or refund.
     let mut oldest: HashMap<ScriptBuf, i64> = HashMap::new();
-    for r in &requests {
+    let heights = requests
+        .iter()
+        .map(|r| (&r.script, r.created_height))
+        .chain(refunds.iter().map(|r| (&r.script, r.from_height)));
+    for (script, height) in heights {
         oldest
-            .entry(r.script.clone())
-            .and_modify(|h| *h = (*h).min(r.created_height))
-            .or_insert(r.created_height);
+            .entry(script.clone())
+            .and_modify(|h| *h = (*h).min(height))
+            .or_insert(height);
     }
     let watch: Vec<(ScriptBuf, i64)> = oldest.into_iter().collect();
 
@@ -317,6 +341,16 @@ async fn run_once(db: &Pool<Postgres>, settings: &OnchainSettings) -> Result<(),
             eprintln!("[onchain watcher] could not apply {action:?}: {e}");
         }
     }
+
+    if let Err(e) = refund_watcher::stamp_heights(db, snapshot.tip_height).await {
+        eprintln!("[onchain watcher] {e}");
+    }
+    let required = settings.required_confirmations;
+    for action in refund_watcher::plan_refunds(&refunds, &snapshot, required) {
+        if let Err(e) = refund_watcher::apply(db, &action, required).await {
+            eprintln!("[onchain watcher] could not apply {action:?}: {e}");
+        }
+    }
     Ok(())
 }
 
@@ -329,6 +363,19 @@ async fn expire_stale(db: &Pool<Postgres>) -> Result<(), String> {
     .execute(db)
     .await
     .map_err(|e| format!("could not expire stale requests: {e}"))?;
+    // A booking cancelled while its payment was only seen keeps a refund waiting for that
+    // payment to confirm. Once the request has expired instead, nothing was paid: no refund.
+    // Not done on a revert (seen -> awaiting), since the transaction may yet be mined.
+    sqlx::query(
+        "UPDATE refund_requests
+            SET status = 'cancelled', updated_at = now()
+          WHERE status = 'awaiting_original_confirmation'
+            AND source_onchain_payment_id IN
+                (SELECT id FROM btcpay_onchain_payments WHERE watch_status = 'expired')",
+    )
+    .execute(db)
+    .await
+    .map_err(|e| format!("could not cancel refunds of expired requests: {e}"))?;
     Ok(())
 }
 
@@ -465,6 +512,20 @@ async fn apply(db: &Pool<Postgres>, action: &Action) -> Result<(), sqlx::Error> 
             .await?;
             if let Some(row) = row {
                 notify_confirmed(db, *id, &row).await;
+                // The booking may have been cancelled while this payment was only seen; its
+                // refund waited for the money to actually arrive. It can go ahead now, to the
+                // destination the client may already have given.
+                sqlx::query(
+                    "UPDATE refund_requests
+                        SET status = CASE WHEN refund_destination IS NULL
+                                          THEN 'needs_client_destination' ELSE 'pending' END,
+                            updated_at = now()
+                      WHERE source_onchain_payment_id = $1
+                        AND status = 'awaiting_original_confirmation'",
+                )
+                .bind(id)
+                .execute(db)
+                .await?;
             }
             Ok(())
         }

@@ -1,7 +1,7 @@
 import axios from "axios";
 import api from "../Utils/apiClient";
-import { CreateSubmissionRequest, LawyerOption, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
-import { LegacyApproval } from "./queueRows";
+import { CreateSubmissionRequest, LawyerOption, RetentionPolicy, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
+import { FORM_RETENTION_DAYS, LegacyApproval } from "./queueRows";
 
 interface PresignedUploadResponse {
   upload_url: string;
@@ -40,6 +40,29 @@ export async function listScreeningSubmissions(role: "client" | "lawyer", status
 export async function updateScreeningDecision(submissionId: number, payload: UpdateDecisionRequest): Promise<ScreeningSubmission> {
   const response = await api.post<ScreeningSubmission>(`/screening/submissions/${submissionId}/decision`, payload);
   return response.data;
+}
+
+/** Stamps that the lawyer has saved an approved form's files. Idempotent: a repeat call keeps
+ *  the first save time rather than resetting it. */
+export async function markFormDownloaded(submissionId: number): Promise<void> {
+  await api.post(`/screening/submissions/${submissionId}/downloaded`, {});
+}
+
+/** The real retention window and whether the sweep enforcing it is enabled here, so the expiry
+ *  countdown never hardcodes a number the backend might disagree with or isn't acting on. */
+export async function fetchRetentionPolicy(): Promise<RetentionPolicy> {
+  const response = await api.get<RetentionPolicy>("/screening/submissions/retention");
+  return response.data;
+}
+
+/** `fetchRetentionPolicy`, but a failed call falls back to the 7-day default with the sweep
+ *  assumed on: a transient API error must never silently hide a real deadline. */
+export async function fetchRetentionPolicyOrDefault(): Promise<RetentionPolicy> {
+  try {
+    return await fetchRetentionPolicy();
+  } catch {
+    return { enabled: true, retention_days: FORM_RETENTION_DAYS };
+  }
 }
 
 /** Fetches the list of registered lawyers for use in dropdowns. */

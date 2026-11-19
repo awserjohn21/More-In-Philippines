@@ -1,7 +1,7 @@
 // The lawyer's list of pro bono and indigency requests to approve or deny, with each applicant's
 // form and documents. This runs when the user opens Eligibility Review, or Screening in the app. If a
 // request is missing, a document will not open, or Approve does nothing, look here.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
 import { embedEmptySx, embedFilterSx, embedTitleSx } from "../Routes/embedPatterns";
@@ -24,8 +24,7 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
-import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
+import WarningRoundedIcon from "@mui/icons-material/WarningRounded";
 import {
   DataGrid,
   GridColDef,
@@ -33,15 +32,18 @@ import {
   GridPaginationModel,
   GridRenderCellParams,
 } from "@mui/x-data-grid";
-import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import api, { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import { paywallFetch } from "../Utils/paywallClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
-import { resolveDocumentUrl } from "../Utils/documentViewer";
+import { fetchDocumentBlob, fileNameFor } from "../Utils/documentViewer";
+import DocumentViewerDialog, { type ViewedFile } from "./DocumentViewerDialog";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
 import {
   decideLegacyApproval,
   listLegacyApprovals,
   listScreeningSubmissions,
+  markFormDownloaded,
   updateScreeningDecision,
 } from "./screeningApi";
 import SubmittedFormDialog from "./SubmittedFormDialog";
@@ -51,31 +53,11 @@ import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
 import { savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
-import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
+import { abroadWording, approveConfirmMessage, buildQueue, needsMonthlyCode, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 import { usePageTitle } from "../Chat/unreadTitle";
-import { setChatAllowed } from "../Chat/chatGate";
 
 type QueueFilter = ScreeningStatus | "all";
-
-/** Allow chat / Close chat for one client: a pro bono client only reads until the lawyer allows it. */
-function ChatGateRow({ allowed, busy, onToggle }: { allowed: boolean; busy: boolean; onToggle: () => void }) {
-  return (
-    <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", minHeight: 44 }}>
-      {allowed ? (
-        <ChatOutlinedIcon color="success" sx={{ fontSize: 18 }} />
-      ) : (
-        <LockOutlinedIcon sx={{ fontSize: 18, color: "text.secondary" }} />
-      )}
-      <Typography variant="body2" sx={{ flex: 1 }}>
-        {allowed ? "Client can message you" : "Client can't message you"}
-      </Typography>
-      <Button color="inherit" size="small" disabled={busy} onClick={onToggle} sx={{ whiteSpace: "nowrap", minHeight: 44 }}>
-        {allowed ? "Close chat" : "Allow chat"}
-      </Button>
-    </Stack>
-  );
-}
 
 const STATUS_FILTERS: Array<{ label: string; value: QueueFilter }> = [
   { label: "Pending", value: "pending" },
@@ -113,6 +95,18 @@ function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): str
     return `${row.clientNpub.slice(0, 12)}…`;
   }
   return row.clientId != null ? `Client #${row.clientId}` : "—";
+}
+
+/** Fire-and-forget: a failed stamp must never block or fail the download the lawyer just asked
+ *  for, since the file is already on their machine either way. Legacy `approval` rows have no
+ *  `form_downloaded_at` column (they predate forms entirely), so only submissions are stamped.
+ *  Exported for its own test: the three download handlers that call it all go through jsPDF or
+ *  the document-storage flow, which are expensive to exercise just to check this one line. */
+export function stampFormDownloaded(row: QueueRow) {
+  if (row.source !== "submission") return;
+  markFormDownloaded(row.id).catch((err) => {
+    console.error("[LawyerScreeningQueuePage] failed to stamp form downloaded:", err);
+  });
 }
 
 /** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
@@ -172,8 +166,11 @@ export default function LawyerScreeningQueuePage() {
   // Set only by a 409 NO_PROBONO_CODE_AVAILABLE — a blocked approval the lawyer can unblock
   // themselves, so it gets a persistent banner rather than a toast that scrolls away.
   const [codeShortage, setCodeShortage] = useState<string | null>(null);
+  // Whether a free code is left this month. null = unknown: Approve stays live and the server decides.
+  const [hasFreeCode, setHasFreeCode] = useState<boolean | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [openingKey, setOpeningKey] = useState<string | null>(null);
+  const [viewed, setViewed] = useState<ViewedFile | null>(null);
   // The row whose application form is open for reading. Held by key, not by value, so a
   // refresh behind the dialog shows the reloaded row instead of a stale copy of it.
   const [formKey, setFormKey] = useState<string | null>(null);
@@ -187,26 +184,6 @@ export default function LawyerScreeningQueuePage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
   const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});
-
-  // Per client, not per row: several requests from one client share one chat.
-  const [chatAllowedByNpub, setChatAllowedByNpub] = useState<Record<string, boolean>>({});
-  const [chatBusyNpub, setChatBusyNpub] = useState<string | null>(null);
-  const chatAllowedFor = (row: QueueRow) => chatAllowedByNpub[row.clientNpub ?? ""] ?? row.chatAllowed;
-
-  // The lawyer's Allow chat / Close chat on a request's row.
-  const toggleChat = async (row: QueueRow) => {
-    if (!row.clientNpub) return;
-    const npub = row.clientNpub;
-    setChatBusyNpub(npub);
-    try {
-      const gate = await setChatAllowed(npub, !chatAllowedFor(row));
-      setChatAllowedByNpub((prev) => ({ ...prev, [npub]: !gate.silenced }));
-    } catch (err) {
-      showAlert(extractApiError(err), "danger");
-    } finally {
-      setChatBusyNpub(null);
-    }
-  };
 
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
     page: 0,
@@ -322,12 +299,19 @@ export default function LawyerScreeningQueuePage() {
   const openDocument = async (row: QueueRow, fileKey: string) => {
     setOpeningKey(row.key);
     try {
-      const url = await resolveDocumentUrl(fileKey);
-      if (!url) {
+      const blob = await fetchDocumentBlob(fileKey);
+      if (!blob) {
         showAlert("Unable to fetch document preview URL.", "danger");
         return;
       }
-      window.open(url, "_blank", "noopener,noreferrer");
+      const label = savableFiles(row).find((f) => f.key === fileKey)?.label ?? "document";
+      const title = label.replace(/-/g, " ");
+      setViewed({
+        blob,
+        title: label === "certificate" ? "Certificate of Indigency" : title.charAt(0).toUpperCase() + title.slice(1),
+        subtitle: `${applicantLabel(row, namesByNpub)} · request #${row.id}`,
+        fileName: fileNameFor(blob, `request-${row.id}-${label}`),
+      });
     } catch (err) {
       const message = extractApiError(err);
       showAlert(message, "danger");
@@ -360,6 +344,7 @@ export default function LawyerScreeningQueuePage() {
       }),
     });
     downloadBlob(pdfToBlob(doc), annexB1FileName(applicantName));
+    stampFormDownloaded(row);
   };
 
   /**
@@ -370,6 +355,7 @@ export default function LawyerScreeningQueuePage() {
     const draft = { ...EMPTY_DECLARATION, ...((row.formData ?? {}) as Partial<DeclarationDraft>) };
     const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
     downloadBlob(pdfToBlob(renderAnnexB(createPdfDoc(), draft)), annexBFileName(draft.full_name));
+    stampFormDownloaded(row);
   };
 
   const downloadFiles = async (row: QueueRow) => {
@@ -380,6 +366,7 @@ export default function LawyerScreeningQueuePage() {
           showAlert(`Unable to fetch the ${file.label.replace("-", " ")}.`, "danger");
         }
       }
+      stampFormDownloaded(row);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
       console.error("[LawyerScreeningQueuePage] failed to download files:", err);
@@ -387,6 +374,50 @@ export default function LawyerScreeningQueuePage() {
       setOpeningKey(null);
     }
   };
+
+  const checkFreeCode = useCallback(async () => {
+    try {
+      const { data } = await api.get("/db_api/user");
+      const res = await paywallFetch(`/lawyer-monthly-probono-codes/${data.user.id}`);
+      if (!res.ok) return;
+      const codes = (await res.json()) as {
+        is_used: boolean;
+        reserved_client_npub?: string | null;
+        valid_month: number;
+        valid_year: number;
+      }[];
+      const now = new Date();
+      setHasFreeCode(
+        codes.some(
+          (c) =>
+            !c.is_used &&
+            !c.reserved_client_npub &&
+            c.valid_month === now.getMonth() + 1 &&
+            c.valid_year === now.getFullYear(),
+        ),
+      );
+    } catch (err) {
+      console.warn("[LawyerScreeningQueuePage] could not check for a free code:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkFreeCode();
+  }, [checkFreeCode]);
+
+  const approveBlocked = (row: QueueRow) => hasFreeCode === false && needsMonthlyCode(row);
+
+  const noCodeReason = (
+    <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start", bgcolor: alpha(theme.palette.warning.main, 0.1), borderRadius: 2, px: 1.5, py: 1.25 }}>
+      <WarningRoundedIcon sx={{ color: "warning.main", fontSize: 20, mt: 0.25 }} />
+      <Typography variant="body2" sx={{ color: "text.primary" }}>
+        No free code left for {new Date().toLocaleDateString(undefined, { month: "long" })}. Approving gives this client one of your codes.{" "}
+        <Link component="button" type="button" onClick={() => navigate("/admin/gain")} sx={{ verticalAlign: "baseline" }}>
+          Generate a code
+        </Link>
+      </Typography>
+    </Stack>
+  );
 
   const decide = async (row: QueueRow, status: "approved" | "rejected", reviewerNotes: string) => {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
@@ -432,7 +463,15 @@ export default function LawyerScreeningQueuePage() {
       }
 
       setCodeShortage(null);
-      showAlert(`Request ${status} successfully.`, "success");
+      if (status === "approved") void checkFreeCode();
+      const label = applicantLabel(row, namesByNpub);
+      const client = label === "—" ? "The client" : label;
+      showAlert(
+        status === "approved"
+          ? `Approved. ${client} gets a notification and a pro bono code to book with.`
+          : `Declined. ${client} gets a notification with your note.`,
+        "success",
+      );
     } catch (err) {
       const message = extractApiError(err);
 
@@ -443,6 +482,7 @@ export default function LawyerScreeningQueuePage() {
       // deliberately left untouched, so notes typed before the failed approve survive it.
       if (extractApiErrorCode(err) === "NO_PROBONO_CODE_AVAILABLE") {
         setCodeShortage(message);
+        setHasFreeCode(false);
         showAlert(message, "warning");
         return;
       }
@@ -612,14 +652,8 @@ export default function LawyerScreeningQueuePage() {
           const notes = notesByKey[row.key] ?? row.reviewerNotes ?? "";
 
           return (
-            <Stack spacing={0.75} sx={{ width: "100%", py: row.clientNpub ? 0.75 : 0 }}>
-            {row.clientNpub && (
-              <ChatGateRow
-                allowed={chatAllowedFor(row)}
-                busy={chatBusyNpub === row.clientNpub}
-                onToggle={() => void toggleChat(row)}
-              />
-            )}
+            <Stack spacing={0.75} sx={{ width: "100%", py: row.status === "pending" && approveBlocked(row) ? 0.75 : 0 }}>
+            {row.status === "pending" && approveBlocked(row) && noCodeReason}
             <Stack direction={isMobile ? "column" : "row"} spacing={0.75} sx={{ width: "100%" }}>
               {row.status === "pending" ? (
                 <>
@@ -628,7 +662,7 @@ export default function LawyerScreeningQueuePage() {
                     color="success"
                     variant="contained"
                     onClick={() => decide(row, "approved", notes)}
-                    disabled={isProcessing || isOpening}
+                    disabled={isProcessing || isOpening || approveBlocked(row)}
                     aria-label={`Approve request #${row.id}`}
                   >
                     {isProcessing ? "Saving..." : "Approve"}
@@ -661,7 +695,7 @@ export default function LawyerScreeningQueuePage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, chatAllowedByNpub, chatBusyNpub],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub, hasFreeCode],
   );
 
   return (
@@ -905,14 +939,7 @@ export default function LawyerScreeningQueuePage() {
                         View application
                       </Link>
 
-                      {item.clientNpub && (
-                        <ChatGateRow
-                          allowed={chatAllowedFor(item)}
-                          busy={chatBusyNpub === item.clientNpub}
-                          onToggle={() => void toggleChat(item)}
-                        />
-                      )}
-
+                      {item.status === "pending" && approveBlocked(item) && noCodeReason}
                       <Stack spacing={0.75} direction={embedded ? "row" : "column"} sx={embedded ? { "& > *": { flex: 1, minHeight: 48 } } : undefined}>
                         {item.status === "pending" ? (
                           <>
@@ -921,7 +948,7 @@ export default function LawyerScreeningQueuePage() {
                               color={embedded ? "primary" : "success"}
                               variant="contained"
                               onClick={() => decide(item, "approved", noteValue)}
-                              disabled={isProcessing || isOpening}
+                              disabled={isProcessing || isOpening || approveBlocked(item)}
                               aria-label={`Approve request #${item.id}`}
                               fullWidth
                             >
@@ -1031,6 +1058,7 @@ export default function LawyerScreeningQueuePage() {
         onDownloadForm={downloadForm}
         onDownloadFiles={downloadFiles}
       />
+      <DocumentViewerDialog file={viewed} onClose={() => setViewed(null)} />
     </Container>
   );
 }

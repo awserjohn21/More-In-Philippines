@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund_requests\n         SET refund_bolt11 = $1, refund_payment_hash = $2, verify_url = $3,\n             verification_method = $4, nip57_zapper_pubkey = $5, status = 'awaiting_payment',\n             updated_at = now()\n         WHERE id = $6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f272976a9dd12f87b17c939bae4ff308412d31391973e01d6630317a83263e2"
+}

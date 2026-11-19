@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status, rr.original_rail,\n                  rr.destination_lnaddr, rr.verification_method, rr.refund_bolt11,\n                  rr.refund_destination,\n                  (rr.source_onchain_payment_id IS NOT NULL) AS \"relayed!\",\n                  s.start_time AS \"start_time?\"\n           FROM public.refund_requests rr\n           JOIN public.users c ON c.id = rr.client_id\n           LEFT JOIN public.lawyer_time_slots s ON s.id = rr.slot_id\n           WHERE rr.lawyer_id = $1 AND c.npub = $2\n             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment',\n                               'needs_client_destination', 'awaiting_original_confirmation')\n           ORDER BY s.start_time DESC NULLS LAST, rr.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_sats",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "original_rail",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "destination_lnaddr",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "verification_method",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "refund_bolt11",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "refund_destination",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "relayed!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 10,
+        "name": "start_time?",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      false
+    ]
+  },
+  "hash": "66299034b3ae96241dec0c4d97414d608c9233e1ce6588421d39ecd0db7aa07d"
+}

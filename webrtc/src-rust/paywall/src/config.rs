@@ -1,4 +1,7 @@
-// src/config.rs
+//! Loads the payment server's settings when it starts, so clients only see payment options that
+//! can work. A wrong or missing setting stops it starting, and every payment page then fails to
+//! load. This runs when the server starts or restarts after a deploy, and the symptoms are
+//! "payments unavailable" or a Bitcoin option that never appears.
 use crate::payments_gate::payments_enabled;
 use crate::services::btcpay::BtcPayClient;
 use crate::services::electrum::ElectrumSettings;
@@ -25,10 +28,14 @@ pub struct Config {
     // Platform's own Lightning address (for receiving — still needed for LNURL forwarding)
     pub platform_wallet: String,
 
-    // All four of platform_wallet / btcpay_url / btcpay_api_key / btcpay_store_id are set. When
-    // false (allowed only while payments are off) those fields are empty strings, the payment
-    // forwarders aren't started, and anything that would call BTCPay answers 503 instead.
+    // All four of platform_wallet / btcpay_url / btcpay_api_key / btcpay_store_id are set. Now
+    // only needed to read old platform-custodial invoices; when false, those answer 503.
     pub btcpay_configured: bool,
+
+    // The platform's XBTPay server. When set, every lawyer's store lives on it: lawyers save
+    // only a store ID and key, and their own saved store URL is ignored, so no one can point
+    // the paywall at another server.
+    pub xbtpay_url: Option<String>,
 
     // Rate limiting (unchanged)
     pub wallet_cooldown: Arc<Mutex<HashMap<String, Instant>>>,
@@ -66,6 +73,10 @@ impl Config {
         let probono_code_key = CodeKey::from_env()?;
 
         let payment = payment_settings(|name| env::var(name).ok(), payments_enabled())?;
+        let xbtpay_url = xbtpay_url(
+            |name| env::var(name).ok(),
+            &crate::services::btcpay::ssrf_allow_listed_hosts(),
+        )?;
         let onchain = onchain_settings(|name| env::var(name).ok(), payments_enabled())?;
         let onchain_static = onchain_static_mode(
             |name| env::var(name).ok(),
@@ -95,6 +106,7 @@ impl Config {
             btcpay_api_key: payment.btcpay_api_key,
             btcpay_store_id: payment.btcpay_store_id,
             btcpay_configured: payment.configured,
+            xbtpay_url,
             wallet_cooldown: Arc::new(Mutex::new(HashMap::new())),
             verify_rate_limit: Arc::new(Mutex::new(HashMap::new())),
             http_client,
@@ -122,8 +134,10 @@ impl Config {
             println!("🏦 Platform wallet: {}", self.platform_wallet);
             println!("₿  BTCPay Server: {}", self.btcpay_url);
             println!("🏪 BTCPay Store: {}", self.btcpay_store_id);
-        } else {
-            println!("💳 Payments off and BTCPay not configured: pro bono codes only");
+        }
+        match &self.xbtpay_url {
+            Some(url) => println!("🏪 XBTPay: {url} (lawyers' stores)"),
+            None => println!("🏪 XBTPay: not set (lawyers' own BTCPay URLs are used)"),
         }
         match &self.onchain {
             Some(o) => println!(
@@ -160,14 +174,13 @@ struct PaymentSettings {
     configured: bool,
 }
 
-/// While payments are off (the launch default, see payments_gate) the paywall still has to start,
-/// because it also serves pro bono codes — the only way to book. Requiring BTCPay credentials
-/// there made it crash on a server that never takes a payment. With payments on, every one of
-/// them is still required, so a misconfigured server fails at startup, not on the first payment.
-/// A blank value counts as missing. `get` is a parameter so tests don't touch process env.
+/// The platform's own BTCPay, used only to read old platform-custodial invoices. It was required
+/// with payments on while the custodial forwarders ran; XBTPay only receives into lawyers' own
+/// stores, so it is optional now. A blank value counts as missing. `get` is a parameter so tests
+/// don't touch process env.
 fn payment_settings(
     get: impl Fn(&str) -> Option<String>,
-    payments_on: bool,
+    _payments_on: bool,
 ) -> Result<PaymentSettings, String> {
     let [platform_wallet, btcpay_url, btcpay_api_key, btcpay_store_id] =
         PAYMENT_VARS.map(|name| get(name).filter(|v| !v.trim().is_empty()));
@@ -183,13 +196,6 @@ fn payment_settings(
         .filter_map(|(name, value)| value.is_none().then_some(*name))
         .collect();
 
-    if payments_on && !missing.is_empty() {
-        return Err(format!(
-            "{} must be set when PAYMENTS_ENABLED is on",
-            missing.join(", ")
-        ));
-    }
-
     Ok(PaymentSettings {
         platform_wallet: platform_wallet.unwrap_or_default(),
         btcpay_url: btcpay_url.unwrap_or_default(),
@@ -197,6 +203,34 @@ fn payment_settings(
         btcpay_store_id: btcpay_store_id.unwrap_or_default(),
         configured: missing.is_empty(),
     })
+}
+
+/// XBTPAY_URL, trimmed and without a trailing slash. Plain http is refused unless its host is
+/// listed in BTCPAY_SSRF_ALLOW_HOSTS (a LAN test server), since the store's API key travels in
+/// every request. A malformed value stops startup instead of failing every payment later.
+fn xbtpay_url(
+    get: impl Fn(&str) -> Option<String>,
+    allow_listed_hosts: &[String],
+) -> Result<Option<String>, String> {
+    let Some(raw) = get("XBTPAY_URL").map(|v| v.trim().to_string()) else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let url =
+        reqwest::Url::parse(&raw).map_err(|e| format!("XBTPAY_URL is not a URL ({e}): {raw}"))?;
+    let host = url.host_str().unwrap_or_default();
+    match url.scheme() {
+        "https" => {}
+        "http" if allow_listed_hosts.iter().any(|h| h == host) => {}
+        _ => {
+            return Err(format!(
+                "XBTPAY_URL must use https:// (or list its host in BTCPAY_SSRF_ALLOW_HOSTS): {raw}"
+            ))
+        }
+    }
+    Ok(Some(raw.trim_end_matches('/').to_string()))
 }
 
 /// Settings for on-chain payments to static addresses. Both ELECTRUM_URL and ONCHAIN_NETWORK
@@ -285,8 +319,9 @@ fn onchain_settings(
     }
 }
 
-/// ONCHAIN_PAYMENT_MODE: unset or "btcpay" keeps on-chain payments on the lawyer's BTCPay
-/// store; "static" switches them to the lawyer's static profile address. Static needs the
+/// ONCHAIN_PAYMENT_MODE: unset, "xbtpay" or "btcpay" keeps on-chain payments on the lawyer's
+/// store (XBTPay when XBTPAY_URL is set, else their own BTCPay; "btcpay" stays valid because
+/// servers already set it); "static" switches them to the lawyer's static profile address. Static needs the
 /// Electrum settings, since without the watcher nothing would ever confirm a payment. A bad
 /// value or static without Electrum stops startup with payments on, and is logged and ignored
 /// (back to btcpay) with payments off, the same rule as onchain_settings.
@@ -299,13 +334,13 @@ fn onchain_static_mode(
         .map(|v| v.trim().to_lowercase())
         .filter(|v| !v.is_empty());
     let result = match mode.as_deref() {
-        None | Some("btcpay") => Ok(false),
+        None | Some("btcpay") | Some("xbtpay") => Ok(false),
         Some("static") if onchain_configured => Ok(true),
         Some("static") => Err(
             "ONCHAIN_PAYMENT_MODE=static needs ELECTRUM_URL and ONCHAIN_NETWORK set".to_string(),
         ),
         Some(other) => Err(format!(
-            "ONCHAIN_PAYMENT_MODE must be btcpay or static, got {other}"
+            "ONCHAIN_PAYMENT_MODE must be xbtpay (or btcpay) or static, got {other}"
         )),
     };
     match result {
@@ -345,14 +380,9 @@ mod tests {
     }
 
     #[test]
-    fn payments_on_refuses_to_start_and_names_every_missing_setting() {
-        let err = payment_settings(env_of(&[("BTCPAY_URL", "https://x")]), true)
-            .err()
-            .unwrap();
-        assert_eq!(
-            err,
-            "PLATFORM_WALLET, BTCPAY_API_KEY, BTCPAY_STORE_ID must be set when PAYMENTS_ENABLED is on"
-        );
+    fn payments_on_no_longer_requires_platform_btcpay() {
+        let s = payment_settings(env_of(&[("BTCPAY_URL", "https://x")]), true).unwrap();
+        assert!(!s.configured);
     }
 
     #[test]
@@ -372,8 +402,47 @@ mod tests {
             ("BTCPAY_API_KEY", "key"),
             ("BTCPAY_STORE_ID", "store"),
         ];
-        assert!(payment_settings(env_of(pairs), true).is_err());
-        assert!(!payment_settings(env_of(pairs), false).unwrap().configured);
+        for on in [true, false] {
+            assert!(!payment_settings(env_of(pairs), on).unwrap().configured);
+        }
+    }
+
+    #[test]
+    fn xbtpay_url_unset_is_none() {
+        assert_eq!(xbtpay_url(env_of(&[]), &[]).unwrap(), None);
+        assert_eq!(
+            xbtpay_url(env_of(&[("XBTPAY_URL", "  ")]), &[]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn xbtpay_url_trims_trailing_slash() {
+        let url = xbtpay_url(
+            env_of(&[("XBTPAY_URL", " https://xbtpay.example.com/ ")]),
+            &[],
+        );
+        assert_eq!(url.unwrap().as_deref(), Some("https://xbtpay.example.com"));
+    }
+
+    #[test]
+    fn xbtpay_url_rejects_plain_http() {
+        assert!(xbtpay_url(env_of(&[("XBTPAY_URL", "http://xbtpay.example.com")]), &[]).is_err());
+    }
+
+    #[test]
+    fn xbtpay_url_allows_http_for_an_allow_listed_host() {
+        let allow = ["192.168.1.50".to_string()];
+        let url = xbtpay_url(
+            env_of(&[("XBTPAY_URL", "http://192.168.1.50:23000")]),
+            &allow,
+        );
+        assert_eq!(url.unwrap().as_deref(), Some("http://192.168.1.50:23000"));
+    }
+
+    #[test]
+    fn xbtpay_url_rejects_something_that_is_not_a_url() {
+        assert!(xbtpay_url(env_of(&[("XBTPAY_URL", "xbtpay")]), &[]).is_err());
     }
 
     // ---------- onchain_settings ----------
@@ -477,6 +546,21 @@ mod tests {
         assert!(!onchain_static_mode(env_of(&[]), true, true).unwrap());
         let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "btcpay")];
         assert!(!onchain_static_mode(env_of(pairs), true, true).unwrap());
+    }
+
+    #[test]
+    fn xbtpay_parses_exactly_like_btcpay() {
+        let btcpay: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "btcpay")];
+        let xbtpay: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", " XBTPay ")];
+        for (configured, payments_on) in
+            [(true, true), (false, true), (true, false), (false, false)]
+        {
+            assert_eq!(
+                onchain_static_mode(env_of(xbtpay), configured, payments_on),
+                onchain_static_mode(env_of(btcpay), configured, payments_on)
+            );
+        }
+        assert!(!onchain_static_mode(env_of(xbtpay), true, true).unwrap());
     }
 
     #[test]

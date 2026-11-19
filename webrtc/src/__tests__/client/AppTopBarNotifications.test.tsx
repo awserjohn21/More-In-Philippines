@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 
 import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
+import { useRealtimeStore, COALESCE_MS } from '../../components/States/RealtimeStore';
 import { lightTheme } from '../../theme';
 
 const mockNavigate = jest.fn();
@@ -126,6 +127,7 @@ describe('AppTopBar notifications bell', () => {
   });
 
   afterEach(() => {
+    useRealtimeStore.getState().reset();
     jest.useRealTimers();
   });
 
@@ -183,6 +185,42 @@ describe('AppTopBar notifications bell', () => {
     expect(screen.queryByText('1')).not.toBeInTheDocument();
   });
 
+  it('marks everything read from Mark all as read and clears the badge', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    expect(await screen.findByText('1')).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/read_all'));
+    expect(screen.queryByText('1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
+    // Already read locally, so a later row click must not send a second request.
+    mockedApi.post.mockClear();
+    await user.click(screen.getByText('Pro bono request approved'));
+    expect(mockedApi.post).not.toHaveBeenCalledWith('/api/notifications/1/read');
+  });
+
+  it('resyncs the badge and list when mark all fails', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockedApi.post.mockRejectedValue(new Error('boom'));
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+
+    const listCalls = () => mockedApi.get.mock.calls.filter(([url]) => url === '/api/notifications').length;
+    await waitFor(() => expect(listCalls()).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByText('1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark all as read' })).toBeInTheDocument();
+    warn.mockRestore();
+  });
+
   it('navigates to consultations when a payment_verified notification is clicked', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderTopBar();
@@ -196,6 +234,27 @@ describe('AppTopBar notifications bell', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/consultations');
     });
+  });
+
+  it('opens My Consultations from a sent refund, where its progress is shown', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/api/notifications'
+        ? Promise.resolve({
+            data: [{
+              id: 9, notif_type: 'refund_settled', title: 'Refund sent',
+              body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub', amount_sats: 50000 }),
+              reference_id: 7, created_at: '2026-08-06T00:00:00Z', read_at: null,
+            }],
+          })
+        : defaultGetImpl(url),
+    );
+    renderTopBar();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByText('Refund sent'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/consultations'));
   });
 
   it('renders the pro bono approval with no code and routes the tap to booking', async () => {
@@ -224,7 +283,36 @@ describe('AppTopBar notifications bell', () => {
     expect(await screen.findAllByText('2')).not.toHaveLength(0);
   });
 
-  it('polls unread_count and unread messages on an interval and stops after unmount', async () => {
+  const callsTo = (url: string) => mockedApi.get.mock.calls.filter((c) => c[0] === url).length;
+  const activityChanges = () =>
+    act(async () => {
+      useRealtimeStore.getState().activityChanged();
+      jest.advanceTimersByTime(COALESCE_MS);
+    });
+
+  it('refetches the bell count when an alert arrives', async () => {
+    renderTopBar();
+    await waitFor(() => expect(callsTo('/api/notifications/unread_count')).toBe(1));
+
+    await activityChanges();
+
+    await waitFor(() => expect(callsTo('/api/notifications/unread_count')).toBe(2));
+  });
+
+  it('refetches the open list when an alert arrives', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+    await waitFor(() => expect(callsTo('/api/notifications/unread_count')).toBe(1));
+    await user.click(screen.getByLabelText('Notifications'));
+    await screen.findByText('Pro bono request approved');
+    expect(callsTo('/api/notifications')).toBe(1);
+
+    await activityChanges();
+
+    await waitFor(() => expect(callsTo('/api/notifications')).toBe(2));
+  });
+
+  it('polls unread messages but not the bell, and stops after unmount', async () => {
     const { unmount } = renderTopBar();
 
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledTimes(3));
@@ -233,9 +321,9 @@ describe('AppTopBar notifications bell', () => {
       jest.advanceTimersByTime(30000);
     });
     await waitFor(() => {
-      expect(mockedApi.get.mock.calls.filter((c) => c[0] === '/api/notifications/unread_count').length).toBe(2);
-      expect(mockedApi.get.mock.calls.filter((c) => c[0] === '/api/chat/conversations').length).toBe(2);
+      expect(callsTo('/api/chat/conversations')).toBe(2);
     });
+    expect(callsTo('/api/notifications/unread_count')).toBe(1);
 
     unmount();
     const callsBeforeMore = mockedApi.get.mock.calls.length;

@@ -1,21 +1,25 @@
 # Deploy monitor
 
 A page on the mini PC (`serverlan`) that shows where a deploy stands, what
-each server runs and how healthy it is, and what ngit-ci is running for
+each server runs, and what ngit-ci is running for
 MoreInLaw - Online and Offline: **http://serverlan.local:8787**. A maintainer
 can also cancel CI runs and deploy to the test server from it (see
 [Buttons](#buttons)). For scripts:
 `/api/state` (the same pushed live as Server-Sent Events at `/api/stream`), a
-CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and both
-servers' health checks with 90 days of history at `/api/health`.
+CI job's log split into steps at `/api/job-log?run=<id>&job=<name>`, and the connection checked again
+now at `/api/connection/live` (at most every 30 seconds, however often asked).
+`POST /api/connection/recheck/relays` and `POST /api/connection/recheck/speed`
+back the Connection tab's two buttons: a relay check at once (refused with a
+429 within 10 seconds of the last) and a saved speed test (429 within 5 minutes
+of the last press, 409 while CI or a deploy runs).
 
 The page is live: it holds `/api/stream` open and redraws on every change,
 with no refresh. CI follows the relays as events arrive; the deploy sources
 are checked every 10 seconds.
 
-Four tabs sit in a sidebar (across the top on a phone), each with its status
-beside it. Links open a tab (`#overview`, `#servers`, `#health`, `#ci`,
-`#ci-online`, `#ci-offline`) or a CI run (`#run-` and the run's first 8 hex
+Four tabs sit in a sidebar (across the top on a phone, as icons below 480px),
+each with its status beside it. Links open a tab (`#overview`, `#servers`,
+`#ci`, `#ci-online`, `#ci-offline`, `#connection`) or a CI run (`#run-` and the run's first 8 hex
 characters). Night mode, at the foot of the sidebar, switches between Auto (the
 device's setting), Light and Dark, remembered per browser. The finer facts
 (check interval, typical times, coordinator heartbeat, audit log) sit behind
@@ -31,11 +35,6 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   the one before it is. Below, the version history: a test deploy opens to its
   steps (cloning and checking CI, building, pushing, copying,
   backup/migrate/roll) with each one's start and length.
-- **Health**: each server's health-check parts (API and sign-in, video
-  consultations, chat attachments, Nostr relays) with response time, uptime,
-  the server's reason when one is not up, and 90 days of history. A day turns
-  red at 1% of its checks down and yellow at 5% not up: a deploy's restart
-  fails a few of a part's ~400 daily checks, which is not an outage.
 - **CI**, laid out like GitHub Actions: runs of the last two days, filterable
   by repository, with status, title, commit, author, branch, age and length,
   one line for the two runners, and the queue in start order with each run's
@@ -46,6 +45,28 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   while it runs, jobs and logs come from act's own output on the runner,
   refreshed every 5 seconds. A published log can be only the end of a long
   log, shown as "Earlier output".
+
+- **Connection**: first, two columns, **CI** and **Deployment**, each listing
+  what it reaches over the line and how fast: internet download and upload in
+  Mbps, the CI relays' response time, the git servers' Mbps and response time,
+  and for a deploy the image registry (`REGISTRY_URL`, where it pushes its four
+  images; its 401 to anyone not signed in counts as an answer). Upload leads
+  the Deployment column, as pushing the images is a deploy's longest step.
+  While the tab is open the relays, git servers and registry are checked again
+  every 30 seconds (`CONNECTION_LIVE_EVERY`); those checks are not saved, so the
+  history below keeps one sample per 5 minutes. The internet's Mbps stays the
+  30-minute speed test's, as testing it more often would slow CI, unless
+  someone presses "Run speed test" (once per 5 minutes, never during CI or a
+  deploy); "Recheck relays" checks them now, once per 10 seconds. Below them,
+  the mini PC's internet, which is the CI coordinator's, since both run there: download, upload and response time from a speed test (10 MB
+  down, 2 MB up from Cloudflare, every 30 minutes, about 250 MB a working day),
+  and each relay's and git server's response time every 5 minutes. Each shows
+  its normal (the middle value of the last 7 days) and usual range. The speed test waits
+  while CI or a deploy runs, so it neither slows them nor records a falsely
+  slow line. A test that runs out of time still counts what it moved; a
+  failure is kept as a failure, not a zero, and left out of normal. Normal
+  appears after 6 measurements. The git servers' speed is of their branch
+  list, which is small, so it is rough.
 
 The expected finish adds CI time left, the wait for the next timer check and
 the deploy, each the median of the last five runs (CI times the monitor has
@@ -59,7 +80,9 @@ part-way; a deploy or run should end after the mini PC's usual 5:04 PM
 shutdown; the auto deploy counts a commit as done although the test server
 runs something else (with the command that clears it); a server is not
 answering; the CI coordinator's heartbeat has stopped; the relays are
-unreachable; more runs report running than there are runners.
+unreachable; more runs report running than there are runners; the internet is
+below half its normal speed; relays answer at over twice their normal time;
+a relay or git server failed two checks in a row.
 
 A pop-up appears when a `main`'s CI ends or the test server's version changes
 (a desktop notification too, where the browser allows one: it needs HTTPS or
@@ -79,8 +102,10 @@ localhost, so not over plain `http://serverlan.local`).
 | Deploys made with the Deploy button | the same journal, for `autodeploy-manual.service` |
 | Who asked to cancel a run | the monitor's memory of each signed Cancel, lost on restart |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
-| Health | each server's public `/backend/api/status`: its parts and their 90 days |
+| A server not up | its public `/backend/api/status`; anything but "up" raises an Overview notice |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |
+| Internet speed | `curl` against `SPEEDTEST_DOWN_URL`/`SPEEDTEST_UP_URL` (Cloudflare's speed test by default), kept 30 days in `/data/connection.json` |
+| Relay, git server and registry speed | `curl` of each relay's NIP-11 document, each git server's `info/refs` and the registry's `/v2/`, same file |
 | Who deployed by hand (optional) | Google Cloud's audit log, below |
 
 The container runs as an unprivileged user in the host's `systemd-journal`
@@ -93,12 +118,22 @@ writable way out is the buttons' request folder, below.
 - **Cancel**, on a running run (in the list and on its page), and **Cancel
   all running**, beside the runner line. The pull request then shows the run as
   failed, since ngit-ci has no cancelled state. Queued runs stay, and the next
-  one starts at once. Cancel all takes only the runs of repositories the
+  one starts at once. A queued run has a Cancel too: ngit-ci's queue cannot be
+  edited, so the cancel is held, and the run is stopped as soon as its jobs
+  start (after about a minute of cloning). Cancel all takes only the runs of repositories the
   signer maintains. A run spends its first minutes cloning before its jobs
   start, and only started jobs can be stopped: a Cancel pressed then shows
   "waits for the jobs to start", and the monitor sends it again as they do
   (it forgets this on restart).
-- **Deploy to test**, on `main` and on every commit in the version history:
+- **Retry**, on a finished run that did not pass (in the list and on its
+  page): the extension signs a Manual Trigger (kind 9840) naming the run's
+  repository, commit and workflow hash, as `ngit ci trigger` would, and the
+  monitor publishes it to the CI relays. The trigger is its own signature, so
+  it takes no NIP-98 event; the monitor takes it only if it matches the run
+  exactly, is under a minute old, used once and signed by a maintainer, and
+  retries a run at most once in 10 minutes. A pull request's run keeps its
+  pull request; a push run its branch.
+- **Deploy to test**, on `main` and in every version history row's **⋯** menu:
   builds that commit and rolls it out as the auto deploy does. An older commit
   takes the test server back until the next new commit on `main`. It refuses
   a commit without green CI unless "Deploy even if CI isn't green" is ticked

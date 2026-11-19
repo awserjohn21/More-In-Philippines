@@ -1,0 +1,10 @@
+# Paths to-philippines.sh deletes from the copy: maintainer-only, nothing else uses them.
+# Exact paths from the repository root, one per line.
+webrtc/src-rust/src/components/api/app_download.rs
+webrtc/src-rust/src/components/api/host_registry.rs
+webrtc/src-rust/src/components/services/host_registry.rs
+webrtc/src-rust/src/components/services/host_registry_intake.rs
+webrtc/src-rust/src/components/services/nostr_org_directory.rs
+webrtc/src-rust/src/components/structs/host_organizations.rs
+webrtc/src/__tests__/hostdashboard/HostOrganizationsPanel.test.tsx
+webrtc/src/components/SuperAdmin/Accounts/HostOrganizationsPanel.tsx

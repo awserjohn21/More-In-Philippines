@@ -13,6 +13,7 @@
 //! enumerable: this policy is the only thing standing between a guessed integer and a
 //! lawyer's session documents.
 
+use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use tracing::error;
 
@@ -23,10 +24,11 @@ use crate::components::structs::auth::Claims;
 pub const JOIN_GRACE_BEFORE_START_MINUTES: i32 = 15;
 /// How long a booked client may stay (and reconnect), in minutes after `end_time`.
 ///
-/// Deliberately generous. The presence socket reconnects on every mobile network flip, so
-/// a tight window would drop a client out of a call that merely ran long. An admission
-/// row (below) is the escape hatch when even this is not enough.
-pub const JOIN_GRACE_AFTER_END_MINUTES: i32 = 60;
+/// Zero: a booking closes at its end, and a booked session's clock ends the call then too
+/// ([`booking_deadline`]), so there is no running call left for a late reconnect to rejoin.
+/// It was 60 while the call could outlast the booking; the client app hides Join at
+/// `end_time`. Past the end the client knocks like a walk-in and the host decides.
+pub const JOIN_GRACE_AFTER_END_MINUTES: i32 = 0;
 
 /// How long a host's manual admission stays valid, in hours.
 ///
@@ -98,6 +100,9 @@ pub async fn room_access(
                    AND s.client_id IS NOT NULL
                    AND s.client_id = $4
                    AND s.status = 'booked'
+                   -- A booking the lawyer has not confirmed is still a request: its client
+                   -- knocks like a walk-in instead of entering on the calendar's word.
+                   AND s.attorney_confirmed
                    AND now() >= s.start_time - make_interval(mins => $5)
                    AND now() <= s.end_time   + make_interval(mins => $6)
              )) AS "booked!",
@@ -144,6 +149,71 @@ pub async fn room_access(
     } else {
         RoomAccess::Denied
     })
+}
+
+/// When the booking open in this room right now ends, for the call's clock.
+///
+/// `client_id` narrows it to that client's own bookings (a participant); `None` takes any
+/// client's (the host). Same filters as [`room_access`]'s booking arm, so the clock and the
+/// door agree on which bookings count.
+pub async fn booking_ends_at(
+    pool: &PgPool,
+    lawyer_id: i32,
+    client_id: Option<i32>,
+) -> Result<Option<DateTime<Utc>>, ApiError> {
+    let slots: Vec<(i64, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT client_id, start_time, end_time
+           FROM public.lawyer_time_slots
+          WHERE lawyer_id = $1
+            AND client_id IS NOT NULL
+            AND status = 'booked'
+            AND attorney_confirmed
+            AND end_time > now()
+            AND start_time < now() + interval '1 day'
+          ORDER BY start_time",
+    )
+    .bind(i64::from(lawyer_id))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, lawyer_id, "[room-auth] booking deadline lookup failed");
+        ApiError::Db(e)
+    })?;
+    Ok(booking_deadline(
+        &slots,
+        client_id.map(i64::from),
+        Utc::now(),
+    ))
+}
+
+/// The end of the booking whose join window holds `now`, carried on through the same client's
+/// back-to-back bookings (a later one whose window opens before the current end).
+///
+/// Of two clients' windows open at once, the earlier end wins: a session never outlives the
+/// booking it started under, so the next client's early arrival cannot stretch it.
+fn booking_deadline(
+    slots: &[(i64, DateTime<Utc>, DateTime<Utc>)],
+    client_id: Option<i64>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let opens =
+        |start: DateTime<Utc>| start - Duration::minutes(JOIN_GRACE_BEFORE_START_MINUTES.into());
+    let (client, mut end) = slots
+        .iter()
+        .filter(|(c, start, end)| {
+            client_id.map_or(true, |id| id == *c) && opens(*start) <= now && now < *end
+        })
+        .map(|(c, _, end)| (*c, *end))
+        .min_by_key(|(_, end)| *end)?;
+    while let Some(next) = slots
+        .iter()
+        .filter(|(c, start, e)| *c == client && opens(*start) <= end && *e > end)
+        .map(|(_, _, e)| *e)
+        .max()
+    {
+        end = next;
+    }
+    Some(end)
 }
 
 /// Whether an account exists and has not been deactivated.
@@ -193,4 +263,185 @@ pub async fn record_admission(
     .execute(pool)
     .await
     .map(|_| ())
+}
+
+/// Need a Postgres with the schema loaded:
+/// `DATABASE_URL=... cargo test --bins room_auth::db_tests -- --ignored`
+#[cfg(test)]
+mod db_tests {
+    use nostr::{Keys, ToBech32};
+    use sqlx::{Connection, PgPool};
+
+    use super::*;
+    use crate::components::authentication::global_auth::get_or_create_user;
+
+    /// A lawyer, a client and one booking between them, now; dropping it deletes all three.
+    struct Booking {
+        pool: PgPool,
+        lawyer_npub: String,
+        client_npub: String,
+        lawyer_id: i32,
+        client_id: i32,
+    }
+
+    impl Booking {
+        async fn now(confirmed: bool) -> Self {
+            Self::between(
+                confirmed,
+                "now() - interval '5 minutes'",
+                "now() + interval '45 minutes'",
+            )
+            .await
+        }
+
+        async fn between(confirmed: bool, start: &str, end: &str) -> Self {
+            let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+            let pool = PgPool::connect(&url).await.unwrap();
+            let npub = || Keys::generate().public_key().to_bech32().unwrap();
+            let (lawyer_npub, client_npub) = (npub(), npub());
+            let lawyer_id = get_or_create_user(&pool, &lawyer_npub).await.unwrap().id;
+            let client_id = get_or_create_user(&pool, &client_npub).await.unwrap().id;
+            sqlx::query(&format!(
+                "INSERT INTO lawyer_time_slots \
+                   (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed) \
+                 VALUES ($1, $2, {start}, {end}, 'booked', $3)"
+            ))
+            .bind(i64::from(lawyer_id))
+            .bind(i64::from(client_id))
+            .bind(confirmed)
+            .execute(&pool)
+            .await
+            .unwrap();
+            Self {
+                pool,
+                lawyer_npub,
+                client_npub,
+                lawyer_id,
+                client_id,
+            }
+        }
+
+        async fn client_access(&self) -> RoomAccess {
+            let claims = Claims {
+                sub: self.client_npub.clone(),
+                user_id: self.client_id,
+                role: "client".into(),
+                token_type: "access".into(),
+                jti: None,
+                approval_status: "approved".into(),
+                exp: usize::MAX,
+            };
+            room_access(&self.pool, &claims, self.lawyer_id)
+                .await
+                .unwrap()
+        }
+    }
+
+    impl Drop for Booking {
+        // Own runtime and connection: the pool belongs to the test's runtime, which is
+        // shutting down. lawyer_time_slots has no foreign keys, so its row goes explicitly.
+        fn drop(&mut self) {
+            let (lawyer, client) = (self.lawyer_npub.clone(), self.client_npub.clone());
+            let lawyer_id = i64::from(self.lawyer_id);
+            let _ = std::thread::spawn(move || {
+                tokio::runtime::Runtime::new().unwrap().block_on(async {
+                    let url = std::env::var("DATABASE_URL").unwrap();
+                    let mut conn = sqlx::PgConnection::connect(&url).await.unwrap();
+                    sqlx::query("DELETE FROM lawyer_time_slots WHERE lawyer_id = $1")
+                        .bind(lawyer_id)
+                        .execute(&mut conn)
+                        .await
+                        .unwrap();
+                    sqlx::query("DELETE FROM users WHERE npub = ANY($1)")
+                        .bind(vec![lawyer, client])
+                        .execute(&mut conn)
+                        .await
+                        .unwrap();
+                });
+            })
+            .join();
+        }
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn an_unconfirmed_booking_does_not_let_its_client_in() {
+        let booking = Booking::now(false).await;
+        assert_eq!(booking.client_access().await, RoomAccess::Denied);
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn a_confirmed_booking_lets_its_client_in() {
+        let booking = Booking::now(true).await;
+        assert_eq!(booking.client_access().await, RoomAccess::Participant);
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn a_booking_that_has_ended_no_longer_lets_its_client_in() {
+        let booking = Booking::between(
+            true,
+            "now() - interval '51 minutes'",
+            "now() - interval '1 minute'",
+        )
+        .await;
+        assert_eq!(booking.client_access().await, RoomAccess::Denied);
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap() + Duration::minutes(minutes)
+    }
+
+    #[test]
+    fn a_booking_in_progress_ends_at_its_end() {
+        assert_eq!(
+            booking_deadline(&[(1, at(0), at(50))], None, at(10)),
+            Some(at(50))
+        );
+    }
+
+    #[test]
+    fn an_early_join_still_gets_the_whole_booking() {
+        assert_eq!(
+            booking_deadline(&[(1, at(0), at(50))], Some(1), at(-15)),
+            Some(at(50))
+        );
+    }
+
+    #[test]
+    fn no_deadline_outside_the_window() {
+        let slots = [(1, at(0), at(50))];
+        assert_eq!(booking_deadline(&slots, None, at(-16)), None);
+        assert_eq!(booking_deadline(&slots, None, at(50)), None);
+    }
+
+    #[test]
+    fn the_same_clients_back_to_back_booking_carries_the_call_on() {
+        let slots = [
+            (1, at(0), at(50)),
+            (1, at(60), at(110)),
+            (1, at(120), at(170)),
+        ];
+        assert_eq!(booking_deadline(&slots, Some(1), at(10)), Some(at(170)));
+    }
+
+    #[test]
+    fn the_next_clients_early_window_does_not_stretch_the_session() {
+        let slots = [(1, at(0), at(50)), (2, at(60), at(110))];
+        assert_eq!(booking_deadline(&slots, None, at(47)), Some(at(50)));
+    }
+
+    #[test]
+    fn a_participant_counts_only_their_own_bookings() {
+        assert_eq!(
+            booking_deadline(&[(1, at(0), at(50))], Some(2), at(10)),
+            None
+        );
+    }
 }

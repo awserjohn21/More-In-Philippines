@@ -83,6 +83,9 @@ jest.mock("../../components/Utils/mlsStateCache", () => ({
 	putCachedPeerInvite: jest.fn(async () => {}),
 	getCachedCreatedGroup: jest.fn(async () => null),
 	putCachedCreatedGroup: jest.fn(async () => {}),
+	getLeftOut: jest.fn(async () => null),
+	putLeftOut: jest.fn(async () => null),
+	markLeftOutAnswered: jest.fn(async () => {}),
 	clearMlsStateCache: jest.fn(async () => {}),
 }));
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
@@ -116,6 +119,9 @@ import {
 	getCachedActiveGroupId,
 	getCachedCreatedGroup,
 	getCachedPeerInvite,
+	getLeftOut,
+	markLeftOutAnswered,
+	putLeftOut,
 	putCachedActiveGroupId,
 	putCachedCreatedGroup,
 	putCachedPeerInvite,
@@ -3426,3 +3432,145 @@ describe("every device in the room", () => {
 	});
 });
 
+
+// The other person built a room without this device in it (the phone app invites one device per
+// person), so this device keeps writing into a room they have left. It builds a newer room that
+// includes every device, and re-sends what never arrived.
+describe("a room the other person built without this device", () => {
+	type Msg = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+	const msg = (id: string, sender: string, createdAt: number, content = `message ${id}`): Msg => ({
+		id,
+		sender,
+		content,
+		tags: [],
+		createdAt,
+	});
+	const nowSec = () => Math.floor(Date.now() / 1000);
+	const deviceKey = (pubkey: string, deviceId: string) => ({
+		pubkey,
+		deviceId,
+		eventJson: `${pubkey}-${deviceId}-kp`,
+		createdAt: nowSec() - 5,
+	});
+	let stored: { at: number; answered: boolean } | null;
+
+	beforeEach(() => {
+		mockMultiDevice = true;
+		forgetChatLine("hexPEER");
+		stored = null;
+		(getLeftOut as jest.Mock).mockImplementation(async () => stored);
+		(putLeftOut as jest.Mock).mockImplementation(async (_npub: string, _peer: string, at: number) => {
+			if (!stored || stored.at < at) stored = { at, answered: false };
+			return stored;
+		});
+		(markLeftOutAnswered as jest.Mock).mockImplementation(async (_npub: string, _peer: string, upTo: number) => {
+			if (stored && stored.at <= upTo) stored = { ...stored, answered: true };
+		});
+	});
+
+	const open = async (record: { at: number; answered: boolean } | null, history: Msg[] = []) => {
+		stored = record;
+		const session = Object.assign(makeSession("aaa"), {
+			createGroupWithMembers: jest.fn(async () => ({ mlsGroupId: "group-5", welcomeRumors: ["w-peer", "w-mine"] })),
+		});
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-old", nostrGroupId: "n-old", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		session.getMessages.mockImplementation(async (id: string) => (id === "group-old" ? history : []));
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-old");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("aaa", "phone"), deviceKey("hexPEER", "pc")]);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		return session;
+	};
+
+	test("builds a room with every device and re-sends what never arrived", async () => {
+		const session = await open({ at: 200, answered: false }, [
+			msg("p1", "hexPEER", 100),
+			msg("stuck", "aaa", 150, "sent into the room they left"),
+		]);
+
+		expect(session.createGroupWithMembers).toHaveBeenCalledWith(["hexPEER-pc-kp", "aaa-phone-kp"], expect.any(Array), "dm");
+		expect((sendWelcome as jest.Mock).mock.calls.map((c) => [c[0], c[1]])).toEqual([
+			["w-peer", "hexPEER"],
+			["w-mine", "aaa"],
+		]);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+		expect(session.createMessage).toHaveBeenCalledWith(
+			"group-5",
+			"sent into the room they left",
+			JSON.stringify([["resent-of", "stuck"]]),
+			150,
+		);
+		expect(stored).toEqual({ at: 200, answered: true });
+	});
+
+	test("does nothing for an invitation already answered", async () => {
+		const session = await open({ at: 200, answered: true }, [msg("p1", "hexPEER", 100)]);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-old", expect.any(Object));
+	});
+
+	test("does nothing when they wrote in this room after inviting, since it still reaches them", async () => {
+		const session = await open({ at: 200, answered: false }, [msg("p1", "hexPEER", 300)]);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(stored).toEqual({ at: 200, answered: true });
+	});
+
+	test("does nothing with the several-devices switch off", async () => {
+		mockMultiDevice = false;
+		const session = await open({ at: 200, answered: false }, [msg("p1", "hexPEER", 100)]);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+	});
+
+	test("with no live key for the other person it waits and tries again on the next open", async () => {
+		stored = { at: 200, answered: false };
+		const session = Object.assign(makeSession("aaa"), { createGroupWithMembers: jest.fn() });
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-old", nostrGroupId: "n-old", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		session.getMessages.mockResolvedValue([msg("p1", "hexPEER", 100)]);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-old");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([]);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(stored).toEqual({ at: 200, answered: false });
+	});
+
+	test("an invitation that arrives while the chat is open rebuilds once, however often it is replayed", async () => {
+		const session = await open(null, [msg("p1", "hexPEER", 100)]);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+
+		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexPEER", createdAt: 200 });
+		await flush();
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+
+		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexPEER", createdAt: 200 });
+		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexPEER", createdAt: 150 });
+		await flush();
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+	});
+
+	test("an invitation from someone other than this chat's peer is ignored", async () => {
+		const session = await open(null, [msg("p1", "hexPEER", 100)]);
+		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexSOMEONE", createdAt: 200 });
+		await flush();
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(putLeftOut).not.toHaveBeenCalled();
+	});
+
+	test("a video-room chat line never rebuilds", async () => {
+		stored = { at: 200, answered: false };
+		const session = Object.assign(makeSession("aaa"), { createGroupWithMembers: jest.fn() });
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc")]);
+		new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+		await flush();
+		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexPEER", createdAt: 300 });
+		await flush();
+		expect(getLeftOut).not.toHaveBeenCalled();
+	});
+});

@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, slot_id, status, original_rail, amount_sats, refund_destination,\n                  settled_at, destination_given_at, marked_paid_at, refund_txid,\n                  refund_received_sats, refund_confirmations, refund_confirmations_required,\n                  (source_onchain_payment_id IS NOT NULL) AS \"relayed!\"\n             FROM refund_requests\n            WHERE slot_id = $1 AND lawyer_id = $2 AND status <> 'cancelled'\n            ORDER BY id DESC\n            LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "original_rail",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "amount_sats",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "refund_destination",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "settled_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "destination_given_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "marked_paid_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 9,
+        "name": "refund_txid",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "refund_received_sats",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
+        "name": "refund_confirmations",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 12,
+        "name": "refund_confirmations_required",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 13,
+        "name": "relayed!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "56e362cd8290c962e5042ddfbf07c0344b8d83a43194aaea4c743687f5e03692"
+}

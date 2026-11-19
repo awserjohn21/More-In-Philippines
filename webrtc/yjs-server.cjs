@@ -343,6 +343,13 @@ const server = useHttps
     })
   : http.createServer();
 
+// Without a request handler a plain GET is never answered, so the backend's status probe timed
+// out and showed video as degraded on every check, while real sockets worked.
+server.on('request', (req, res) => {
+  res.writeHead(426, { Upgrade: 'websocket', Connection: 'close', 'Content-Length': '0' });
+  res.end();
+});
+
 const wss = new WebSocket.Server({ noServer: true });
 
 const deny = (socket, status, reason) => {

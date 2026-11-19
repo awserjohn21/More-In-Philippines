@@ -134,6 +134,18 @@ describe('lawyer dashboard in the embed', () => {
     expect(screen.getByText('Notice A')).toBeInTheDocument();
   });
 
+  // Inside the app the room opens from the app's Dashboard; this frame has no camera.
+  it('sends the lawyer to the Dashboard instead of opening the room in the app', async () => {
+    mount('/app/admin/dashboard');
+    expect(await screen.findByText('Open your room from your Dashboard.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open room' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Open room on the website', async () => {
+    mount('/admin/dashboard');
+    expect(await screen.findByRole('button', { name: 'Open room' })).toBeInTheDocument();
+  });
+
   it('keeps the desktop dashboard as it was', async () => {
     mount('/admin/dashboard');
     expect(await screen.findByText('Needs your decision')).toBeInTheDocument();

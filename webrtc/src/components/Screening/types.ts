@@ -23,13 +23,15 @@ export interface ScreeningSubmission {
   signed_declaration_key?: string | null;
   /** Set at the decision; the form is hard-deleted `FORM_RETENTION_DAYS` after it. */
   form_soft_deleted_at?: string | null;
+  /** When the lawyer first saved this form's files. Null means still unsaved. */
+  form_downloaded_at?: string | null;
   /** The client's country when asking, two letters. */
   client_country?: string | null;
   location_check?: LocationCheck | null;
   /** Why the client asks; given instead of a certificate outside the Philippines. */
   reason?: string | null;
-  /** Whether the lawyer lets this client message them (Allow chat). */
-  chat_allowed?: boolean;
+  /** The approval's code was spent: booked, or the booking was cancelled since. */
+  code_used?: boolean;
 }
 
 /** Whether the client's device was in the Philippines when asking; never a position. */
@@ -55,6 +57,13 @@ export interface CreateSubmissionRequest {
 export interface UpdateDecisionRequest {
   status: "approved" | "rejected";
   reviewer_notes?: string;
+}
+
+/** Whether the retention sweep is actually running on this deployment, and its real window —
+ *  `GET /screening/submissions/retention`. Read instead of assuming the sweep is on. */
+export interface RetentionPolicy {
+  enabled: boolean;
+  retention_days: number;
 }
 
 export interface LawyerOption {

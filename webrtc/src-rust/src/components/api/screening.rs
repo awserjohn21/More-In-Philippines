@@ -11,6 +11,7 @@ use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
 use crate::components::services::probono_code as codes;
+use crate::components::services::screening_retention;
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
@@ -134,13 +135,14 @@ const SUBMISSION_COLUMNS: &str = "
     s.form_data,
     s.signed_declaration_key,
     s.form_soft_deleted_at,
+    s.form_downloaded_at,
     cu.npub AS client_npub,
     s.client_country,
     s.location_check,
     s.reason,
-    EXISTS (SELECT 1 FROM chat_gates g
-             WHERE g.lawyer_id = s.lawyer_id AND g.client_id = s.client_id AND g.allowed)
-        AS chat_allowed
+    EXISTS (SELECT 1 FROM pro_bono_codes c
+             WHERE c.screening_submission_id = s.id AND c.is_used)
+        AS code_used
     ";
 
 /// A key `pro_bono_upload` issued to this user: `pro-bono-uploads/<user_id>/<name>`.
@@ -180,15 +182,18 @@ fn insert_uncounted_code_sql() -> &'static str {
     RETURNING id"
 }
 
-/// The request field still missing, if any: a certificate where one is required, otherwise a
-/// reason when there is no certificate, so the lawyer always has something to weigh.
+/// The request field still missing, if any: a certificate and its signed declaration where a
+/// certificate is required, otherwise a reason when there is no certificate, so the lawyer always
+/// has something to weigh.
 fn missing_part(
     certificate_required: bool,
     certificate: Option<&str>,
+    signed: Option<&str>,
     reason: Option<&str>,
 ) -> Option<&'static str> {
     let reason_given = reason.is_some_and(|r| !r.trim().is_empty());
     match (certificate, certificate_required) {
+        (Some(_), true) if signed.is_none() => Some("signed_declaration_key"),
         (Some(_), _) => None,
         (None, true) => Some("certificate_key"),
         (None, false) if reason_given => None,
@@ -258,9 +263,15 @@ pub async fn create_screening_submission(
         .as_deref()
         .map(str::trim)
         .filter(|r| !r.is_empty());
+    let signed_key = payload
+        .signed_declaration_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
     if let Some(field) = missing_part(
         certificate_required(country.as_deref()),
         certificate_key,
+        signed_key,
         reason,
     ) {
         return Err(ApiError::BadRequest(format!("{field} is required")));
@@ -295,11 +306,6 @@ pub async fn create_screening_submission(
         }
     }
 
-    let signed_key = payload
-        .signed_declaration_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
     if let Some(key) = signed_key {
         if !is_own_upload_key(key, claims.user_id) {
             return Err(ApiError::BadRequest(
@@ -317,6 +323,10 @@ pub async fn create_screening_submission(
     // runtime with ColumnNotFound.
     let query = insert_submission_sql();
 
+    // One transaction with the lawyer's notification: a request the lawyer never hears of sat
+    // unseen until they happened to open Screening.
+    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
+
     let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
         .bind(claims.user_id)
         .bind(payload.lawyer_id)
@@ -329,13 +339,27 @@ pub async fn create_screening_submission(
             payload.location_check.as_deref(),
         ))
         .bind(reason)
-        .fetch_one(pool.get_ref())
+        .fetch_one(&mut *tx)
         .await;
 
     let submission = result.map_err(|e| {
         error!(error = ?e, "failed to create screening submission");
         ApiError::Db(e)
     })?;
+
+    let body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+    create_notification(
+        &mut *tx,
+        CreateNotificationParams {
+            recipient_user_id: submission.lawyer_id,
+            notif_type: NotifType::ProBonoRequested,
+            body: Some(&body),
+            reference_id: Some(submission.id),
+        },
+    )
+    .await
+    .map_err(ApiError::Db)?;
+    tx.commit().await.map_err(ApiError::Db)?;
 
     Ok(HttpResponse::Ok().json(submission))
 }
@@ -617,6 +641,53 @@ pub async fn update_screening_decision(
     Ok(HttpResponse::Ok().json(submission))
 }
 
+/// Stamps `form_downloaded_at` the first time a lawyer saves an approved form's files.
+/// `COALESCE` keeps whichever timestamp was set first, so re-downloading a saved form never
+/// resets its countdown. Scoped to the lawyer's own approved rows, same as the decision route.
+pub async fn mark_form_downloaded(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    if claims.role != "lawyer" {
+        return Err(ApiError::Forbidden(
+            "Only lawyers can mark a form downloaded".into(),
+        ));
+    }
+
+    let submission_id = path.into_inner();
+
+    let updated = sqlx::query_scalar::<_, i64>(
+        "UPDATE screening_submissions
+        SET form_downloaded_at = COALESCE(form_downloaded_at, NOW())
+        WHERE id = $1 AND lawyer_id = $2 AND status = 'approved'
+        RETURNING id",
+    )
+    .bind(submission_id)
+    .bind(claims.user_id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
+
+    if updated.is_none() {
+        return Err(ApiError::NotFound(
+            "Submission not found, not yours, or not approved".into(),
+        ));
+    }
+
+    Ok(HttpResponse::Ok().finish())
+}
+
+/// The retention window and whether the sweep that enforces it is actually running here, so the
+/// frontend countdown stops guessing at a hardcoded 7 days and stops promising a deletion that,
+/// on a deployment without `SCREENING_RETENTION_ENABLED`, never happens.
+pub async fn get_retention_policy(_claims: Claims) -> Result<HttpResponse, ApiError> {
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "enabled": screening_retention::retention_enabled(),
+        "retention_days": screening_retention::retention_secs() / 86_400,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,18 +758,29 @@ mod tests {
     #[test]
     fn a_request_without_a_certificate_needs_a_reason() {
         assert_eq!(
-            missing_part(true, None, Some("cannot afford a lawyer")),
+            missing_part(true, None, None, Some("cannot afford a lawyer")),
             Some("certificate_key")
         );
-        assert_eq!(missing_part(true, Some("k"), None), None);
+        assert_eq!(missing_part(true, Some("k"), Some("s"), None), None);
         assert_eq!(
-            missing_part(false, None, Some("cannot afford a lawyer")),
+            missing_part(false, None, None, Some("cannot afford a lawyer")),
             None
         );
-        assert_eq!(missing_part(false, None, None), Some("reason"));
-        assert_eq!(missing_part(false, None, Some("   ")), Some("reason"));
+        assert_eq!(missing_part(false, None, None, None), Some("reason"));
+        assert_eq!(missing_part(false, None, None, Some("   ")), Some("reason"));
         // A certificate given anyway (a Filipino abroad, say) stands in for the reason.
-        assert_eq!(missing_part(false, Some("k"), None), None);
+        assert_eq!(missing_part(false, Some("k"), None, None), None);
+    }
+
+    #[test]
+    fn a_philippine_request_needs_a_signed_copy() {
+        assert_eq!(
+            missing_part(true, Some("k"), None, None),
+            Some("signed_declaration_key")
+        );
+        assert_eq!(missing_part(true, Some("k"), Some("s"), None), None);
+        // Outside the Philippines a certificate is optional, and so is its signed copy.
+        assert_eq!(missing_part(false, Some("k"), None, None), None);
     }
 
     #[test]

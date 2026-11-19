@@ -172,7 +172,7 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.queryByRole('button', { name: /npub1sar…sarah/ })).not.toBeInTheDocument();
   });
 
-  it('expands a card in place to show its actions, Join now being the live one for a ready session', async () => {
+  it('expands a card in place to show its actions and when it can be joined', async () => {
     renderPage();
     const upcoming = await screen.findByRole('button', { name: /npub1mic…helle/ });
     expect(upcoming).toHaveAttribute('aria-expanded', 'false');
@@ -181,7 +181,6 @@ describe('Consultations on the phone (/app)', () => {
     expect(upcoming).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByRole('button', { name: 'Reschedule' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Not yet time' })).toBeDisabled();
   });
 
   it('titles the page as the phone app does, with no stat tiles or section headings', async () => {

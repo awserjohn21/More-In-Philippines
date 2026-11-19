@@ -5,11 +5,11 @@ WebRTC video consultation, and end-to-end encrypted chat over Nostr (MLS/Marmot)
 backed by a Rust (Actix Web) API on PostgreSQL 16.
 
 **Product names.** The product is **MoreInLaw**, and that is the only name a user
-should read. Internally, **MoreInLaw - Online** (formerly MIL - Online, AD) is this app
-and **MoreInLaw - Offline** (formerly MIL - Offline, VD) is its companion mobile and
+should read. Internally, **MoreInLaw - Online** (MIL - Online, AD) is this app
+and **MoreInLaw - Offline** (MIL - Offline, VD) is its companion mobile and
 desktop app; code and older text may still write them MoreInLaw-Online and
 MoreInLaw-Offline. *Online* and *Offline* classify the two halves for developers; they
-are not product names, so do not put them, or "MIL - Online" or "MIL - Offline", in new
+are not product names, so do not put them, or their old internal names, in new
 or edited text a user reads. Say **MoreInLaw**.
 
 ```
@@ -103,6 +103,8 @@ setup (including the push guard, step 5) in [MIGRATION_GUIDE.md](MIGRATION_GUIDE
   maintainer merges, `pr.sh sync`. The push that opens a pull request needs `--title` and
   `--body FILE` (or `--interactive`), written to the PR conventions. A branch cannot be deleted on origin through
   `nostr://`, so merged `pr/` branches stay there; `push` drops them locally.
+- Before opening or updating a pull request, merge `origin/main` in, then run CI's migrations
+  check, `bash webrtc/scripts/check-migrations.sh origin/main HEAD`, even with no migration.
 - Commits carry the author's npub as name and email, never a real name; the push guard
   refuses anything else. Never a raw `git push`, `git push --all` or `ngit send`.
 
@@ -214,9 +216,9 @@ repo, because these are the traps this codebase actually sets:
   it did not.
 - **`/clear` between unrelated features.** Chat, video, payments and the Host
   Dashboard share almost no context. Carrying one into the next pays for it on every
-  later message.
-- **Sonnet for ordinary work, Opus for architecture.** Match the model to the
-  task with `/model`.
+  later message. `/compact` at natural breakpoints. A session idle over an hour
+  re-bills its whole context: suggest `/compact` or `/clear` before resuming.
+- **Match the model to the phase** (see Models) with `/model` and `/effort`.
 - **Send verbose output to a subagent.** Log analysis and long test runs belong in a
   subagent whose context is thrown away, with only the answer coming back.
 - **Prefer the CLI to an MCP server.** `gh` and `psql` are already here and cost
@@ -244,6 +246,8 @@ These are hard constraints. When one says **stop**: open with **STOP:** and the
 rule's name, say exactly what you need from me (a mode switch, a model switch,
 an approval, an answer), then wait, with no partial work. If two rules conflict,
 stop and ask which wins. An explicit instruction from me outranks them all.
+
+**Default: answer concisely, always.**
 
 ### Session
 
@@ -277,8 +281,8 @@ stop and ask which wins. An explicit instruction from me outranks them all.
   ambiguity needs clarifying.
 - **Options:** with more than one reasonable approach, list 2–3 with pros and
   cons and recommend one. With only one, say so in one line.
-- **Plan contents**, proportional to the task and written so Sonnet 5.5 can
-  implement without design decisions: Approach and why; Files and what changes
+- **Plan contents**, proportional to the task and written so Opus 5.5 at medium
+  can implement without design decisions: Approach and why; Files and what changes
   in each; Interfaces (signatures, types, API shapes); Tests, written first, by
   name and expected behaviour; Pros; Cons; Edge cases and their behaviour; Out
   of scope; Done when (which checks pass); Risks. For each uncertain point,
@@ -292,13 +296,13 @@ stop and ask which wins. An explicit instruction from me outranks them all.
 
 ### Models
 
-- **Opus 5.5** plans, investigates and reasons. **Sonnet 5.5** implements,
-  including the reading, tracing and test fixing that implementation needs. If
-  the active model is wrong for the phase, stop and ask me to switch. Never
-  switch or substitute silently; if a model is unavailable, stop and say so.
-- Switch Opus to Sonnet once, right after plan approval: every switch re-reads
-  the whole conversation at full cost. Ask to go back to Opus only when the
+- **Opus 5.5, high effort** plans, investigates and reasons; **Opus 5.5, medium
+  effort** implements; **Sonnet 5.5** runs the tests, as a subagent (no per-run
+  approval needed). Wrong model or effort for the phase: stop and ask me to
+  switch. Never switch silently; if one is unavailable, say so.
+- Drop to medium once, right after plan approval; back to high only when the
   approved plan must change.
+- **Haiku 5.5** for Explore and data-gathering subagents (pass `model: haiku`).
 
 ### Ambiguity
 
@@ -313,6 +317,7 @@ stop and ask which wins. An explicit instruction from me outranks them all.
   where practical, then implement.
 - A change with no meaningful automated test (some docs or config): stop, say
   why, propose the validation you will use instead, and wait for approval.
+- Run tests through the trimming hook, else `set -o pipefail; <cmd> 2>&1 | tail -n 100`.
 
 ### Validation and done
 

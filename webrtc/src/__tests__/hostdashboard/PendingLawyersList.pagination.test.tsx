@@ -364,11 +364,13 @@ describe('PendingLawyersList review queue', () => {
   it('names the lawyer on the ⋯ menu and offers only Copy npub and Delete', async () => {
     renderList();
     await screen.findByText('Reviewee 6');
+    fireEvent.click(screen.getByRole('button', { name: /^Rejected/ }));
+    await screen.findByText('Rejected 1');
 
     fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
 
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getByText('Reviewee 6')).toBeInTheDocument();
+    expect(within(menu).getByText('Rejected 1')).toBeInTheDocument();
     expect(within(menu).getAllByRole('menuitem').map((el) => el.textContent)).toEqual([
       'Copy npub',
       'Delete application…Removes the account and its files',
@@ -376,10 +378,12 @@ describe('PendingLawyersList review queue', () => {
     expect(within(menu).queryByText('Open in a new tab')).not.toBeInTheDocument();
   });
 
-  it('keeps Delete in the ⋯ menu and asks before deleting', async () => {
+  it('keeps Delete in the ⋯ menu for a rejected application and asks before deleting', async () => {
     const data = localData();
     renderList(data);
     await screen.findByText('Reviewee 6');
+    fireEvent.click(screen.getByRole('button', { name: /^Rejected/ }));
+    await screen.findByText('Rejected 1');
     const before = listRequests().length;
 
     fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
@@ -387,14 +391,14 @@ describe('PendingLawyersList review queue', () => {
     expect(mockedApi.delete).not.toHaveBeenCalled();
 
     mockedApi.delete.mockImplementation(() => {
-      data.splice(data.findIndex((l) => l.full_name === 'Reviewee 6'), 1);
+      data.splice(data.findIndex((l) => l.full_name === 'Rejected 1'), 1);
       return Promise.resolve({ data: {} });
     });
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => expect(listRequests().length).toBeGreaterThan(before));
-    expect(await screen.findByText('1–5 of 5')).toBeInTheDocument();
-    expect(screen.queryByText('Reviewee 6')).not.toBeInTheDocument();
+    expect(await screen.findByText('1–3 of 3')).toBeInTheDocument();
+    expect(screen.queryByText('Rejected 1')).not.toBeInTheDocument();
   });
 
   it('ignores a slow earlier answer that arrives after a newer one', async () => {
@@ -457,14 +461,74 @@ describe('PendingLawyersList review queue', () => {
     it('opens the ⋯ actions as a sheet', async () => {
       renderList();
       await screen.findByText('Reviewee 1');
+      fireEvent.click(screen.getByRole('button', { name: /^Show/ }));
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Show' })).getByRole('button', { name: /^Rejected/ }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Show' })).not.toBeInTheDocument());
+      await screen.findByText('Rejected 1');
 
       fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
 
-      const sheet = await screen.findByRole('dialog', { name: 'Reviewee 6' });
+      const sheet = await screen.findByRole('dialog', { name: 'Rejected 1' });
       expect(within(sheet).getByRole('button', { name: 'Delete application…' })).toBeInTheDocument();
       expect(within(sheet).getByRole('button', { name: 'Copy npub' })).toBeInTheDocument();
       expect(within(sheet).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
       expect(within(sheet).queryByText('Open in a new tab')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('PendingLawyersList delete option', () => {
+  beforeEach(() => {
+    mockedApi.get.mockReset();
+    mockedApi.post.mockReset();
+    mockedApi.delete.mockReset();
+    setPhoneWidth(false);
+  });
+
+  async function openMenuOnTab(tab: RegExp, firstRow: string) {
+    renderList();
+    await screen.findByText('Reviewee 1');
+    if (tab.source !== '^Needs review') fireEvent.click(screen.getByRole('button', { name: tab }));
+    await screen.findAllByText(firstRow);
+    fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
+    return screen.findByRole('menu');
+  }
+
+  it('offers no Delete for an application under review', async () => {
+    const menu = await openMenuOnTab(/^Needs review/, 'Reviewee 1');
+
+    expect(within(menu).getByRole('menuitem', { name: 'Copy npub' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: /Delete application/ })).not.toBeInTheDocument();
+  });
+
+  it('offers no Delete for an approved lawyer', async () => {
+    const menu = await openMenuOnTab(/^Approved/, 'Approved 1');
+
+    expect(within(menu).getByRole('menuitem', { name: 'Copy npub' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: /Delete application/ })).not.toBeInTheDocument();
+  });
+
+  it('offers Delete for a rejected application', async () => {
+    const menu = await openMenuOnTab(/^Rejected/, 'Rejected 1');
+
+    expect(within(menu).getByRole('menuitem', { name: /Delete application/ })).toBeInTheDocument();
+  });
+
+  it('offers Delete for a pending account with nothing submitted', async () => {
+    const menu = await openMenuOnTab(/^Pending, no submission/, 'Unnamed legacy record');
+
+    expect(within(menu).getByRole('menuitem', { name: /Delete application/ })).toBeInTheDocument();
+  });
+
+  it('offers no Delete in the phone sheet for an application under review', async () => {
+    setPhoneWidth(true);
+    renderList();
+    await screen.findByText('Reviewee 1');
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^More actions/ })[0]);
+
+    const sheet = await screen.findByRole('dialog', { name: 'Reviewee 6' });
+    expect(within(sheet).getByRole('button', { name: 'Copy npub' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Delete application…' })).not.toBeInTheDocument();
   });
 });

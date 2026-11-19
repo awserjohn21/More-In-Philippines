@@ -175,6 +175,14 @@ the code deals with explicitly:
   live key (`fetchRoomDevices`, then `createGroupWithMembers`). Logout retires
   this device's key (`retireThisDevice`) so new rooms stop including it. Set to
   `false`, a room is built from the other person's newest key only, as before.
+- **Rooms built without this device** (the MoreInLaw phone app invites one device per person).
+  The invitation reaches every device of the account, but this device's keys aren't in it, so
+  `openInbox` can't join and reports it (`onInvitationForOtherDevice`) when the other person built
+  it. `MlsPresence` writes that down (`putLeftOut`) and starts a catch-up; a chat that opens later
+  reads the same record. `answerLeftOutInvitation` then builds a newer room with every live device
+  of both people and re-sends what never arrived, unless the peer has written in the current room
+  since inviting (it still reaches them). Each invitation is answered once (`answered` in the
+  record), because relays replay invitations on every reload.
 - **Delivery to someone offline or logged out** (`VITE_CHAT_OFFLINE_DELIVERY`,
   on by default). Chat keys and invitations up to a week old are accepted
   (`DM_KEY_PACKAGE_MAX_AGE_S`, `OFFLINE_WELCOME_MAX_AGE_S`), and conversations
