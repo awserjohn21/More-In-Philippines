@@ -216,7 +216,8 @@ repo, because these are the traps this codebase actually sets:
   it did not.
 - **`/clear` between unrelated features.** Chat, video, payments and the Host
   Dashboard share almost no context. Carrying one into the next pays for it on every
-  later message.
+  later message. `/compact` at natural breakpoints. A session idle over an hour
+  re-bills its whole context: suggest `/compact` or `/clear` before resuming.
 - **Match the model to the phase** (see Models) with `/model` and `/effort`.
 - **Send verbose output to a subagent.** Log analysis and long test runs belong in a
   subagent whose context is thrown away, with only the answer coming back.
@@ -301,6 +302,7 @@ stop and ask which wins. An explicit instruction from me outranks them all.
   switch. Never switch silently; if one is unavailable, say so.
 - Drop to medium once, right after plan approval; back to high only when the
   approved plan must change.
+- **Haiku 5.5** for Explore and data-gathering subagents (pass `model: haiku`).
 
 ### Ambiguity
 
