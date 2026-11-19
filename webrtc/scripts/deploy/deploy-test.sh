@@ -26,7 +26,7 @@
 # again is safe. Any other failure may have reached the server.
 #
 # Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
-# GCP_PROJECT, VM_NAME, VM_ZONE, CHUNK_BUCKET, WEB_LAWYER_SIGNUP.
+# GCP_PROJECT, VM_NAME, VM_ZONE, CHUNK_BUCKET, WEB_LAWYER_SIGNUP, PAYMENTS_ENABLED.
 
 set -euo pipefail
 
@@ -95,6 +95,7 @@ docker build -f webrtc/Dockerfile.frontend -t "$AR_HOST/web:$sha" webrtc \
   --build-arg VITE_WS_URL_PEER=/peerjs \
   --build-arg VITE_PAYWALL_SERVER_URL=/paywall \
   --build-arg VITE_ROOM_CHAT_TRANSPORT=mls \
+  --build-arg "VITE_PAYMENTS_ENABLED=${PAYMENTS_ENABLED:-true}" \
   --build-arg "VITE_WEB_LAWYER_SIGNUP=${WEB_LAWYER_SIGNUP:-true}" \
   --build-arg "VITE_APP_VERSION=$label"
 docker build -f webrtc/Dockerfile.node-services -t "$AR_HOST/yjs:$sha" -t "$AR_HOST/peerjs:$sha" webrtc
