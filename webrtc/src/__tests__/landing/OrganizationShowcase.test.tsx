@@ -29,7 +29,7 @@ const summary = (orgs: unknown[], name: string | null = 'main-dev Law') => ({
 beforeEach(() => mockedApi.get.mockReset());
 
 describe('OrganizationShowcase', () => {
-  it('lists every organization at the top and the verified ones again as a short list below', async () => {
+  it('lists only the organizations this firm verified, in one list, and no list of every organization', async () => {
     mockedApi.get.mockResolvedValue(
       summary([
         org({ coord: 'c1', name: 'Zed Org' }),
@@ -38,21 +38,17 @@ describe('OrganizationShowcase', () => {
       ]),
     );
     render(<OrganizationShowcase />);
-    const all = await screen.findByRole('list', { name: 'All organizations' });
-    const names = within(all).getAllByRole('listitem').map((n) => n.textContent ?? '');
-    expect(names).toHaveLength(3);
-    expect(names[0]).toContain('Popular Org');
-    expect(names[1]).toContain('Alpha Org');
-    expect(names[2]).toContain('Zed Org');
-
-    const verified = screen.getByRole('list', { name: 'Verified by main-dev Law' });
+    const verified = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
     const rows = within(verified).getAllByRole('listitem');
     expect(rows).toHaveLength(1);
     expect(within(rows[0]).getByText('Popular Org')).toBeInTheDocument();
     expect(within(rows[0]).getByText('Vouched for by 3 firms')).toBeInTheDocument();
     expect(within(rows[0]).getByRole('link', { name: /Visit portal/ })).toHaveAttribute('href', 'https://org.test/');
-  });
 
+    expect(screen.queryByRole('list', { name: 'All organizations' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Zed Org')).not.toBeInTheDocument();
+    expect(screen.queryByText('Alpha Org')).not.toBeInTheDocument();
+  });
   it('explains what verified means', async () => {
     mockedApi.get.mockResolvedValue(summary([org()]));
     render(<OrganizationShowcase />);
@@ -60,43 +56,47 @@ describe('OrganizationShowcase', () => {
   });
 
   it('marks this site instead of offering a visit link', async () => {
-    mockedApi.get.mockResolvedValue(summary([org({ coord: 'me', name: 'main-dev Law', is_self: true })]));
-    render(<OrganizationShowcase />);
-    const all = await screen.findByRole('list', { name: 'All organizations' });
-    expect(within(all).getByText('This site')).toBeInTheDocument();
-    expect(within(all).queryByRole('link')).not.toBeInTheDocument();
-  });
-
-  it('uses the singular for one firm and shows no chip for zero', async () => {
     mockedApi.get.mockResolvedValue(
-      summary([org({ coord: 'c1', name: 'One', verified_by_count: 1 }), org({ coord: 'c2', name: 'None' })]),
+      summary([org({ coord: 'me', name: 'main-dev Law', is_self: true, verified_by_us: true })]),
     );
     render(<OrganizationShowcase />);
-    expect(await screen.findByText('✓ Verified by 1 firm')).toBeInTheDocument();
-    expect(screen.queryByText(/Verified by 0/)).not.toBeInTheDocument();
+    const verified = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
+    expect(within(verified).getByText('This site')).toBeInTheDocument();
+    expect(within(verified).queryByRole('link')).not.toBeInTheDocument();
   });
-
+  it('uses the singular for one firm and shows nothing for zero', async () => {
+    mockedApi.get.mockResolvedValue(
+      summary([
+        org({ coord: 'c1', name: 'One', verified_by_us: true, verified_by_count: 1 }),
+        org({ coord: 'c2', name: 'None', verified_by_us: true }),
+      ]),
+    );
+    render(<OrganizationShowcase />);
+    expect(await screen.findByText('Vouched for by 1 firm')).toBeInTheDocument();
+    expect(screen.queryByText(/Vouched for by 0/)).not.toBeInTheDocument();
+  });
   it('opens the site safely and drops non-http(s) links', async () => {
     mockedApi.get.mockResolvedValue(
-      summary([org({ coord: 'c1', name: 'Good' }), org({ coord: 'c2', name: 'Bad', url: 'javascript:alert(1)' })]),
+      summary([
+        org({ coord: 'c1', name: 'Good', verified_by_us: true }),
+        org({ coord: 'c2', name: 'Bad', url: 'javascript:alert(1)', verified_by_us: true }),
+      ]),
     );
     render(<OrganizationShowcase />);
     await screen.findByText('Good');
-    const links = screen.getAllByRole('link', { name: 'Visit ↗' });
+    const links = screen.getAllByRole('link', { name: 'Visit portal →' });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', 'https://org.test/');
     expect(links[0]).toHaveAttribute('target', '_blank');
     expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
   });
-
-  it('falls back to the product name and shows an empty state per section', async () => {
+  it('falls back to the product name and shows the empty state', async () => {
     mockedApi.get.mockResolvedValue(summary([], null));
     render(<OrganizationShowcase />);
-    expect(await screen.findByText('No organizations are listed yet.')).toBeInTheDocument();
-    expect(screen.getByText(/has not verified any organization yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/has not verified any organization yet/)).toBeInTheDocument();
+    expect(screen.queryByText('No organizations are listed yet.')).not.toBeInTheDocument();
   });
-
-  it('sums the directory up at a glance, with the share verified by this firm', async () => {
+  it('sums up only what the verified list shows, with no count of unverified organizations', async () => {
     mockedApi.get.mockResolvedValue(
       summary([
         org({ coord: 'c1', name: 'A', verified_by_us: true, verified_by_count: 2 }),
@@ -107,12 +107,11 @@ describe('OrganizationShowcase', () => {
     render(<OrganizationShowcase />);
     const glance = await screen.findByRole('group', { name: 'Directory summary' });
     const value = (label: string) => within(glance).getByText(label).closest('li')?.querySelector('[data-stat-value]');
-    expect(value('Listed')).toHaveTextContent('3');
     expect(value('Verified by us')).toHaveTextContent('1');
-    expect(value('Vouched for by a firm')).toHaveTextContent('2');
-    expect(within(glance).getByRole('progressbar', { name: '1 of 3 verified by us' })).toBeInTheDocument();
+    expect(value('Vouched for by a firm')).toHaveTextContent('1');
+    expect(within(glance).queryByText('Listed')).not.toBeInTheDocument();
+    expect(within(glance).queryByRole('progressbar')).not.toBeInTheDocument();
   });
-
   it('puts a gold seal on each featured organization', async () => {
     mockedApi.get.mockResolvedValue(summary([org({ coord: 'c1', name: 'Sealed', verified_by_us: true })]));
     render(<OrganizationShowcase />);
@@ -127,13 +126,12 @@ describe('OrganizationShowcase', () => {
     expect(within(steps).getAllByRole('listitem')).toHaveLength(3);
   });
 
-  it('says what will appear in an empty block', async () => {
+  it('says what will appear in the empty list', async () => {
     mockedApi.get.mockResolvedValue(summary([], null));
     render(<OrganizationShowcase />);
     expect(await screen.findByText('Organizations this firm verifies appear here.')).toBeInTheDocument();
-    expect(screen.getByText('Organizations appear here once they register on their own portal.')).toBeInTheDocument();
+    expect(screen.queryByText(/register on their own portal/)).not.toBeInTheDocument();
   });
-
   it('shows the API error in an alert', async () => {
     mockedApi.get.mockRejectedValue(new Error('down'));
     render(<OrganizationShowcase />);
