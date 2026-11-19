@@ -880,21 +880,29 @@ objects they create or remove, not by any tracking table:
 Not applied: `114_lawyer_profile_geohash_years.sql` (PR #380 is still open, so its number can change before it
 merges) and `112_refresh_tokens_per_session.sql` (on `john-dev`, unmerged).
 
-## Found missing on shared 2026-11-19: 110 — NOT applied yet
+## Applied to shared 2026-11-19: 110, 125, 127–137 (112 still held)
 
-The shared DB now answers at `192.168.1.90` (it was `192.168.1.74`). Signing in against it fails with Postgres error
-`42P01` (undefined_table): `110_lost_key_reports.sql` was never applied there, so `public.lost_key_reports` does not
-exist, and the login path, which checks the lost-key list, errors.
+The shared DB now answers at `192.168.1.90` (it was `192.168.1.74`). Against it, sign-in failed with `42P01`
+(`lost_key_reports` missing, 110) and host branding failed with `42703` (`host_branding.logo_kind` missing, 128).
+Every migration from 110 to 137 was then checked against shared by the objects it creates or removes:
 
-To apply (idempotent; back up first):
+| Migration | Check on shared | Before |
+|---|---|---|
+| 110 | `lost_key_reports` exists | missing |
+| 111, 113–124, 126 | `lar.revoked_note`, `users.country`, `lawyer_profiles.practicing_since`, `pro_bono_codes.counts_toward_limit`, the 116/117/118 indexes, `app_download_links`, `federation_orgs`, `host_branding.privacy_contact_email`, `lar.previously_approved`, no `unique_user_month`, `rooms.host_last_seen_at`, `room_guest_links` | present |
+| 112 | `refresh_tokens_token_hash_key` exists | missing, **held** (see the 112 section above) |
+| 125 | `btcpay_onchain_payments.watch_status` | missing |
+| 127 | the `watch_status` CHECK allows `cancelled` | missing |
+| 128 / 129 / 130 | `host_branding.logo_kind` / `.icon_ink_dark` / `.icon_tile_bg` | missing |
+| 131 | `lawyer_approval_requests.rejection_parts` | missing |
+| 132 | `chat_gates` exists | missing |
+| 133 | function `notify_app_event` exists | missing |
+| 134 | `btcpay_onchain_payments.paid_via` | missing |
+| 135 | `host_org_directory_state` is gone (the 107/070 leftover above; it held 1 unused row) | missing |
+| 136 | `refund_requests.refund_txid` | missing |
+| 137 | `screening_submissions.form_downloaded_at` | missing |
 
-```bash
-SHARED='postgresql://auto_admin:<PW>@192.168.1.90:5432/auto_db'
-pg_dump -Fc "$SHARED" > ~/db_backups/shared_auto_db_$(date +%Y%m%d_%H%M)_pre110.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 --single-transaction -f db/migrations/110_lost_key_reports.sql
-```
-
-Check: `SELECT to_regclass('public.lost_key_reports');` returns `lost_key_reports`, not NULL.
-
-Not yet checked against shared: 114–132. Check each by the objects it creates before assuming it is present.
-Update this section with the date once 110 is applied.
+Backup first: `~/db_backups/shared_auto_db_20261119_1518_pre110-137.dump` (operator's machine, `pg_dump -Fc`). Then each
+missing file, in number order, with
+`psql "$SHARED" -v ON_ERROR_STOP=1 --single-transaction -f db/migrations/<file>.sql`. All 13 succeeded, and the checks
+above all read present afterwards. 112 was left out on purpose.
