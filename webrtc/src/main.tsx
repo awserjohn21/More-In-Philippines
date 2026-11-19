@@ -19,11 +19,13 @@ import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
 import RootThemeProvider from './components/Routes/RootThemeProvider.tsx'
 import { installMilBridgeListener } from './components/Auth/milBridge.ts'
+import { captureOrgHeaderChoice } from './components/Routes/embedChrome.ts'
 
 installGlobalErrorListeners()
 // A no-op unless this app is embedded in a frame, as it is in Vision
 // Drafter's in-app browser. See milBridge.ts.
 installMilBridgeListener()
+captureOrgHeaderChoice()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
