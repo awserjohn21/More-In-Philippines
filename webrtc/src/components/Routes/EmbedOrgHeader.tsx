@@ -1,14 +1,17 @@
 // The bar at the top of every page the MoreInLaw app opens from a law office's site: that office's
 // logo and name, so people can tell which organization they are in. This runs when the user opens
 // any page from the app's menu; if it shows "MoreInLaw" or the wrong office's name or logo, the
-// office's directory name or uploaded branding is missing or not loaded.
+// office's directory name or uploaded branding is missing or not loaded. The app may draw this bar
+// itself (`org_header=app`), and then nothing shows here.
 
 import { Box, Typography } from "@mui/material";
 import BrandGlyph from "../Misc/BrandGlyph";
 import { useOrgName } from "../States/BrandingState";
+import { appDrawsOrgHeader } from "./embedChrome";
 
 export default function EmbedOrgHeader() {
   const name = useOrgName();
+  if (appDrawsOrgHeader()) return null;
   return (
     <Box
       component="header"
