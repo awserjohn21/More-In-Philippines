@@ -20,16 +20,15 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
-use crate::components::services::refunds;
 use crate::components::structs::auth::{
     Claims, LawyerDirectoryPage, LawyerInfo, LawyerWithSpecialization,
 };
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, CalendarWindowQuery, ClientBookingCursor,
-    ClientBookingPage, ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub,
-    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
-    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview,
-    PendingReschedulePreview, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    ClientBookingPage, ClientBookingWithLawyerNpub, LawyerNpub, LawyerTimeSlot,
+    LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot,
+    NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview,
+    ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -916,71 +915,58 @@ pub async fn add_booked_slot(
         }
     };
 
+    // Screenshot proof was dropped: lawyers no longer review payments, so a booking needs one
+    // the server checked itself. An older client may still send a key; refuse it plainly.
+    if slot.payment_proof_key.is_some() {
+        return Err(ApiError::BadRequest(
+            "Payment screenshots are no longer accepted. Pay the invoice so it can be checked automatically.".into(),
+        ));
+    }
+
     // Authoritative confirmation: derive payment_tier/lightning_payment_hash from a paid,
     // owned invoice row — never from the request body. No invoice_id (the pro-bono path)
     // means no tier is trusted at all, so it always lands attorney_confirmed = false.
-    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) = match slot
-        .invoice_id
-    {
-        Some(invoice_id) => {
-            let invoice = sqlx::query!(
-                "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
+    let mut payment = BookingPayment::None;
+    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) =
+        match slot.invoice_id {
+            Some(invoice_id) => {
+                let invoice = sqlx::query!(
+                    "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
                      FROM invoices WHERE id = $1",
-                invoice_id
-            )
-            .fetch_optional(pool.get_ref())
-            .await
-            .map_err(|e| {
-                error!(error = ?e, "failed to look up invoice");
-                ApiError::Db(e)
-            })?
-            .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
-
-            if invoice.lawyer_id != slot.lawyer_id {
-                return Err(ApiError::Forbidden(
-                    "Invoice does not belong to this lawyer".into(),
-                ));
-            }
-            if invoice.client_id != Some(client_id) {
-                return Err(ApiError::Forbidden(
-                    "Invoice does not belong to this caller".into(),
-                ));
-            }
-            // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
-            // there's no automated verification for it, only the lawyer's own review of the
-            // uploaded screenshot. A payment_proof_key on the request is that proof, so it
-            // stands in for the paid check instead of requiring it.
-            if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
-                return Err(ApiError::BadRequest("Invoice has not been paid".into()));
-            }
-
-            // A proof key alongside any OTHER tier means the client didn't actually use
-            // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
-            // external-zap page instead, which settles outside MoreInLaw entirely.
-            // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
-            // tier is already an accurate label for it. Relabel so invoices.payment_tier
-            // reflects what actually happened, not just what the invoice could have done.
-            let payment_tier = if slot.payment_proof_key.is_some()
-                && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
-            {
-                if let Err(e) = sqlx::query!(
-                    "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
                     invoice_id
                 )
-                .execute(pool.get_ref())
+                .fetch_optional(pool.get_ref())
                 .await
-                {
-                    error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
-                }
-                Some("external_zap_only".to_string())
-            } else {
-                invoice.payment_tier
-            };
+                .map_err(|e| {
+                    error!(error = ?e, "failed to look up invoice");
+                    ApiError::Db(e)
+                })?
+                .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
 
-            (payment_tier, invoice.lawyer_payment_hash)
-        }
-        None => (None, None),
-    };
+                if invoice.lawyer_id != slot.lawyer_id {
+                    return Err(ApiError::Forbidden(
+                        "Invoice does not belong to this lawyer".into(),
+                    ));
+                }
+                if invoice.client_id != Some(client_id) {
+                    return Err(ApiError::Forbidden(
+                        "Invoice does not belong to this caller".into(),
+                    ));
+                }
+                // invoices.paid is only ever set by the paywall's own checks (LUD-21 verify, NWC,
+                // zap receipt, BTCPay, or a preimage that hashes to the invoice), so it is proof.
+                if !invoice.paid.unwrap_or(false) {
+                    return Err(ApiError::ConflictWithCode(
+                        "Your payment hasn't arrived yet. Finish paying, then try again.".into(),
+                        "PAYMENT_NOT_RECEIVED",
+                    ));
+                }
+                payment = BookingPayment::PaidInvoice;
+
+                (invoice.payment_tier, invoice.lawyer_payment_hash)
+            }
+            None => (None, None),
+        };
 
     // Same validation contract as invoice_id above, against the separate on-chain table
     // (on-chain payments were never linked to `invoices`). Never trust amounts from the
@@ -993,7 +979,6 @@ pub async fn add_booked_slot(
     // An XBTPay row (watch_status NULL) must likewise have been seen by XBTPay, which the
     // paywall records as a txid or paid; linking it is how a cancelled booking finds its refund.
     let mut onchain_tier: Option<String> = None;
-    let mut onchain_confirmed = false;
     if let Some(onchain_payment_id) = slot.onchain_payment_id {
         let (payment_lawyer_id, payment_client_id, watch_status, txid, paid) = sqlx::query_as::<
             _,
@@ -1028,43 +1013,26 @@ pub async fn add_booked_slot(
             ));
         }
         if let Some(watch_status) = watch_status.as_deref() {
-            match watch_status {
-                "seen" => {}
-                "confirmed" => onchain_confirmed = true,
+            payment = match watch_status {
+                "seen" => BookingPayment::StaticOnchainSeen,
+                "confirmed" => BookingPayment::StaticOnchainConfirmed,
                 _ => {
                     return Err(ApiError::BadRequest(
                         "On-chain payment has not been received yet".into(),
                     ))
                 }
-            }
+            };
             onchain_tier = Some("onchain_static".to_string());
-        } else if !unwatched_payment_seen(paid.unwrap_or(false), txid.as_deref()) {
+        } else if unwatched_payment_seen(paid.unwrap_or(false), txid.as_deref()) {
+            payment = BookingPayment::XbtpayOnchainSeen;
+        } else {
             return Err(ApiError::BadRequest(
                 "On-chain payment has not been received yet".into(),
             ));
         }
     }
     let payment_tier = payment_tier.or(onchain_tier);
-
-    // Allowlist, not a blocklist: only tiers the server independently verified itself
-    // land as attorney_confirmed = true. Everything else — including a missing tier —
-    // defaults to requiring the lawyer's explicit review. A payment_proof_key always
-    // forces manual review regardless of the invoice's tier: it means the client's wallet
-    // couldn't be auto-verified through that tier's normal channel (e.g. paid via the
-    // external-zap page instead of the tracked bolt11), so payment_tier here reflects what
-    // the invoice COULD have auto-verified, not what actually happened for this booking.
-    let auto_confirmed = slot.payment_proof_key.is_none()
-        && matches!(
-            payment_tier.as_deref(),
-            Some("lud21_direct")
-                | Some("nwc_verify")
-                | Some("nip57_zap_verify")
-                | Some("lawyer_btcpay_lightning_fallback")
-                | Some("lawyer_onchain_fallback")
-        );
-    // A static-address payment is auto-verified by the watcher once confirmed. Kept out of the
-    // tier allowlist above because the same tier also covers a payment that is only seen.
-    let auto_confirmed = auto_confirmed || (onchain_confirmed && slot.payment_proof_key.is_none());
+    let auto_confirmed = confirms_on_booking(payment);
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
@@ -1284,6 +1252,28 @@ pub async fn add_booked_slot(
             "This slot is no longer available.".into(),
         ))
     }
+}
+
+/// What paid for a booking, as far as the server has checked it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BookingPayment {
+    None,
+    PaidInvoice,
+    XbtpayOnchainSeen,
+    StaticOnchainSeen,
+    StaticOnchainConfirmed,
+}
+
+/// Lawyers no longer verify bookings, so a booking the server saw paid is confirmed at once.
+/// A static-address payment only seen waits for the paywall's watcher to confirm it, and pro
+/// bono waits for its code to be redeemed; neither involves the lawyer.
+fn confirms_on_booking(payment: BookingPayment) -> bool {
+    matches!(
+        payment,
+        BookingPayment::PaidInvoice
+            | BookingPayment::XbtpayOnchainSeen
+            | BookingPayment::StaticOnchainConfirmed
+    )
 }
 
 /// Whether XBTPay has seen a payment the paywall tracks without a watcher. The paywall writes
@@ -1828,198 +1818,6 @@ pub async fn get_booking_by_id(
         Some(s) => Ok(HttpResponse::Ok().json(s)),
         None => Err(ApiError::NotFound("Booking not found".into())),
     }
-}
-
-/// Confirms a waiting booking for the signed-in lawyer. Fails as not found if the booking is not
-/// theirs or is no longer booked, so a stale Confirm button reports an error.
-///
-/// Marks a booking as confirmed by the attorney.
-pub async fn confirm_booking(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-    slot_id: web::Path<i64>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-    let lawyer_id = i64::from(claims.user_id);
-    let id = slot_id.into_inner();
-
-    let mut tx = pool.get_ref().begin().await.map_err(|e| {
-        error!(error = ?e, "failed to begin confirm_booking tx");
-        ApiError::Db(e)
-    })?;
-
-    let updated = sqlx::query!(
-        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now()
-         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'
-         RETURNING client_id",
-        id,
-        lawyer_id
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
-        ApiError::Db(e)
-    })?;
-
-    let row = match updated {
-        Some(row) => row,
-        None => {
-            tx.rollback().await.ok();
-            warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-            return Err(ApiError::NotFound(
-                "Booking not found or already declined".into(),
-            ));
-        }
-    };
-
-    if let Some(client_id) = row.client_id {
-        // ManualVerified, not PaymentVerified: this is a lawyer reviewing payment proof by
-        // hand, distinct from add_booked_slot's server-auto-verified tiers. claims.sub is
-        // the confirming lawyer's own npub -- the route is gated by
-        // require_approved_lawyer_role, so the caller is definitionally the lawyer.
-        let body = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
-        create_notification(
-            &mut *tx,
-            CreateNotificationParams {
-                recipient_user_id: client_id as i32,
-                notif_type: NotifType::ManualVerified,
-                body: Some(&body),
-                reference_id: Some(id),
-            },
-        )
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to write manual_verified notification");
-            ApiError::Db(e)
-        })?;
-    }
-
-    tx.commit().await.map_err(|e| {
-        error!(error = ?e, "confirm_booking commit failed");
-        ApiError::Db(e)
-    })?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
-}
-
-/// Declines a waiting booking for the signed-in lawyer, marking it cancelled. Fails as not found if
-/// the booking is not theirs or is no longer booked.
-///
-/// Declines a booking by the attorney (marks as cancelled).
-pub async fn decline_booking(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-    slot_id: web::Path<i64>,
-    // Option<Json<T>>, not Json<T>: BookingActionButtons.tsx and booking.json's two decline
-    // tests all POST with no body, and a required body would 400 every one of them. Actix
-    // yields None on a missing (or unparseable) payload rather than erroring.
-    payload: Option<web::Json<DeclineBookingRequest>>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-    let lawyer_id = i64::from(claims.user_id);
-    let id = slot_id.into_inner();
-
-    /// Cap on the decline reason. It's rendered verbatim in the client's notification
-    /// popover, so this is about keeping that readable, not a security boundary.
-    const MAX_REASON_LEN: usize = 500;
-
-    let reason: Option<String> = payload
-        .and_then(|p| p.into_inner().reason)
-        .map(|r| r.trim().chars().take(MAX_REASON_LEN).collect::<String>())
-        .filter(|r| !r.is_empty());
-
-    // Now transactional (it wasn't before): the client's notification must land atomically
-    // with the cancellation, same contract as confirm_booking. RETURNING client_id is also
-    // new -- the old bare UPDATE left the recipient out of scope entirely.
-    let mut tx = pool.get_ref().begin().await.map_err(|e| {
-        error!(error = ?e, "failed to begin decline_booking tx");
-        ApiError::Db(e)
-    })?;
-
-    let updated = sqlx::query!(
-        "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
-         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'
-         RETURNING client_id",
-        id,
-        lawyer_id
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "decline_booking failed");
-        ApiError::Db(e)
-    })?;
-
-    let row = match updated {
-        Some(row) => row,
-        None => {
-            tx.rollback().await.ok();
-            warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
-            return Err(ApiError::NotFound(
-                "Booking not found or already declined".into(),
-            ));
-        }
-    };
-
-    // Lawyer-initiated cancellation of a paid booking is refunded the same way a
-    // client-initiated one is -- see services::refunds. Manual-proof payments and
-    // pro-bono bookings open no record, per that module's rail eligibility rules.
-    let refund_id = refunds::open_refund_for_slot(&mut tx, id, "lawyer")
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to open refund for declined booking");
-            ApiError::Db(e)
-        })?;
-
-    if let Some(client_id) = row.client_id {
-        // The reason lives only here, deliberately not in lawyer_time_slots.reason: that
-        // column is already SELECTed by the booking-list endpoints, so writing it would
-        // change what those return as a side effect of adding a notification.
-        let body = serde_json::json!({
-            "lawyer_npub": claims.sub,
-            "reason": reason,
-        })
-        .to_string();
-        create_notification(
-            &mut *tx,
-            CreateNotificationParams {
-                recipient_user_id: client_id as i32,
-                notif_type: NotifType::ManualRejected,
-                body: Some(&body),
-                reference_id: Some(id),
-            },
-        )
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to write manual_rejected notification");
-            ApiError::Db(e)
-        })?;
-
-        if refund_id.is_some() {
-            create_notification(
-                &mut *tx,
-                CreateNotificationParams {
-                    recipient_user_id: client_id as i32,
-                    notif_type: NotifType::RefundPending,
-                    body: Some(&body),
-                    reference_id: Some(id),
-                },
-            )
-            .await
-            .map_err(|e| {
-                error!(error = ?e, "failed to write refund_pending notification");
-                ApiError::Db(e)
-            })?;
-        }
-    }
-
-    tx.commit().await.map_err(|e| {
-        error!(error = ?e, "decline_booking commit failed");
-        ApiError::Db(e)
-    })?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"})))
 }
 
 /// Stores pro bono documentation for lawyer approval.
@@ -2683,6 +2481,33 @@ mod lawyer_page_tests {
             page(&[("exclude", "npub1me")]).exclude.as_deref(),
             Some("npub1me")
         );
+    }
+}
+
+#[cfg(test)]
+mod confirms_on_booking_tests {
+    use super::{confirms_on_booking, BookingPayment};
+
+    #[test]
+    fn a_paid_invoice_confirms_without_the_lawyer() {
+        assert!(confirms_on_booking(BookingPayment::PaidInvoice));
+    }
+
+    #[test]
+    fn an_xbtpay_onchain_payment_confirms_once_seen() {
+        assert!(confirms_on_booking(BookingPayment::XbtpayOnchainSeen));
+    }
+
+    #[test]
+    fn a_static_address_payment_confirms_only_once_confirmed() {
+        assert!(confirms_on_booking(BookingPayment::StaticOnchainConfirmed));
+        assert!(!confirms_on_booking(BookingPayment::StaticOnchainSeen));
+    }
+
+    // Pro bono: confirmed later, when the code is redeemed.
+    #[test]
+    fn no_payment_does_not_confirm() {
+        assert!(!confirms_on_booking(BookingPayment::None));
     }
 }
 

@@ -68,7 +68,7 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
                 {/* The Dashboard's Join opens 15 minutes before the start, earlier than 'ready'. */}
                 {(consultation.status === 'ready' || consultation.status === 'upcoming') &&
                   'Join from your Dashboard, from 15 minutes before the start.'}
-                {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
+                {consultation.status === 'pending_verification' && 'Waiting for your payment to confirm'}
                 {consultation.status === 'cancelled' && 'Cancelled'}
               </Typography>
               {canManage && (

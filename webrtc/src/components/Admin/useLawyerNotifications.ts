@@ -1,6 +1,7 @@
-// The lawyer's bell: bookings, pro bono requests, screenings and referrals waiting on them, plus
-// unread alerts. It updates the moment one arrives or is settled. This runs when the lawyer opens
-// any page with the top bar; they would report a badge that never clears or a new request missing.
+// The lawyer's bell: pro bono requests, screenings and referrals waiting on them, plus unread
+// alerts such as a new paid booking or a refund, which open the booking. It updates the moment one
+// arrives or is settled. This runs when the lawyer opens any page with the top bar; they would
+// report a badge that never clears, a new booking or refund missing, or a refund that opens nothing.
 
 import { useCallback, useEffect, useState } from "react";
 import api from "../Utils/apiClient";
@@ -12,7 +13,7 @@ import { reminderWhen } from "../Client/notificationPresentation";
  * The lawyer's actionable inbox: things waiting on a decision from them.
  *
  * No new backend was needed — every source already existed. Pulling them into one shape stops
- * the bell, the badges and the Requests rail disagreeing about what is outstanding.
+ * the bell and the badges disagreeing about what is outstanding.
  *
  * Approvals and screening submissions are both `pro_bono` because they share one review queue
  * (/lawyer/screening), so the badge counts them together.
@@ -37,12 +38,8 @@ function reminderDetail(startTime: string | undefined): string {
 
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
  *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
- *  sent to the client, not the lawyer. `booking_created` IS included, but only conditionally: a
- *  booking still awaiting the lawyer's decision is already shown as a `booking` item sourced from
- *  `/db_api/lawyer_bookings` above, so that case is skipped below to avoid a duplicate. An
- *  auto-confirmed (already paid) booking never appears in that list — `attorney_confirmed` is
- *  `true` from the moment it's inserted — so for those, this is the only thing that tells the
- *  lawyer anything landed on their calendar at all. */
+ *  sent to the client, not the lawyer. A paid booking is final, so `booking_created` is the only
+ *  thing that tells the lawyer a booking landed; there is no booking queue to decide on. */
 const RELEVANT_NOTIF_TYPES = new Set([
   "booking_reminder",
   "booking_reminder_soon",
@@ -70,14 +67,6 @@ export interface LawyerNotification {
   /** Set only for `reschedule`/`cancellation`/`refund` items — the real notifications-table
    *  row id, needed to mark it read (see `dismiss`) when the lawyer dismisses it. */
   sourceNotificationId?: number;
-}
-
-interface LawyerBookingRow {
-  id: number;
-  start_time: string;
-  status: string;
-  reason: string | null;
-  attorney_confirmed: boolean;
 }
 
 interface ApprovalRow {
@@ -112,9 +101,8 @@ export function useLawyerNotifications() {
     // Each source is asked server-side for only what the bell can show: this runs on every
     // change on every lawyer page, and whole histories were being downloaded to be discarded here.
     // The per-source checks below stay as a second guard.
-    const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
+    const [approvalsResult, screeningResult, referralsResult, notificationsResult] =
       await Promise.allSettled([
-        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings", { params: { pending: true } }),
         api.get("/db_api/approvals", { params: { pending: true } }),
         api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer", status: "pending" } }),
         // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
@@ -124,36 +112,6 @@ export function useLawyerNotifications() {
       ]);
 
     const next: LawyerNotification[] = [];
-    // Booking ids already represented by a pending "New booking request" item below —
-    // a `booking_created` row for one of these would be a duplicate, so it's skipped.
-    const pendingBookingIds = new Set<number>();
-
-    if (bookingsResult.status === "fulfilled") {
-      const rows = Array.isArray(bookingsResult.value.data) ? bookingsResult.value.data : [];
-      for (const b of rows) {
-        // `attorney_confirmed` is set from the payment tier at booking time, and reset to
-        // false whenever a client reschedules — so this is the same flag the Requests rail
-        // uses, and a moved booking correctly reappears as something to decide on.
-        if (b.status !== "booked" || b.attorney_confirmed) continue;
-        pendingBookingIds.add(b.id);
-        const start = asDate(b.start_time);
-        next.push({
-          id: `booking-${b.id}`,
-          kind: "booking",
-          // Only bookings the server could not verify are still unconfirmed.
-          title: "Booking needs verification",
-          detail: start
-            ? `Consultation on ${start.toLocaleString(undefined, {
-                month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-              })}${b.reason ? ` — ${b.reason}` : ""}`
-            : b.reason ?? "Awaiting your decision",
-          at: start,
-          // The /admin/bookings list page no longer exists; its route renders nothing.
-          href: `/admin/bookings/${b.id}`,
-        });
-      }
-    }
-
     if (approvalsResult.status === "fulfilled") {
       const raw = approvalsResult.value.data;
       const rows: ApprovalRow[] = Array.isArray(raw) ? raw : raw?.approvals ?? [];
@@ -206,19 +164,17 @@ export function useLawyerNotifications() {
         ? notificationsResult.value
         : [];
       for (const n of rows) {
-        // Unread only, and only the types this bell decides about — see
-        // RELEVANT_NOTIF_TYPES above. A booking_created row for a booking that's still
-        // awaiting the lawyer's decision is already shown as a pending "booking" item.
+        // Unread only, and only the types this bell decides about — see RELEVANT_NOTIF_TYPES above.
         if (n.read_at || !RELEVANT_NOTIF_TYPES.has(n.notif_type)) continue;
-        if (n.notif_type === "booking_created" && n.reference_id != null && pendingBookingIds.has(n.reference_id)) {
-          continue;
-        }
         const parsedBody = (() => {
           try {
-            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number; client_name?: string; start_time?: string }) : {};
+            return n.body ? (JSON.parse(n.body) as { amount_sats?: number; client_name?: string; start_time?: string; slot_id?: number }) : {};
           } catch { return {}; }
         })();
-        const clientNpub = parsedBody.client_npub;
+        const bookingHref = (slotId: number | null | undefined) =>
+          slotId != null ? `/admin/bookings/${slotId}` : "/admin/dashboard";
+        // refund_confirmed is referenced by the refund id; the other refund notices by the booking.
+        const refundSlot = n.notif_type === "refund_confirmed" ? parsedBody.slot_id : n.reference_id;
         const [kind, title, detail, href]: [LawyerNotificationKind, string, string, string] =
           n.notif_type === "booking_reminder" || n.notif_type === "booking_reminder_soon"
             ? [
@@ -238,7 +194,7 @@ export function useLawyerNotifications() {
               // `/admin` is the login redirect, not the lawyer's home.
               ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin/dashboard"]
               : n.notif_type === "booking_created"
-                ? ["booking", "New booking confirmed", "A client booked and paid — no action needed.", "/admin/dashboard"]
+                ? ["booking", "New booking", "A client booked and paid. No action needed.", bookingHref(n.reference_id)]
                 : n.notif_type === "referral_accepted"
                   ? ["referral", "Referral accepted", "A colleague took over the matter you referred. Settle any fee with them in chat.", "/admin/counsel"]
                   : n.notif_type === "referral_declined"
@@ -252,15 +208,14 @@ export function useLawyerNotifications() {
                           "/admin/dashboard",
                         ]
                     : n.notif_type === "refund_requested"
-                      // The client's thread, as for refund_pending: the Refund button there opens
-                      // the dialog with where they asked for it to go.
+                      // The booking page holds the refund steps, with where the client asked for it.
                       ? [
                           "refund",
                           "Refund requested",
                           parsedBody.amount_sats != null
                             ? `A client said where to send their refund of ${parsedBody.amount_sats.toLocaleString("en-US")} sats.`
                             : "A client said where to send their refund.",
-                          clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                          bookingHref(refundSlot),
                         ]
                     : n.notif_type === "refund_confirmed"
                       ? [
@@ -269,7 +224,7 @@ export function useLawyerNotifications() {
                           parsedBody.amount_sats != null
                             ? `A client received their refund of ${parsedBody.amount_sats.toLocaleString("en-US")} sats. Nothing more to do.`
                             : "A client received their refund. Nothing more to do.",
-                          clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                          bookingHref(refundSlot),
                         ]
                     : n.notif_type === "payment_received"
                       ? [
@@ -284,7 +239,7 @@ export function useLawyerNotifications() {
                     "refund",
                     "Refund pending",
                     "A refund is owed for a cancelled booking.",
-                    clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                    bookingHref(refundSlot),
                   ];
         next.push({
           id: `notification-${n.id}`,
@@ -324,7 +279,7 @@ export function useLawyerNotifications() {
   // Only the rows on screen: one that arrived while the menu was open has not been seen yet.
   const dismissAll = useCallback(() => retire(items), [retire, items]);
 
-  // Bookings count too: a booking waiting on the lawyer is a bell item but announces as a booking.
+  // Bookings count too: a new booking is a bell item but announces as a booking.
   const activityRevision = useActivityRevision();
   const bookingRevision = useBookingRevision();
   useEffect(() => {

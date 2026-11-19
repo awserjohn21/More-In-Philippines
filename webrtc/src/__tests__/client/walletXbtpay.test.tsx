@@ -60,8 +60,6 @@ const renderWallet = (path = "/profile") =>
         setBtcpayStoreId={() => {}}
         btcpayConfigured={false}
         nwcConfigured={false}
-        bolt12Offer=""
-        setBolt12Offer={() => {}}
       />
     </ThemeProvider>
     </MemoryRouter>,

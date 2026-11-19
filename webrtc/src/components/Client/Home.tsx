@@ -804,7 +804,8 @@ function RingIndicator({
 
 // Status → accent color + label (ready pulses terracotta, upcoming is sage, completed is muted).
 export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'warning' | 'default' }> = {
-  pending_verification: { label: 'Pending verification', color: 'warning' },
+  // Short: a pill on a phone-width card; the card's own text spells it out.
+  pending_verification: { label: 'Payment confirming', color: 'warning' },
   ready: { label: 'Ready to join', color: 'primary' },
   upcoming: { label: 'Upcoming', color: 'success' },
   completed: { label: 'Completed', color: 'default' },
@@ -887,7 +888,7 @@ export function ConsultationCard({
   const joinLabel =
     consultation.status === 'ready' ? 'Join now'
       : consultation.status === 'upcoming' ? (start ? formatJoinOpensAt(start) : 'Not yet time')
-        : consultation.status === 'pending_verification' ? 'Awaiting confirmation'
+        : consultation.status === 'pending_verification' ? 'Waiting for your payment to confirm'
           : 'Cancelled';
   const canJoin = consultation.status === 'ready' && Boolean(consultation.room);
   const joinHint = consultation.status === 'upcoming' && start

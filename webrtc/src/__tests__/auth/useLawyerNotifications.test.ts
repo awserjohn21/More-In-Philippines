@@ -14,7 +14,6 @@ const mockedPost = (api as unknown as { post: jest.Mock }).post;
 
 /** Routes each endpoint to its own payload, so a test can fail one independently. */
 function respond(
-  bookings: unknown,
   approvals: unknown,
   screening: unknown = [],
   referrals: unknown = [],
@@ -24,7 +23,7 @@ function respond(
     payload instanceof Error ? Promise.reject(payload) : Promise.resolve({ data: payload });
 
   mockedGet.mockImplementation((url: string) => {
-    if (url.includes('lawyer_bookings')) return settle(bookings);
+    if (url.includes('lawyer_bookings')) return Promise.reject(new Error('the bell no longer lists bookings'));
     if (url.includes('screening/submissions')) return settle(screening);
     // Routed explicitly rather than left to the fallback: the hook gained a fourth source, and
     // a catch-all returning `approvals` fed the same rows in twice.
@@ -34,51 +33,31 @@ function respond(
   });
 }
 
-const booking = (over: Record<string, unknown> = {}) => ({
-  id: 1,
-  start_time: '2026-08-19T10:00:00Z',
-  status: 'booked',
-  reason: 'Land dispute',
-  attorney_confirmed: false,
-  ...over,
-});
-
 describe('useLawyerNotifications', () => {
   beforeEach(() => mockedGet.mockReset());
 
-  it('surfaces a booking the lawyer has not yet accepted or declined', async () => {
-    respond([booking()], []);
+  // A paid booking is final: the lawyer is told it landed, with nothing to decide.
+  it('tells the lawyer about every new booking, linking the booking page', async () => {
+    respond([], [], [], [{
+      id: 30, notif_type: 'booking_created', title: 'New booking', body: '{"client_npub":"npub1client"}',
+      reference_id: 12, created_at: '2026-11-19T07:00:00Z', read_at: null,
+    }]);
 
     const { result } = renderHook(() => useLawyerNotifications());
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.total).toBe(1);
     expect(result.current.bookings).toBe(1);
-    // The booking's own page: the /admin/bookings list route no longer exists.
-    expect(result.current.items[0]).toMatchObject({ kind: 'booking', href: `/admin/bookings/${booking().id}` });
-    expect(result.current.items[0].detail).toContain('Land dispute');
-  });
-
-  it('ignores bookings that are already decided or no longer booked', async () => {
-    // A confirmed booking is history, not a decision; a cancelled one is neither.
-    respond(
-      [
-        booking({ id: 1, attorney_confirmed: true }),
-        booking({ id: 2, status: 'cancelled' }),
-        booking({ id: 3 }),
-      ],
-      []
-    );
-
-    const { result } = renderHook(() => useLawyerNotifications());
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.total).toBe(1);
-    expect(result.current.items[0].id).toBe('booking-3');
+    expect(result.current.items).toEqual([
+      expect.objectContaining({
+        id: 'notification-30', kind: 'booking', title: 'New booking',
+        detail: 'A client booked and paid. No action needed.', href: '/admin/bookings/12',
+      }),
+    ]);
+    expect(result.current.items.some((i) => /verification/.test(i.title))).toBe(false);
   });
 
   it('surfaces an undecided pro bono request and ignores settled ones', async () => {
-    respond([], [
+    respond([
       { id: 7, status: 'pending', created_at: '2026-08-18T09:00:00Z' },
       { id: 8, status: 'approved', created_at: '2026-08-17T09:00:00Z' },
       { id: 9, status: 'rejected', created_at: '2026-08-16T09:00:00Z' },
@@ -93,7 +72,7 @@ describe('useLawyerNotifications', () => {
 
   it('surfaces a pending screening submission on the same queue as approvals', async () => {
     // Both land on /lawyer/screening, so they share the `pro_bono` kind and its badge.
-    respond([], [], [
+    respond([], [
       { id: 11, status: 'pending', created_at: '2026-08-19T09:00:00Z' },
       { id: 12, status: 'approved', created_at: '2026-08-18T09:00:00Z' },
     ]);
@@ -109,18 +88,17 @@ describe('useLawyerNotifications', () => {
     });
   });
 
-  it('keeps approvals and bookings when the screening source fails', async () => {
-    respond([booking()], [{ id: 7, status: 'pending', created_at: null }], new Error('screening down'));
+  it('keeps approvals when the screening source fails', async () => {
+    respond([{ id: 7, status: 'pending', created_at: null }], new Error('screening down'));
 
     const { result } = renderHook(() => useLawyerNotifications());
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.bookings).toBe(1);
     expect(result.current.proBono).toBe(1);
   });
 
   it('accepts the wrapped `{ approvals: [...] }` shape as well as a bare array', async () => {
-    respond([], { approvals: [{ id: 7, status: 'pending', created_at: null }] });
+    respond({ approvals: [{ id: 7, status: 'pending', created_at: null }] });
 
     const { result } = renderHook(() => useLawyerNotifications());
 
@@ -128,25 +106,24 @@ describe('useLawyerNotifications', () => {
     expect(result.current.proBono).toBe(1);
   });
 
-  it('keeps one source when the other fails, rather than blanking both', async () => {
-    respond([booking()], new Error('approvals down'));
+  it('keeps one source when another fails, rather than blanking all', async () => {
+    respond(new Error('approvals down'), [{ id: 11, status: 'pending', created_at: null }]);
 
     const { result } = renderHook(() => useLawyerNotifications());
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.bookings).toBe(1);
-    expect(result.current.proBono).toBe(0);
+    expect(result.current.items.map((i) => i.id)).toEqual(['screening-11']);
   });
 
   it('asks each source only for the items the bell can show', async () => {
     // Runs every minute on every lawyer page: downloading whole histories to discard most of
     // them in the browser is what this guards against.
-    respond([], []);
+    respond([]);
 
     renderHook(() => useLawyerNotifications());
 
-    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(5));
-    expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings', { params: { pending: true } });
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(4));
+    expect(mockedGet).not.toHaveBeenCalledWith('/db_api/lawyer_bookings', expect.anything());
     expect(mockedGet).toHaveBeenCalledWith('/db_api/approvals', { params: { pending: true } });
     expect(mockedGet).toHaveBeenCalledWith('/screening/submissions', {
       params: { role: 'lawyer', status: 'pending' },
@@ -165,7 +142,7 @@ describe('useLawyerNotifications', () => {
   ])('tells the referring lawyer about a %s from the server, linking to Counsel', async (notifType, title) => {
     // Replaces the chat message the colleague's browser used to send, which never showed
     // inside an end-to-end encrypted conversation.
-    respond([], [], [], [], [{
+    respond([], [], [], [{
       id: 41, notif_type: notifType, title, body: '{"referred_lawyer_npub":"npub1colleague"}',
       reference_id: 77, created_at: '2026-10-20T07:00:00Z', read_at: null,
     }]);
@@ -179,7 +156,7 @@ describe('useLawyerNotifications', () => {
   });
 
   it('tells the lawyer an on-chain payment arrived, including a hire with no booking', async () => {
-    respond([], [], [], [], [{
+    respond([], [], [], [{
       id: 52, notif_type: 'payment_received', title: 'Payment received',
       body: '{"client_npub":"npub1client","amount_sats":25000,"txid":"abc123"}',
       reference_id: 9, created_at: '2026-10-20T07:10:00Z', read_at: null,
@@ -194,8 +171,9 @@ describe('useLawyerNotifications', () => {
     expect(result.current.items[0].detail).toContain('25,000 sats');
   });
 
-  it("tells the lawyer a client said where to send their refund, linking the client's thread", async () => {
-    respond([], [], [], [], [{
+  // Refunds are reached from the bell, on the booking page, no longer from Messages.
+  it("tells the lawyer a client said where to send their refund, linking the booking", async () => {
+    respond([], [], [], [{
       id: 71, notif_type: 'refund_requested', title: 'Refund requested',
       body: '{"client_npub":"npub1client","amount_sats":50000}',
       reference_id: 42, created_at: '2026-11-12T07:10:00Z', read_at: null,
@@ -210,15 +188,16 @@ describe('useLawyerNotifications', () => {
         kind: 'refund',
         title: 'Refund requested',
         detail: 'A client said where to send their refund of 50,000 sats.',
-        href: '/admin/messages?peer=npub1client',
+        href: '/admin/bookings/42',
       }),
     ]);
   });
 
-  it("tells the lawyer a client's refund confirmed, linking the client's thread", async () => {
-    respond([], [], [], [], [{
+  // The reference is the refund id here; the booking comes in the body.
+  it("tells the lawyer a client's refund confirmed, linking the booking", async () => {
+    respond([], [], [], [{
       id: 72, notif_type: 'refund_confirmed', title: 'Refund confirmed',
-      body: '{"client_npub":"npub1client","amount_sats":50000}',
+      body: '{"client_npub":"npub1client","amount_sats":50000,"slot_id":42}',
       reference_id: 7, created_at: '2026-11-12T15:02:00Z', read_at: null,
     }]);
 
@@ -231,13 +210,40 @@ describe('useLawyerNotifications', () => {
         kind: 'refund',
         title: 'Refund confirmed',
         detail: 'A client received their refund of 50,000 sats. Nothing more to do.',
-        href: '/admin/messages?peer=npub1client',
+        href: '/admin/bookings/42',
       }),
     ]);
   });
 
+  it('tells the lawyer a refund is owed for a cancelled booking, linking the booking', async () => {
+    respond([], [], [], [{
+      id: 73, notif_type: 'refund_pending', title: 'Refund pending',
+      body: '{"client_npub":"npub1client"}',
+      reference_id: 42, created_at: '2026-11-12T15:02:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({ id: 'notification-73', kind: 'refund', title: 'Refund pending', href: '/admin/bookings/42' }),
+    ]);
+  });
+
+  it('opens the dashboard for a refund notice that names no booking', async () => {
+    respond([], [], [], [{
+      id: 74, notif_type: 'refund_confirmed', title: 'Refund confirmed',
+      body: '{"amount_sats":50000}', reference_id: 7, created_at: '2026-11-12T15:02:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items[0].href).toBe('/admin/dashboard');
+  });
+
   it('tells the lawyer a client is waiting in their room, by name', async () => {
-    respond([], [], [], [], [{
+    respond([], [], [], [{
       id: 61, notif_type: 'room_knock', title: 'A client is waiting in your room',
       body: '{"client_name":"Ana"}',
       reference_id: 9, created_at: '2026-11-04T07:10:00Z', read_at: null,
@@ -261,8 +267,8 @@ describe('useLawyerNotifications', () => {
     });
 
     /** The server forgets a notification once it is marked read, as the real list does. */
-    const serverThatRetiresReadRows = (rows: ReturnType<typeof unread>[], bookings: unknown[] = []) => {
-      respond(bookings, [], [], [], rows);
+    const serverThatRetiresReadRows = (rows: ReturnType<typeof unread>[], approvals: unknown[] = []) => {
+      respond(approvals, [], [], rows);
       mockedPost.mockImplementation((url: string) => {
         const id = Number(/\/api\/notifications\/(\d+)\/read/.exec(url)?.[1]);
         const at = rows.findIndex((r) => r.id === id);
@@ -287,7 +293,7 @@ describe('useLawyerNotifications', () => {
     });
 
     it('marks every notification-backed item read and leaves the decision items', async () => {
-      serverThatRetiresReadRows([unread(61), unread(62, 'booking_cancelled')], [booking({ id: 5 })]);
+      serverThatRetiresReadRows([unread(61), unread(62, 'booking_cancelled')], [{ id: 5, status: 'pending', created_at: null }]);
       const { result } = renderHook(() => useLawyerNotifications());
       await waitFor(() => expect(result.current.total).toBe(3));
 
@@ -299,11 +305,11 @@ describe('useLawyerNotifications', () => {
         '/api/notifications/61/read',
         '/api/notifications/62/read',
       ]);
-      expect(result.current.items.map((i) => i.id)).toEqual(['booking-5']);
+      expect(result.current.items.map((i) => i.id)).toEqual(['approval-5']);
     });
 
     it('brings the item back when marking it read fails', async () => {
-      respond([], [], [], [], [unread(61)]);
+      respond([], [], [], [unread(61)]);
       mockedPost.mockRejectedValue(new Error('offline'));
       const { result } = renderHook(() => useLawyerNotifications());
       await waitFor(() => expect(result.current.total).toBe(1));
@@ -318,11 +324,11 @@ describe('useLawyerNotifications', () => {
 
   it('orders newest first and sorts undated items last', async () => {
     respond(
-      [booking({ id: 1, start_time: '2026-08-10T10:00:00Z' })],
       [
         { id: 7, status: 'pending', created_at: '2026-08-20T09:00:00Z' },
         { id: 8, status: 'pending', created_at: null },
-      ]
+      ],
+      [{ id: 1, status: 'pending', created_at: '2026-08-10T10:00:00Z' }],
     );
 
     const { result } = renderHook(() => useLawyerNotifications());
@@ -330,19 +336,19 @@ describe('useLawyerNotifications', () => {
     await waitFor(() => expect(result.current.total).toBe(3));
     expect(result.current.items.map((i) => i.id)).toEqual([
       'approval-7', // 20 Aug
-      'booking-1',  // 10 Aug
+      'screening-1', // 10 Aug
       'approval-8', // undated
     ]);
   });
 });
 
 describe('useLawyerNotifications live updates', () => {
-  const bookingListCalls = () => mockedGet.mock.calls.filter(([url]) => String(url).includes('lawyer_bookings')).length;
+  const bookingListCalls = () => mockedGet.mock.calls.filter(([url]) => String(url).includes('/api/notifications')).length;
 
   beforeEach(() => {
     jest.useFakeTimers();
     mockedGet.mockReset();
-    respond([], []);
+    respond([]);
   });
   afterEach(() => {
     useRealtimeStore.getState().reset();
@@ -363,7 +369,7 @@ describe('useLawyerNotifications live updates', () => {
     await waitFor(() => expect(bookingListCalls()).toBe(2));
   });
 
-  it('reloads when a booking changes, since it lists bookings awaiting a decision', async () => {
+  it('reloads when a booking changes, since a new booking is announced here', async () => {
     renderHook(() => useLawyerNotifications());
     await waitFor(() => expect(bookingListCalls()).toBe(1));
 

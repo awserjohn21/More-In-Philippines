@@ -1,6 +1,4 @@
 import {
-  allDatesPassed,
-  datePassed,
   matterSubline,
   shortNpub,
   splitMatterBookings,
@@ -43,22 +41,23 @@ const matter = (over: Partial<Matter>): Matter => ({
 });
 
 describe("splitting one client's bookings for the file panel", () => {
-  it("puts unconfirmed bookings under verification, soonest first, whatever their date", () => {
-    const { pending } = splitMatterBookings([
-      booking({ id: 2, attorney_confirmed: false, start_time: "2026-07-30T08:00:00Z", end_time: "2026-07-30T09:00:00Z" }),
+  // A paid booking is final, so one not yet confirmed is still a session, not a request.
+  it("lists unconfirmed bookings among the sessions", () => {
+    const { upcoming, past } = splitMatterBookings([
+      booking({ id: 2, attorney_confirmed: false }),
       booking({ id: 1, attorney_confirmed: false, start_time: "2026-07-25T08:00:00Z", end_time: "2026-07-25T09:00:00Z" }),
     ], NOW);
-    expect(pending.map((b) => b.id)).toEqual([1, 2]);
+    expect(upcoming.map((b) => b.id)).toEqual([2]);
+    expect(past.map((b) => b.id)).toEqual([1]);
   });
 
   it("lists confirmed sessions ahead soonest first and those behind latest first", () => {
-    const { pending, upcoming, past } = splitMatterBookings([
+    const { upcoming, past } = splitMatterBookings([
       booking({ id: 1, start_time: "2026-10-01T09:00:00Z", end_time: "2026-10-01T10:00:00Z" }),
       booking({ id: 2, start_time: "2026-11-20T09:00:00Z", end_time: "2026-11-20T10:00:00Z" }),
       booking({ id: 3, start_time: "2026-10-20T09:00:00Z", end_time: "2026-10-20T10:00:00Z" }),
       booking({ id: 4, start_time: "2026-11-02T09:00:00Z", end_time: "2026-11-02T10:00:00Z" }),
     ], NOW);
-    expect(pending).toEqual([]);
     expect(upcoming.map((b) => b.id)).toEqual([4, 2]);
     expect(past.map((b) => b.id)).toEqual([3, 1]);
   });
@@ -73,26 +72,7 @@ describe("splitting one client's bookings for the file panel", () => {
 
   it("ignores anything that is not a booked slot", () => {
     const split = splitMatterBookings([booking({ status: "cancelled" }), booking({ status: "pending" })], NOW);
-    expect(split).toEqual({ pending: [], upcoming: [], past: [] });
-  });
-});
-
-describe("dates that have already gone by", () => {
-  it("marks a booking whose start is behind us", () => {
-    expect(datePassed(booking({ start_time: "2026-07-25T08:00:00Z" }), NOW)).toBe(true);
-    expect(datePassed(booking({ start_time: "2026-11-02T09:00:00Z" }), NOW)).toBe(false);
-  });
-
-  it("treats an unparseable time as not passed rather than flagging it", () => {
-    expect(datePassed(booking({ start_time: "not a date" }), NOW)).toBe(false);
-  });
-
-  it("says all have passed only when every one has", () => {
-    const past = booking({ start_time: "2026-07-25T08:00:00Z" });
-    const ahead = booking({ start_time: "2026-11-02T09:00:00Z" });
-    expect(allDatesPassed([past, past], NOW)).toBe(true);
-    expect(allDatesPassed([past, ahead], NOW)).toBe(false);
-    expect(allDatesPassed([], NOW)).toBe(false);
+    expect(split).toEqual({ upcoming: [], past: [] });
   });
 });
 

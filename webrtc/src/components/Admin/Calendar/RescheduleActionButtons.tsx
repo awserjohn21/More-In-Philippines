@@ -25,9 +25,8 @@ const QUIET_SX = {
 } as const;
 
 /**
- * Accept/Decline for a single pending reschedule request. Mirrors BookingActionButtons'
- * shape — declining needs no reason dialog here since the booking is untouched either way,
- * unlike declining a booking outright.
+ * Accept/Decline for a single pending reschedule request. Declining needs no reason dialog,
+ * since the booking is untouched either way.
  */
 export default function RescheduleActionButtons({
   requestId,

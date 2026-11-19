@@ -101,14 +101,14 @@ describe("labels", () => {
 });
 
 describe("kindOf", () => {
-  it("marks a booking the lawyer has not confirmed as to verify", () => {
-    const b = booked(at(28, 14), at(28, 15));
-    expect(kindOf(b, { attorney_confirmed: false })).toBe("toVerify");
-    expect(kindOf(b, { attorney_confirmed: true })).toBe("booked");
+  // A paid booking is final, so nothing on the calendar waits for the lawyer to verify it.
+  it("calls every booked slot booked", () => {
+    expect(kindOf(booked(at(28, 14), at(28, 15)))).toBe("booked");
   });
 
-  it("treats a booking with no matching row as booked, not as a request", () => {
-    expect(kindOf(booked(at(28, 9), at(28, 10)), undefined)).toBe("booked");
+  it("calls a note a note and other blocks unavailable", () => {
+    expect(kindOf(ev(at(28, 9), at(28, 10), { event_type: "note" }))).toBe("note");
+    expect(kindOf(ev(at(28, 9), at(28, 10)))).toBe("unavailable");
   });
 
   it("separates notes from unavailable time", () => {
@@ -210,8 +210,7 @@ describe("layoutDay", () => {
 });
 
 describe("week tiles and summaries", () => {
-  const kinds = new Map<string, ScheduleKind>();
-  const kindFor = (e: CalendarEvent) => kinds.get(eventKey(e)) ?? kindOf(e);
+  const kindFor = (e: CalendarEvent): ScheduleKind => kindOf(e);
 
   const a = booked(at(26, 10), at(26, 11));
   const b = booked(at(29, 14), at(29, 15));
@@ -219,13 +218,12 @@ describe("week tiles and summaries", () => {
   const d = ev(at(31, 0), at(31, 23, 59)); // Sat, ends inside the week
   const e = ev(at(24, 9), at(24, 17)); // previous Saturday: outside the week
   const f = ev(at(28, 17, 30), at(28, 18), { event_type: "note" });
-  kinds.set(eventKey(b), "toVerify");
 
-  it("counts the visible week's bookings, requests and blocked hours", () => {
+  it("counts the visible week's bookings and blocked hours", () => {
     const from = at(25, 0);
     const tiles = weekTiles([a, b, c, d, e, f], kindFor, from, addDays(from, 7));
-    expect(tiles.booked).toBe(1);
-    expect(tiles.toVerify).toBe(1);
+    expect(tiles.booked).toBe(2);
+    expect(tiles).not.toHaveProperty("toVerify");
     expect(tiles.blockedHours).toBeCloseTo(1.5 + 23 + 59 / 60, 5);
   });
 
@@ -237,17 +235,17 @@ describe("week tiles and summaries", () => {
 
   it("summarises a day in words", () => {
     expect(daySummary([a], kindFor, null)).toBe("1 booked");
-    expect(daySummary([a, b, c, f], kindFor, null)).toBe("1 booked · 1 to verify · 1 blocked · 1 note");
+    expect(daySummary([a, b, c, f], kindFor, null)).toBe("2 booked · 1 blocked · 1 note");
     expect(daySummary([], kindFor, "Araw ng mga Santo")).toBe("Holiday");
     expect(daySummary([], kindFor, null)).toBe("Nothing scheduled");
   });
 
-  it("selects a request first, then the next thing coming up", () => {
+  it("selects the next thing coming up", () => {
     const from = at(25, 0);
     const to = addDays(from, 7);
-    expect(defaultSelection([a, b, c], kindFor, from, to, at(28, 12))).toBe(eventKey(b));
-    expect(defaultSelection([a, c, f], kindFor, from, to, at(28, 12))).toBe(eventKey(c));
-    expect(defaultSelection([a], kindFor, from, to, at(28, 12))).toBeNull();
+    expect(defaultSelection([a, b, c], from, to, at(28, 12))).toBe(eventKey(c));
+    expect(defaultSelection([a, c, f], from, to, at(28, 12))).toBe(eventKey(c));
+    expect(defaultSelection([a], from, to, at(28, 12))).toBeNull();
   });
 
   it("keys api and nostr events apart even when their ids match", () => {

@@ -8,10 +8,7 @@
 // shape so the two verification paths read the same way at call sites.
 
 use crate::encrypt;
-use nwc::nostr::nips::nip47::{
-    ListTransactionsRequestParams, LookupInvoiceRequestParams, NostrWalletConnectURI,
-    TransactionType,
-};
+use nwc::nostr::nips::nip47::{LookupInvoiceRequestParams, NostrWalletConnectURI};
 use nwc::options::NostrWalletConnectOptions;
 use nwc::NWC;
 use std::str::FromStr;
@@ -114,43 +111,4 @@ pub async fn nwc_lookup_invoice(connection_uri: &str, payment_hash: &str) -> Res
             format!("NWC lookup_invoice failed: {}", e)
         })?;
     Ok(result.settled_at.is_some())
-}
-
-/// Best-effort match for a payment made via a BOLT12 offer, where no payment_hash is
-/// known in advance (the client's wallet fetches its own invoice from the lawyer's node
-/// on demand — MoreInLaw - Online never sees it). Filters the wallet's incoming, settled
-/// transactions by amount and a time window around when the client claimed to pay.
-///
-/// This is a HEURISTIC match, not a cryptographic one: an unrelated incoming payment of
-/// the same amount in the same window would also match. Callers must record this
-/// distinctly (e.g. `payment_method: "nwc_offer_match"`) and never treat it as
-/// equivalent to `nwc_lookup_invoice`'s exact-hash confirmation, or auto-confirm a
-/// booking solely on it.
-pub async fn nwc_find_offer_payment(
-    connection_uri: &str,
-    amount_sats: i64,
-    since_unix: u64,
-    until_unix: u64,
-) -> Result<bool, String> {
-    let client = connect(connection_uri).await?;
-    let amount_msats = (amount_sats as u64).saturating_mul(1000);
-
-    let txs = client
-        .list_transactions(ListTransactionsRequestParams {
-            from: Some(since_unix.into()),
-            until: Some(until_unix.into()),
-            limit: None,
-            offset: None,
-            unpaid: Some(false),
-            transaction_type: Some(TransactionType::Incoming),
-        })
-        .await
-        .map_err(|e| {
-            warn_if_timeout("list_transactions", &e);
-            format!("NWC list_transactions failed: {}", e)
-        })?;
-
-    Ok(txs
-        .iter()
-        .any(|t| t.settled_at.is_some() && t.amount >= amount_msats))
 }

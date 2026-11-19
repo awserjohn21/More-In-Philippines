@@ -1,9 +1,9 @@
 // The Calendar half of the lawyer dashboard's Requests / Calendar switch on a phone: a month
-// calendar with a dot on each day that has a session, a blocked time or a booking request, and the
-// chosen day's list underneath ("Booked", "Waiting on you", or a blocked "Unavailable" hour).
+// calendar with a dot on each day that has a session or a blocked time, and the chosen day's list
+// underneath ("Booked" or a blocked "Unavailable" hour).
 //
 // This runs when a lawyer opens the dashboard inside the app and taps Calendar. It goes wrong as: a
-// session missing from its day, a booking request not shown as waiting, or a client shown as
+// session missing from its day, or a client shown as
 // "Client consultation" when their name has not loaded yet.
 //
 // A month grid, not the desktop week view: squeezed onto a phone that week's toolbar and hour rows
@@ -15,40 +15,31 @@ import { Box, Stack, Typography } from "@mui/material";
 import { format, isSameDay, max, startOfDay, startOfMonth } from "date-fns";
 import { EmbedMonthGrid } from "../Client/Calendar/EmbedMonthGrid";
 import type { BookingResponse } from "./Calendar/LawyerCalendar";
-import { clientLabel, type LawyerBooking } from "./dashboardRequests";
+import { clientLabel } from "./dashboardRequests";
 
-type Kind = "booked" | "waiting" | "unavailable";
+type Kind = "booked" | "unavailable";
 type Item = { id: string; start: Date; end: Date; title: string; kind: Kind };
 
 const PILL: Record<Kind, { label: string; color: string } | null> = {
   booked: { label: "Booked", color: "success.main" },
-  waiting: { label: "Waiting on you", color: "warning.main" },
   unavailable: null,
 };
 
 export default function EmbedWeekCalendar({
-  weekEvents, requests, clientNames,
+  weekEvents, clientNames,
 }: {
   weekEvents: BookingResponse[];
-  requests: LawyerBooking[];
   clientNames: Record<number, string>;
 }) {
   const items = useMemo<Item[]>(() => {
     const nameOf = (id: number | null, npub: string | null) =>
       id != null && clientNames[id] ? clientLabel(clientNames[id], npub) : "Client consultation";
-    const waiting = new Set(requests.map((r) => r.id));
-    return [
-      ...weekEvents.filter((e) => !waiting.has(e.id)).map((e): Item => ({
-        id: `slot-${e.id}`, start: new Date(e.start_time), end: new Date(e.end_time),
-        title: e.status === "booked" ? nameOf(e.client_id, null) : "Unavailable",
-        kind: e.status === "booked" ? "booked" : "unavailable",
-      })),
-      ...requests.map((r): Item => ({
-        id: `request-${r.id}`, start: new Date(r.start_time), end: new Date(r.end_time),
-        title: nameOf(r.client_id, r.client_npub), kind: "waiting",
-      })),
-    ].sort((a, b) => a.start.getTime() - b.start.getTime());
-  }, [weekEvents, requests, clientNames]);
+    return weekEvents.map((e): Item => ({
+      id: `slot-${e.id}`, start: new Date(e.start_time), end: new Date(e.end_time),
+      title: e.status === "booked" ? nameOf(e.client_id, null) : "Unavailable",
+      kind: e.status === "booked" ? "booked" : "unavailable",
+    })).sort((a, b) => a.start.getTime() - b.start.getTime());
+  }, [weekEvents, clientNames]);
 
   const today = startOfDay(new Date());
   const upcoming = items.filter((i) => i.start >= today);

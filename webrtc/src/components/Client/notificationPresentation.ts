@@ -129,9 +129,8 @@ export function clientNotificationAction(n: NotificationItem): string | null {
     case 'refund_marked_paid':
     case 'refund_seen':
     case 'refund_confirmed':
-      return 'View consultation';
     case 'refund_pending':
-      return 'Open messages';
+      return 'View consultation';
     default:
       return null;
   }

@@ -292,7 +292,7 @@ export default function PaymentModal({
 	const onchainPaymentIdRef = useRef<number | null>(null);
 	// The hold reserve_slot returned, so the paywall can keep it once the payment is seen.
 	const holdIdRef = useRef<number | null>(null);
-    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string; paymentProofKey?: string }>({});
+    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string }>({});
 
     // Once payment confirms we must NOT release the hold on close.
     const confirmedRef = useRef(false);
@@ -387,15 +387,14 @@ export default function PaymentModal({
         }
         // Lightning with a cached invoice: reopen straight into it, same as onchain above
         // — reusing the already-cached invoice, never calling reserve_slot/generate-invoice
-        // again. Applies to every sub-tier (bolt11/bolt12/zap/manual-confirm), not just the
-        // ones that can never auto-resolve — a dropped record leaves the hold intact but no
-        // UI left to finish paying or manually re-check a BOLT12-offer match.
+        // again. Applies to every sub-tier (bolt11/manual-confirm), not just the ones that can
+        // never auto-resolve — a dropped record leaves the hold intact but no UI left to finish
+        // paying.
         if (resume.method === "lightning" && isLightningResumable(resume)) {
             setIsProBono(false); setIsOnchain(false);
             lightningMetaRef.current = {
                 paymentTier: resume.paymentTier,
                 lightningPaymentHash: resume.lightningPaymentHash,
-                paymentProofKey: resume.paymentProofKey,
             };
             setStep("lightning");
             return;
@@ -660,41 +659,7 @@ export default function PaymentModal({
         persistPendingPayment({ ...buildCtx('lightning', invoiceId), lightningInvoice: invoice });
     };
 
-    // Cache which sub-view (invoice vs. external zap page) the client is on, so a reload
-    // resumes into the same one — e.g. switching back via "Pay with invoice payment
-    // instead" means the next reload resumes into the invoice view again, not zap.
-    const onLightningViewModeChange = (mode: "bolt12" | "bolt11" | "zap") => {
-        updatePendingPayment(lawyerId, { viewMode: mode });
-    };
-
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
-
-    // Alternative to onLightningPaid for a client who paid via the lawyer's BOLT12
-    // offer instead of the invoice's own BOLT11. This is a heuristic (amount + time
-    // window) match, not an exact payment_hash one, so it must be recorded as its own
-    // tier — overriding whatever tier the original invoice had — rather than reusing
-    // lightningMetaRef.current.paymentTier as-is, which would misreport the weaker
-    // guarantee as the original (possibly auto-confirming) tier.
-    const onLightningOfferPaid = (invoiceId: number) => {
-        lightningMetaRef.current = { ...lightningMetaRef.current, paymentTier: "nwc_offer_match" };
-        onLightningPaid(invoiceId);
-    };
-
-    // Alternative to onLightningPaid for lud16_manual_confirm: a payment-proof screenshot
-    // was uploaded instead of a preimage. The booking still lands awaiting lawyer review
-    // (same as the preimage path), so this reuses the exact same 'return' transition.
-    const onLightningProofSubmitted = (invoiceId: number, proofKey: string) => {
-        lightningMetaRef.current = { ...lightningMetaRef.current, paymentProofKey: proofKey };
-        confirmedRef.current = true;
-        const ctx = buildCtx('lightning', invoiceId);
-        // Re-persist with the proof key included — onLightningInvoice's earlier persist
-        // predates the upload, so without this a reload before add_booked_slot fires would
-        // resume a record missing paymentProofKey and fall back into the dead-end
-        // check-payment poll (nothing ever sets invoices.paid for this sub-path).
-        persistPendingPayment(ctx);
-        setReturnCtx(ctx);
-        setStep('return');
-    };
 
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
     // waiting → detected → confirmed progress view (no bare, endless spinner).
@@ -1187,14 +1152,11 @@ export default function PaymentModal({
                 lawyerId={lawyerId}
                 resumeInvoice={
                     resume?.method === "lightning" && isLightningResumable(resume) && resume.lightningInvoice
-                        ? { invoice: resume.lightningInvoice, viewMode: resume.viewMode }
+                        ? { invoice: resume.lightningInvoice }
                         : undefined
                 }
-                onViewModeChange={onLightningViewModeChange}
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
-                onProofSubmitted={onLightningProofSubmitted}
-                onOfferPaid={onLightningOfferPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
                 onBack={() => {
                     paymentStartedRef.current = false;

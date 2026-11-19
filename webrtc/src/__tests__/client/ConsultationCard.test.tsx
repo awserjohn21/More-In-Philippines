@@ -146,9 +146,11 @@ describe('ConsultationCard', () => {
     expect(within(document.body).getByText('Saul Goodman')).toBeInTheDocument();
   });
 
-  it('labels a booking still waiting on the lawyer', () => {
+  // A paid booking is final; only a payment still confirming on the network is unconfirmed.
+  it('labels a booking whose payment is still confirming', () => {
     renderCard({ status: 'pending_verification' });
-    expect(screen.getByRole('button', { name: 'Awaiting confirmation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Waiting for your payment to confirm' })).toBeDisabled();
+    expect(screen.queryByText(/Pending verification/)).not.toBeInTheDocument();
   });
 
   it('says Refunded once the refund is settled', () => {

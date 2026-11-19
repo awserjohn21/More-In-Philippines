@@ -341,8 +341,8 @@ enum Notice {
 /// `create_notification_once` keeps a refund that reverts and is seen again from telling twice.
 async fn notify(db: &Pool<Postgres>, refund_id: i64, notice: Notice) {
     let row = sqlx::query(
-        "SELECT r.client_id, r.lawyer_id, r.amount_sats, r.refund_received_sats, r.refund_txid,
-                c.npub AS client_npub, l.npub AS lawyer_npub
+        "SELECT r.slot_id, r.client_id, r.lawyer_id, r.amount_sats, r.refund_received_sats,
+                r.refund_txid, c.npub AS client_npub, l.npub AS lawyer_npub
            FROM refund_requests r
            LEFT JOIN users c ON c.id = r.client_id
            LEFT JOIN users l ON l.id = r.lawyer_id
@@ -359,7 +359,9 @@ async fn notify(db: &Pool<Postgres>, refund_id: i64, notice: Notice) {
             return;
         }
     };
+    // slot_id: the reference is the refund id, but a lawyer's refund notice opens the booking.
     let body = json!({
+        "slot_id": row.get::<i64, _>("slot_id"),
         "lawyer_npub": row.get::<Option<String>, _>("lawyer_npub"),
         "client_npub": row.get::<Option<String>, _>("client_npub"),
         "amount_sats": row.get::<i64, _>("amount_sats"),

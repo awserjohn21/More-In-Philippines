@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import WalletSettings from "../../components/ProfileSettings/components/Wallet";
+import api from "../../components/Utils/apiClient";
 
 const paywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -56,8 +57,6 @@ function Harness({ url = "", storeId = "STORE1" }: { url?: string; storeId?: str
       setBtcpayStoreId={setBtcpayStoreId}
       btcpayConfigured={false}
       nwcConfigured={false}
-      bolt12Offer=""
-      setBolt12Offer={() => {}}
     />
   );
 }
@@ -132,6 +131,20 @@ describe("Wallet tab: XBTPay store", () => {
     render(<MemoryRouter><Harness /></MemoryRouter>);
 
     expect(screen.getByLabelText("Bitcoin address")).toBeInTheDocument();
+  });
+
+  // Clients are no longer offered BOLT12, so there is no offer to set or to send.
+  it("has no BOLT12 offer field and saves without one", async () => {
+    probeReply({ reachable: true, onchain: true, lightning: false });
+    render(<MemoryRouter><Harness /></MemoryRouter>);
+
+    expect(screen.queryByLabelText("BOLT12 offer")).not.toBeInTheDocument();
+    await saveWithKey("secret-key");
+
+    const patch = (api as unknown as { patch: jest.Mock }).patch;
+    const [url, body] = patch.mock.calls[patch.mock.calls.length - 1];
+    expect(url).toBe("/db_api/user/payment_settings");
+    expect(body).not.toHaveProperty("bolt12_offer");
   });
 
   it("checks the store after saving with only a store ID and key", async () => {

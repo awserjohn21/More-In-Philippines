@@ -22,18 +22,14 @@
 /// both crates: here when a lawyer says a hand-paid refund was sent, and as a literal in
 /// `paywall/src/handlers/refund.rs` when an old Lightning refund is verified. Keep them in the
 /// frontend's `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
-/// `refund_requested` (migration 134) is not in that union yet: it joins it, and the lawyer's
-/// bell, with the refund UI.
+/// `manual_verified` and `manual_rejected` are no longer written (lawyers stopped verifying
+/// bookings) but old rows keep them, so the frontend still renders both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifType {
     ProBonoApproved,
     ProBonoRejected,
-    /// Server-side auto-verified payment (the Lightning/zap tiers on the `auto_confirmed`
-    /// allowlist in `add_booked_slot`) -- no lawyer action involved. Distinct from
-    /// `ManualVerified`, which is a lawyer reviewing proof by hand.
+    /// A booking's payment was checked by the server and the booking is confirmed.
     PaymentVerified,
-    ManualVerified,
-    ManualRejected,
     /// A client proposed a new time for an existing booking.
     RescheduleRequested,
     /// The lawyer accepted a pending reschedule request; the booking's actual time changed.
@@ -86,8 +82,6 @@ impl NotifType {
             Self::ProBonoApproved => "probono_approved",
             Self::ProBonoRejected => "probono_rejected",
             Self::PaymentVerified => "payment_verified",
-            Self::ManualVerified => "manual_verified",
-            Self::ManualRejected => "manual_rejected",
             Self::RescheduleRequested => "reschedule_requested",
             Self::RescheduleAccepted => "reschedule_accepted",
             Self::RescheduleDeclined => "reschedule_declined",
@@ -117,8 +111,7 @@ impl NotifType {
         match self {
             Self::ProBonoApproved => "Pro bono request approved",
             Self::ProBonoRejected => "Pro bono request declined",
-            Self::PaymentVerified | Self::ManualVerified => "Payment verified",
-            Self::ManualRejected => "Payment could not be verified",
+            Self::PaymentVerified => "Payment verified",
             Self::RescheduleRequested => "Reschedule requested",
             Self::RescheduleAccepted => "Reschedule accepted",
             Self::RescheduleDeclined => "Reschedule declined",
