@@ -122,6 +122,7 @@ async fn supersede_hour_reminders(pool: &PgPool) {
 const WITHDRAW_CANCELLED: &str = "
     DELETE FROM notifications n
      WHERE n.notif_type IN ($1, $2)
+       AND n.reference_id IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM lawyer_time_slots s
                         WHERE s.id = n.reference_id
                           AND (s.status = 'booked' OR s.start_time <= now()))";
