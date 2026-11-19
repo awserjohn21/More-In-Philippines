@@ -5555,14 +5555,16 @@ CREATE TRIGGER trg_slot_payments_sync_lawyer_time_slots
     EXECUTE FUNCTION public.slot_payments_sync_lawyer_time_slots();
 
 -- ============================================================
--- Postman/Newman fixtures for postman/collections/booking_payments.json: four invoices that belong to
--- the booking-client fixture (id 27) and the fixture lawyer 24. add_booked_slot only accepts an invoice
--- that is paid (or comes with a payment proof) AND belongs to the caller and to the lawyer, so these have
--- to exist before a booking can carry a payment. High ids keep clear of the sequence.
+-- Postman/Newman fixtures for the booking collections. add_booked_slot only accepts an invoice that is
+-- paid AND belongs to the caller and to the lawyer, and a paid invoice is what confirms a booking now that
+-- lawyers no longer confirm by hand, so these have to exist first. High ids keep clear of the sequences.
+-- booking_payments.json, booking client 27 with fixture lawyer 24:
 --   9001  paid, nip57_zap_verify          auto-verified rail          -> refundable
 --   9002  paid, lud21_direct              auto-verified rail          -> refundable
---   9003  unpaid, lud16_manual_confirm    lawyer reviews the proof    -> never refundable
---   9004  unpaid, lud21_direct            relabelled external_zap_only when booked with a proof -> never refundable
+--   9003  unpaid, lud16_manual_confirm    refused at booking (PAYMENT_NOT_RECEIVED)
+--   9004  unpaid, lud21_direct            unused since screenshot proofs were removed
+-- booking.json, the same pair: 9005 confirms the booking its 24-hour cancel cutoff test needs.
+-- rooms.json, client 2 with lawyer 139: 9006 confirms the booking that lets the client into the room.
 -- ============================================================
 INSERT INTO public.invoices
        (id, lawyer_id, lawyer_wallet, user_invoice, user_payment_hash, consultation_fee_sats,
@@ -5572,7 +5574,19 @@ VALUES
   (9001, 24, 'made-up-5@example.com', 'lnbc-fixture-9001', 'fixture-user-hash-9001', 1000, 100, 1000, 1100, true,  'fixture-hash-9001', 27, 'nip57_zap_verify'),
   (9002, 24, 'made-up-5@example.com', 'lnbc-fixture-9002', 'fixture-user-hash-9002', 1000, 100, 1000, 1100, true,  'fixture-hash-9002', 27, 'lud21_direct'),
   (9003, 24, 'made-up-5@example.com', 'lnbc-fixture-9003', 'fixture-user-hash-9003', 1000, 100, 1000, 1100, false, 'fixture-hash-9003', 27, 'lud16_manual_confirm'),
-  (9004, 24, 'made-up-5@example.com', 'lnbc-fixture-9004', 'fixture-user-hash-9004', 1000, 100, 1000, 1100, false, 'fixture-hash-9004', 27, 'lud21_direct')
+  (9004, 24, 'made-up-5@example.com', 'lnbc-fixture-9004', 'fixture-user-hash-9004', 1000, 100, 1000, 1100, false, 'fixture-hash-9004', 27, 'lud21_direct'),
+  (9005, 24, 'made-up-5@example.com', 'lnbc-fixture-9005', 'fixture-user-hash-9005', 1000, 100, 1000, 1100, true,  'fixture-hash-9005', 27, 'lud21_direct'),
+  (9006, 139, 'made-up-139@example.com', 'lnbc-fixture-9006', 'fixture-user-hash-9006', 1000, 100, 1000, 1100, true, 'fixture-hash-9006', 2, 'lud21_direct')
+ON CONFLICT (id) DO NOTHING;
+
+-- An older booking paid by screenshot, from before screenshots were removed, so booking_payments.json
+-- can still check who may open a stored proof. Cancelled, so it stays out of every booked-slot list.
+-- The insert trigger copies its payment columns into slot_payments, which is what get_document reads.
+INSERT INTO public.lawyer_time_slots
+       (id, lawyer_id, client_id, start_time, end_time, status, attorney_confirmed, payment_tier, payment_proof_key)
+VALUES
+  (9101, 24, 27, '2026-06-01 09:00:00+00', '2026-06-01 10:00:00+00', 'cancelled', false,
+   'lud16_manual_confirm', 'payment-proofs/fixture-proof-legacy.png')
 ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------

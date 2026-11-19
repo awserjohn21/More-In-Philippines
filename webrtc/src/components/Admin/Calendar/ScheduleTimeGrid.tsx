@@ -1,5 +1,5 @@
 // The hour grid on the lawyer's Schedule tab, for one week or one day: each consultation,
-// booking to verify, unavailable block and personal note drawn at its time and as tall as it
+// unavailable block and personal note drawn at its time and as tall as it
 // lasts, holidays and all-day blocks in a row above the hours, and a red line at the current
 // time. Clicking a block shows it in the side panel; the lawyer's own blocks can be dragged
 // to another day. When a block is missing, sits at the wrong hour, covers another one, or
@@ -244,7 +244,6 @@ export default function ScheduleTimeGrid({
                       {tall && (
                         <Box component="span" sx={{ fontFamily: MONO_FONT, fontSize: 10.5, lineHeight: 1.3, color: look.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {timeRange(s, en)}
-                          {kind === 'toVerify' ? ' · to verify' : ''}
                         </Box>
                       )}
                     </Box>
@@ -262,7 +261,7 @@ export default function ScheduleTimeGrid({
       </Box>
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', mt: 1.5, fontSize: 12.5, color: 'text.secondary' }}>
-        {(['booked', 'toVerify', 'unavailable', 'note'] as const).map((kind) => {
+        {(['booked', 'unavailable', 'note'] as const).map((kind) => {
           const look = kindLook(theme, kind);
           return (
             <Box key={kind} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>

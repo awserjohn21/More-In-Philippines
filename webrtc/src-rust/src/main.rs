@@ -109,14 +109,13 @@ use crate::components::database::database_admin::{
     reject_request, update_lightning_contact, update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
-    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
-    create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
-    get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
-    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
-    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, join_room, leave_room,
-    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
-    update_task_status, update_unavailable_slot,
+    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot,
+    create_admin_calendar_event, delete_admin_calendar_event, get_admin_calendar_events,
+    get_all_unavailable_slots, get_approved_lawyers_resources, get_booking_by_id,
+    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_client_bookings,
+    get_my_client_bookings_summary, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
+    get_user_bookings_from_a_lawyer, join_room, leave_room, release_slot, reserve_slot,
+    store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 use crate::components::database::refund_actions::{
     give_destination, mark_paid, refund_for_booking,
@@ -125,8 +124,7 @@ use crate::components::database::refund_actions::{
 use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
-    get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
-    get_pro_bono_upload_url, get_upload_url, sign_url,
+    get_geocode_address, get_identity_upload_url, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
@@ -633,11 +631,6 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/pro_bono_upload")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(get_pro_bono_upload_url)),
-                    )
-                    .service(
-                        web::resource("/payment_proof_upload")
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::post().to(get_payment_proof_upload_url)),
                     )
                     // Presigns a GET for a caller-supplied key, but only one a table tracks and
                     // the caller may read: `resolve_document_access` in `api/aws.rs` denies an
@@ -1286,8 +1279,6 @@ async fn main() -> std::io::Result<()> {
                             //                                 a lawyer's open slot.
                             //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
-                            //   confirm_booking/{id}         approved lawyer only — accept a request.
-                            //   decline_booking/{id}         approved lawyer only — decline a request.
                             //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:
                             //                                 binds client_id = claims.user_id inside
                             //                                 the query itself (calendar.tsx:358), so
@@ -1310,16 +1301,6 @@ async fn main() -> std::io::Result<()> {
                                         web::get().to(list_reschedule_requests),
                                     )
                                     .route("/{id}", web::get().to(get_booking_by_id)),
-                            )
-                            .service(
-                                web::scope("/confirm_booking/{id}")
-                                    .wrap(from_fn(require_approved_lawyer_role))
-                                    .route("", web::post().to(confirm_booking)),
-                            )
-                            .service(
-                                web::scope("/decline_booking/{id}")
-                                    .wrap(from_fn(require_approved_lawyer_role))
-                                    .route("", web::post().to(decline_booking)),
                             )
                             // Reschedule/cancel: client requests a new time for their own
                             // booking (does NOT move it), can withdraw that request, and can

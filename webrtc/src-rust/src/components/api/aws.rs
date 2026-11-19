@@ -243,54 +243,6 @@ pub async fn get_identity_upload_url(
     })))
 }
 
-/// Returns a presigned PUT URL and file key for a manual Lightning/BTCPay payment-proof
-/// screenshot upload, to the `autodrafter-document` bucket. Kept separate
-/// from `get_pro_bono_upload_url` so manual payment proofs don't land under the
-/// `pro-bono-uploads/` prefix meant for actual pro-bono eligibility documents.
-/// **Bearer token required**, same reason as the pro bono endpoint. Its only caller is a client
-/// who has already booked, so there was no pre-auth caller to break.
-pub async fn get_payment_proof_upload_url(
-    file: web::Json<File>,
-    claims: Claims,
-) -> Result<HttpResponse, ApiError> {
-    debug!(file_type = %file.file_type, user_id = claims.user_id, "get_payment_proof_upload_url request received");
-    let file_type = &file.file_type;
-
-    let ext = extension_for(file_type, true)?;
-
-    let client = storage::build_client().await;
-
-    let bucket = storage::document_bucket();
-    let key = format!(
-        "manual-verification/{}/{}.{}",
-        claims.user_id,
-        uuid::Uuid::new_v4(),
-        ext
-    );
-    let expires = UPLOAD_URL_TTL;
-
-    let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
-        error!(error = ?e, "failed to build presign config for payment proof upload");
-        ApiError::Internal("Failed to generate upload URL".into())
-    })?;
-    let presigned_req = client
-        .put_object()
-        .bucket(bucket)
-        .key(&key)
-        .content_type(file_type)
-        .presigned(presign_cfg)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to create presigned payment proof upload request");
-            ApiError::Internal("Failed to generate upload URL".into())
-        })?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "upload_url": presigned_req.uri().to_string(),
-        "file_key": key
-    })))
-}
-
 /// Shared helper: returns a viewable URL for `key`. Uploads can now land on either S3
 /// (an opaque key needing a presigned GET) or a Blossom server (already a full public
 /// URL), so a `key` that's already an http(s) URL is returned unchanged. Used by both

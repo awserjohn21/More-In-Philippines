@@ -391,7 +391,7 @@
       "response": []
     },
     {
-      "name": "200 - manual-proof booking is accepted with a proof key",
+      "name": "400 - a booking carrying a payment screenshot is refused",
       "event": [
         {
           "listen": "prerequest",
@@ -427,7 +427,8 @@
             "type": "text/javascript",
             "exec": [
               "(function(){",
-              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });",
+              "    pm.test(\"says screenshots are no longer accepted\", function () { pm.expect(pm.response.json().error).to.include(\"no longer accepted\"); });",
               "})();"
             ]
           }
@@ -467,7 +468,7 @@
       "response": []
     },
     {
-      "name": "200 - external-zap booking is accepted with a proof key",
+      "name": "409 - an invoice that was never paid cannot book",
       "event": [
         {
           "listen": "prerequest",
@@ -503,7 +504,8 @@
             "type": "text/javascript",
             "exec": [
               "(function(){",
-              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"Status code is 409\", function () { pm.response.to.have.status(409); });",
+              "    pm.test(\"code is PAYMENT_NOT_RECEIVED\", function () { pm.expect(pm.response.json().code).to.eql(\"PAYMENT_NOT_RECEIVED\"); });",
               "})();"
             ]
           }
@@ -532,7 +534,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-03T09:00:00Z\",\n    \"end_time\": \"2027-03-03T10:00:00Z\",\n    \"invoice_id\": 9004,\n    \"payment_proof_key\": \"payment-proofs/fixture-proof-9004.png\"\n}",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-03T09:00:00Z\",\n    \"end_time\": \"2027-03-03T10:00:00Z\",\n    \"invoice_id\": 9003\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -658,29 +660,24 @@
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const bookings = pm.response.json();",
               "    function at(start) { return bookings.find(b => b.start_time.startsWith(start)); }",
-              "    const a = at(\"2027-03-02T09:00\"), c = at(\"2027-03-02T13:00\"), d = at(\"2027-03-02T15:00\"), g = at(\"2027-03-03T09:00\"), e = at(\"2027-03-03T13:00\");",
-              "    pm.test(\"all five bookings are listed\", function () { [a, c, d, g, e].forEach(x => pm.expect(x).to.not.eql(undefined)); });",
-              "    pm.test(\"A: auto-verified rail, hash kept, no proof, auto-confirmed\", function () {",
+              "    const a = at(\"2027-03-02T09:00\"), c = at(\"2027-03-02T13:00\"), e = at(\"2027-03-03T13:00\");",
+              "    pm.test(\"the three bookings are listed\", function () { [a, c, e].forEach(x => pm.expect(x).to.not.eql(undefined)); });",
+              "    pm.test(\"the refused screenshot and unpaid-invoice bookings left no slot behind\", function () {",
+              "        pm.expect(at(\"2027-03-02T15:00\")).to.eql(undefined); pm.expect(at(\"2027-03-03T09:00\")).to.eql(undefined);",
+              "    });",
+              "    pm.test(\"A: auto-verified rail, hash kept, no proof, confirmed\", function () {",
               "        pm.expect(a.payment_tier).to.eql(\"nip57_zap_verify\"); pm.expect(a.lightning_payment_hash).to.eql(\"fixture-hash-9001\");",
               "        pm.expect(a.payment_proof_key).to.eql(null); pm.expect(a.attorney_confirmed).to.eql(true);",
               "    });",
               "    pm.test(\"C: booked with no hold, payment still recorded\", function () {",
               "        pm.expect(c.payment_tier).to.eql(\"lud21_direct\"); pm.expect(c.lightning_payment_hash).to.eql(\"fixture-hash-9002\"); pm.expect(c.attorney_confirmed).to.eql(true);",
               "    });",
-              "    pm.test(\"D: manual proof keeps its key and waits for the lawyer\", function () {",
-              "        pm.expect(d.payment_tier).to.eql(\"lud16_manual_confirm\"); pm.expect(d.payment_proof_key).to.eql(\"payment-proofs/fixture-proof-9003.png\"); pm.expect(d.attorney_confirmed).to.eql(false);",
-              "    });",
-              "    pm.test(\"G: a proof on an auto-verifiable invoice is relabelled external_zap_only\", function () {",
-              "        pm.expect(g.payment_tier).to.eql(\"external_zap_only\"); pm.expect(g.payment_proof_key).to.eql(\"payment-proofs/fixture-proof-9004.png\"); pm.expect(g.attorney_confirmed).to.eql(false);",
-              "    });",
               "    pm.test(\"E: pro bono has no payment fields\", function () {",
               "        pm.expect(e.payment_tier).to.eql(null); pm.expect(e.lightning_payment_hash).to.eql(null); pm.expect(e.payment_proof_key).to.eql(null);",
               "    });",
-              "    pm.collectionVariables.set(\"slotA\", String(at(\"2027-03-02T09:00\").id));",
-              "    pm.collectionVariables.set(\"slotC\", String(at(\"2027-03-02T13:00\").id));",
-              "    pm.collectionVariables.set(\"slotD\", String(at(\"2027-03-02T15:00\").id));",
-              "    pm.collectionVariables.set(\"slotG\", String(at(\"2027-03-03T09:00\").id));",
-              "    pm.collectionVariables.set(\"slotE\", String(at(\"2027-03-03T13:00\").id));",
+              "    pm.collectionVariables.set(\"slotA\", String(a.id));",
+              "    pm.collectionVariables.set(\"slotC\", String(c.id));",
+              "    pm.collectionVariables.set(\"slotE\", String(e.id));",
               "})();"
             ]
           }
@@ -716,7 +713,7 @@
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
               "    const slots = pm.response.json().slots.filter(s => s.start_time.startsWith(\"2027-03\"));",
-              "    pm.test(\"the five booked slots are listed\", function () { pm.expect(slots.length).to.be.at.least(5); });",
+              "    pm.test(\"the three booked slots are listed\", function () { pm.expect(slots.length).to.be.at.least(3); });",
               "    pm.test(\"no payment tier, hash or proof key is returned to an unauthenticated caller\", function () {",
               "        slots.forEach(s => { pm.expect(s.payment_tier).to.eql(null); pm.expect(s.lightning_payment_hash).to.eql(null); pm.expect(s.payment_proof_key).to.eql(null); });",
               "    });",
@@ -746,7 +743,7 @@
       "response": []
     },
     {
-      "name": "200 - lawyer declines the auto-verified Lightning booking A",
+      "name": "200 - client cancels the paid Lightning booking A",
       "event": [
         {
           "listen": "prerequest",
@@ -756,9 +753,9 @@
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
               "    };",
@@ -783,6 +780,7 @@
             "exec": [
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
               "})();"
             ]
           }
@@ -793,23 +791,38 @@
           "type": "noauth"
         },
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/{{slotA}}",
+          "raw": "{{baseUrl}}/db_api/booking/{{slotA}}/cancel",
           "host": [
             "{{baseUrl}}"
           ],
           "path": [
             "db_api",
-            "decline_booking",
-            "{{slotA}}"
+            "booking",
+            "{{slotA}}",
+            "cancel"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
         }
       },
       "response": []
     },
     {
-      "name": "200 - lawyer declines the auto-verified Lightning booking C",
+      "name": "200 - client cancels the paid Lightning booking C",
       "event": [
         {
           "listen": "prerequest",
@@ -819,9 +832,9 @@
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
               "    };",
@@ -846,6 +859,7 @@
             "exec": [
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"a refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(true); });",
               "})();"
             ]
           }
@@ -856,23 +870,38 @@
           "type": "noauth"
         },
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/{{slotC}}",
+          "raw": "{{baseUrl}}/db_api/booking/{{slotC}}/cancel",
           "host": [
             "{{baseUrl}}"
           ],
           "path": [
             "db_api",
-            "decline_booking",
-            "{{slotC}}"
+            "booking",
+            "{{slotC}}",
+            "cancel"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
         }
       },
       "response": []
     },
     {
-      "name": "200 - lawyer declines the manual-proof booking D",
+      "name": "200 - client cancels the pro bono booking E",
       "event": [
         {
           "listen": "prerequest",
@@ -882,9 +911,9 @@
               "(function(){",
               "    const CryptoJS = require('crypto-js');",
               "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
               "        exp: Math.floor(Date.now() / 1000) + 3600,",
               "        token_type: 'access'",
               "    };",
@@ -909,6 +938,7 @@
             "exec": [
               "(function(){",
               "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "    pm.test(\"no refund is owed\", function () { pm.expect(pm.response.json().refund_pending).to.eql(false); });",
               "})();"
             ]
           }
@@ -919,143 +949,32 @@
           "type": "noauth"
         },
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/{{slotD}}",
+          "raw": "{{baseUrl}}/db_api/booking/{{slotE}}/cancel",
           "host": [
             "{{baseUrl}}"
           ],
           "path": [
             "db_api",
-            "decline_booking",
-            "{{slotD}}"
+            "booking",
+            "{{slotE}}",
+            "cancel"
           ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "200 - lawyer declines the external-zap booking G",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
-              "    }",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
-              "})();"
-            ]
-          }
         },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "(function(){",
-              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
-              "})();"
-            ]
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
           }
-        }
-      ],
-      "request": {
-        "auth": {
-          "type": "noauth"
-        },
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/{{slotG}}",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "decline_booking",
-            "{{slotG}}"
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "200 - lawyer declines the pro bono booking E",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
-              "    }",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
-              "})();"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "(function(){",
-              "    pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
-              "})();"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "auth": {
-          "type": "noauth"
-        },
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/{{slotE}}",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "decline_booking",
-            "{{slotE}}"
-          ]
         }
       },
       "response": []
@@ -1104,8 +1023,8 @@
               "        [\"slotA\",\"slotC\"].forEach(v => { const r = booking(v); pm.expect(r.status).to.eql(\"cancelled\");",
               "            pm.expect(r.pending_refund).to.not.eql(null); pm.expect(r.pending_refund.amount_sats).to.eql(1100); pm.expect(r.pending_refund.original_rail).to.eql(\"lightning\"); });",
               "    });",
-              "    pm.test(\"manual-proof D, external-zap G and pro bono E get no refund row\", function () {",
-              "        [\"slotD\",\"slotG\",\"slotE\"].forEach(v => { const r = booking(v); pm.expect(r.status).to.eql(\"cancelled\"); pm.expect(r.pending_refund).to.eql(null); });",
+              "    pm.test(\"pro bono E gets no refund row\", function () {",
+              "        [\"slotE\"].forEach(v => { const r = booking(v); pm.expect(r.status).to.eql(\"cancelled\"); pm.expect(r.pending_refund).to.eql(null); });",
               "    });",
               "})();"
             ]
@@ -1197,7 +1116,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-9003.png\"\n}",
+          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-legacy.png\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -1273,7 +1192,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-9003.png\"\n}",
+          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-legacy.png\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -1350,7 +1269,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-9003.png\"\n}",
+          "raw": "{\n    \"key_file\": \"payment-proofs/fixture-proof-legacy.png\"\n}",
           "options": {
             "raw": {
               "language": "json"

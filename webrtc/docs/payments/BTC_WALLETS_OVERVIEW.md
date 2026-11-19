@@ -126,13 +126,13 @@ The flow, end to end:
 
 ---
 
-## Tier 4: Manual fallback (preimage paste → screenshot)
+## Tier 4: Manual fallback (preimage paste)
 
-**Mechanism:** Two sub-tiers, only the first of which is actually cryptographic. The payee copies the preimage shown in their wallet's payment history and pastes it for manual matching against the invoice's payment hash (SHA256(preimage) == payment_hash, verified server-side in `confirm_manual_payment`) — this genuinely proves payment, it's just not automatic. If the wallet doesn't even expose the preimage clearly, it degrades further to a screenshot of the completed payment.
+**Mechanism:** The payer copies the preimage shown in their wallet's payment history and pastes it; the paywall checks it against the invoice's payment hash (SHA256(preimage) == payment_hash, in `confirm_manual_payment`). This genuinely proves payment, it's just not automatic. A matching preimage marks the invoice paid, and a paid invoice books the slot as confirmed with no lawyer step.
+
+> **Changed 2026-11-19:** the screenshot sub-tier (upload a picture of the payment for the lawyer to review), the lawyer's Verify/Reject step, the external zap-page fallback and the BOLT12-offer payment option were all removed. Lawyers no longer verify bookings: a paid booking is final. A wallet that cannot show a preimage cannot use this tier, and a lawyer whose wallet reaches no tier at all cannot be booked with Lightning until their wallet or BTCPay store can be checked automatically.
 
 **Requirements:** None on the payee's backend — this is the tier you fall to when nothing else is available.
-
-**The screenshot sub-tier has no server-side verification, by design, not as an unfinished feature.** A screenshot isn't cryptographically checkable — there's no equivalent of the preimage hash check for an image — so MoreInLaw - Online never attempts to inspect the uploaded file's content (`paymentProofKey`, a plain presigned-upload key); it's surfaced to the lawyer for manual human review before they confirm the booking. This is the deliberately-weakest, last-resort rung of the tier chain, below preimage-paste, below NIP-57, below NWC, below LUD-21 — treat it as "human-in-the-loop trust," not a gap waiting to be closed with more code.
 
 **Applies to:**
 - **Wallet of Satoshi** — no LUD-21, no NWC, no BOLT12. WoS *does* qualify for Tier 3 (NIP-57 zaps, see above), which is why it's no longer the automatic floor case it once was — this manual tier now only applies if the wallet's NIP-57 support is ever unavailable (e.g. the wallet stops advertising `allowsNostr`, or a zap receipt never arrives within the invoice's expiry window).
@@ -140,7 +140,7 @@ The flow, end to end:
 - **Muun** — deprioritized project, minimal LNURL beyond basic send.
 - **BlueWallet (LN mode)** — basic LNURL-pay sending only.
 
-**Caveat:** Preimage-paste still requires the lawyer to do something after every payment. It's better than a screenshot (machine-checkable via hash comparison) but it's still manual and still trusts the lawyer to actually do it and do it honestly-ish (a lawyer could paste a fake string, though a wrong preimage fails the hash check trivially, so the failure mode is "didn't bother" more than "successfully lied").
+**Caveat:** Preimage-paste still asks the payer to do something after every payment. It is machine-checked, so a wrong preimage simply fails; the failure mode is a payer who cannot find the preimage, not a false booking.
 
 ---
 
@@ -228,5 +228,5 @@ At lawyer intake, determine which tier applies before deciding what your booking
 2. **If BTCPay Server:** confirm version ≥ 2.3.9 → LUD-21 available; also check Greenfield API access, which is a superset of LUD-21 for your own integration purposes.
 3. **If Alby Hub, Mutiny, Coinos, LNbits, or Zeus-connected-to-one-of-these:** request a read-only NWC connection string scoped to `lookup_invoice` + `list_transactions` only — preferred over NIP-57 below since NWC traffic is encrypted end-to-end (see the privacy note in Tier 2 above), and recommend they point their wallet service at a private relay rather than a public default while you're at it (see "Privacy hardening" above).
 4. **If the wallet's LNURL-pay metadata advertises `allowsNostr`** (e.g. Wallet of Satoshi, Alby, Stacker News) and no NWC connection was set up in step 3: nothing further to ask — NIP-57 zap verification works automatically as long as the lawyer has an `npub` on file, which every lawyer already does.
-5. **If Strike, Muun, BlueWallet, or unknown:** fall back to preimage-paste as the working floor, with screenshot as the last resort only.
+5. **If Strike, Muun, BlueWallet, or unknown:** fall back to preimage-paste as the working floor. There is no screenshot fallback any more.
 6. **Re-check periodically** — wallet feature support changes fast (BTCPay only added LUD-21 in 2026; Alby Hub's BOLT12 support is version-gated; a wallet could add or drop `allowsNostr` at any time). Treat any hardcoded capability list as a snapshot, not a permanent fact.

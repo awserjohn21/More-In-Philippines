@@ -54,7 +54,7 @@ pub struct LawyerTimeSlot {
     /// Optional reason for unavailability. Legacy free-text — it doubled as the display label
     /// before `title` existed (migration 025); still written on create and read by the Nostr mirror.
     pub reason: Option<String>,
-    /// Whether the lawyer has confirmed this booking (if status='booked').
+    /// Whether the booking is confirmed (if status='booked'). No lawyer step sets it any more.
     pub attorney_confirmed: bool,
     /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
     pub event_type: Option<String>,
@@ -96,12 +96,12 @@ pub struct LawyerTimeSlotWithClientNpub {
     pub status: String,
     /// Optional reason for unavailability.
     pub reason: Option<String>,
-    /// Whether the lawyer has confirmed this booking (if status='booked').
+    /// Whether the booking is confirmed (if status='booked'). No lawyer step sets it any more.
     pub attorney_confirmed: bool,
     pub payment_tier: Option<String>,
     pub lightning_payment_hash: Option<String>,
-    /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
-    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
+    /// S3 key of a payment-proof screenshot, only on bookings made before screenshots
+    /// were dropped. Nothing writes it now.
     pub payment_proof_key: Option<String>,
     /// When this booking was created — lets the lawyer's Home-tab Requests rail
     /// interleave booking requests and reschedule requests in one chronological list.
@@ -136,8 +136,8 @@ pub struct ClientBookingWithLawyerNpub {
     pub status: String,
     /// Optional reason/subject captured at booking time.
     pub reason: Option<String>,
-    /// Whether the lawyer has confirmed this booking. False for the
-    /// lud16_manual_confirm tier until the lawyer reviews the payment proof.
+    /// Whether the booking is confirmed. Set on booking once the payment is checked; false
+    /// only while a static-address payment awaits its block, or pro bono awaits its code.
     pub attorney_confirmed: bool,
     /// A pending reschedule request against this booking, if any. `None` means either no
     /// request exists or it was already decided (accepted/declined/withdrawn).
@@ -354,6 +354,7 @@ pub struct NewBookedSlot {
     pub payment_tier: Option<String>,
     #[serde(default)]
     pub lightning_payment_hash: Option<String>,
+    /// Refused when set: screenshots are no longer accepted (see `add_booked_slot`).
     #[serde(default)]
     pub payment_proof_key: Option<String>,
     /// Payment method chosen before reserving ("lightning" | "onchain"), used only to size
@@ -369,23 +370,9 @@ pub struct NewBookedSlot {
     /// path. Mirrors `invoice_id`'s validation contract (row must exist, belong to this
     /// lawyer and this caller) but points at the separate on-chain table, since on-chain
     /// payments were never linked to `invoices`. `None` for every other path (Lightning,
-    /// pro-bono, manual proof).
+    /// pro-bono).
     #[serde(default)]
     pub onchain_payment_id: Option<i32>,
-}
-
-/// Optional payload for a lawyer declining a booking.
-///
-/// Every field is optional and the whole body is optional at the extractor
-/// (`Option<web::Json<DeclineBookingRequest>>`): the pre-existing frontend callers and
-/// Postman tests for `/db_api/decline_booking/{id}` POST with no body at all, so a
-/// required body would 400 all of them.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DeclineBookingRequest {
-    /// Why the lawyer couldn't verify the payment. Surfaced to the client verbatim as the
-    /// body of their `manual_rejected` notification, so it's the only explanation they get.
-    #[serde(default)]
-    pub reason: Option<String>,
 }
 
 /// Information about a request for lawyer approval.

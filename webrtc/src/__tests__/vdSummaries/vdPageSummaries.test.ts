@@ -9,7 +9,6 @@ const RUST = path.resolve(__dirname, '../../../src-rust/src/components');
 const FRONTEND = [
   'Admin/AdminMain.tsx',
   'Admin/Clients/ClientsPage.tsx',
-  'Admin/Clients/bookingActions.ts',
   'Admin/Clients/clientRoster.ts',
   'Admin/Counsel/CounselPage.tsx',
   'Admin/Gain/GainPage.tsx',

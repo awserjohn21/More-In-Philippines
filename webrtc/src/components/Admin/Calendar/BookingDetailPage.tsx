@@ -1,10 +1,10 @@
-// Shows a lawyer one booking with its client, time and payment proof, plus any request to move it,
-// to Accept or Decline, and a refund they pay by hand with "I have sent this refund". It updates by
-// itself when the client changes the booking.
+// Shows a lawyer one booking with its client, time and payment, plus any request to move it, to
+// Accept or Decline, and the refund they owe: paid by hand with "I have paid this refund", or an
+// older Lightning one paid by invoice. It updates by itself when the client changes the booking.
 //
-// This runs when the lawyer opens a "Reschedule requested" or "Refund requested" notification or
-// "View submission" from Home. They would report "Booking not found", a client's request or refund
-// missing from this page, a proof that will not load, or a status that only changes after a reload.
+// This runs when the lawyer opens a booking, reschedule or refund notification, or a session from
+// Home. They would report "Booking not found", a client's request or refund missing from this page,
+// a refund invoice that never appears, or a status that only changes after a reload.
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
@@ -33,6 +33,7 @@ import { clientLabel, shortNpub, type RescheduleRequest } from "../dashboardRequ
 import { BookingHeader, ClientAvatar, DecisionRow, DetailRow, RowIcon, SectionLabel } from "./BookingDetailParts";
 import { cardSx, paymentLabel } from "./bookingDetailStyle";
 import RefundPayPanel, { type RelayedRefund } from "../RefundPayPanel";
+import RefundLightningPanel from "../RefundLightningPanel";
 
 /** A single lawyer's booking, as returned by GET /db_api/lawyer_bookings[/:id]. */
 export interface LawyerBooking {
@@ -59,11 +60,10 @@ interface Outcome {
 }
 
 /**
- * Lawyer-facing detail page for a single booking — the request waiting on them, the proof
- * screenshot and lightning-hash warning that don't fit on `AdminMain.tsx`'s compact request cards.
- * Reached from the bell's "Reschedule requested" item and that panel's "View submission" button,
- * nested under `LawyerLayout` (see `Routes.tsx`) so the persistent `LawyerTopBar` stays mounted
- * with Home highlighted.
+ * Lawyer-facing detail page for a single booking — a reschedule request waiting on them, the refund
+ * they owe, and the payment detail that doesn't fit on `AdminMain.tsx`'s compact cards. Reached from
+ * the bell's booking, reschedule and refund items, nested under `LawyerLayout` (see `Routes.tsx`) so
+ * the persistent `LawyerTopBar` stays mounted with Home highlighted.
  */
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -79,7 +79,7 @@ export default function BookingDetailPage() {
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofLoading, setProofLoading] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
-  const [proofOpen, setProofOpen] = useState<boolean | null>(null);
+  const [proofOpen, setProofOpen] = useState(false);
   const [lawyerId, setLawyerId] = useState<number | null>(null);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [profile, setProfile] = useState<{ npub: string; name: string } | null>(null);
@@ -111,10 +111,11 @@ export default function BookingDetailPage() {
             console.warn("Could not load reschedule requests", e);
             return [] as RescheduleRequest[];
           }),
-        // 404 is the usual answer (no refund); any failure just leaves the section off.
+        // 404 is the usual answer (no refund); any failure just leaves the section off. Anything
+        // without an amount is not a refund row, and would mint against `/refund/undefined`.
         api
           .get<RelayedRefund>(`/db_api/refunds/for-booking/${id}`)
-          .then((r) => r.data)
+          .then((r) => (typeof r.data?.amount_sats === "number" ? r.data : null))
           .catch(() => null),
       ]);
       const mine = Array.isArray(requests) ? requests.find((r) => r.slot_id === data.id) ?? null : null;
@@ -206,11 +207,9 @@ export default function BookingDetailPage() {
   const label = clientLabel(name, clientNpub);
   const named = !!name && !name.startsWith("npub1");
   const hasClient = !!booking && (booking.client_id != null || !!clientNpub);
-  const awaitingConfirmation = !!booking && !booking.attorney_confirmed && booking.status === "booked";
   const hasProofDetail = !!booking && (!!booking.payment_proof_key || !!booking.lightning_payment_hash);
   const hasPayment = !!booking && (!!booking.payment_tier || hasProofDetail);
-  // Proof is what the lawyer checks before confirming, so it starts open exactly then.
-  const drawerOpen = proofOpen ?? awaitingConfirmation;
+  const drawerOpen = proofOpen;
   const canMove = !!booking && booking.status === "booked" && new Date(booking.start_time) > new Date() && lawyerId !== null;
   const fileHref = !embedded && booking?.matter_id != null ? `/admin/clients?matter=${booking.matter_id}` : undefined;
 
@@ -249,37 +248,11 @@ export default function BookingDetailPage() {
 
       {!loading && booking && (
         <>
-          {(request || awaitingConfirmation) && (
+          {request && (
             <Box component="section" aria-label="Needs your decision" sx={{ mb: 3.5 }}>
               <SectionLabel>Needs your decision</SectionLabel>
               <Box sx={cardSx(embedded)}>
-                {request && (
-                  <DecisionRow
-                    kind="reschedule"
-                    clientName={label}
-                    named={named}
-                    bookingId={booking.id}
-                    startTime={booking.start_time}
-                    endTime={booking.end_time}
-                    request={request}
-                    reason={request.reason}
-                    embedded={embedded}
-                    onActed={answered}
-                  />
-                )}
-                {awaitingConfirmation && (
-                  <DecisionRow
-                    kind="booking"
-                    clientName={label}
-                    named={named}
-                    bookingId={booking.id}
-                    startTime={booking.start_time}
-                    endTime={booking.end_time}
-                    reason={booking.reason}
-                    embedded={embedded}
-                    onActed={() => load(true)}
-                  />
-                )}
+                <DecisionRow clientName={label} named={named} request={request} embedded={embedded} onActed={answered} />
               </Box>
             </Box>
           )}
@@ -290,16 +263,20 @@ export default function BookingDetailPage() {
             </Alert>
           )}
 
-          {refund?.relayed && refund.status !== "cancelled" && (
+          {refund && refund.status !== "cancelled" && (
             <Box component="section" aria-label="Refund" sx={{ mb: 3.5 }}>
               <SectionLabel>Refund</SectionLabel>
               <Box sx={{ ...cardSx(embedded), p: 2.25 }}>
-                <RefundPayPanel
-                  refund={refund}
-                  clientName={label}
-                  onSettled={setRefund}
-                  onMessageClient={clientNpub ? () => navigate(`/admin/messages?peer=${encodeURIComponent(clientNpub)}`) : undefined}
-                />
+                {refund.relayed ? (
+                  <RefundPayPanel
+                    refund={refund}
+                    clientName={label}
+                    onSettled={setRefund}
+                    onMessageClient={clientNpub ? () => navigate(`/admin/messages?peer=${encodeURIComponent(clientNpub)}`) : undefined}
+                  />
+                ) : (
+                  <RefundLightningPanel refund={refund} clientName={label} onSettled={setRefund} />
+                )}
               </Box>
             </Box>
           )}
@@ -314,7 +291,7 @@ export default function BookingDetailPage() {
                 confirmed={booking.attorney_confirmed}
                 movingTo={request?.requested_start_time}
                 wasStart={outcome?.wasStart}
-                reason={awaitingConfirmation ? null : booking.reason}
+                reason={booking.reason}
               />
 
               {hasClient && (
@@ -344,10 +321,10 @@ export default function BookingDetailPage() {
                 <Collapse in={drawerOpen} unmountOnExit>
                   <Box sx={{ px: 2.25, pb: 2, pl: { xs: 2.25, sm: "88px" } }}>
                     {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
-                      <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{embedded ? "" : "⚠️ "}Self-reported payment — verify before confirming</Typography>
+                      <Alert severity="info" sx={{ mb: 1, py: 0.5 }}>
+                        <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>Paid with payment proof</Typography>
                         <Typography variant="body2">
-                          Check this payment hash against your own wallet's paid-invoices history:
+                          MoreInLaw checked the client&apos;s payment proof against this payment hash before booking:
                         </Typography>
                         <Box component="code" sx={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
                           {booking.lightning_payment_hash}
@@ -356,7 +333,7 @@ export default function BookingDetailPage() {
                     )}
                     {booking.payment_proof_key && (
                       <Alert severity="warning" sx={{ py: 0.5 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{embedded ? "" : "⚠️ "}Self-reported payment — review the screenshot before confirming</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>Screenshot the client sent with this older booking</Typography>
                         {proofLoading && (
                           <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
                             <CircularProgress size={14} sx={{ mr: 1 }} />

@@ -395,7 +395,7 @@ export default function ClientMessages() {
     }
   }, [selectedNpub, hasUnsent]);
 
-  // ── deep-link from a notification (e.g. "refund pending" → this lawyer's thread) ──────
+  // ── deep-link to a lawyer's thread (?peer=), e.g. Message from My Consultations ──────
 
   const [searchParams, setSearchParams] = useSearchParams();
 

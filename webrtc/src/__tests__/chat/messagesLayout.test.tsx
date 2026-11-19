@@ -107,7 +107,6 @@ jest.mock("../../components/Chat/ConversationDetailsPanel", () => ({
 jest.mock("../../components/Chat/ChatSignerNotice", () => ({ __esModule: true, ChatSignerNotice: () => <div>EXTENSION TIP</div> }));
 jest.mock("../../components/Chat/ChatElsewhereNotice", () => ({ __esModule: true, ChatElsewhereNotice: () => null }));
 jest.mock("../../components/Chat/ChatDiagPanel", () => ({ __esModule: true, default: () => null }));
-jest.mock("../../components/Admin/Messages/RefundModal", () => ({ __esModule: true, default: () => null }));
 
 const threeMessages = (): ChatMessage[] =>
 	Array.from({ length: 3 }, (_, i) => ({
@@ -185,7 +184,8 @@ describe.each([
 	});
 });
 
-test("the lawyer page keeps its own extras: live status and the Invoice, Contract and Refund buttons", async () => {
+// Refunds moved to the bell and the booking page, so the thread has no Refund button.
+test("the lawyer page keeps its own extras: live status and the Invoice and Contract buttons", async () => {
 	mockMessages = threeMessages();
 	render(
 		<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
@@ -194,7 +194,8 @@ test("the lawyer page keeps its own extras: live status and the Invoice, Contrac
 	);
 	await screen.findByText("message 0");
 	expect(screen.getByText("Encrypted")).toBeInTheDocument();
-	for (const label of ["Invoice", "Contract", "Refund"]) {
+	for (const label of ["Invoice", "Contract"]) {
 		expect(screen.getByText(label)).toBeInTheDocument();
 	}
+	expect(screen.queryByText("Refund")).not.toBeInTheDocument();
 });

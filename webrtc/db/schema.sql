@@ -4232,15 +4232,21 @@ CREATE TRIGGER trg_slot_payments_sync_lawyer_time_slots
     EXECUTE FUNCTION public.slot_payments_sync_lawyer_time_slots();
 
 -- ============================================================
--- Postman/Newman fixtures for postman/collections/booking_payments.json: four invoices that belong to
--- the booking-client fixture (id 27) and the fixture lawyer 24. add_booked_slot only accepts an invoice
--- that is paid (or comes with a payment proof) AND belongs to the caller and to the lawyer, so these have
--- to exist before a booking can carry a payment. High ids keep clear of the sequence.
+-- Postman/Newman fixtures for the booking collections. add_booked_slot only accepts an invoice that is
+-- paid AND belongs to the caller and to the lawyer, and a paid invoice is what confirms a booking now that
+-- lawyers no longer confirm by hand, so these have to exist first. High ids keep clear of the sequences.
+-- booking_payments.json, booking client 27 with fixture lawyer 24:
 --   9001  paid, nip57_zap_verify          auto-verified rail          -> refundable
 --   9002  paid, lud21_direct              auto-verified rail          -> refundable
---   9003  unpaid, lud16_manual_confirm    lawyer reviews the proof    -> never refundable
---   9004  unpaid, lud21_direct            relabelled external_zap_only when booked with a proof -> never refundable
+--   9003  unpaid, lud16_manual_confirm    refused at booking (PAYMENT_NOT_RECEIVED)
+--   9004  unpaid, lud21_direct            unused since screenshot proofs were removed
+-- booking.json, the same pair: 9005 confirms the booking its 24-hour cancel cutoff test needs.
+-- rooms.json, client 2 with lawyer 139: 9006 confirms the booking that lets the client into the room.
 -- ============================================================
+
+-- An older booking paid by screenshot, from before screenshots were removed, so booking_payments.json
+-- can still check who may open a stored proof. Cancelled, so it stays out of every booked-slot list.
+-- The insert trigger copies its payment columns into slot_payments, which is what get_document reads.
 
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/archive/081_role_vocabulary_accept_host_and_tech.sql. Stage A of the super_admin -> host rename:
