@@ -64,6 +64,9 @@ pub struct ScreeningSubmission {
     /// Set when the lawyer decides. The form stays readable (and restorable by clearing this)
     /// until the retention sweep hard-deletes it a few days later.
     pub form_soft_deleted_at: Option<DateTime<Utc>>,
+    /// When the lawyer first saved this form's files (migration 137). Set once and never
+    /// cleared, so re-downloading does not reset it; NULL means still unsaved.
+    pub form_downloaded_at: Option<DateTime<Utc>>,
     /// Joined from `users`, so a reviewer sees who applied rather than a bare client_id.
     /// Optional despite the inner join — see the note on the join in `api/screening.rs`.
     pub client_npub: Option<String>,

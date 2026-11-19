@@ -43,6 +43,7 @@ import {
   decideLegacyApproval,
   listLegacyApprovals,
   listScreeningSubmissions,
+  markFormDownloaded,
   updateScreeningDecision,
 } from "./screeningApi";
 import SubmittedFormDialog from "./SubmittedFormDialog";
@@ -94,6 +95,18 @@ function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): str
     return `${row.clientNpub.slice(0, 12)}…`;
   }
   return row.clientId != null ? `Client #${row.clientId}` : "—";
+}
+
+/** Fire-and-forget: a failed stamp must never block or fail the download the lawyer just asked
+ *  for, since the file is already on their machine either way. Legacy `approval` rows have no
+ *  `form_downloaded_at` column (they predate forms entirely), so only submissions are stamped.
+ *  Exported for its own test: the three download handlers that call it all go through jsPDF or
+ *  the document-storage flow, which are expensive to exercise just to check this one line. */
+export function stampFormDownloaded(row: QueueRow) {
+  if (row.source !== "submission") return;
+  markFormDownloaded(row.id).catch((err) => {
+    console.error("[LawyerScreeningQueuePage] failed to stamp form downloaded:", err);
+  });
 }
 
 /** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
@@ -331,6 +344,7 @@ export default function LawyerScreeningQueuePage() {
       }),
     });
     downloadBlob(pdfToBlob(doc), annexB1FileName(applicantName));
+    stampFormDownloaded(row);
   };
 
   /**
@@ -341,6 +355,7 @@ export default function LawyerScreeningQueuePage() {
     const draft = { ...EMPTY_DECLARATION, ...((row.formData ?? {}) as Partial<DeclarationDraft>) };
     const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
     downloadBlob(pdfToBlob(renderAnnexB(createPdfDoc(), draft)), annexBFileName(draft.full_name));
+    stampFormDownloaded(row);
   };
 
   const downloadFiles = async (row: QueueRow) => {
@@ -351,6 +366,7 @@ export default function LawyerScreeningQueuePage() {
           showAlert(`Unable to fetch the ${file.label.replace("-", " ")}.`, "danger");
         }
       }
+      stampFormDownloaded(row);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
       console.error("[LawyerScreeningQueuePage] failed to download files:", err);

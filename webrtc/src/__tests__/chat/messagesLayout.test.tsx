@@ -14,6 +14,7 @@ import { shortNpub } from "../../components/Utils/npubDisplay";
 const PEER_NPUB = "npub1peerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 const mockAttachments = { status: null, loading: false, error: null, refresh: jest.fn(), withdrawnCount: 0 };
 let mockMessages: ChatMessage[] = [];
+let mockGate: Record<string, unknown> = {};
 
 jest.mock("../../config/api", () => ({
 	...jest.requireActual("../../test/apiConfigMock"),
@@ -40,7 +41,9 @@ jest.mock("../../components/Utils/apiClient", () => ({
 							],
 						},
 					}
-				: { data: {} },
+				: url.startsWith("/api/chat/gate/")
+					? { data: mockGate }
+					: { data: {} },
 		),
 		post: jest.fn(async () => ({ data: {} })),
 	},
@@ -125,6 +128,7 @@ describe.each([
 ] as [string, ComponentType][])("the %s Messages page", (_role, Page) => {
 	beforeEach(() => {
 		mockMessages = threeMessages();
+		mockGate = {};
 		// A wide desktop: the details panel only docks at lg and up.
 		(window.matchMedia as jest.Mock).mockImplementation((query: string) => ({
 			matches: query.includes("min-width"),

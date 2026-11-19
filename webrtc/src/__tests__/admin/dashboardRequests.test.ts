@@ -4,6 +4,8 @@ import {
   roomState,
   shortNpub,
   slotWhen,
+  startsIn,
+  dateTile,
   type LawyerBooking,
   type RescheduleRequest,
 } from '../../components/Admin/dashboardRequests';
@@ -70,6 +72,44 @@ describe('slotWhen', () => {
   it('names the weekday and date for later days, adding the year only when it differs', () => {
     expect(slotWhen(at(5, 9, 0, 10), at(5, 10, 0, 10), NOW).day).toMatch(/^Thu,?\sNov\s5$/);
     expect(slotWhen(at(5, 9, 0, 0, 2027), at(5, 10, 0, 0, 2027), NOW).day).toMatch(/2027/);
+  });
+});
+
+describe('startsIn', () => {
+  const later = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+
+  it('counts minutes inside the hour, rounding up so the last seconds never read as zero', () => {
+    expect(startsIn(later(45 * MIN), NOW)).toBe('In 45 min');
+    expect(startsIn(later(30_000), NOW)).toBe('In 1 min');
+  });
+
+  it('counts whole hours inside the day', () => {
+    expect(startsIn(later(3 * HOUR), NOW)).toBe('In 3 h');
+    expect(startsIn(later(23 * HOUR), NOW)).toBe('In 23 h');
+  });
+
+  it('adds the leftover minutes inside the day, and leaves them out when there are none', () => {
+    expect(startsIn(later(2 * HOUR + 30 * MIN), NOW)).toBe('In 2 h 30 min');
+    expect(startsIn(later(23 * HOUR + 5 * MIN), NOW)).toBe('In 23 h 5 min');
+    expect(startsIn(later(3 * HOUR + 30_000), NOW)).toBe('In 3 h 1 min');
+  });
+
+  it('counts calendar days beyond that, so 4 PM tomorrow is 1 day even from 11 AM', () => {
+    expect(startsIn(at(29, 16), NOW)).toBe('In 1 day');
+    expect(startsIn(at(31, 9), NOW)).toBe('In 3 days');
+  });
+
+  it('says Starting now once the start has arrived or passed', () => {
+    expect(startsIn(NOW.toISOString(), NOW)).toBe('Starting now');
+    expect(startsIn(later(-5 * MIN), NOW)).toBe('Starting now');
+  });
+});
+
+describe('dateTile', () => {
+  it('splits the start into an upper-case weekday, a day number and an upper-case month', () => {
+    expect(dateTile(at(13, 16, 0, 10))).toEqual({ weekday: 'FRI', day: '13', month: 'NOV' });
   });
 });
 

@@ -160,7 +160,31 @@ describe('useMyConsultations', () => {
     expect(byId.get(1)?.pendingRefund).toEqual({
       id: 9, status: 'pending', amountSats: 50_000, originalRail: 'onchain',
       refundDestination: 'xbt1qdest', settledAt: null, relayed: true,
+      markedPaidAt: null, refundTxid: null, receivedSats: null, confirmations: 0, confirmationsRequired: null,
     });
     expect(byId.get(2)?.pendingRefund?.relayed).toBe(false);
+  });
+
+  it('maps the chain-watch fields of a confirming refund', async () => {
+    const refund = {
+      id: 9, status: 'confirming', amount_sats: 50_000, original_rail: 'onchain',
+      refund_destination: 'xbt1qdest', settled_at: null, relayed: true,
+      marked_paid_at: '2026-11-12T10:00:00Z', refund_txid: 'abc123', refund_received_sats: 49_000,
+      refund_confirmations: 1, refund_confirmations_required: 3,
+    };
+    mockedGet.mockImplementation((url: string) => {
+      if (url === '/db_api/my_client_bookings/summary') {
+        return Promise.resolve({ data: { completed: 0, completed_minutes: 0, cancelled: 0 } });
+      }
+      return Promise.resolve({ data: url.endsWith('my_client_bookings') ? [{ ...upcoming, pending_refund: refund }] : [] });
+    });
+
+    const { result } = renderHook(() => useMyConsultations());
+    await waitFor(() => expect(result.current.consultations).toHaveLength(1));
+
+    expect(result.current.consultations[0].pendingRefund).toMatchObject({
+      markedPaidAt: '2026-11-12T10:00:00Z', refundTxid: 'abc123', receivedSats: 49_000,
+      confirmations: 1, confirmationsRequired: 3,
+    });
   });
 });

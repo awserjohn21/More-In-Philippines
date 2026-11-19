@@ -5,6 +5,7 @@
 // picked yet or payments are off.
 import { Alert, Box, Button, ButtonBase, Typography } from '@mui/material';
 import { PAYMENTS_ENABLED, NO_BOOKING_ROUTE_BODY } from './paymentsGate';
+import { PinnedFooter } from './paymentScreenParts';
 
 export type PhoneMethod = 'code' | 'request' | 'pay';
 
@@ -72,11 +73,11 @@ export default function PhoneMethodChoice({ lawyerBadged, canUseCode, method, on
         />
       </Box>
       {!PAYMENTS_ENABLED && !lawyerBadged && <Alert severity="info" sx={{ mt: 1.5 }}>{NO_BOOKING_ROUTE_BODY}</Alert>}
-      <Box sx={{ position: 'sticky', bottom: 0, mt: 2, pt: 1.5, pb: 2, bgcolor: 'background.default', borderTop: 1, borderColor: 'divider' }}>
+      <PinnedFooter bg="background.default">
         <Button variant="contained" fullWidth size="large" disabled={!method} onClick={onContinue} sx={{ minHeight: 48, textTransform: 'none' }}>
           {method ? 'Continue' : 'Choose how to book'}
         </Button>
-      </Box>
+      </PinnedFooter>
     </Box>
   );
 }

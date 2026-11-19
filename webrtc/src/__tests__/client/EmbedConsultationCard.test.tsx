@@ -1,5 +1,6 @@
-// Checks the phone app's consultation card: the refund chip reads "Refunded" once settled, and
-// opening the card shows the refund panel only for a refund the lawyer pays by hand.
+// Checks the phone app's consultation card: the refund chip reads "Refunded" once settled, opening
+// the card shows the refund panel only for a refund the lawyer pays by hand, and a ready session
+// sends the client to the app's Dashboard rather than into a room this frame cannot run.
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -61,6 +62,12 @@ const open = () => userEvent.click(screen.getByRole('button', { name: /Saul Good
 describe('EmbedConsultationCard', () => {
   afterEach(() => localStorage.clear());
 
+  it('sends a ready session to the Dashboard instead of offering Join', async () => {
+    renderCard({ status: 'ready' });
+    await open();
+    expect(screen.queryByRole('button', { name: /join/i })).not.toBeInTheDocument();
+  });
+
   it('shows the refund panel when opened', async () => {
     renderCard({ pendingRefund: refund() });
     await open();
@@ -72,6 +79,22 @@ describe('EmbedConsultationCard', () => {
     renderCard({ pendingRefund: refund({ status: 'settled', refundDestination: 'xbt1q' }) });
     await open();
     expect(screen.getByText('Refunded')).toBeInTheDocument();
+  });
+
+  it('names when Cancel closes on a booking that can still be cancelled', async () => {
+    renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 10 * 86_400_000).toISOString() });
+    await open();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(screen.getByText(/^Cancel by \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\.$/)).toBeInTheDocument();
+    expect(screen.getByTestId('AccessTimeOutlinedIcon')).toBeInTheDocument();
+  });
+
+  it('shows the closing rule with a lock on a booking that can no longer be cancelled', async () => {
+    renderCard({ status: 'upcoming', startTime: new Date(Date.now() + 3_600_000).toISOString() });
+    await open();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByText('Cancelling closes 36 hours before the consultation.')).toBeInTheDocument();
+    expect(screen.getByTestId('LockOutlinedIcon')).toBeInTheDocument();
   });
 
   it('adds no panel for a refund the app verifies itself', async () => {

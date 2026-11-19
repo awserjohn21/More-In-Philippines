@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-12, after `db/migrations/135_drop_host_org_directory_state.sql`.
+2026-11-13, after `db/migrations/137_screening_form_downloaded_at.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -898,7 +898,10 @@ Two refund models share the table. An old Lightning payment (`source_invoice_id`
 through the lawyer's LNURL mint and verified (`refund_bolt11`, `verification_method`, LUD-21 /
 NIP-57 / preimage). An on-chain or XBTPay Lightning payment (`source_onchain_payment_id`) is
 relayed, not verified: the client pastes `refund_destination`, the lawyer pays it and says it
-was sent, and that sets `settled` and `settled_at` (migration 134).
+was paid. A Lightning one then settles (`settled`, `settled_at`; migration 134). An on-chain one
+becomes `marked_paid`, and the paywall's watcher follows the payment to `refund_destination`:
+`confirming` once a payment is seen (`refund_txid`, `refund_received_sats`), `settled` when it has
+`refund_confirmations_required` confirmations (migration 137).
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -923,13 +926,27 @@ was sent, and that sets `settled` and `settled_at` (migration 134).
 | updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 | nip57_zapper_pubkey | text | | |
 | refund_destination | text | | |
+| destination_given_at | timestamptz | | |
+| marked_paid_at | timestamptz | | |
+| refund_watch_from_height | integer | | |
+| refund_txid | text | | |
+| refund_received_sats | bigint | | |
+| refund_confirmations | integer | NOT NULL | 0 |
+| refund_confirmations_required | integer | | |
+
+> Note: `refund_watch_from_height` is the chain height when the paywall first saw the destination,
+> so a payment mined before the lawyer pressed the button still counts; only the paywall can read
+> the chain. `refund_confirmations_required` is written by the paywall because only it knows its
+> setting. `marked_paid_at` drives the "Not seen on the network yet" wording after 24 hours.
 
 - PRIMARY KEY (id)
 - CHECK `rr_status_check`: status IN ('needs_client_lightning_address','pending','awaiting_payment',
-  'settled','cancelled','needs_client_destination','awaiting_original_confirmation')
+  'settled','cancelled','needs_client_destination','awaiting_original_confirmation','marked_paid',
+  'confirming')
 - CHECK: original_rail IN ('lightning','onchain')
 - CHECK: cancelled_by IN ('client','lawyer')
 - UNIQUE partial INDEX `ux_rr_one_open_per_slot` ON (slot_id) WHERE status <> 'cancelled'
+- INDEX `idx_refund_requests_chain_watch` ON (status) WHERE status IN ('pending','marked_paid','confirming')
 - FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
 - FOREIGN KEY (client_id) → users(id) ON DELETE SET NULL
 - FOREIGN KEY (lawyer_id) → users(id) ON DELETE SET NULL
@@ -1041,6 +1058,7 @@ into the shared Y.js editor by the in-session document picker.
 | client_country | character varying(2) | | |
 | location_check | character varying(20) | | |
 | reason | text | | |
+| form_downloaded_at | timestamptz | | |
 
 - PRIMARY KEY (id)
 - CHECK: status IN ('pending','approved','rejected')
@@ -1075,6 +1093,12 @@ into the shared Y.js editor by the in-session document picker.
 > write would reset. `signed_declaration_key` is the signed, printed declaration. It used to live
 > only inside `form_data`, but document access only presigns keys some column tracks, and
 > clearing the form would have orphaned the object.
+
+> Note: `form_downloaded_at` (migration 137) is set the first time a lawyer saves an approved
+> form's files, via `POST /screening/submissions/{id}/downloaded`. NULL means still unsaved. It
+> is stamped with `COALESCE(form_downloaded_at, NOW())`, so re-downloading an already-saved form
+> never moves it — the attorney portal's expiry countdown reads this to show which approved
+> forms still need saving before the retention sweep clears `form_data`.
 
 # Host-specific action tables
 ## **`affidavit_screening_submissions`** — lawyer verification submissions (affidavit, ID card, selfie), reviewed by the Host or a paralegal.

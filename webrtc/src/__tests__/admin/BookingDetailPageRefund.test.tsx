@@ -69,13 +69,13 @@ function renderPage() {
 describe("BookingDetailPage refund", () => {
   beforeEach(() => mockedGet.mockReset());
 
-  it("shows a hand-paid refund with the button to mark it sent", async () => {
+  it("shows a hand-paid refund with the button to mark it paid", async () => {
     serve(() => Promise.resolve({ data: refund }));
     renderPage();
 
     expect(await screen.findByRole("region", { name: "Refund" })).toBeInTheDocument();
     expect(screen.getByText("xbt1qdestination")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "I have sent this refund" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "I have paid this refund" })).toBeInTheDocument();
   });
 
   it("opens without a refund section or an error when the booking has none", async () => {

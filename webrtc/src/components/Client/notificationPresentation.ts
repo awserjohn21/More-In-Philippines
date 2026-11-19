@@ -20,6 +20,7 @@ export const NOTIFICATION_TONE: Record<NotificationType, NotificationTone> = {
   onchain_success: 'success',
   payment_received: 'success',
   refund_settled: 'success',
+  refund_confirmed: 'success',
   booking_created: 'success',
   referral_accepted: 'success',
   probono_rejected: 'error',
@@ -29,6 +30,8 @@ export const NOTIFICATION_TONE: Record<NotificationType, NotificationTone> = {
   booking_reminder: 'warning',
   refund_pending: 'warning',
   refund_requested: 'warning',
+  refund_marked_paid: 'info',
+  refund_seen: 'info',
   room_knock: 'warning',
   lost_key_reported: 'warning',
   reschedule_requested: 'info',
@@ -112,6 +115,9 @@ export function clientNotificationAction(n: NotificationItem): string | null {
     case 'booking_reminder':
     case 'booking_rescheduled':
     case 'refund_settled':
+    case 'refund_marked_paid':
+    case 'refund_seen':
+    case 'refund_confirmed':
       return 'View consultation';
     case 'refund_pending':
       return 'Open messages';
