@@ -336,11 +336,15 @@ export default function PaymentModal({
     // Preselect only when one route is open: with both, pre-ticking either would choose for
     // the client whether they pay.
     const canUseProBono = lawyerBadged && Boolean(userId);
+    // Known only once the options load; until then (or if the check fails) Bitcoin stays open
+    // and the next step says what is wrong.
+    const noBitcoinRoute = onchainOptions !== null && !onchainOptions.xbtpay && !onchainOptions.static;
+    const bitcoinOpen = PAYMENTS_ENABLED && !noBitcoinRoute;
     const chosenCover: 'probono' | 'bitcoin' | null =
         coverChoice === 'probono' && canUseProBono ? 'probono'
-        : coverChoice === 'bitcoin' && PAYMENTS_ENABLED ? 'bitcoin'
-        : canUseProBono && !PAYMENTS_ENABLED ? 'probono'
-        : PAYMENTS_ENABLED && !canUseProBono ? 'bitcoin'
+        : coverChoice === 'bitcoin' && bitcoinOpen ? 'bitcoin'
+        : canUseProBono && !bitcoinOpen ? 'probono'
+        : bitcoinOpen && !canUseProBono ? 'bitcoin'
         : null;
     const chosenMethod: 'xbtpay' | 'static' | null =
         !onchainOptions ? null
@@ -348,8 +352,9 @@ export default function PaymentModal({
         : onchainOptions.xbtpay ? 'xbtpay'
         : onchainOptions.static ? 'static'
         : null;
+    // Loaded on the first step too, so a route the lawyer never set up is greyed out there.
     useEffect(() => {
-        if (isOpen && step === 'btcpay-method') void loadOnchainOptions();
+        if (isOpen && PAYMENTS_ENABLED && (step === 'btcpay-method' || step === 'payment-choice')) void loadOnchainOptions();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, step, lawyerId]);
 
@@ -902,6 +907,7 @@ export default function PaymentModal({
             <PhoneMethodChoice
                 lawyerBadged={lawyerBadged}
                 canUseCode={Boolean(userId)}
+                payUnavailable={noBitcoinRoute}
                 method={phoneMethod}
                 onMethod={setPhoneMethod}
                 onContinue={() => {
@@ -939,9 +945,13 @@ export default function PaymentModal({
                 <MethodCard
                     name="cover-method"
                     checked={chosenCover === "bitcoin"} onPick={() => setCoverChoice("bitcoin")}
+                    disabled={noBitcoinRoute}
                     icon={<CurrencyBitcoinIcon aria-hidden color="warning" sx={{ fontSize: 20 }} />}
                     title="Payment Mode in Bitcoin" about="Pay in Bitcoin — settled securely on BTC Pay Server."
                     points={["Self-hosted, no middleman", "Secure hosted checkout", "No processing fees"]}
+                    note={noBitcoinRoute && (
+                        <Typography variant="body2" color="warning.main">This lawyer hasn&apos;t set up Bitcoin payments yet.</Typography>
+                    )}
                 />
                 ) : (
                 <Alert severity="info">
@@ -952,20 +962,19 @@ export default function PaymentModal({
                 </Box>
                 </Box>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>
-                <Button onClick={handleClose} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                <Button onClick={handleClose} sx={{ flex: "1 1 0", minHeight: 48 }}>
                 Cancel
                 </Button>
-                {chosenCover && (
                 <Button
-                    variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
+                    variant="contained" sx={{ flex: "1 1 0", minHeight: 48 }}
+                    disabled={!chosenCover}
                     onClick={() => {
                         if (chosenCover === "probono") { setIsProBono(true); setStep("probono-entry"); }
-                        else setStep("btcpay-method");
+                        else if (chosenCover === "bitcoin") setStep("btcpay-method");
                     }}
                 >
                     Continue
                 </Button>
-                )}
                 </Box>
             </>
             )}
@@ -984,16 +993,16 @@ export default function PaymentModal({
                 {onchainOptions && !onchainOptions.xbtpay && !onchainOptions.static && (
                 <Alert severity="info">This lawyer hasn&apos;t set up a way to receive Bitcoin payments yet.</Alert>
                 )}
-                {onchainOptions && chosenMethod && (
+                {onchainOptions && (
                 <Box component="fieldset" sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
                 <Typography component="legend" sx={{ p: 0, mb: 1.5, fontSize: 13, fontWeight: 600, color: "text.secondary" }}>
                     How do you want to pay?
                 </Typography>
-                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: onchainOptions.xbtpay && onchainOptions.static ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" } }}>
-                {onchainOptions.xbtpay && (
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))" } }}>
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "xbtpay"} onPick={() => setOnchainMethod("xbtpay")}
+                    disabled={!onchainOptions.xbtpay}
                     icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="XBTPay"
@@ -1002,11 +1011,10 @@ export default function PaymentModal({
                         : "Pay through the lawyer's own XBTPay store."}
                     points={["Lightning, confirmed in seconds", "Or on-chain from any wallet"]}
                 />
-                )}
-                {onchainOptions.static && (
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "static"} onPick={() => setOnchainMethod("static")}
+                    disabled={!onchainOptions.static}
                     icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="Your own Bitcoin wallet"
@@ -1015,27 +1023,25 @@ export default function PaymentModal({
                         : "Send on-chain straight to the lawyer's address."}
                     points={["Scan a QR code or copy the address", "24 hours to pay"]}
                 />
-                )}
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, lineHeight: 1.5 }}>
-                    An option only appears if the lawyer has set it up.
+                    An option is greyed out if the lawyer hasn&apos;t set it up.
                 </Typography>
                 </Box>
                 )}
                 {(() => {
                     const buttons = (
                     <>
-                    <Button onClick={() => setStep("payment-choice")} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                    <Button onClick={() => setStep("payment-choice")} sx={{ flex: "1 1 0", minHeight: 48 }}>
                     Back
                     </Button>
-                    {chosenMethod && (
                     <Button
-                        variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
-                        onClick={() => { setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
+                        variant="contained" sx={{ flex: "1 1 0", minHeight: 48 }}
+                        disabled={!chosenMethod}
+                        onClick={() => { if (!chosenMethod) return; setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
                     >
                         Continue
                     </Button>
-                    )}
                     </>
                     );
                     return compact

@@ -10,7 +10,7 @@ import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentVie
 import { PaymentPaidView } from "../../components/Client/Calendar/PaymentOutcomeViews";
 import type { XbtpayInvoice } from "../../components/Client/Calendar/pendingPayment";
 import { lightTheme } from "../../theme";
-import { json, renderModal, XBTPAY_INVOICE } from "../../test/xbtpayTestKit";
+import { json, renderModal, XBTPAY_INVOICE, clickContinue } from "../../test/xbtpayTestKit";
 
 const mockPaywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -217,7 +217,7 @@ describe("XBTPay payment through the modal", () => {
     renderModal();
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
     await screen.findByText("Waiting for payment");
@@ -286,7 +286,7 @@ describe("XBTPay payment through the modal", () => {
     renderModal({ embedded: false });
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
     expect(await screen.findByText("Pay with Lightning")).toBeInTheDocument();
@@ -296,8 +296,8 @@ describe("XBTPay payment through the modal", () => {
     const onPaymentSuccess = jest.fn().mockResolvedValue(undefined);
     renderModal({ phoneChoice: true, onPaymentSuccess });
     fireEvent.click(await screen.findByRole("radio", { name: /Pay for this consult/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
     await screen.findByText("Waiting");
