@@ -56,7 +56,7 @@ probably deserves a startup warning.
 | `HOST_GITHUB_TOKEN`, `HOST_GITHUB_REPO_URL` | Outbox self-disables. Tickets are stored, no GitHub issues created | Feature silently off |
 | `TURN_*` | Room is STUN-only. Most calls connect; participants behind carrier-grade NAT never do | Works for most people |
 | `VITE_CHAT_TRANSPORT`, `VITE_ROOM_CHAT_TRANSPORT` | Both now default to `mls`, so unset is safe. Setting either to `websocket` makes chat **readable by the platform** | Safe by default |
-| `PAYMENTS_ENABLED`, `VITE_PAYMENTS_ENABLED` | Default off. Deliberate — pro bono is the only booking route | Intended |
+| `PAYMENTS_ENABLED`, `VITE_PAYMENTS_ENABLED` | Paywall: default off, new payments get 503 `PAYMENTS_DISABLED`. Web: CD builds show paid booking unless the repo variable `PAYMENTS_ENABLED` is `false`, so paid booking can show while the paywall refuses it | Intended while paid booking is being tested |
 
 > **`${VAR:-}` in the compose file does not mean the variable is set.** It means
 > the key is forwarded with an empty value if `.env.deploy` omits it. Every
