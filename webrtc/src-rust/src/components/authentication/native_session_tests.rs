@@ -614,3 +614,33 @@ async fn signup_never_changes_the_picture_of_an_existing_account() {
         Some("https://example.test/first.png")
     );
 }
+
+/// H-01's other leftover: `fca99a22` stopped a resend from resetting an *approved* lawyer, but
+/// the same upsert still forced a *rejected* one back to 'pending', letting a stranger undo a
+/// Host's rejection with one more post. Re-opening a rejected application is the job of the
+/// rate-limited, authenticated affidavit resubmission endpoint, not an anonymous resend.
+#[actix_web::test]
+#[ignore]
+async fn signup_does_not_reopen_a_rejected_lawyer() {
+    let fx = Fixture::new().await;
+    let npub = &fx.npub;
+    assert_eq!(
+        signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await,
+        StatusCode::OK
+    );
+    sqlx::query(
+        "UPDATE lawyer_approval_requests SET approval_status = 'rejected', \
+         rejection_feedback = 'does not meet requirements' \
+         WHERE user_id = (SELECT id FROM users WHERE npub = $1)",
+    )
+    .bind(npub)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let status = signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(account_rows(&fx).await, 1);
+    assert_eq!(lawyer_state(&fx).await.0, "rejected");
+}
