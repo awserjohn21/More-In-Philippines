@@ -1,5 +1,5 @@
 // The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room
-// (with a Guest link button to bring one person in without an account),
+// (with a Guest link button to bring people in without an account),
 // "Needs your decision" (reschedule requests; a paid booking is final and never waits here),
 // and a Today / Coming up agenda beside it. The session running now, or else the next booked one
 // (later today or on another day), becomes a highlighted "Next session" card with an "Open booking"
@@ -20,9 +20,8 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, Skeleton, Alert, Container, Avatar, useMediaQuery, useTheme,
 } from "@mui/material"
-import CloseIcon from "@mui/icons-material/Close"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
@@ -128,10 +127,8 @@ const AdminMain = () => {
     const [previewOpen, setPreviewOpen] = useState(false)
     const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
     const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
-    const { waiting } = useLawyerPresenceHeartbeat(isLawyer === true)
-    // Keyed on who is waiting, so a dismissed notice comes back when someone else knocks.
-    const waitingKey = waiting.join("|")
-    const [dismissedWaitingKey, setDismissedWaitingKey] = useState("")
+    // A knock is announced once, by the saved notification; the heartbeat only keeps the lawyer online.
+    useLawyerPresenceHeartbeat(isLawyer === true)
     const [guestLinkOpen, setGuestLinkOpen] = useState(false)
 
     useEffect(() => {
@@ -832,24 +829,6 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
-            <Snackbar
-                open={waiting.length > 0 && waitingKey !== dismissedWaitingKey}
-                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-            >
-                <Alert
-                    severity="info"
-                    action={
-                        <>
-                            <Button color="inherit" size="small" onClick={joinSession}>Join room</Button>
-                            <IconButton size="small" color="inherit" aria-label="Dismiss" onClick={() => setDismissedWaitingKey(waitingKey)}><CloseIcon fontSize="small" /></IconButton>
-                        </>
-                    }
-                >
-                    {waiting.length === 1
-                        ? `${waiting[0]} is waiting in your room`
-                        : `${waiting.length} clients are waiting in your room`}
-                </Alert>
-            </Snackbar>
             {sheet.element}
         </Box>
     )

@@ -1,7 +1,7 @@
-//! Rules for a lawyer's guest link: who may still use it, and which pages a guest may reach. A guest
-//! who cannot get back in after a reload, or a link that keeps working after the guest left, is
-//! decided here. This runs when someone opens a lawyer's /join link, rejoins after leaving, or
-//! when a guest's browser calls any page of the app.
+//! Rules for a lawyer's shared guest link: who may still use it, and which pages a guest may reach.
+//! A guest who cannot get back in after a reload, or a link that keeps working after the meeting
+//! ended, is decided here. This runs when someone opens a lawyer's /join link, comes back after
+//! leaving, or when a guest's browser calls any page of the app.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Duration, Utc};
@@ -11,15 +11,20 @@ use sha2::{Digest, Sha256};
 /// How long a guest who left may come back through the same link.
 pub const REJOIN_WINDOW_MINUTES: i64 = 10;
 
-/// What the database knows about one link, enough to decide every case.
+/// What the database knows about one shared link.
 #[derive(Debug, Clone)]
 pub struct LinkFacts {
-    /// Only limits an unused link: a guest already inside is governed by the rejoin window.
+    /// Only limits new guests: one already inside is governed by the rejoin window.
     pub expires_at: DateTime<Utc>,
-    pub guest_npub: Option<String>,
+    /// Revoked by the lawyer or the meeting ended.
+    pub closed: bool,
+}
+
+/// One guest's visit through a link, keyed by their throwaway key.
+#[derive(Debug, Clone)]
+pub struct SessionFacts {
     /// Last renew ping from the guest's page; "left" means these stopped.
-    pub last_seen_at: Option<DateTime<Utc>>,
-    /// Revoked by the lawyer, the session ended, or the window lapsed earlier.
+    pub last_seen_at: DateTime<Utc>,
     pub closed: bool,
 }
 
@@ -32,7 +37,6 @@ pub enum Redeem {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     Expired,
-    AlreadyUsed,
     Closed,
 }
 
@@ -40,7 +44,6 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Refusal::Expired => "GUEST_LINK_EXPIRED",
-            Refusal::AlreadyUsed => "GUEST_LINK_USED",
             Refusal::Closed => "GUEST_LINK_CLOSED",
         }
     }
@@ -48,33 +51,34 @@ impl Refusal {
     pub fn message(&self) -> &'static str {
         match self {
             Refusal::Expired => "This link has expired. Ask the lawyer for a new one.",
-            Refusal::AlreadyUsed => "This link was already used by someone else.",
             Refusal::Closed => "This link no longer works. Ask the lawyer for a new one.",
         }
     }
 }
 
-fn within_window(link: &LinkFacts, now: DateTime<Utc>) -> bool {
-    link.last_seen_at
-        .is_some_and(|seen| now - seen <= Duration::minutes(REJOIN_WINDOW_MINUTES))
+fn within_window(session: &SessionFacts, now: DateTime<Utc>) -> bool {
+    now - session.last_seen_at <= Duration::minutes(REJOIN_WINDOW_MINUTES)
 }
 
-pub fn decide_redeem(link: &LinkFacts, now: DateTime<Utc>, npub: &str) -> Result<Redeem, Refusal> {
+pub fn decide_redeem(
+    link: &LinkFacts,
+    session: Option<&SessionFacts>,
+    now: DateTime<Utc>,
+) -> Result<Redeem, Refusal> {
     if link.closed {
         return Err(Refusal::Closed);
     }
-    match &link.guest_npub {
+    match session {
         None if now >= link.expires_at => Err(Refusal::Expired),
         None => Ok(Redeem::FirstUse),
-        Some(bound) if bound != npub => Err(Refusal::AlreadyUsed),
-        Some(_) if within_window(link, now) => Ok(Redeem::Rejoin),
+        Some(s) if !s.closed && within_window(s, now) => Ok(Redeem::Rejoin),
         Some(_) => Err(Refusal::Closed),
     }
 }
 
 /// Whether a signed-in guest may still use the room: the same rule as rejoining.
-pub fn guest_may_stay(link: &LinkFacts, now: DateTime<Utc>, npub: &str) -> bool {
-    decide_redeem(link, now, npub) == Ok(Redeem::Rejoin)
+pub fn guest_may_stay(link: &LinkFacts, session: &SessionFacts, now: DateTime<Utc>) -> bool {
+    decide_redeem(link, Some(session), now) == Ok(Redeem::Rejoin)
 }
 
 /// 32 bytes from the OS generator: the token is the link's only secret.
@@ -109,6 +113,7 @@ pub fn guest_path_allowed(path: &str) -> bool {
         "/api/verify_bearer",
         "/api/turn_credentials",
         "/api/guest/renew",
+        "/api/guest/leave",
         "/api/logout",
     ];
     if EXACT.contains(&path) {
@@ -132,83 +137,89 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 11, 5, 9, 0, 0).unwrap() + Duration::minutes(min)
     }
 
-    fn unused(expires_min: i64) -> LinkFacts {
+    fn open_link(expires_min: i64) -> LinkFacts {
         LinkFacts {
             expires_at: at(expires_min),
-            guest_npub: None,
-            last_seen_at: None,
             closed: false,
         }
     }
 
-    fn used_by(npub: &str, last_seen_min: i64) -> LinkFacts {
-        LinkFacts {
-            expires_at: at(60),
-            guest_npub: Some(npub.to_string()),
-            last_seen_at: Some(at(last_seen_min)),
+    fn seen_at(min: i64) -> SessionFacts {
+        SessionFacts {
+            last_seen_at: at(min),
             closed: false,
         }
     }
 
     #[test]
-    fn an_unused_link_binds_to_the_first_guest() {
+    fn a_new_guest_on_an_open_link_is_let_in() {
         assert_eq!(
-            decide_redeem(&unused(60), at(0), "npub1a"),
+            decide_redeem(&open_link(60), None, at(0)),
             Ok(Redeem::FirstUse)
         );
     }
 
     #[test]
-    fn an_unused_link_past_its_expiry_is_refused() {
+    fn a_second_guest_on_the_same_link_is_let_in_too() {
+        // The first guest's session is another npub's row, so this npub has none.
         assert_eq!(
-            decide_redeem(&unused(60), at(60), "npub1a"),
-            Err(Refusal::Expired)
+            decide_redeem(&open_link(60), None, at(5)),
+            Ok(Redeem::FirstUse)
         );
     }
 
     #[test]
-    fn the_same_guest_rejoins_within_ten_minutes_of_leaving() {
+    fn a_guest_with_a_session_seen_within_ten_minutes_rejoins() {
         assert_eq!(
-            decide_redeem(&used_by("npub1a", 0), at(10), "npub1a"),
+            decide_redeem(&open_link(60), Some(&seen_at(0)), at(10)),
             Ok(Redeem::Rejoin)
         );
     }
 
     #[test]
-    fn after_ten_minutes_away_the_link_is_closed() {
+    fn a_lapsed_or_left_session_is_refused() {
         assert_eq!(
-            decide_redeem(&used_by("npub1a", 0), at(11), "npub1a"),
+            decide_redeem(&open_link(60), Some(&seen_at(0)), at(11)),
+            Err(Refusal::Closed)
+        );
+        let mut left = seen_at(0);
+        left.closed = true;
+        assert_eq!(
+            decide_redeem(&open_link(60), Some(&left), at(1)),
             Err(Refusal::Closed)
         );
     }
 
     #[test]
-    fn a_second_person_cannot_use_a_link_already_used() {
+    fn an_expired_link_refuses_a_new_guest_but_not_one_already_inside() {
         assert_eq!(
-            decide_redeem(&used_by("npub1a", 0), at(1), "npub1b"),
-            Err(Refusal::AlreadyUsed)
+            decide_redeem(&open_link(60), None, at(60)),
+            Err(Refusal::Expired)
+        );
+        assert_eq!(
+            decide_redeem(&open_link(60), Some(&seen_at(70)), at(75)),
+            Ok(Redeem::Rejoin)
         );
     }
 
     #[test]
-    fn the_unused_expiry_does_not_cut_off_a_guest_already_inside() {
-        let mut link = used_by("npub1a", 70);
-        link.expires_at = at(60);
-        assert_eq!(decide_redeem(&link, at(75), "npub1a"), Ok(Redeem::Rejoin));
-    }
-
-    #[test]
-    fn a_revoked_or_ended_link_is_closed() {
-        let mut link = unused(60);
+    fn a_closed_link_refuses_everyone() {
+        let mut link = open_link(60);
         link.closed = true;
-        assert_eq!(decide_redeem(&link, at(0), "npub1a"), Err(Refusal::Closed));
+        assert_eq!(decide_redeem(&link, None, at(0)), Err(Refusal::Closed));
+        assert_eq!(
+            decide_redeem(&link, Some(&seen_at(0)), at(1)),
+            Err(Refusal::Closed)
+        );
     }
 
     #[test]
-    fn only_the_bound_guest_inside_the_window_may_keep_using_the_room() {
-        assert!(guest_may_stay(&used_by("npub1a", 0), at(9), "npub1a"));
-        assert!(!guest_may_stay(&used_by("npub1a", 0), at(11), "npub1a"));
-        assert!(!guest_may_stay(&used_by("npub1a", 0), at(1), "npub1b"));
+    fn only_an_open_session_inside_the_window_may_stay() {
+        assert!(guest_may_stay(&open_link(60), &seen_at(0), at(9)));
+        assert!(!guest_may_stay(&open_link(60), &seen_at(0), at(11)));
+        let mut left = seen_at(0);
+        left.closed = true;
+        assert!(!guest_may_stay(&open_link(60), &left, at(1)));
     }
 
     #[test]
@@ -241,6 +252,7 @@ mod tests {
             "/api/session_documents/42",
             "/api/session_documents/42/7/content",
             "/api/guest/renew",
+            "/api/guest/leave",
             "/api/logout",
         ] {
             assert!(guest_path_allowed(path), "{path} should be open to a guest");

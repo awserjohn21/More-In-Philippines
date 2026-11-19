@@ -60,7 +60,8 @@ use crate::components::api::badge::{
     get_lawyer_badge,
 };
 use crate::components::api::guest_links::{
-    create_guest_link, list_guest_links, redeem_guest_link, renew_guest_session, revoke_guest_link,
+    create_guest_link, leave_guest_session, list_guest_links, redeem_guest_link,
+    renew_guest_session, revoke_guest_link,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
@@ -1030,7 +1031,7 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_matters)),
                     )
-                    // A lawyer's one-person links into their own room (services::guest_link).
+                    // A lawyer's shared links into their own room (services::guest_link).
                     .service(
                         web::scope("/guest_links")
                             .wrap(from_fn(require_approved_lawyer_role))
@@ -1040,7 +1041,8 @@ async fn main() -> std::io::Result<()> {
                             .route("/{id}", web::delete().to(revoke_guest_link)),
                     )
                     // Opening a guest link needs no account: the signed challenge proves the
-                    // throwaway key and the token proves the link. Renew is the guest's ping.
+                    // throwaway key and the token proves the link. Renew is the guest's
+                    // ping, leave their sign-out.
                     .service(
                         web::scope("/guest")
                             .wrap(from_fn({
@@ -1052,6 +1054,11 @@ async fn main() -> std::io::Result<()> {
                                 web::resource("/renew")
                                     .wrap(from_fn(bearer_auth_middleware))
                                     .route(web::post().to(renew_guest_session)),
+                            )
+                            .service(
+                                web::resource("/leave")
+                                    .wrap(from_fn(bearer_auth_middleware))
+                                    .route(web::post().to(leave_guest_session)),
                             ),
                     )
                     // The lawyer app's presence ping. Approval guard, not just a lawyer role: a

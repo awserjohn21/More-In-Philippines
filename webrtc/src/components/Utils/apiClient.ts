@@ -111,7 +111,41 @@ let pendingRequests: Array<(token?: string | null) => void> = [];
  * Calls the refresh endpoint with HTTP-only cookie; on success stores new access token in Zustand and returns it.
  * @returns New access token or null if refresh failed
  */
+// Same key as Guest/guestSession.ts's GUEST_SESSION_KEY; inlined because that module imports this
+// one, and a guest's renew must work before anything else of the guest flow is loaded.
+const GUEST_SESSION_KEY = 'moreinlaw.guestSession';
+
+const isGuestTab = (): boolean => {
+  try { return sessionStorage.getItem(GUEST_SESSION_KEY) !== null; } catch { return false; }
+};
+
+/**
+ * A guest has no refresh cookie, so the login refresh always fails for them, and failing clears
+ * the token: a guest still knocking (whose room sockets are refused until admitted) then lost
+ * their session and could never join after the lawyer let them in. A guest renews through the
+ * guest endpoint instead and keeps its token on failure; the renew hook decides when a visit is over.
+ */
+async function attemptGuestRenew(): Promise<string | null> {
+  const current = useTokenState.getState().accessToken;
+  if (!current) return null;
+  try {
+    const resp = await axios.post(`${API_URL}/api/guest/renew`, {}, {
+      timeout: 8000,
+      headers: { Authorization: `Bearer ${current}` },
+    });
+    const newToken = resp.data?.token;
+    if (newToken) {
+      useTokenState.getState().setAccessToken(newToken);
+      return newToken;
+    }
+  } catch {
+    // Kept as is: a dropped renew is retried by the next ping, a closed link ends the visit there.
+  }
+  return current;
+}
+
 async function attemptRefresh(context?: string): Promise<string | null> {
+  if (isGuestTab()) return attemptGuestRenew();
   if (!context) {
     return null;
   }

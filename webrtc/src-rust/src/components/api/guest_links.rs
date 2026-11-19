@@ -1,7 +1,7 @@
-//! Lets a lawyer hand one person a link into their video room, no sign-up needed, and lets that
-//! guest join, rejoin within 10 minutes of leaving, and keep their place while the page is open.
-//! Fails as "This link was already used", "This link has expired" or "no longer works".
-//! This runs when a lawyer makes, lists or cancels a guest link, or a guest opens one.
+//! Lets a lawyer share one link into their video room that anyone can open, no sign-up needed. Each
+//! guest knocks and is admitted by the lawyer, can rejoin within 10 minutes after a reload, and is
+//! signed out on leaving. Fails as "This link has expired" or "no longer works".
+//! This runs when a lawyer makes, lists or cancels the link, or a guest opens it, pings or leaves.
 
 use actix_web::{web, HttpResponse};
 use chrono::{DateTime, Utc};
@@ -15,7 +15,7 @@ use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::guest_link::{
     clean_display_name, decide_redeem, guest_may_stay, hash_token, link_lifetime_hours, new_token,
-    LinkFacts, Redeem, Refusal,
+    LinkFacts, Redeem, Refusal, SessionFacts, REJOIN_WINDOW_MINUTES,
 };
 use crate::components::structs::auth::{ChallengeStore, Claims, VerifyLoginRequest};
 
@@ -34,12 +34,17 @@ fn db(e: sqlx::Error) -> ApiError {
     ApiError::Db(e)
 }
 
-fn facts(row: &sqlx::postgres::PgRow) -> LinkFacts {
+fn link_facts(row: &sqlx::postgres::PgRow) -> LinkFacts {
     LinkFacts {
         expires_at: row.get("expires_at"),
-        guest_npub: row.get("guest_npub"),
-        last_seen_at: row.get("last_seen_at"),
         closed: row.get::<Option<DateTime<Utc>>, _>("closed_at").is_some(),
+    }
+}
+
+fn session_facts(row: &sqlx::postgres::PgRow) -> SessionFacts {
+    SessionFacts {
+        last_seen_at: row.get("s_last_seen_at"),
+        closed: row.get::<Option<DateTime<Utc>>, _>("s_closed_at").is_some(),
     }
 }
 
@@ -85,64 +90,68 @@ pub async fn create_guest_link(
     })))
 }
 
-/// GET /api/guest_links — the caller's links that can still be used, newest first.
+/// GET /api/guest_links — the caller's links that can still be used, newest first. An expired
+/// link stays while a guest is inside, or the lawyer could no longer cancel it to sign them out.
 pub async fn list_guest_links(
     claims: Claims,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let rows = sqlx::query(
-        "SELECT id, created_at, expires_at, used_at, last_seen_at, guest_npub, closed_at
-         FROM room_guest_links
-         WHERE room_id = $1 AND closed_at IS NULL
-         ORDER BY created_at DESC LIMIT 50",
+        "SELECT l.id, l.created_at, l.expires_at,
+                (SELECT count(*) FROM room_guest_sessions s
+                  WHERE s.link_id = l.id AND s.closed_at IS NULL
+                    AND s.last_seen_at > now() - make_interval(mins => $2::int)) AS guests_inside
+         FROM room_guest_links l
+         WHERE l.room_id = $1 AND l.closed_at IS NULL
+           AND (l.expires_at > now() OR EXISTS (
+                SELECT 1 FROM room_guest_sessions s
+                 WHERE s.link_id = l.id AND s.closed_at IS NULL
+                   AND s.last_seen_at > now() - make_interval(mins => $2::int)))
+         ORDER BY l.created_at DESC LIMIT 50",
     )
     .bind(claims.user_id)
+    .bind(REJOIN_WINDOW_MINUTES as i32)
     .fetch_all(pool.get_ref())
     .await
     .map_err(db)?;
-    let now = Utc::now();
     let links: Vec<_> = rows
         .iter()
-        .filter_map(|r| {
-            let f = facts(r);
-            let status = match &f.guest_npub {
-                None if now >= f.expires_at => return None,
-                None => "unused",
-                Some(npub) if guest_may_stay(&f, now, npub) => "in_use",
-                Some(_) => return None,
-            };
-            Some(json!({
+        .map(|r| {
+            json!({
                 "id": r.get::<i64, _>("id"),
                 "created_at": r.get::<DateTime<Utc>, _>("created_at"),
-                "expires_at": f.expires_at,
-                "status": status,
-            }))
+                "expires_at": r.get::<DateTime<Utc>, _>("expires_at"),
+                "guests_inside": r.get::<i64, _>("guests_inside"),
+            })
         })
         .collect();
     Ok(HttpResponse::Ok().json(json!({ "links": links })))
 }
 
-/// DELETE /api/guest_links/{id} — only the room's own lawyer can cancel it.
+/// DELETE /api/guest_links/{id} — only the room's own lawyer can cancel it; every guest inside
+/// is signed out with it.
 pub async fn revoke_guest_link(
     claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
     let id = path.into_inner();
-    let guest = sqlx::query(
+    let closed = sqlx::query(
         "UPDATE room_guest_links SET closed_at = now(), closed_reason = 'revoked'
          WHERE id = $1 AND room_id = $2 AND closed_at IS NULL
-         RETURNING guest_user_id",
+         RETURNING id",
     )
     .bind(id)
     .bind(claims.user_id)
     .fetch_optional(pool.get_ref())
     .await
-    .map_err(db)?
-    .ok_or_else(|| ApiError::NotFound("No open link with that id.".into()))?;
-    if let Some(user_id) = guest.get::<Option<i32>, _>("guest_user_id") {
-        deactivate_guest(pool.get_ref(), user_id).await?;
+    .map_err(db)?;
+    if closed.is_none() {
+        return Err(ApiError::NotFound("No open link with that id.".into()));
     }
+    close_sessions_of_links(pool.get_ref(), &[id], "revoked")
+        .await
+        .map_err(db)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -166,7 +175,7 @@ pub async fn redeem_guest_link(
     let npub = body.login.npub.clone();
     let mut tx = pool.begin().await.map_err(db)?;
     let row = sqlx::query(
-        "SELECT id, room_id, expires_at, guest_npub, guest_user_id, last_seen_at, closed_at
+        "SELECT id, room_id, expires_at, closed_at
          FROM room_guest_links WHERE token_hash = $1 FOR UPDATE",
     )
     .bind(hash_token(body.token.trim()))
@@ -178,11 +187,38 @@ pub async fn redeem_guest_link(
     let room_id: i32 = row.get("room_id");
     let now = Utc::now();
 
-    let user_id = match decide_redeem(&facts(&row), now, &npub) {
+    let session = sqlx::query(
+        "SELECT guest_user_id, last_seen_at AS s_last_seen_at, closed_at AS s_closed_at
+         FROM room_guest_sessions WHERE link_id = $1 AND guest_npub = $2",
+    )
+    .bind(link_id)
+    .bind(&npub)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+
+    let user_id = match decide_redeem(
+        &link_facts(&row),
+        session.as_ref().map(session_facts).as_ref(),
+        now,
+    ) {
         Err(r) => return Err(refused(r)),
-        Ok(Redeem::Rejoin) => row
-            .get::<Option<i32>, _>("guest_user_id")
-            .ok_or_else(|| refused(Refusal::Closed))?,
+        Ok(Redeem::Rejoin) => {
+            let user_id = session
+                .as_ref()
+                .and_then(|s| s.get::<Option<i32>, _>("guest_user_id"))
+                .ok_or_else(|| refused(Refusal::Closed))?;
+            sqlx::query(
+                "UPDATE room_guest_sessions SET last_seen_at = now()
+                 WHERE link_id = $1 AND guest_npub = $2",
+            )
+            .bind(link_id)
+            .bind(&npub)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+            user_id
+        }
         Ok(Redeem::FirstUse) => {
             let user_id: i32 = sqlx::query_scalar(
                 "INSERT INTO users (npub, role) VALUES ($1, 'guest') RETURNING id",
@@ -199,8 +235,8 @@ pub async fn redeem_guest_link(
                 }
             })?;
             sqlx::query(
-                "UPDATE room_guest_links SET guest_user_id = $2, guest_npub = $3, used_at = now()
-                 WHERE id = $1",
+                "INSERT INTO room_guest_sessions (link_id, guest_user_id, guest_npub)
+                 VALUES ($1, $2, $3)",
             )
             .bind(link_id)
             .bind(user_id)
@@ -211,11 +247,6 @@ pub async fn redeem_guest_link(
             user_id
         }
     };
-    sqlx::query("UPDATE room_guest_links SET last_seen_at = now() WHERE id = $1")
-        .bind(link_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
     tx.commit().await.map_err(db)?;
 
     let token = create_jwt(
@@ -236,7 +267,7 @@ pub async fn redeem_guest_link(
 }
 
 /// POST /api/guest/renew — the guest page's one-minute ping. Keeps the 10-minute window open
-/// and hands back a fresh session; once the window has lapsed the link is closed for good.
+/// and hands back a fresh session; once the window has lapsed the guest's visit is over.
 pub async fn renew_guest_session(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -247,22 +278,25 @@ pub async fn renew_guest_session(
         ));
     }
     let row = sqlx::query(
-        "SELECT id, room_id, expires_at, guest_npub, last_seen_at, closed_at
-         FROM room_guest_links WHERE guest_user_id = $1 ORDER BY id DESC LIMIT 1",
+        "SELECT s.id AS session_id, l.room_id, l.expires_at, l.closed_at,
+                s.last_seen_at AS s_last_seen_at, s.closed_at AS s_closed_at
+         FROM room_guest_sessions s JOIN room_guest_links l ON l.id = s.link_id
+         WHERE s.guest_user_id = $1 ORDER BY s.id DESC LIMIT 1",
     )
     .bind(claims.user_id)
     .fetch_optional(pool.get_ref())
     .await
     .map_err(db)?
     .ok_or_else(|| refused(Refusal::Closed))?;
-    let link_id: i64 = row.get("id");
-    if !guest_may_stay(&facts(&row), Utc::now(), &claims.sub) {
-        close_link(pool.get_ref(), link_id, "left").await?;
-        deactivate_guest(pool.get_ref(), claims.user_id).await?;
+    let session_id: i64 = row.get("session_id");
+    if !guest_may_stay(&link_facts(&row), &session_facts(&row), Utc::now()) {
+        close_guest_visit(pool.get_ref(), claims.user_id, "left")
+            .await
+            .map_err(db)?;
         return Err(refused(Refusal::Closed));
     }
-    sqlx::query("UPDATE room_guest_links SET last_seen_at = now() WHERE id = $1")
-        .bind(link_id)
+    sqlx::query("UPDATE room_guest_sessions SET last_seen_at = now() WHERE id = $1")
+        .bind(session_id)
         .execute(pool.get_ref())
         .await
         .map_err(db)?;
@@ -277,57 +311,88 @@ pub async fn renew_guest_session(
     Ok(HttpResponse::Ok().json(json!({ "token": token, "room_id": row.get::<i32, _>("room_id") })))
 }
 
-/// Whether a guest account may use `room_id` right now: its link is for that room and still open.
+/// POST /api/guest/leave — the guest pressed Leave: their visit ends and the throwaway account
+/// is switched off. Leaving twice is harmless.
+pub async fn leave_guest_session(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    if claims.role != GUEST_ROLE {
+        return Err(ApiError::Forbidden(
+            "Only a guest session can leave here.".into(),
+        ));
+    }
+    close_guest_visit(pool.get_ref(), claims.user_id, "left")
+        .await
+        .map_err(db)?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// Whether a guest account may use `room_id` right now: its link is for that room and its visit
+/// is open and inside the rejoin window.
 pub async fn guest_may_use_room(
     pool: &PgPool,
     claims: &Claims,
     room_id: i32,
 ) -> Result<bool, ApiError> {
     let row = sqlx::query(
-        "SELECT expires_at, guest_npub, last_seen_at, closed_at FROM room_guest_links
-         WHERE guest_user_id = $1 AND room_id = $2 ORDER BY id DESC LIMIT 1",
+        "SELECT l.expires_at, l.closed_at,
+                s.last_seen_at AS s_last_seen_at, s.closed_at AS s_closed_at
+         FROM room_guest_sessions s JOIN room_guest_links l ON l.id = s.link_id
+         WHERE s.guest_user_id = $1 AND l.room_id = $2 ORDER BY s.id DESC LIMIT 1",
     )
     .bind(claims.user_id)
     .bind(room_id)
     .fetch_optional(pool)
     .await
     .map_err(db)?;
-    Ok(row.is_some_and(|r| guest_may_stay(&facts(&r), Utc::now(), &claims.sub)))
+    Ok(row.is_some_and(|r| guest_may_stay(&link_facts(&r), &session_facts(&r), Utc::now())))
 }
 
-/// Ending a session closes every guest link of the room, so none can be reused afterwards.
+/// Ending a session closes every guest link of the room and signs out its guests, so none can
+/// be reused afterwards.
 pub async fn close_room_guest_links(pool: &PgPool, room_id: i32) -> Result<(), sqlx::Error> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "UPDATE room_guest_links SET closed_at = now(), closed_reason = 'session_ended'
+         WHERE room_id = $1 AND closed_at IS NULL RETURNING id",
+    )
+    .bind(room_id)
+    .fetch_all(pool)
+    .await?;
+    close_sessions_of_links(pool, &ids, "session_ended").await
+}
+
+async fn close_sessions_of_links(
+    pool: &PgPool,
+    link_ids: &[i64],
+    reason: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH closed AS (
-             UPDATE room_guest_links SET closed_at = now(), closed_reason = 'session_ended'
-             WHERE room_id = $1 AND closed_at IS NULL RETURNING guest_user_id)
+             UPDATE room_guest_sessions SET closed_at = now(), closed_reason = $2
+             WHERE link_id = ANY($1) AND closed_at IS NULL RETURNING guest_user_id)
          UPDATE users SET deactivated_at = now()
          WHERE id IN (SELECT guest_user_id FROM closed) AND role = 'guest'",
     )
-    .bind(room_id)
+    .bind(link_ids)
+    .bind(reason)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-async fn close_link(pool: &PgPool, link_id: i64, reason: &str) -> Result<(), ApiError> {
+async fn close_guest_visit(pool: &PgPool, user_id: i32, reason: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE room_guest_links SET closed_at = now(), closed_reason = $2
-         WHERE id = $1 AND closed_at IS NULL",
+        "UPDATE room_guest_sessions SET closed_at = now(), closed_reason = $2
+         WHERE guest_user_id = $1 AND closed_at IS NULL",
     )
-    .bind(link_id)
+    .bind(user_id)
     .bind(reason)
     .execute(pool)
-    .await
-    .map_err(db)?;
-    Ok(())
-}
-
-async fn deactivate_guest(pool: &PgPool, user_id: i32) -> Result<(), ApiError> {
+    .await?;
     sqlx::query("UPDATE users SET deactivated_at = now() WHERE id = $1 AND role = 'guest'")
         .bind(user_id)
         .execute(pool)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
