@@ -72,6 +72,7 @@ import {
 } from "../Utils/AuthContext";
 import { getRecentLogs, MAX_CLIENT_LOG_ENTRIES } from "../ErrorHandling/clientLogBuffer";
 import { applyLoginSideEffects } from "./applyLoginSideEffects";
+import { useEmbedModeState } from "../States/EmbedModeState";
 import type { UnifiedLoginResponse } from "./loginPolicy";
 
 export type BridgeLoginEvent = {
@@ -256,6 +257,21 @@ export function answerAppErrorRequest(ev: MessageEvent): boolean {
   return true;
 }
 
+/**
+ * The app tells a framed page whether it is light or dark, now and each time its Appearance
+ * setting changes, so the page recolours without reloading. Like every message here, one from
+ * anything but the app that framed this page is a quiet `false`. Wire contract with MoreInLaw -
+ * Offline: never rename `vd-theme`.
+ */
+export function answerAppThemeMessage(ev: MessageEvent): boolean {
+  if (ev.data?.type !== "vd-theme") return false;
+  if (ev.source !== window.parent || !isAppOrigin(ev.origin)) return false;
+  const mode = ev.data.mode;
+  if (mode !== "light" && mode !== "dark") return false;
+  useEmbedModeState.getState().set(mode);
+  return true;
+}
+
 export function installMilBridgeListener(): void {
   // Only meaningful when this app is embedded. Cheap to check, not a security
   // boundary: it just skips adding a listener that would never fire standalone.
@@ -263,6 +279,7 @@ export function installMilBridgeListener(): void {
 
   window.addEventListener("message", (ev: MessageEvent) => {
     if (answerAppErrorRequest(ev)) return;
+    if (answerAppThemeMessage(ev)) return;
     // Wire contract with MoreInLaw - Offline and stored accounts: never rename the vd-bridge strings.
     if (ev.data?.type !== "vd-bridge-login" || handling) return;
     const payload = parseBridgePayload(ev.data);

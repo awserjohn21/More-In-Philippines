@@ -14,6 +14,7 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::brand_icon::{
     display_logo, tile_ink_token, BrandColors, ThemeMode,
 };
+use crate::components::services::brand_palette::palettes;
 use crate::components::structs::host_branding::{
     check_icon_png, decode_data_url, served_logo_csp, validate_banner_headline,
     validate_banner_image, validate_color, validate_icon_ink, validate_icon_key,
@@ -46,6 +47,11 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     if branding.logo_kind.is_empty() {
         branding.logo_kind = "image".into();
     }
+    branding.palettes = palettes(
+        branding.accent_color.as_deref(),
+        branding.sidebar_color.as_deref(),
+        branding.highlight_color.as_deref(),
+    );
     Ok(branding)
 }
 

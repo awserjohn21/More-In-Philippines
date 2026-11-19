@@ -4,7 +4,8 @@ import { useIsEmbedded } from "../../hooks/useAppNavigate";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
 import { useBrandingState } from "../States/BrandingState";
-import { lightTheme, darkTheme, embedTheme, applyBranding } from "../../theme";
+import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { useEmbedTheme } from "./useEmbedTheme";
 import { useAlertTheme } from "../States/AlertThemeState";
 
 /**
@@ -23,10 +24,11 @@ import { useAlertTheme } from "../States/AlertThemeState";
  */
 export default function AuthenticatedThemeProvider() {
   const stored = useThemeState((state) => state.mode);
-  // The embedding app is only ever dark, and the toggle that sets `stored` lives in the top
-  // bars the embed omits, so a stored choice there could never be changed back.
+  // The toggle that sets `stored` lives in the top bars the embed omits, so a stored choice
+  // there could never be changed back: the embedding app's own mode decides instead.
   const embedded = useIsEmbedded();
-  const mode = embedded ? "dark" : stored;
+  const embed = useEmbedTheme();
+  const mode = embedded ? embed.mode : stored;
   const branding = useBrandingState((s) => s.branding);
   const loadBranding = useBrandingState((s) => s.load);
 
@@ -37,9 +39,10 @@ export default function AuthenticatedThemeProvider() {
   // Memoised because `createTheme` on every render would hand ThemeProvider a new object each
   // time and re-render the whole authenticated tree.
   const theme = useMemo(
-    // MIL - Offline owns the embed's look, so a Host accent would clash with the app around it.
-    () => (embedded ? embedTheme : applyBranding(mode === "dark" ? darkTheme : lightTheme, branding)),
-    [embedded, mode, branding],
+    // The embed takes the organization's colours for the app's mode from the server, not the
+    // raw Host colours, which were picked against a light page.
+    () => (embedded ? embed.theme : applyBranding(mode === "dark" ? darkTheme : lightTheme, branding)),
+    [embedded, embed.theme, mode, branding],
   );
 
   // CSS modules cannot read the MUI theme, and nothing marks the mode on the DOM, so every
