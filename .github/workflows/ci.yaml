@@ -809,6 +809,10 @@ jobs:
             VITE_WS_URL_PEER=/peerjs
             VITE_PAYWALL_SERVER_URL=/paywall
             VITE_ROOM_CHAT_TRANSPORT=mls
+            # Repo variable PAYMENTS_ENABLED=false hides paid booking. Unset shows it. Production
+            # deploys this same image, so the choice applies there too; its paywall still refuses
+            # payments unless its own .env.deploy sets PAYMENTS_ENABLED.
+            VITE_PAYMENTS_ENABLED=${{ vars.PAYMENTS_ENABLED || 'true' }}
             # Repo variable WEB_LAWYER_SIGNUP=false hides the old web lawyer signup (pair it with the
             # backend's WEB_LAWYER_SIGNUP in .env.deploy). Unset keeps it on.
             VITE_WEB_LAWYER_SIGNUP=${{ vars.WEB_LAWYER_SIGNUP || 'true' }}

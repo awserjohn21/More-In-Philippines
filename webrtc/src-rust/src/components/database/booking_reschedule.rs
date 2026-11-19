@@ -82,10 +82,10 @@ async fn slot_conflicts(
     Ok(calendar_conflict)
 }
 
-/// The dedupe index allows one reminder per booking, so a moved booking must lose its old one
-/// to be reminded again at the new time.
+/// The dedupe index allows one reminder of each kind per booking, so a moved booking must lose
+/// its old ones to be reminded again at the new time.
 async fn clear_reminders(conn: &mut sqlx::PgConnection, slot_id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM public.notifications WHERE notif_type = 'booking_reminder' AND reference_id = $1")
+    sqlx::query("DELETE FROM public.notifications WHERE notif_type IN ('booking_reminder', 'booking_reminder_soon') AND reference_id = $1")
         .bind(slot_id)
         .execute(&mut *conn)
         .await?;

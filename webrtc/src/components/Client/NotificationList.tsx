@@ -44,6 +44,7 @@ const NOTIFICATION_ICON: Record<NotificationType, SvgIconComponent> = {
   refund_confirmed: PaidOutlinedIcon,
   refund_requested: PaidOutlinedIcon,
   booking_reminder: EventOutlinedIcon,
+  booking_reminder_soon: EventOutlinedIcon,
   booking_rescheduled: EventRepeatIcon,
   lost_key_reported: VpnKeyOffOutlinedIcon,
   lost_key_decided: VpnKeyOutlinedIcon,

@@ -57,8 +57,11 @@ pub enum NotifType {
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
     /// payment cleared; this tells the LAWYER a new booking exists at all.
     BookingCreated,
-    /// A booked consultation starts within the hour; sent to both parties.
+    /// A booked consultation starts in 31 to 60 minutes; sent to both parties.
     BookingReminder,
+    /// A booked consultation starts within 30 minutes; sent to both parties. Marks that
+    /// booking's `BookingReminder` read, so the bell shows one live reminder.
+    BookingReminderSoon,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
     /// A lawyer reported a lost key; sent to the Host and paralegals for review.
@@ -95,6 +98,7 @@ impl NotifType {
             Self::RefundSettled => "refund_settled",
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
+            Self::BookingReminderSoon => "booking_reminder_soon",
             Self::BookingRescheduled => "booking_rescheduled",
             Self::LostKeyReported => "lost_key_reported",
             Self::LostKeyDecided => "lost_key_decided",
@@ -124,7 +128,8 @@ impl NotifType {
             Self::RefundMarkedPaid => "Refund marked paid",
             Self::RefundSettled => "Refund sent",
             Self::BookingCreated => "New booking",
-            Self::BookingReminder => "Consultation starts within the hour",
+            Self::BookingReminder => "Consultation in 1 hour",
+            Self::BookingReminderSoon => "Consultation in 30 minutes",
             Self::BookingRescheduled => "Booking rescheduled",
             Self::LostKeyReported => "Lawyer reported a lost key",
             Self::LostKeyDecided => "Your lost-key report was reviewed",

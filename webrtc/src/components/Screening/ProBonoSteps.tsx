@@ -1,5 +1,5 @@
-// The Philippines pro bono request: the Annex B declaration and the Certificate of Indigency,
-// asked in five steps instead of one long page. What is stored in form_data is unchanged; only the
+// The Philippines pro bono request: the Annex B declaration, the Certificate of Indigency and the
+// required signed copy of the declaration, asked in five steps instead of one long page. What is stored in form_data is unchanged; only the
 // asking changed, so the lawyer's review and the form's removal schedule work as they did.
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import {
@@ -8,7 +8,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Collapse,
   IconButton,
   InputAdornment,
   LinearProgress,
@@ -20,7 +19,8 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
+import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 
 import {
   buildFormData,
@@ -37,13 +37,13 @@ import {
 
 type Lang = "en" | "tl";
 type FieldKey = keyof typeof FIELD_LABELS;
-type Key = ProblemKey | "certificate";
+type Key = ProblemKey | "certificate" | "signedCopy";
 
 const STEPS = [
   { title: "About you", intro: "As it will appear on your declaration." },
   { title: "Your income", intro: "The lawyer uses this to check that you qualify." },
   { title: "Your case", intro: "What you need help with, and why you qualify." },
-  { title: "Documents", intro: "Your barangay certificate, and any other papers you can show." },
+  { title: "Documents", intro: "Your barangay certificate, your signed declaration, and any other papers you can show." },
   { title: "Check and send", intro: "Make sure everything is right. You can still change any part." },
 ];
 const DECLARATION_STEPS: DeclarationStep[] = ["about", "income", "case"];
@@ -67,7 +67,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export interface ProBonoAnswers {
   declaration: DeclarationDraft;
   certificate: File;
-  signedCopy: File | null;
+  signedCopy: File;
 }
 
 const fileSize = (bytes: number) =>
@@ -106,7 +106,6 @@ export default function ProBonoSteps({
   const [certificateError, setCertificateError] = useState<string | null>(null);
   const [signedCopy, setSignedCopy] = useState<File | null>(null);
   const [signedCopyError, setSignedCopyError] = useState<string | null>(null);
-  const [signedCopyOpen, setSignedCopyOpen] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -139,8 +138,11 @@ export default function ProBonoSteps({
   const problems: (FieldProblem | { key: Key; message: string })[] =
     step < DOCUMENTS
       ? stepProblems(DECLARATION_STEPS[step], draft, hasEmployer)
-      : step === DOCUMENTS && !certificate
-        ? [{ key: "certificate", message: "Add a photo of your Certificate of Indigency." }]
+      : step === DOCUMENTS
+        ? [
+            ...(certificate ? [] : [{ key: "certificate" as const, message: "Add a photo of your Certificate of Indigency." }]),
+            ...(signedCopy ? [] : [{ key: "signedCopy" as const, message: "Add the signed copy of your declaration." }]),
+          ]
         : [];
   const errorOf = (key: Key) => (touched.has(key) ? problems.find((p) => p.key === key)?.message ?? null : null);
   const touch = (key: Key) => setTouched((t) => (t.has(key) ? t : new Set(t).add(key)));
@@ -160,7 +162,7 @@ export default function ProBonoSteps({
       return;
     }
     if (step === REVIEW) {
-      if (certificate) onSend({ declaration: draft, certificate, signedCopy });
+      if (certificate && signedCopy) onSend({ declaration: draft, certificate, signedCopy });
       return;
     }
     goTo(returnToReview ? REVIEW : step + 1);
@@ -232,6 +234,56 @@ export default function ProBonoSteps({
   const employerError = errorOf("has_employer");
   const groundsError = errorOf("grounds");
   const certificateMessage = certificateError ?? errorOf("certificate");
+  const signedCopyMessage = signedCopyError ?? errorOf("signedCopy");
+
+  /** A required upload: the dashed add button, or once chosen the file with Replace. */
+  const fileSlot = (slot: {
+    id: Key;
+    file: File | null;
+    preview: ReactNode;
+    types: string[];
+    wrongType: string;
+    addLabel: string;
+    message: string | null;
+    set: (file: File) => void;
+    setError: (message: string | null) => void;
+  }) => {
+    const input = (
+      <input
+        type="file"
+        hidden
+        accept={slot.types.join(",")}
+        onChange={(e) => pickFile(e, slot.types, slot.wrongType, slot.set, slot.setError)}
+      />
+    );
+    return slot.file ? (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, p: 1.25, border: "1px solid", borderColor: "primary.main", borderRadius: 1 }}>
+        {slot.preview}
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="body2" noWrap>{slot.file.name}</Typography>
+          <Typography variant="caption" color="text.secondary">{fileSize(slot.file.size)}</Typography>
+        </Box>
+        <Button component="label" size="small" disabled={sending} sx={{ textTransform: "none", minHeight: 44 }}>
+          Replace
+          {input}
+        </Button>
+      </Box>
+    ) : (
+      <Button
+        id={`pb-${slot.id}`}
+        component="label"
+        variant="outlined"
+        fullWidth
+        disabled={sending}
+        startIcon={<CloudUploadOutlinedIcon />}
+        color={slot.message ? "error" : "primary"}
+        sx={{ textTransform: "none", py: 3, borderStyle: "dashed", fontSize: 15 }}
+      >
+        {slot.addLabel}
+        {input}
+      </Button>
+    );
+  };
   const formData = buildFormData(draft);
   const claimed = GROUND_LABELS.filter((g) => draft.grounds[g.key]);
 
@@ -395,47 +447,70 @@ export default function ProBonoSteps({
         <>
           <Box sx={{ display: "grid", gap: 1 }}>
             <Typography sx={{ fontWeight: 600 }}>Certificate of Indigency *</Typography>
-            {certificate ? (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, p: 1.25, border: "1px solid", borderColor: "primary.main", borderRadius: 1 }}>
-                {previewUrl && (
-                  <Box component="img" src={previewUrl} alt="Your certificate" sx={{ width: 56, height: 56, objectFit: "cover", borderRadius: 0.5, flex: "none" }} />
-                )}
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="body2" noWrap>{certificate.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">{fileSize(certificate.size)}</Typography>
-                </Box>
-                <Button component="label" size="small" disabled={sending} sx={{ textTransform: "none", minHeight: 44 }}>
-                  Replace
-                  <input
-                    type="file"
-                    hidden
-                    accept={CERTIFICATE_TYPES.join(",")}
-                    onChange={(e) => pickFile(e, CERTIFICATE_TYPES, "That file isn't a photo. Choose a JPG or PNG.", setCertificate, setCertificateError)}
-                  />
-                </Button>
-              </Box>
-            ) : (
-              <Button
-                id="pb-certificate"
-                component="label"
-                variant="outlined"
-                fullWidth
-                disabled={sending}
-                startIcon={<CloudUploadOutlinedIcon />}
-                color={certificateMessage ? "error" : "primary"}
-                sx={{ textTransform: "none", py: 3, borderStyle: "dashed", fontSize: 15 }}
-              >
-                Add a photo of your certificate
-                <input
-                  type="file"
-                  hidden
-                  accept={CERTIFICATE_TYPES.join(",")}
-                  onChange={(e) => pickFile(e, CERTIFICATE_TYPES, "That file isn't a photo. Choose a JPG or PNG.", setCertificate, setCertificateError)}
-                />
-              </Button>
-            )}
+            {fileSlot({
+              id: "certificate",
+              file: certificate,
+              preview: previewUrl && (
+                <Box component="img" src={previewUrl} alt="Your certificate" sx={{ width: 56, height: 56, objectFit: "cover", borderRadius: 0.5, flex: "none" }} />
+              ),
+              types: CERTIFICATE_TYPES,
+              wrongType: "That file isn't a photo. Choose a JPG or PNG.",
+              addLabel: "Add a photo of your certificate",
+              message: certificateMessage,
+              set: setCertificate,
+              setError: setCertificateError,
+            })}
             <Typography variant="body2" color={certificateMessage ? "error" : "text.secondary"}>
               {certificateMessage ?? "From your barangay. A clear photo, JPG or PNG, up to 10 MB."}
+            </Typography>
+          </Box>
+
+          <Box sx={{ display: "grid", gap: 1 }}>
+            <Typography sx={{ fontWeight: 600 }}>Signed copy of your declaration *</Typography>
+            {!signedCopy && (
+              <Typography variant="body2">
+                Download your declaration with your answers already filled in. Print it, sign it, have it
+                notarised, then upload the signed copy.
+              </Typography>
+            )}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: signedCopy ? "1fr" : "1fr 1fr" }, gap: 1 }}>
+              {!signedCopy && (
+                <Button
+                  variant="outlined"
+                  disabled={sending}
+                  startIcon={<FileDownloadOutlinedIcon />}
+                  onClick={() => onDownloadDeclaration(formData)}
+                  sx={{ textTransform: "none", minHeight: 48 }}
+                >
+                  Download to sign
+                </Button>
+              )}
+              {fileSlot({
+                id: "signedCopy",
+                file: signedCopy,
+                preview: <DescriptionOutlinedIcon color="action" sx={{ fontSize: 40, flex: "none" }} />,
+                types: SIGNED_COPY_TYPES,
+                wrongType: "Upload the signed copy as a PDF, PNG or JPG.",
+                addLabel: "Upload signed copy",
+                message: signedCopyMessage,
+                set: setSignedCopy,
+                setError: setSignedCopyError,
+              })}
+            </Box>
+            {signedCopy && (
+              <Box>
+                <Button
+                  disabled={sending}
+                  startIcon={<FileDownloadOutlinedIcon />}
+                  onClick={() => onDownloadDeclaration(formData)}
+                  sx={{ textTransform: "none", minHeight: 44 }}
+                >
+                  Download to sign again
+                </Button>
+              </Box>
+            )}
+            <Typography variant="body2" color={signedCopyMessage ? "error" : "text.secondary"}>
+              {signedCopyMessage ?? "A PDF, or a photo as JPG or PNG, up to 10 MB."}
             </Typography>
           </Box>
 
@@ -483,45 +558,6 @@ export default function ProBonoSteps({
             </Box>
           </Box>
 
-          <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
-            <Button
-              fullWidth
-              onClick={() => setSignedCopyOpen((o) => !o)}
-              aria-expanded={signedCopyOpen}
-              endIcon={<ExpandMoreIcon sx={{ transform: signedCopyOpen ? "rotate(180deg)" : "none" }} />}
-              sx={{ justifyContent: "space-between", textTransform: "none", color: "text.primary", p: 1.5, textAlign: "left" }}
-            >
-              <Box>
-                <Typography sx={{ fontWeight: 600 }}>Signed copy (optional)</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {signedCopy ? signedCopy.name : "Add it now if you have it. Your lawyer may ask for it later."}
-                </Typography>
-              </Box>
-            </Button>
-            <Collapse in={signedCopyOpen}>
-              <Box sx={{ display: "grid", gap: 1.5, p: 1.5, pt: 0 }}>
-                <Typography variant="body2">
-                  Download your declaration with your answers already filled in. Print it, sign it, have it
-                  notarised, then upload the signed copy as a PDF or photo.
-                </Typography>
-                <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-                  <Button variant="outlined" disabled={sending} onClick={() => onDownloadDeclaration(formData)} sx={{ textTransform: "none", minHeight: 44 }}>
-                    Download to sign
-                  </Button>
-                  <Button component="label" variant="outlined" disabled={sending} sx={{ textTransform: "none", minHeight: 44 }}>
-                    {signedCopy ? "Change signed copy" : "Upload signed copy"}
-                    <input
-                      type="file"
-                      hidden
-                      accept={SIGNED_COPY_TYPES.join(",")}
-                      onChange={(e) => pickFile(e, SIGNED_COPY_TYPES, "Upload the signed copy as a PDF, PNG or JPG.", setSignedCopy, setSignedCopyError)}
-                    />
-                  </Button>
-                </Box>
-                {signedCopyError && <Typography variant="body2" color="error">{signedCopyError}</Typography>}
-              </Box>
-            </Collapse>
-          </Box>
         </>
       )}
 
@@ -551,7 +587,7 @@ export default function ProBonoSteps({
           {reviewSection("Documents", DOCUMENTS, [
             ["Certificate", certificate?.name ?? ""],
             ["Other papers", (formData.supporting_documents as string[]).join("\n") || "None"],
-            ["Signed copy", signedCopy?.name ?? "Not added"],
+            ["Signed copy", signedCopy?.name ?? ""],
           ])}
           <Typography variant="body2" sx={{ p: 1.5, borderRadius: 1, bgcolor: "action.hover" }}>
             By sending, you declare that these answers are true and correct.
