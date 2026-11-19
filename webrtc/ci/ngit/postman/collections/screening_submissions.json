@@ -462,7 +462,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"lawyer_id\": 999999,\n    \"certificate_key\": \"cert-uploads/test.pdf\"\n}",
+          "raw": "{\n    \"lawyer_id\": 999999,\n    \"certificate_key\": \"cert-uploads/test.pdf\",\n    \"signed_declaration_key\": \"pro-bono-uploads/49/signed-declaration.pdf\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -558,7 +558,103 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"lawyer_id\": 106,\n    \"certificate_key\": \"pro-bono-uploads/50/not-mine.jpg\"\n}",
+          "raw": "{\n    \"lawyer_id\": 106,\n    \"certificate_key\": \"pro-bono-uploads/50/not-mine.jpg\",\n    \"signed_declaration_key\": \"pro-bono-uploads/49/signed-declaration.pdf\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - Philippine request without a signed copy",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"signed_declaration_key is required\");",
+              "    pm.expect(body.code).to.eql(\"INVALID_INPUT\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screening/submissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screening",
+            "submissions"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"lawyer_id\": 106,\n    \"certificate_key\": \"pro-bono-uploads/49/happy-path-test.pdf\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -667,7 +763,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"lawyer_id\": 106,\n    \"certificate_key\": \"pro-bono-uploads/49/happy-path-test.pdf\"\n}",
+          "raw": "{\n    \"lawyer_id\": 106,\n    \"certificate_key\": \"pro-bono-uploads/49/happy-path-test.pdf\",\n    \"signed_declaration_key\": \"pro-bono-uploads/49/signed-declaration.pdf\"\n}",
           "options": {
             "raw": {
               "language": "json"

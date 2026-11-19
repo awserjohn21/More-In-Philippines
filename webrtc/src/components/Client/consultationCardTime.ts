@@ -10,7 +10,7 @@ export const READY_WINDOW_MS = 5 * 60 * 1000;
 /** The server refuses a client's cancel of a confirmed booking from 36 hours before its start
  *  (`cancel_booking_as_client`); this only greys the button so the refusal is not a surprise.
  *  Hours, not calendar days, so the cutoff is one instant for every viewer whatever their timezone. */
-const CANCEL_CUTOFF_MS = 36 * 60 * 60 * 1000;
+export const CANCEL_CUTOFF_MS = 36 * 60 * 60 * 1000;
 export const CANCEL_CLOSED_TEXT = 'Cancelling closes 36 hours before the consultation.';
 
 export function cancelClosed(startTime: string | undefined, now = Date.now()): boolean {
