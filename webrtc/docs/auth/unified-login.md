@@ -255,7 +255,8 @@ the zustand slot is easier to clear deterministically.
   `/admin/signup`. Without a pending key, it behaves exactly as today (straight into `CSignup`), so
   the ordinary signup entry point is unchanged.
 - **`CGenerateKey.tsx`** — when a pending key exists, skip `generateSecretKey()`, use its
-  `npub`/`nsec` for the `POST /api/signup` body and the `publishMetadata` call, and replace the
+  `npub`/`nsec` for the `POST /api/signup` body (with a `login` field: the key's signed challenge,
+  signed by the nsec or through the extension) and the `publishMetadata` call, and replace the
   "here is your new secret key, save it" panel with a confirmation that their existing key was
   registered.
 - **`accountCreation.tsx`** — same branch on the lawyer side; the wizard's later steps

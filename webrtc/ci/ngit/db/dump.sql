@@ -7162,3 +7162,34 @@ ON CONFLICT (id) DO NOTHING;
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.
 ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;
+
+-- ============================================================
+-- Postman/Newman test fixtures: accounts the collections used to create with an unsigned
+-- POST /api/signup. A signup now creates an account only with the key's own signed challenge,
+-- which Postman's sandbox cannot produce (it cannot do Schnorr), so these exist up front and the
+-- collections' signup requests are the unsigned repeat an older phone sends: answered, nothing
+-- changed. The lawyers are pending with a profile row and a room, as register_user leaves them.
+--   9401  auth.json "add user" (client)
+--   9402-9406  disposable lawyers for lawyer_verification.json and superadmin_lawyer.json
+-- ============================================================
+INSERT INTO public.users (id, npub, role)
+VALUES
+  (9401, 'npub1630rxjpfrw6cksxkdchcgqx6mtyqs6askpylap39lxq9p6mhq8esrntzc5', 'client'),
+  (9402, 'npub1disposablewithdraw0000000000000000000000000000000000000', 'lawyer'),
+  (9403, 'npub1disposableapprove00000000000000000000000000000000000000', 'lawyer'),
+  (9404, 'npub1disposablereject000000000000000000000000000000000000000', 'lawyer'),
+  (9405, 'npub1disposablerejafterapp0000000000000000000000000000000000', 'lawyer'),
+  (9406, 'npub1disposabledelete000000000000000000000000000000000000000', 'lawyer')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.lawyer_profiles (user_id)
+SELECT id FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.lawyer_approval_requests (user_id, approval_status)
+SELECT id, 'pending' FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.rooms (room_id, room_name, user_count, active)
+SELECT id, npub, 0, false FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (room_id) DO NOTHING;

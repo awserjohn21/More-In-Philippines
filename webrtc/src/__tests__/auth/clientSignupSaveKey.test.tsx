@@ -40,6 +40,16 @@ jest.mock("../../components/Utils/downloadFile", () => ({
   downloadBlob: jest.fn(),
 }));
 
+// The real signer needs nostr-tools and a challenge from the server; what matters here is that
+// the signup post carries whatever proof it returns, and that a failure to sign stops the signup.
+const FAKE_PROOF = { npub: "npub1generated", signature: "sig", event: { content: "challenge" } };
+const mockSignChallenge = jest.fn();
+const mockSignerForKey = jest.fn();
+jest.mock("../../components/Utils/nostrLogin", () => ({
+  signChallenge: (...args: unknown[]) => mockSignChallenge(...args),
+  signerForKey: (...args: unknown[]) => mockSignerForKey(...args),
+}));
+
 const mockedAxiosPost = jest.fn().mockResolvedValue({ data: {} });
 // `isAxiosError` because the failure path narrows the error with `extractApiError`.
 jest.mock("axios", () => {
@@ -91,6 +101,8 @@ function readBlob(blob: Blob): Promise<string> {
 }
 
 beforeEach(() => {
+  mockSignerForKey.mockReset().mockResolvedValue({ npub: "npub1generated" });
+  mockSignChallenge.mockReset().mockResolvedValue(FAKE_PROOF);
   usePendingKeyState.getState().clearPendingKey();
   useRegisterState.getState().clearFormData();
   useProfileState.getState().clearFormData();
@@ -239,6 +251,32 @@ describe("Client key screen", () => {
     for (const [, body] of mockedAxiosPost.mock.calls) {
       expect(body).toEqual(expect.objectContaining({ npub: "npub1generated" }));
     }
+  });
+
+  it("proves the new key with a signed challenge, so the server accepts the account", async () => {
+    renderKeyScreen();
+
+    expect(await screen.findByText(/your account is ready/i)).toBeInTheDocument();
+    expect(mockSignerForKey).toHaveBeenCalledWith("nsec1generated");
+    expect(mockedAxiosPost).toHaveBeenCalledWith(
+      "http://localhost:6969/api/signup",
+      expect.objectContaining({ npub: "npub1generated", login: FAKE_PROOF }),
+    );
+  });
+
+  it("creates nothing when the challenge cannot be signed, and signs again on retry", async () => {
+    const user = userEvent.setup();
+    mockSignChallenge.mockRejectedValueOnce(new Error("Signing was cancelled"));
+    renderKeyScreen();
+
+    expect(await screen.findByText(/couldn't save your account/i)).toBeInTheDocument();
+    expect(mockedAxiosPost).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: /try again/i }));
+
+    expect(await screen.findByText(/your account is ready/i)).toBeInTheDocument();
+    expect(mockSignChallenge).toHaveBeenCalledTimes(2);
+    expect(mockedAxiosPost).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the key on screen when only the profile publish failed, then retries", async () => {

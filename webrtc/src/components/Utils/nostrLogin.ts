@@ -143,6 +143,34 @@ export function buildLoginEvent(pubkeyHex: string, challenge: string): UnsignedL
   };
 }
 
+/** What a signup (and every login) posts to show the caller holds the key. */
+export interface SignedChallenge {
+  npub: string;
+  signature: string;
+  event: SignedLoginEvent;
+}
+
+/**
+ * Fetches a challenge and signs it: the proof of the key that `/api/signup` and the login routes
+ * both take. Single-use, so call it once per request and not ahead of time.
+ */
+export async function signChallenge(
+  signer: LoginSigner,
+  http: AxiosInstance = api
+): Promise<SignedChallenge> {
+  const challenge = await fetchLoginChallenge(signer.npub, http);
+  const event = await signer.sign(buildLoginEvent(signer.pubkeyHex, challenge));
+  return { npub: signer.npub, signature: event.sig, event };
+}
+
+/**
+ * The signer for a key a page holds: its nsec when it has one, otherwise the NIP-07 extension
+ * the account was made with (an extension key has no nsec to hand over).
+ */
+export async function signerForKey(nsec: string): Promise<LoginSigner> {
+  return nsec ? signerFromNsec(nsec) : signerFromExtension();
+}
+
 /**
  * The whole flow: fetch a challenge, build the event, sign it, POST it. Returns the raw
  * response body — callers decide what shape to expect, since the unified and legacy endpoints
@@ -163,15 +191,12 @@ export async function performNostrLogin<T = unknown>(opts: {
   const { signer, endpoint, registerIfNew } = opts;
   const http = opts.http ?? api;
 
-  const challenge = await fetchLoginChallenge(signer.npub, http);
-  const signed = await signer.sign(buildLoginEvent(signer.pubkeyHex, challenge));
+  const proof = await signChallenge(signer, http);
 
   const resp = await http.post(
     endpoint,
     {
-      npub: signer.npub,
-      signature: signed.sig,
-      event: signed,
+      ...proof,
       ...(registerIfNew ? { register_if_new: true } : {}),
     },
     { withCredentials: true }
