@@ -9,7 +9,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 /// How long a guest who left may come back through the same link.
-pub const REJOIN_WINDOW_MINUTES: i64 = 10;
+pub const REJOIN_WINDOW_MINUTES: i64 = 15;
 
 /// What the database knows about one shared link.
 #[derive(Debug, Clone)]
@@ -169,9 +169,9 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_with_a_session_seen_within_ten_minutes_rejoins() {
+    fn a_guest_with_a_session_seen_within_fifteen_minutes_rejoins() {
         assert_eq!(
-            decide_redeem(&open_link(60), Some(&seen_at(0)), at(10)),
+            decide_redeem(&open_link(60), Some(&seen_at(0)), at(15)),
             Ok(Redeem::Rejoin)
         );
     }
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn a_lapsed_or_left_session_is_refused() {
         assert_eq!(
-            decide_redeem(&open_link(60), Some(&seen_at(0)), at(11)),
+            decide_redeem(&open_link(60), Some(&seen_at(0)), at(16)),
             Err(Refusal::Closed)
         );
         let mut left = seen_at(0);
@@ -215,8 +215,8 @@ mod tests {
 
     #[test]
     fn only_an_open_session_inside_the_window_may_stay() {
-        assert!(guest_may_stay(&open_link(60), &seen_at(0), at(9)));
-        assert!(!guest_may_stay(&open_link(60), &seen_at(0), at(11)));
+        assert!(guest_may_stay(&open_link(60), &seen_at(0), at(14)));
+        assert!(!guest_may_stay(&open_link(60), &seen_at(0), at(16)));
         let mut left = seen_at(0);
         left.closed = true;
         assert!(!guest_may_stay(&open_link(60), &left, at(1)));

@@ -1,5 +1,5 @@
 //! Lets a lawyer share one link into their video room that anyone can open, no sign-up needed. Each
-//! guest knocks and is admitted by the lawyer, can rejoin within 10 minutes after a reload, and is
+//! guest knocks and is admitted by the lawyer, can rejoin within 15 minutes after a reload, and is
 //! signed out on leaving. Fails as "This link has expired" or "no longer works".
 //! This runs when a lawyer makes, lists or cancels the link, or a guest opens it, pings or leaves.
 
@@ -266,7 +266,7 @@ pub async fn redeem_guest_link(
     })))
 }
 
-/// POST /api/guest/renew — the guest page's one-minute ping. Keeps the 10-minute window open
+/// POST /api/guest/renew — the guest page's one-minute ping. Keeps the 15-minute window open
 /// and hands back a fresh session; once the window has lapsed the guest's visit is over.
 pub async fn renew_guest_session(
     claims: Claims,

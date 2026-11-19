@@ -121,7 +121,7 @@ export async function endGuestVisit(): Promise<void> {
   const token = read(GUEST_LINK_KEY);
   const state = useTokenState.getState();
   if (state.accessToken) {
-    try { await api.post("/api/guest/leave"); } catch { /* the server's 10-minute window closes it anyway */ }
+    try { await api.post("/api/guest/leave"); } catch { /* the server's 15-minute window closes it anyway */ }
   }
   const guestPubkey = getNamespacedAccountInfo("client").pubkey;
   state.clearAccessToken();

@@ -53,6 +53,7 @@ describe('JoinByLink', () => {
     expect(screen.getByText(/lawyer will let you in/i)).toBeInTheDocument();
     expect(screen.getByText(/anyone with this link can knock/i)).toBeInTheDocument();
     expect(screen.queryByText(/works for one person/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/within 15 minutes/i)).toBeInTheDocument();
   });
 
   it('remembers the link for this tab so a reload can come back', () => {

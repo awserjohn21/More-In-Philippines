@@ -228,7 +228,7 @@ async fn a_lapsed_session_is_refused_but_a_fresh_key_on_the_open_link_is_let_in(
     let ana = Keys::generate();
     assert_eq!(redeem(&pool, &token, &ana).await.0, StatusCode::OK);
     sqlx::query(
-        "UPDATE room_guest_sessions SET last_seen_at = now() - interval '11 minutes'
+        "UPDATE room_guest_sessions SET last_seen_at = now() - interval '16 minutes'
          WHERE link_id = $1",
     )
     .bind(id)

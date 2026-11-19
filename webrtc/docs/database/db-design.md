@@ -1627,7 +1627,7 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (link_id) → room_guest_links(id) ON DELETE CASCADE
 - FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
 
-> Note: `last_seen_at` moves with the guest page's one-minute renew ping; ten minutes without one
+> Note: `last_seen_at` moves with the guest page's one-minute renew ping; fifteen minutes without one
 > ends the visit, though the same key may rejoin inside that window. Leaving, the lawyer revoking
 > the link, or the meeting ending sets `closed_at` and deactivates the guest account.
 

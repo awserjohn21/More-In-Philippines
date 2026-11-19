@@ -83,7 +83,7 @@ export default function JoinByLink() {
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
             Anyone with this link can knock, and the lawyer lets each person in. If you leave by accident you can
-            come back on this device within 10 minutes.
+            come back on this device within 15 minutes.
           </Typography>
           {locationState?.left && !error && <Alert severity="info" sx={{ mb: 2 }}>You left the meeting.</Alert>}
           {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
