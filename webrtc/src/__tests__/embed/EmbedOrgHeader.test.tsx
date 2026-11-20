@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { embedTheme } from "../../theme";
 import EmbedOrgHeader from "../../components/Routes/EmbedOrgHeader";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
+import { captureOrgHeaderChoice } from "../../components/Routes/embedChrome";
 import api from "../../components/Utils/apiClient";
 
 jest.mock("../../components/Utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
@@ -20,6 +21,17 @@ afterEach(() => {
 });
 
 describe("organization header", () => {
+  it("leaves the bar to the app when it asks", () => {
+    setStore("MoreInPhilippines");
+    captureOrgHeaderChoice("?then=%2Fapp%2Fconsultations&org_header=app");
+    const { container } = render(<EmbedOrgHeader />);
+    expect(screen.queryByRole("banner")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    captureOrgHeaderChoice("");
+    render(<EmbedOrgHeader />);
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+  });
+
   it("names the organization by its directory name first", () => {
     setStore("MoreInPhilippines", { product_name: "main-dev Legal" });
     render(<EmbedOrgHeader />);

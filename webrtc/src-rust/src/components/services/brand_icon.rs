@@ -23,7 +23,7 @@ pub struct BrandColors<'a> {
 
 /// A palette token as a colour. Anything unrecognised is the accent, the same default the
 /// migrations document.
-fn palette_colour(token: &str, colors: &BrandColors, mode: ThemeMode) -> [u8; 3] {
+pub(crate) fn palette_colour(token: &str, colors: &BrandColors, mode: ThemeMode) -> [u8; 3] {
     let (stored, built_in) = match token {
         "black" => return [0, 0, 0],
         "white" => return [255, 255, 255],
@@ -81,7 +81,7 @@ pub fn tile_ink_token<'a>(
     }
 }
 
-fn parse_hex(raw: &str) -> Option<[u8; 3]> {
+pub(crate) fn parse_hex(raw: &str) -> Option<[u8; 3]> {
     let hex = raw.strip_prefix('#')?;
     if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -90,7 +90,7 @@ fn parse_hex(raw: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
-fn luminance([r, g, b]: [u8; 3]) -> f64 {
+pub(crate) fn luminance([r, g, b]: [u8; 3]) -> f64 {
     let lin = |c: u8| {
         let c = c as f64 / 255.0;
         if c <= 0.03928 {

@@ -415,6 +415,9 @@ export interface BrandingOverrides {
   accent_color?: string | null;
   sidebar_color?: string | null;
   highlight_color?: string | null;
+  /** The server's colours for each mode, worked out from the three above. The embed reads these
+   *  rather than the three, so a Host's dark brown does not land on a dark ground. */
+  palettes?: Record<ThemeMode, { accent: string; bar: string; highlight: string }> | null;
 }
 
 /** Only `#rrggbb` is honoured. The server and the DB both enforce this; repeated here because
@@ -459,6 +462,22 @@ export function applyBranding(base: Theme, branding: BrandingOverrides | null | 
         ...(highlight && { gold: highlight, goldBright: highlight }),
       },
     },
+  });
+}
+
+/**
+ * The theme for a page framed by the MoreInLaw app, in the app's mode and the organization's
+ * colours for that mode. Without the server's palettes (an older server) it is unbranded, since
+ * the stored colours were picked against a light page and may not read on a dark one.
+ */
+export function buildEmbedTheme(mode: ThemeMode, branding: BrandingOverrides | null | undefined): Theme {
+  const base = createTheme(buildTheme(mode, true), { typography: { button: { textTransform: 'none' } } });
+  const colours = branding?.palettes?.[mode];
+  if (!colours) return base;
+  return applyBranding(base, {
+    accent_color: colours.accent,
+    sidebar_color: colours.bar,
+    highlight_color: colours.highlight,
   });
 }
 
