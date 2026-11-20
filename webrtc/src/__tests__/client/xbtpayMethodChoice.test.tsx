@@ -86,6 +86,8 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     await openMethodChoice();
     expect(await radio(/XBTPay/)).toBeChecked();
     expect(await radio(/Your own Bitcoin wallet/)).toBeDisabled();
+    expect(screen.getByText(WALLET)).toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.getByText("XBTPay")).not.toHaveStyle({ textDecoration: "line-through" });
     fireEvent.click(await radio(/Your own Bitcoin wallet/));
     expect(await radio(/XBTPay/)).toBeChecked();
   });
@@ -95,6 +97,8 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     await openMethodChoice();
     expect(await radio(/Your own Bitcoin wallet/)).toBeChecked();
     expect(await radio(/XBTPay/)).toBeDisabled();
+    expect(screen.getByText("XBTPay")).toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.getByText(WALLET)).not.toHaveStyle({ textDecoration: "line-through" });
   });
 
   it("shows both cards when both are available, and no LNURL card", async () => {
@@ -103,7 +107,7 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     expect(await screen.findByText("XBTPay")).toBeInTheDocument();
     expect(screen.getByText(WALLET)).toBeInTheDocument();
     expect(screen.queryByText("LNURL")).not.toBeInTheDocument();
-    expect(screen.getByText("An option is greyed out if the lawyer hasn't set it up.")).toBeInTheDocument();
+    expect(screen.getByText("An option is greyed out and crossed out if the lawyer hasn't set it up.")).toBeInTheDocument();
   });
 
   // Reached only when the first step could not check the lawyer's options, so Bitcoin stayed open.
@@ -196,7 +200,18 @@ describe("Pay in Bitcoin · choose how to pay, on a phone", () => {
     answerWith({ xbtpay: false, static: false });
     renderModal({ phoneChoice: true });
     await waitFor(() => expect(screen.getByRole("radio", { name: /Pay for this consult/ })).toBeDisabled());
-    expect(screen.getByText("This lawyer hasn't set up Bitcoin payments yet.")).toBeInTheDocument();
+    const warning = screen.getByText("This lawyer hasn't set up Bitcoin payments yet.");
+    expect(screen.getByRole("radio", { name: /Pay for this consult/ })).not.toContainElement(warning);
+    expect(warning.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByText("Pay for this consult")).toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.getByText("Pay in Bitcoin.")).toHaveStyle({ textDecoration: "line-through" });
+  });
+
+  it("does not cross out Pay for this consult when the lawyer can be paid", async () => {
+    renderModal({ phoneChoice: true });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Pay for this consult/ })).toBeEnabled());
+    expect(screen.getByText("Pay for this consult")).not.toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.queryByText("This lawyer hasn't set up Bitcoin payments yet.")).not.toBeInTheDocument();
   });
 
   it("still shows the bullet points on desktop", async () => {
