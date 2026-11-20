@@ -5,6 +5,7 @@ import {
 	getCachedCreatedGroup,
 	getLeftOut,
 	getCachedMlsSnapshot,
+	getRoomDevices,
 	getCachedUnwrap,
 	pruneCachedUnwraps,
 	putCachedCreatedGroup,
@@ -12,6 +13,7 @@ import {
 	putCachedUnwrap,
 	markLeftOutAnswered,
 	putLeftOut,
+	putRoomDevices,
 } from "../../components/Utils/mlsStateCache";
 
 describe("mlsStateCache", () => {
@@ -137,5 +139,37 @@ describe("the record of a left-out invitation", () => {
 		await putLeftOut("npubL5", "peerhex", 100);
 		await clearMlsStateCache("npubL5");
 		expect(await getLeftOut("npubL5", "peerhex")).toBeNull();
+	});
+});
+
+// Which of the other person's devices the current room holds. A device missing from it, such as a
+// reinstalled phone, makes the web build a room that phone can read.
+describe("the record of a room's devices", () => {
+	it("is empty until one is recorded", async () => {
+		expect(await getRoomDevices("npubR0", "peerhex")).toBeNull();
+	});
+
+	it("is kept per peer", async () => {
+		await putRoomDevices("npubR1", "peerA", { groupId: "room-a", deviceIds: ["pc"] });
+		await putRoomDevices("npubR1", "peerB", { groupId: "room-b", deviceIds: ["phone", "pc"] });
+		expect(await getRoomDevices("npubR1", "peerA")).toEqual({ groupId: "room-a", deviceIds: ["pc"] });
+		expect(await getRoomDevices("npubR1", "peerB")).toEqual({ groupId: "room-b", deviceIds: ["phone", "pc"] });
+	});
+
+	it("a later record replaces the earlier one", async () => {
+		await putRoomDevices("npubR2", "peerhex", { groupId: "room-1", deviceIds: ["pc"] });
+		await putRoomDevices("npubR2", "peerhex", { groupId: "room-2", deviceIds: ["pc", "phone2"] });
+		expect(await getRoomDevices("npubR2", "peerhex")).toEqual({ groupId: "room-2", deviceIds: ["pc", "phone2"] });
+	});
+
+	it("a malformed record reads as none", async () => {
+		await putRoomDevices("npubR3", "peerhex", { groupId: "room-1", deviceIds: [7 as unknown as string] });
+		expect(await getRoomDevices("npubR3", "peerhex")).toBeNull();
+	});
+
+	it("is wiped at logout", async () => {
+		await putRoomDevices("npubR4", "peerhex", { groupId: "room-1", deviceIds: ["pc"] });
+		await clearMlsStateCache("npubR4");
+		expect(await getRoomDevices("npubR4", "peerhex")).toBeNull();
 	});
 });

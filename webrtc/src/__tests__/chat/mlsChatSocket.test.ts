@@ -86,6 +86,8 @@ jest.mock("../../components/Utils/mlsStateCache", () => ({
 	getLeftOut: jest.fn(async () => null),
 	putLeftOut: jest.fn(async () => null),
 	markLeftOutAnswered: jest.fn(async () => {}),
+	getRoomDevices: jest.fn(async () => null),
+	putRoomDevices: jest.fn(async () => {}),
 	clearMlsStateCache: jest.fn(async () => {}),
 }));
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
@@ -120,8 +122,10 @@ import {
 	getCachedCreatedGroup,
 	getCachedPeerInvite,
 	getLeftOut,
+	getRoomDevices,
 	markLeftOutAnswered,
 	putLeftOut,
+	putRoomDevices,
 	putCachedActiveGroupId,
 	putCachedCreatedGroup,
 	putCachedPeerInvite,
@@ -3572,5 +3576,182 @@ describe("a room the other person built without this device", () => {
 		welcomeHandlers?.onInvitationForOtherDevice?.({ from: "hexPEER", createdAt: 300 });
 		await flush();
 		expect(getLeftOut).not.toHaveBeenCalled();
+	});
+});
+
+// A client who reinstalls the app (or adds a phone) can no longer read the room it was in, and a
+// client can't start a new one. So the web builds a room that includes the new device as soon as
+// it sees one the current room wasn't built with.
+describe("a new device of the other person", () => {
+	type Msg = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+	type Devices = { groupId: string; deviceIds: string[] };
+	const msg = (id: string, sender: string, createdAt: number, content = `message ${id}`): Msg => ({
+		id,
+		sender,
+		content,
+		tags: [],
+		createdAt,
+	});
+	const nowSec = () => Math.floor(Date.now() / 1000);
+	const deviceKey = (pubkey: string, deviceId: string) => ({
+		pubkey,
+		deviceId,
+		eventJson: `${pubkey}-${deviceId}-kp`,
+		createdAt: nowSec() - 5,
+	});
+	const reinstalled = [deviceKey("aaa", "phone"), deviceKey("hexPEER", "pc"), deviceKey("hexPEER", "phone2")];
+	let roomDevices: Devices | null;
+
+	beforeEach(() => {
+		mockMultiDevice = true;
+		forgetChatLine("hexPEER");
+		roomDevices = null;
+		(getLeftOut as jest.Mock).mockImplementation(async () => null);
+		(getRoomDevices as jest.Mock).mockImplementation(async () => roomDevices);
+		(putRoomDevices as jest.Mock).mockImplementation(async (_npub: string, _peer: string, record: Devices) => {
+			roomDevices = record;
+		});
+	});
+
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
+	const sessionInOldRoom = (history: Msg[]) => {
+		const session = Object.assign(makeSession("aaa"), {
+			createGroupWithMembers: jest.fn(async () => ({ mlsGroupId: "group-5", welcomeRumors: ["w-peer", "w-mine"] })),
+		});
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-old", nostrGroupId: "n-old", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		session.getMessages.mockImplementation(async (id: string) => (id === "group-old" ? history : []));
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-old");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		return session;
+	};
+
+	const open = async (record: Devices | null, keys: ReturnType<typeof deviceKey>[], history: Msg[] = []) => {
+		roomDevices = record;
+		const session = sessionInOldRoom(history);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(keys);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		return session;
+	};
+
+	const resent = (session: ReturnType<typeof makeSession>) =>
+		session.createMessage.mock.calls
+			.filter((c) => c[0] === "group-5" && (c[2] ?? "").includes("resent-of"))
+			.map((c) => c[1]);
+
+	test("a client who reinstalled the app gets a new room they can read", async () => {
+		const session = await open({ groupId: "group-old", deviceIds: ["pc"] }, reinstalled, [msg("p1", "hexPEER", 100)]);
+
+		expect(session.createGroupWithMembers).toHaveBeenCalledWith(
+			["hexPEER-pc-kp", "hexPEER-phone2-kp", "aaa-phone-kp"],
+			expect.any(Array),
+			"dm",
+		);
+		expect((sendWelcome as jest.Mock).mock.calls.map((c) => [c[0], c[1]])).toContainEqual(["w-peer", "hexPEER"]);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+		expect(roomDevices).toEqual({ groupId: "group-5", deviceIds: ["pc", "phone2"] });
+	});
+
+	test("re-sends only what was written after they last wrote", async () => {
+		const session = await open({ groupId: "group-old", deviceIds: ["pc"] }, reinstalled, [
+			msg("early", "aaa", 50, "before their reply"),
+			msg("p1", "hexPEER", 100),
+			msg("late", "aaa", 150, "after their reply"),
+		]);
+		expect(resent(session)).toEqual(["after their reply"]);
+	});
+
+	test("re-sends everything unconfirmed when they never wrote in the old room", async () => {
+		jest.useFakeTimers();
+		roomDevices = { groupId: "group-old", deviceIds: ["pc"] };
+		const session = sessionInOldRoom([msg("m1", "aaa", 50, "first"), msg("m2", "aaa", 60, "second")]);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(reinstalled);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		// Re-sends go out spaced apart.
+		await jest.advanceTimersByTimeAsync(2_000);
+		expect(resent(session)).toEqual(["first", "second"]);
+	});
+
+	test("does nothing when every device is already in the room", async () => {
+		const session = await open({ groupId: "group-old", deviceIds: ["pc", "phone2"] }, reinstalled);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-old", expect.any(Object));
+	});
+
+	test("first sight of a room only records its devices", async () => {
+		const session = await open(null, reinstalled);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(roomDevices).toEqual({ groupId: "group-old", deviceIds: ["pc", "phone2"] });
+	});
+
+	test("a record for another room is replaced, not acted on", async () => {
+		const session = await open({ groupId: "group-older", deviceIds: ["x"] }, reinstalled);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(roomDevices).toEqual({ groupId: "group-old", deviceIds: ["pc", "phone2"] });
+	});
+
+	test("with no live key for them, nothing is recorded or built", async () => {
+		const session = await open(null, [deviceKey("aaa", "phone")]);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+		expect(putRoomDevices).not.toHaveBeenCalled();
+	});
+
+	test("rebuilds once: the next check finds every device in the room", async () => {
+		jest.useFakeTimers();
+		roomDevices = { groupId: "group-old", deviceIds: ["pc"] };
+		const session = sessionInOldRoom([msg("p1", "hexPEER", 100)]);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(reinstalled);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await jest.advanceTimersByTimeAsync(0);
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+
+		await jest.advanceTimersByTimeAsync(90_000);
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+	});
+
+	test("the 90-second check catches a reinstall while the chat stays open", async () => {
+		jest.useFakeTimers();
+		roomDevices = { groupId: "group-old", deviceIds: ["pc"] };
+		const session = sessionInOldRoom([msg("p1", "hexPEER", 100)]);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc")]);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await jest.advanceTimersByTimeAsync(0);
+		expect(session.createGroupWithMembers).not.toHaveBeenCalled();
+
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(reinstalled);
+		await jest.advanceTimersByTimeAsync(90_000);
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+	});
+
+	test("a room this web builds records the other person's devices", async () => {
+		const session = Object.assign(makeSession("aaa"), {
+			createGroupWithMembers: jest.fn(async () => ({ mlsGroupId: "group-5", welcomeRumors: ["w-peer", "w-mine"] })),
+		});
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(reinstalled);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(session.createGroupWithMembers).toHaveBeenCalledTimes(1);
+		expect(roomDevices).toEqual({ groupId: "group-5", deviceIds: ["pc", "phone2"] });
+	});
+
+	test("does nothing with the several-devices switch off", async () => {
+		mockMultiDevice = false;
+		await open({ groupId: "group-old", deviceIds: ["pc"] }, reinstalled);
+		expect(getRoomDevices).not.toHaveBeenCalled();
+	});
+
+	test("a video-room chat line never checks", async () => {
+		const session = Object.assign(makeSession("aaa"), { createGroupWithMembers: jest.fn() });
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue(reinstalled);
+		new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+		await flush();
+		expect(getRoomDevices).not.toHaveBeenCalled();
 	});
 });
