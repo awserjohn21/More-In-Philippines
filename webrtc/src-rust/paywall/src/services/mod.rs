@@ -10,4 +10,3 @@ pub mod onchain_watcher;
 pub mod probono;
 #[path = "../../../src/components/services/probono_code.rs"]
 pub mod probono_code;
-pub mod refund_watcher;

@@ -7235,3 +7235,11 @@ SELECT id, guest_user_id, guest_npub, COALESCE(used_at, created_at), COALESCE(la
 FROM public.room_guest_links
 WHERE guest_npub IS NOT NULL AND closed_at IS NULL
 ON CONFLICT (link_id, guest_npub) DO NOTHING;
+
+-- Mirror of db/migrations/139_refund_settle_on_mark_paid.sql. A hand-paid on-chain refund closes on
+-- the lawyer's word; any refund left on 136's marked_paid or confirming is settled.
+UPDATE public.refund_requests
+   SET status = 'settled',
+       settled_at = COALESCE(settled_at, marked_paid_at, now()),
+       updated_at = now()
+ WHERE status IN ('marked_paid', 'confirming');
