@@ -265,6 +265,38 @@ pub async fn record_admission(
     .map(|_| ())
 }
 
+/// Whether the lawyer already admitted this account to the room in the current meeting. A
+/// reconnect (a refresh) with one is let straight back in instead of knocking again; a client
+/// booked but never admitted still knocks.
+pub async fn has_live_admission(
+    pool: &PgPool,
+    room_id: i32,
+    user_id: i32,
+) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.room_admissions
+                         WHERE room_id = $1 AND user_id = $2 AND expires_at > now())",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, room_id, "[room-auth] admission lookup failed");
+        ApiError::Db(e)
+    })
+}
+
+/// Ending a meeting forgets who was admitted to it. Admissions otherwise last
+/// `ADMISSION_TTL_HOURS`, and the next meeting in the same room must ask the lawyer afresh.
+pub async fn clear_room_admissions(pool: &PgPool, room_id: i32) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM public.room_admissions WHERE room_id = $1")
+        .bind(room_id)
+        .execute(pool)
+        .await
+        .map(|_| ())
+}
+
 /// Need a Postgres with the schema loaded:
 /// `DATABASE_URL=... cargo test --bins room_auth::db_tests -- --ignored`
 #[cfg(test)]
@@ -335,6 +367,30 @@ mod db_tests {
                 .await
                 .unwrap()
         }
+    }
+
+    /// A client the lawyer admitted reconnects (a refresh) without knocking again, but only
+    /// until that meeting ends: the next meeting must ask the lawyer afresh.
+    #[actix_web::test]
+    #[ignore]
+    async fn an_admission_lets_a_reconnect_skip_the_knock_until_the_meeting_ends() {
+        const ROOM: i32 = 2413;
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+        let pool = PgPool::connect(&url).await.unwrap();
+        let npub = Keys::generate().public_key().to_bech32().unwrap();
+        let id = get_or_create_user(&pool, &npub).await.unwrap().id;
+
+        assert!(!has_live_admission(&pool, ROOM, id).await.unwrap());
+        record_admission(&pool, ROOM, id).await.unwrap();
+        assert!(has_live_admission(&pool, ROOM, id).await.unwrap());
+        clear_room_admissions(&pool, ROOM).await.unwrap();
+        assert!(!has_live_admission(&pool, ROOM, id).await.unwrap());
+
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     impl Drop for Booking {

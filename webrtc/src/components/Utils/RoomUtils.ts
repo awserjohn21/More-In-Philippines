@@ -7,6 +7,7 @@ import { useRef } from "react";
 import { API_URL } from "../../config/api";
 import { clearReloadHistory } from "./SessionRecovery";
 import { clearRoomChatHistory, resolveRoomChatOwnerKey } from "./roomChatCache";
+import { endGuestVisit, isGuestVisit } from "../Guest/guestSession";
 
 // Only utility, no React hook
 
@@ -270,6 +271,11 @@ export function useEndCall() {
         if (ownerKey) {
           void clearRoomChatHistory(ownerKey, room);
         }
+      }
+      // A guest has no home: leaving signs them fully out, including the throwaway client account.
+      if (isGuestVisit()) {
+        void endGuestVisit().finally(() => navigate("/join", { replace: true, state: { left: true } }));
+        return;
       }
       const path = role === "admin" ? "/admin/dashboard" : "/home";
       navigate(path, { replace: true });

@@ -7177,6 +7177,34 @@ ON CONFLICT (id) DO NOTHING;
 -- before the retention sweep clears form_data.
 ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;
 
+-- Mirror of db/migrations/138_room_guest_sessions.sql. A lawyer's guest link is shared by many
+-- guests, each with their own session row; the old single-guest columns stay, unwritten.
+CREATE TABLE IF NOT EXISTS public.room_guest_sessions (
+    id bigserial PRIMARY KEY,
+    link_id bigint NOT NULL REFERENCES public.room_guest_links(id) ON DELETE CASCADE,
+    guest_user_id integer REFERENCES public.users(id) ON DELETE SET NULL,
+    guest_npub text NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
+    last_seen_at timestamp with time zone NOT NULL DEFAULT now(),
+    closed_at timestamp with time zone,
+    closed_reason character varying(20),
+    CONSTRAINT room_guest_sessions_closed_reason_check
+        CHECK (closed_reason IS NULL OR closed_reason IN ('left', 'revoked', 'session_ended')),
+    CONSTRAINT room_guest_sessions_link_npub_key UNIQUE (link_id, guest_npub)
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_guest_sessions_guest_user
+    ON public.room_guest_sessions (guest_user_id) WHERE guest_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_room_guest_sessions_link_open
+    ON public.room_guest_sessions (link_id) WHERE closed_at IS NULL;
+
+-- Links already used keep working: their guest becomes a session.
+INSERT INTO public.room_guest_sessions (link_id, guest_user_id, guest_npub, created_at, last_seen_at)
+SELECT id, guest_user_id, guest_npub, COALESCE(used_at, created_at), COALESCE(last_seen_at, created_at)
+FROM public.room_guest_links
+WHERE guest_npub IS NOT NULL AND closed_at IS NULL
+ON CONFLICT (link_id, guest_npub) DO NOTHING;
+
 -- Mirror of db/migrations/139_refund_settle_on_mark_paid.sql. A hand-paid on-chain refund closes on
 -- the lawyer's word; any refund left on 136's marked_paid or confirming is settled.
 UPDATE public.refund_requests
