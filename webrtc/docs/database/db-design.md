@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-13, after `db/migrations/137_screening_form_downloaded_at.sql`.
+2026-11-19, after `db/migrations/138_room_guest_sessions.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1577,7 +1577,7 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
-## **`room_guest_links`** — a lawyer's one-person link into their video room, for a guest with no account.
+## **`room_guest_links`** — a lawyer's shared link into their video room, for guests with no account.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -1603,10 +1603,33 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
 
 > Note: only the SHA-256 of the link token is stored; the token itself is shown to the lawyer once.
-> The first person to open the link gets a throwaway `guest` account (`guest_user_id`, `guest_npub`)
-> and the link is bound to them. `last_seen_at` moves with the guest page's one-minute renew ping;
-> ten minutes without one closes the link. `expires_at` limits only an unused link. Rules live in
+> Anyone with the link may open it; each guest gets a row in `room_guest_sessions`. `expires_at`
+> limits only new guests. `guest_user_id`, `guest_npub`, `used_at` and `last_seen_at` belong to the
+> old one-person link: no longer written, kept until a later migration drops them. Rules live in
 > `services/guest_link.rs`.
+
+## **`room_guest_sessions`** — one guest's visit through a shared guest link, so a reload can rejoin and leaving signs only them out.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | nextval |
+| link_id | bigint | NOT NULL | |
+| guest_user_id | integer | | |
+| guest_npub | text | NOT NULL | |
+| created_at | timestamptz | NOT NULL | now() |
+| last_seen_at | timestamptz | NOT NULL | now() |
+| closed_at | timestamptz | | |
+| closed_reason | character varying(20) | | |
+
+- PRIMARY KEY (id); UNIQUE (link_id, guest_npub)
+- CHECK: closed_reason IS NULL OR closed_reason IN ('left','revoked','session_ended')
+- INDEX on (guest_user_id) WHERE guest_user_id IS NOT NULL; INDEX on (link_id) WHERE closed_at IS NULL
+- FOREIGN KEY (link_id) → room_guest_links(id) ON DELETE CASCADE
+- FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
+
+> Note: `last_seen_at` moves with the guest page's one-minute renew ping; fifteen minutes without one
+> ends the visit, though the same key may rejoin inside that window. Leaving, the lawyer revoking
+> the link, or the meeting ending sets `closed_at` and deactivates the guest account.
 
 ## **`session_documents`** — index of binary files uploaded in a consultation's Documents tab.
 

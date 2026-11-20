@@ -74,7 +74,9 @@ function SessionPage() {
   // keeps the lawyer online for their own client cards.
   useLawyerPresenceHeartbeat(role === "admin");
   const onGuestLinkClosed = useCallback(() => navigate("/join", { replace: true, state: { closed: true } }), [navigate]);
-  useGuestRenew(room, onGuestLinkClosed);
+  // A reloaded guest has no token until the resume inside this hook finishes; the checks below
+  // wait for it, or they would 401 and send the guest to a login prompt.
+  const guestReady = useGuestRenew(room, onGuestLinkClosed);
   const authContext = useTokenState((state) => state.authContext);
   const npub = useTokenState((state) => state.npub);
   const setAuthContext = useTokenState((state) => state.setAuthContext);
@@ -353,7 +355,7 @@ function SessionPage() {
 
   // Verify client authentication on mount — handles direct URL access and page reloads.
   useEffect(() => {
-    if (role === "admin" || hasVerifiedAuth.current) return;
+    if (role === "admin" || hasVerifiedAuth.current || !guestReady) return;
     // The `authContext === "client"` fast path below skips the verify_bearer call below
     // entirely — fine for clientAuthStatus itself, but `/db_api/join_room` and
     // `/db_api/leave_room` are deliberately unauthenticated (no-op acks), so for a client
@@ -388,7 +390,7 @@ function SessionPage() {
       });
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authContext, role]);
+  }, [authContext, role, guestReady]);
 
   // Verify lawyer authentication on mount — same reload gap as the client effect
   // above, for the admin/lawyer side. `role === "admin"` short-circuits every
@@ -414,7 +416,9 @@ function SessionPage() {
    * consultation's documents and chat appearing in the next.
    */
   useEffect(() => {
-    if (!room) return;
+    // A reloaded guest has no token until the resume finishes; asking first gets a 401 and the
+    // "Couldn't reach the session server" screen.
+    if (!room || !guestReady) return;
     let cancelled = false;
     fetchRoomSession(room)
       .then(({ sessionEpoch: epoch }) => { if (!cancelled) setSessionEpoch(epoch); })
@@ -423,7 +427,7 @@ function SessionPage() {
         if (!cancelled) setSessionEpochFailed(true);
       });
     return () => { cancelled = true; };
-  }, [room]);
+  }, [room, guestReady]);
 
   // Pre-check room capacity for authenticated clients before showing the name dialog.
   useEffect(() => {

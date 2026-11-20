@@ -1,13 +1,12 @@
-// Lists every organization on this platform, then the ones this firm verified, beside a summary.
-// It goes wrong as a warning that organizations could not load, or counts that do not match the
-// lists. This runs when someone opens Organizations from the top bar.
+// Lists the organizations this firm has verified, beside a summary of them. It goes wrong as a warning
+// that organizations could not load, or counts that do not match the list. This runs when someone
+// opens Organizations from the top bar.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Avatar, Box, Button, Chip, LinearProgress, Skeleton, Typography } from '@mui/material';
-import { alpha, type Theme } from '@mui/material/styles';
+import { Alert, Avatar, Box, Button, Skeleton, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import VerifiedIcon from '@mui/icons-material/Verified';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
-import BusinessOutlinedIcon from '@mui/icons-material/BusinessOutlined';
 import api, { extractApiError } from '../Utils/apiClient';
 import { useOrgName, useProductName } from '../States/BrandingState';
 import {
@@ -39,14 +38,16 @@ export default function OrganizationShowcase() {
   }, []);
 
   const hostFirm = summary?.host.name || orgName || productName;
-  const { allOrgs, verifiedOrgs } = useMemo(() => {
-    const sorted = [...(summary?.orgs ?? [])].sort(byVerificationsThenName);
-    return { allOrgs: sorted, verifiedOrgs: sorted.filter((o) => o.verified_by_us) };
-  }, [summary]);
+  // Only what this firm verified is shown. The summary carries every proved organization, so this
+  // filter is the whole whitelist: an organization appears here once this firm verifies it.
+  const verifiedOrgs = useMemo(
+    () => [...(summary?.orgs ?? [])].filter((o) => o.verified_by_us).sort(byVerificationsThenName),
+    [summary],
+  );
 
   if (error) return <Alert severity="warning">{error}</Alert>;
   const loading = summary === null;
-  const vouched = allOrgs.filter((o) => o.verified_by_count > 0).length;
+  const vouched = verifiedOrgs.filter((o) => o.verified_by_count > 0).length;
 
   return (
     <Box
@@ -63,7 +64,6 @@ export default function OrganizationShowcase() {
       }}
     >
       <Box sx={{ display: 'grid', gap: { xs: 3, md: 4 }, minWidth: 0 }}>
-        <AllOrganizations orgs={allOrgs} loading={loading} />
         <VerifiedList firm={hostFirm} orgs={verifiedOrgs} loading={loading} />
       </Box>
 
@@ -72,7 +72,7 @@ export default function OrganizationShowcase() {
         aria-label="Directory information"
         sx={{ display: 'grid', gap: 1.5, position: { md: 'sticky' }, top: { md: 88 } }}
       >
-        <GlanceCard loading={loading} total={allOrgs.length} verified={verifiedOrgs.length} vouched={vouched} />
+        <GlanceCard loading={loading} verified={verifiedOrgs.length} vouched={vouched} />
         <MeaningCard />
       </Box>
     </Box>
@@ -96,43 +96,6 @@ function CountLabel({ children }: { children: ReactNode }) {
     <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
       {children}
     </Typography>
-  );
-}
-
-function AllOrganizations({ orgs, loading }: { orgs: SummaryOrg[]; loading: boolean }) {
-  const title = 'All organizations';
-  return (
-    <Box component="section" aria-label={title}>
-      <SectionHeader
-        title={title}
-        count={!loading && orgs.length > 0 && <CountLabel>{orgs.length} {orgs.length === 1 ? 'organization' : 'organizations'}</CountLabel>}
-      />
-      {!loading && orgs.length === 0 ? (
-        <EmptyState
-          icon={<BusinessOutlinedIcon />}
-          message="No organizations are listed yet."
-          hint="Organizations appear here once they register on their own portal."
-        />
-      ) : (
-        <Box
-          role="list"
-          aria-label={title}
-          aria-busy={loading}
-          sx={{
-            display: 'grid',
-            gap: 1.5,
-            gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-            [WIDE]: { gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 2 },
-          }}
-        >
-          {(loading ? Array.from({ length: 6 }, () => null) : orgs).map((o, i) => (
-            <Box key={o?.coord ?? `sk-${i}`} role={o ? 'listitem' : undefined} sx={{ minWidth: 0 }}>
-              {o ? <OrgCard org={o} /> : <CardSkeleton />}
-            </Box>
-          ))}
-        </Box>
-      )}
-    </Box>
   );
 }
 
@@ -164,62 +127,6 @@ function OrgLogo({ org, size, sealed = false }: { org: SummaryOrg; size: number;
           <VerifiedIcon sx={{ fontSize: 12 }} />
         </Box>
       )}
-    </Box>
-  );
-}
-
-function OrgCard({ org }: { org: SummaryOrg }) {
-  const href = safeHttpUrl(org.url);
-  const n = org.verified_by_count;
-  return (
-    <Box
-      component="article"
-      aria-label={org.name}
-      sx={{ ...cardSx, ...hoverSx, height: '100%', p: 2, display: 'flex', flexDirection: 'column', gap: 1.25 }}
-    >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-        <OrgLogo org={org} size={44} />
-        <Box sx={{ minWidth: 0 }}>
-          <Typography component="h3" sx={{ fontWeight: 700, fontSize: '0.98rem', lineHeight: 1.3, overflowWrap: 'anywhere' }}>
-            {org.name}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-            {siteHost(org.url)}
-          </Typography>
-        </Box>
-      </Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 'auto' }}>
-        {org.verified_by_us && (
-          <Chip
-            icon={<VerifiedIcon />}
-            label="Verified by us"
-            size="small"
-            sx={{ fontWeight: 700, bgcolor: GOLD, color: GOLD_INK, '& .MuiChip-icon': { color: GOLD_INK } }}
-          />
-        )}
-        {n > 0 && (
-          <Chip label={`✓ Verified by ${n} ${n === 1 ? 'firm' : 'firms'}`} size="small" variant="outlined" sx={{ fontWeight: 600 }} />
-        )}
-        <Box sx={{ flex: 1 }} />
-        {org.is_self ? (
-          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
-            This site
-          </Typography>
-        ) : (
-          href && (
-            <Button
-              component="a"
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              size="small"
-              sx={{ minHeight: 36, textTransform: 'none', fontWeight: 600 }}
-            >
-              Visit ↗
-            </Button>
-          )
-        )}
-      </Box>
     </Box>
   );
 }
@@ -317,13 +224,11 @@ function VerifiedRow({ org }: { org: SummaryOrg }) {
   );
 }
 
-function GlanceCard({ loading, total, verified, vouched }: { loading: boolean; total: number; verified: number; vouched: number }) {
+function GlanceCard({ loading, verified, vouched }: { loading: boolean; verified: number; vouched: number }) {
   const rows: [string, number][] = [
-    ['Listed', total],
     ['Verified by us', verified],
     ['Vouched for by a firm', vouched],
   ];
-  const share = total > 0 ? Math.round((verified / total) * 100) : 0;
   return (
     <Box role="group" aria-label="Directory summary" sx={{ ...cardSx, px: 2.25, py: 1.75 }}>
       <Typography component="h2" sx={{ fontFamily: serif, fontSize: '1.2rem', lineHeight: 1.2, mb: 0.5 }}>
@@ -356,22 +261,6 @@ function GlanceCard({ loading, total, verified, vouched }: { loading: boolean; t
           </Box>
         ))}
       </Box>
-      {!loading && total > 0 && (
-        <Box sx={{ mt: 1 }}>
-          <LinearProgress
-            variant="determinate"
-            value={share}
-            aria-label={`${verified} of ${total} verified by us`}
-            sx={{
-              height: 6, borderRadius: 3, bgcolor: (t) => alpha(t.palette.primary.main, 0.08),
-              '& .MuiLinearProgress-bar': { bgcolor: GOLD, borderRadius: 3 },
-            }}
-          />
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-            {verified} of {total} listed {total === 1 ? 'organization is' : 'organizations are'} verified by us
-          </Typography>
-        </Box>
-      )}
     </Box>
   );
 }
@@ -424,18 +313,6 @@ function EmptyState({ icon, message, hint }: { icon: ReactNode; message: string;
   );
 }
 
-function CardSkeleton() {
-  return (
-    <Box aria-hidden sx={{ ...cardSx, p: 2, display: 'flex', gap: 1.5, alignItems: 'center' }}>
-      <Skeleton variant="rounded" width={44} height={44} />
-      <Box sx={{ flex: 1 }}>
-        <Skeleton variant="text" width="70%" />
-        <Skeleton variant="text" width="40%" />
-      </Box>
-    </Box>
-  );
-}
-
 function RowSkeleton() {
   return (
     <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 2.25, py: 1.5 }}>
@@ -456,8 +333,3 @@ const cardSx = {
   bgcolor: 'brand.card',
 } as const;
 
-const hoverSx = {
-  transition: 'border-color 140ms, box-shadow 140ms',
-  '&:hover': { borderColor: (t: Theme) => alpha(t.palette.primary.main, 0.35), boxShadow: '0 4px 14px rgba(0,0,0,0.06)' },
-  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
-} as const;
