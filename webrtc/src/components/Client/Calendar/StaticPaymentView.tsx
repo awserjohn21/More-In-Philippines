@@ -6,7 +6,7 @@
 import { Box, Typography, IconButton } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import {
-  PayLayout, AmountBlock, CopyField, OpenInWalletButton, PaymentSteps, Notice,
+  PayLayout, AmountBlock, CopyField, OpenInWalletButton, Notice,
   copyText, formatDeadline, monoSx,
 } from "./paymentScreenParts";
 
@@ -34,18 +34,6 @@ export default function StaticPaymentView({ info, compact = false, footerBg }: {
         footerBg={footerBg}
         qrSvg={info.qrSvg}
         qrCaption="Scan with any Bitcoin wallet"
-        steps={
-          <PaymentSteps compact={compact} steps={compact ? [
-            { label: "Waiting", note: deadline ? `Pay by\n${deadline}` : "We'll see it here.", state: "current" },
-            { label: "Detected", note: "Booking secured", state: "todo" },
-            { label: "Confirmed", note: "Once confirmed", state: "todo" },
-          ] : [
-            { label: "Waiting for payment", note: deadline ? `Pay before ${deadline}.` : "We'll detect it here automatically.", state: "current" },
-            { label: "Detected", note: "Your booking is secured the moment we see it.", state: "todo" },
-            // How many blocks this takes is the paywall's setting, so no number is promised.
-            { label: "Confirmed", note: "Once the network confirms it.", state: "todo" },
-          ]} />
-        }
         footer={compact ? <OpenInWalletButton fullWidth href={info.bip21} /> : undefined}
         lead={
           <AmountBlock label="Send exactly" sats={info.amountSats}
@@ -64,6 +52,7 @@ export default function StaticPaymentView({ info, compact = false, footerBg }: {
           Send exactly {sats} sats, in one payment. It is a few sats under {fee} so we can match it to your
           booking: a different amount, or a payment split in two, can&apos;t be matched.
         </Notice>
+        {deadline && <Notice tone="warning">Pay before <strong>{deadline}</strong>.</Notice>}
         {!compact && <OpenInWalletButton href={info.bip21} />}
       </PayLayout>
     </Box>
