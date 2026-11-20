@@ -21,6 +21,7 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 import { extractApiError } from "../../Utils/apiClient";
+import { signChallenge, signerForKey } from "../../Utils/nostrLogin";
 import { downloadBlob } from "../../Utils/downloadFile";
 import { usePageTitle } from "../../Chat/unreadTitle";
 
@@ -116,6 +117,7 @@ function CGenerateKey() {
             await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: false,
+                login: await signChallenge(await signerForKey(newNsec)),
             });
             setStatuses({ save: "done", profile: "active" });
             step = "profile";

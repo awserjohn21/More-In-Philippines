@@ -21,6 +21,11 @@ pub struct SignupRequest {
     /// stored as a base64 data URI. Persisted so it survives until the later
     /// face-comparison step instead of only living in client-side state.
     pub live_check_photo: Option<String>,
+    /// The key's signed login challenge, exactly as a login sends it. Needed to create an
+    /// account or to make a client an applicant; absent only from older phone builds, whose
+    /// repeat posts for an account that already exists are still answered.
+    #[serde(default)]
+    pub login: Option<VerifyLoginRequest>,
 }
 
 /// Who is signing in. Anything but these two is refused with 400, so a typo in the phone app

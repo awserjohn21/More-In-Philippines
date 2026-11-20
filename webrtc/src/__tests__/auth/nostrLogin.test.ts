@@ -8,6 +8,8 @@ import {
   buildLoginEvent,
   fetchLoginChallenge,
   performNostrLogin,
+  signChallenge,
+  signerForKey,
   signerFromExtension,
   signerFromNsec,
 } from "../../components/Utils/nostrLogin";
@@ -176,6 +178,47 @@ describe("performNostrLogin", () => {
     } finally {
       window.nostr = originalNostr;
     }
+  });
+});
+
+describe("signChallenge", () => {
+  it("fetches a challenge for the signer's npub and returns the proof a signup posts", async () => {
+    const get = jest.fn().mockResolvedValue({ data: { challenge: "the-challenge" } });
+    const http = { get } as unknown as AxiosInstance;
+    const signer = signerFromNsec(nip19.nsecEncode(generateSecretKey()));
+
+    const proof = await signChallenge(signer, http);
+
+    expect(get).toHaveBeenCalledWith(`/api/login/challenge?npub=${encodeURIComponent(signer.npub)}`);
+    expect(proof.npub).toBe(signer.npub);
+    expect(proof.event.content).toBe("the-challenge");
+    expect(proof.event.tags).toContainEqual(["server", window.location.origin]);
+    expect(proof.signature).toBe(proof.event.sig);
+  });
+});
+
+describe("signerForKey", () => {
+  const originalNostr = window.nostr;
+  afterEach(() => {
+    window.nostr = originalNostr;
+  });
+
+  it("signs with the key when there is one", async () => {
+    const nsec = nip19.nsecEncode(generateSecretKey());
+    const signer = await signerForKey(nsec);
+    expect(signer.signerType).toBe("nsec");
+    expect(signer.npub).toBe(signerFromNsec(nsec).npub);
+  });
+
+  it("signs through the extension when there is no key", async () => {
+    const pubkeyHex = getPublicKey(generateSecretKey());
+    window.nostr = {
+      getPublicKey: jest.fn().mockResolvedValue(pubkeyHex),
+      signEvent: jest.fn(),
+    } as unknown as Window["nostr"];
+    const signer = await signerForKey("");
+    expect(signer.signerType).toBe("nip-07");
+    expect(signer.pubkeyHex).toBe(pubkeyHex);
   });
 });
 
