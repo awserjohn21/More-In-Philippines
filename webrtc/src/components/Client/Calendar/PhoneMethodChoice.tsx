@@ -1,9 +1,9 @@
 // The phone (MIL - Offline /app) "how do you want to book" step of a consultation: radio cards for
 // "I have a pro bono code", "Request pro bono" and "Pay for this consult", with the main button
 // pinned to the bottom. Pay is greyed out with "Payments are off on this server." while payments
-// are withheld, and with "This lawyer hasn't set up Bitcoin payments yet." for a lawyer with no
-// way to be paid. Users report "I can't pay" or "the Continue button is disabled" when nothing is
-// picked yet or payments are off.
+// are withheld. For a lawyer with no way to be paid it is greyed out and crossed out, with "This
+// lawyer hasn't set up Bitcoin payments yet." below it. Users report "I can't pay" or "the
+// Continue button is disabled" when nothing is picked yet or payments are off.
 import { Alert, Box, Button, ButtonBase, Typography } from '@mui/material';
 import { PAYMENTS_ENABLED, NO_BOOKING_ROUTE_BODY } from './paymentsGate';
 import { PinnedFooter } from './paymentScreenParts';
@@ -20,7 +20,10 @@ interface Props {
   onContinue: () => void;
 }
 
-function Option({ on, disabled, title, hint, onClick }: { on: boolean; disabled?: boolean; title: string; hint: string; onClick: () => void }) {
+function Option({ on, disabled, notSetUp = false, title, hint, onClick }: {
+  on: boolean; disabled?: boolean; notSetUp?: boolean; title: string; hint: string; onClick: () => void;
+}) {
+  const struck = notSetUp ? { textDecoration: 'line-through' } : undefined;
   return (
     <ButtonBase
       role="radio"
@@ -36,8 +39,8 @@ function Option({ on, disabled, title, hint, onClick }: { on: boolean; disabled?
         {on && <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: 'primary.main' }} />}
       </Box>
       <Box>
-        <Typography sx={{ fontWeight: 600, fontSize: 15 }}>{title}</Typography>
-        <Typography variant="body2" color="text.secondary">{hint}</Typography>
+        <Typography sx={{ fontWeight: 600, fontSize: 15, ...struck }}>{title}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={struck}>{hint}</Typography>
       </Box>
     </ButtonBase>
   );
@@ -71,11 +74,14 @@ export default function PhoneMethodChoice({ lawyerBadged, canUseCode, payUnavail
         <Option
           on={method === 'pay' && payOpen}
           disabled={!payOpen}
+          notSetUp={PAYMENTS_ENABLED && payUnavailable}
           title="Pay for this consult"
-          hint={!PAYMENTS_ENABLED ? 'Payments are off on this server.'
-            : payUnavailable ? "This lawyer hasn't set up Bitcoin payments yet." : 'Pay in Bitcoin.'}
+          hint={PAYMENTS_ENABLED ? 'Pay in Bitcoin.' : 'Payments are off on this server.'}
           onClick={() => onMethod('pay')}
         />
+        {PAYMENTS_ENABLED && payUnavailable && (
+          <Typography variant="body2" color="warning.main">This lawyer hasn&apos;t set up Bitcoin payments yet.</Typography>
+        )}
       </Box>
       {!PAYMENTS_ENABLED && !lawyerBadged && <Alert severity="info" sx={{ mt: 1.5 }}>{NO_BOOKING_ROUTE_BODY}</Alert>}
       <PinnedFooter bg="background.default">

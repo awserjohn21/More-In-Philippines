@@ -100,7 +100,11 @@ describe("payment choice step", () => {
     );
     renderModal({ lawyerBadged: true });
     await waitFor(async () => expect(await bitcoin()).toBeDisabled());
-    expect(screen.getByText("This lawyer hasn't set up Bitcoin payments yet.")).toBeInTheDocument();
+    const warning = screen.getByText("This lawyer hasn't set up Bitcoin payments yet.");
+    // Outside the greyed-out card, so it isn't faded with it.
+    expect((await bitcoin()).closest("label")).not.toContainElement(warning);
+    expect(screen.getByText("Payment Mode in Bitcoin")).toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.getByText("Self-hosted, no middleman")).toHaveStyle({ textDecoration: "line-through" });
     fireEvent.click(await bitcoin());
     expect(await bitcoin()).not.toBeChecked();
     // Pro bono is then the only route left, so it is chosen, as when Bitcoin is off.
@@ -112,7 +116,10 @@ describe("payment choice step", () => {
     renderModal({ lawyerBadged: true });
     expect(await proBono()).toBeDisabled();
     expect(screen.getByText("Log in to use a pro bono code.")).toBeInTheDocument();
+    // Greyed out but not crossed out: logging in makes it available.
+    expect(screen.getByText("Pro Bono Code")).not.toHaveStyle({ textDecoration: "line-through" });
     expect(await bitcoin()).toBeChecked();
+    expect(screen.getByText("Payment Mode in Bitcoin")).not.toHaveStyle({ textDecoration: "line-through" });
     expect(continueButton()).toBeInTheDocument();
   });
 });

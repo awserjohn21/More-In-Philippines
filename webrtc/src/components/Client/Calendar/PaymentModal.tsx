@@ -181,38 +181,49 @@ interface OnchainStatusResponse {
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 /** One radio card on the pro bono / Bitcoin step and the "Choose how to pay" step. */
-function MethodCard({ name, checked, onPick, icon, title, about, points, disabled, note, compact = false }: {
+function MethodCard({ name, checked, onPick, icon, title, about, points, disabled, notSetUp = false, note, outsideNote, compact = false }: {
 	name: string; checked: boolean; onPick: () => void; icon: ReactNode; title: string; about: string; points: string[];
-	disabled?: boolean; note?: ReactNode; compact?: boolean;
+	/** The lawyer hasn't set this route up: greyed out and its words struck through. A route that is only
+	 * closed for now (pro bono while logged out) is `disabled` alone, since the client can still open it. */
+	disabled?: boolean; notSetUp?: boolean; note?: ReactNode; outsideNote?: ReactNode; compact?: boolean;
 }) {
-	return (
+	const struck = notSetUp ? { textDecoration: "line-through" } : undefined;
+	const card = (
 		<Box
 			component="label"
 			sx={{
 				display: "flex", alignItems: "flex-start", gap: 1.75, p: 2.5, borderRadius: 1,
-				cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
+				cursor: disabled || notSetUp ? "not-allowed" : "pointer", opacity: disabled || notSetUp ? 0.6 : 1,
 				border: 1, borderColor: checked ? "primary.main" : (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.35 : 0.5),
 				boxShadow: checked ? (t) => `0 0 0 1px ${t.palette.primary.main}` : "none",
 				bgcolor: checked ? (t) => alpha(t.palette.primary.main, 0.06) : "background.paper",
 			}}
 		>
-			<Radio checked={checked} onChange={onPick} name={name} disabled={disabled} sx={{ p: 0, mt: "2px", flex: "none" }} />
+			<Radio checked={checked} onChange={onPick} name={name} disabled={disabled || notSetUp} sx={{ p: 0, mt: "2px", flex: "none" }} />
 			<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
 				<Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 					{icon}
-					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600 }}>{title}</Typography>
+					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600, ...struck }}>{title}</Typography>
 				</Box>
-				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>{about}</Typography>
+				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5, ...struck }}>{about}</Typography>
 				{!compact && <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, pt: 0.25 }}>
 					{points.map((point) => (
 						<Box key={point} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 							<CheckCircleOutlineIcon aria-hidden color="success" sx={{ fontSize: 18 }} />
-							<Typography variant="body2">{point}</Typography>
+							<Typography variant="body2" sx={struck}>{point}</Typography>
 						</Box>
 					))}
 				</Box>}
 				{note}
 			</Box>
+		</Box>
+	);
+	if (!outsideNote) return card;
+	// Below the border rather than inside, where the card's fading made the reason easy to miss.
+	return (
+		<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+			{card}
+			{outsideNote}
 		</Box>
 	);
 }
@@ -945,11 +956,11 @@ export default function PaymentModal({
                 <MethodCard
                     name="cover-method"
                     checked={chosenCover === "bitcoin"} onPick={() => setCoverChoice("bitcoin")}
-                    disabled={noBitcoinRoute}
+                    notSetUp={noBitcoinRoute}
                     icon={<CurrencyBitcoinIcon aria-hidden color="warning" sx={{ fontSize: 20 }} />}
                     title="Payment Mode in Bitcoin" about="Pay in Bitcoin — settled securely on BTC Pay Server."
                     points={["Self-hosted, no middleman", "Secure hosted checkout", "No processing fees"]}
-                    note={noBitcoinRoute && (
+                    outsideNote={noBitcoinRoute && (
                         <Typography variant="body2" color="warning.main">This lawyer hasn&apos;t set up Bitcoin payments yet.</Typography>
                     )}
                 />
@@ -1002,7 +1013,7 @@ export default function PaymentModal({
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "xbtpay"} onPick={() => setOnchainMethod("xbtpay")}
-                    disabled={!onchainOptions.xbtpay}
+                    notSetUp={!onchainOptions.xbtpay}
                     icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="XBTPay"
@@ -1014,7 +1025,7 @@ export default function PaymentModal({
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "static"} onPick={() => setOnchainMethod("static")}
-                    disabled={!onchainOptions.static}
+                    notSetUp={!onchainOptions.static}
                     icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="Your own Bitcoin wallet"
@@ -1025,7 +1036,7 @@ export default function PaymentModal({
                 />
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, lineHeight: 1.5 }}>
-                    An option is greyed out if the lawyer hasn&apos;t set it up.
+                    An option is greyed out and crossed out if the lawyer hasn&apos;t set it up.
                 </Typography>
                 </Box>
                 )}
