@@ -1,25 +1,21 @@
 // Shows a client where their refund stands, in three named steps, and lets them say where to
 // send it: an address, or a Lightning invoice when they paid over Lightning. Once the lawyer says
-// they paid, an on-chain refund waits to be seen on the network and shows its confirmations; when
-// it is done an Okay hides it. This runs when the client opens a cancelled, paid consultation.
-// They would report the refund form not saving, "Enter it without spaces, up to 512 characters.",
-// a step that never moves on, "Not seen on the network yet", or a sent refund that will not go away.
+// they paid, the refund shows as sent and an Okay hides it. This runs when the client opens a
+// cancelled, paid consultation. They would report the refund form not saving, "Enter it without
+// spaces, up to 512 characters.", a step that never moves on, or a sent refund that will not go away.
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, InputAdornment, Snackbar, TextField, Typography } from '@mui/material';
+import { useId, useState } from 'react';
+import { Alert, Box, Button, CircularProgress, InputAdornment, TextField, Typography } from '@mui/material';
 import ContentPasteOutlinedIcon from '@mui/icons-material/ContentPasteOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import api, { extractApiError, extractApiErrorCode } from '../Utils/apiClient';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import type { Consultation } from './Home';
-import RefundConfirmations from './RefundConfirmations';
 import {
   acknowledgeRefund,
   isRefundAcknowledged,
-  notSeenTooLong,
   refundStep,
-  shortAddress,
   shortHash,
   type RefundStep,
 } from './refundProgress';
@@ -90,7 +86,7 @@ function NextSteps({ lawyer, lightning }: { lawyer: string; lightning: boolean }
   const items: Array<[string, string]> = [
     [lawyer, lightning ? 'Pays the invoice you gave from their wallet.' : 'Pays the address you gave from their wallet.'],
     [lawyer, 'Marks the refund as paid.'],
-    ['You', lightning ? `You are told when ${lawyer} has sent it.` : 'You are told when it is seen on the network, and again when it confirms.'],
+    ['You', `You are told when ${lawyer} has sent it.`],
   ];
   const headingId = useId();
   return (
@@ -120,9 +116,7 @@ function NextSteps({ lawyer, lightning }: { lawyer: string; lightning: boolean }
       <Box sx={{ display: 'flex', gap: 1, pt: 1.75, borderTop: '1px solid', borderColor: 'divider', color: 'text.secondary' }}>
         <InfoOutlinedIcon sx={{ fontSize: 16, mt: '2px' }} />
         <Typography variant="body2" color="inherit">
-          {lightning
-            ? "MoreInLaw only carries messages between you. It doesn't watch the payment. Anything missing is sorted out in your conversation."
-            : 'MoreInLaw watches for the payment and tells you when it confirms. Anything missing is sorted out in your conversation.'}
+          MoreInLaw only carries messages between you. It doesn't watch the payment. Anything missing is sorted out in your conversation.
         </Typography>
       </Box>
     </Box>
@@ -267,14 +261,6 @@ export default function RefundPanel({
   const navigate = useAppNavigate();
   const [editing, setEditing] = useState(false);
   const [hidden, setHidden] = useState(() => isRefundAcknowledged(refund.id));
-  const [seenToast, setSeenToast] = useState(false);
-  // Only a change observed while the panel is open earns the toast: opening a refund that is
-  // already confirming has nothing new to announce.
-  const previousStatus = useRef(refund.status);
-  useEffect(() => {
-    if (previousStatus.current === 'marked_paid' && refund.status === 'confirming') setSeenToast(true);
-    previousStatus.current = refund.status;
-  }, [refund.status]);
 
   const step: RefundStep | null = refundStep(refund);
   if (!refund.relayed || step === null || hidden) return null;
@@ -283,7 +269,6 @@ export default function RefundPanel({
   const awaitingPayment = step === 'awaiting_payment';
   const showForm = editing || step === 'destination' || (awaitingPayment && !refund.refundDestination);
   const current = step === 'sent' ? 2 : showForm ? 0 : 1;
-  const confirming = refund.status === 'confirming';
   const watched = Boolean(refund.refundTxid);
 
   const saved = () => {
@@ -342,46 +327,6 @@ export default function RefundPanel({
         </Box>
       )}
 
-      {step === 'on_network' && !confirming && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>
-            {lawyer} has marked your refund as paid. Waiting to see it on the network.
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Refund of {formatSats(refund.amountSats)} sats, to:
-          </Typography>
-          <Box
-            component="code"
-            sx={{ fontFamily: MONO, fontSize: '0.8rem', wordBreak: 'break-all', px: 1.5, py: 1, borderRadius: '6px', bgcolor: 'action.hover' }}
-          >
-            {refund.refundDestination}
-          </Box>
-          {notSeenTooLong(refund.markedPaidAt ?? null, new Date()) && (
-            <Alert severity="warning" action={messageButton || undefined}>Not seen on the network yet.</Alert>
-          )}
-        </Box>
-      )}
-
-      {step === 'on_network' && confirming && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-          <Typography variant="body2" color="text.secondary">Sent by {lawyer}. Confirmations:</Typography>
-          <RefundConfirmations confirmations={refund.confirmations ?? 0} required={refund.confirmationsRequired ?? null} />
-          <Typography variant="body2" color="text.secondary">
-            {`${refund.confirmations ?? 0} of ${refund.confirmationsRequired ?? 3}. Usually done within an hour; you will get an alert.`}
-          </Typography>
-          {shortfall && <Typography variant="body2" sx={{ fontWeight: 600 }}>{shortfall}</Typography>}
-          {refund.refundTxid && (
-            <>
-              <Typography variant="body2" color="text.secondary">Transaction</Typography>
-              <Box component="code" sx={{ fontFamily: MONO, fontSize: '0.8rem' }}>{shortHash(refund.refundTxid)}</Box>
-            </>
-          )}
-          {refund.refundDestination && (
-            <Typography variant="body2" color="text.secondary">Going to {shortAddress(refund.refundDestination)}</Typography>
-          )}
-        </Box>
-      )}
-
       {step === 'sent' && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           {watched ? (
@@ -413,12 +358,6 @@ export default function RefundPanel({
           </Box>
         </Box>
       )}
-
-      <Snackbar open={seenToast} autoHideDuration={8000} onClose={() => setSeenToast(false)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
-        <Alert severity="info" role="status" onClose={() => setSeenToast(false)}>
-          {lawyer}'s refund payment has been seen on the network. It is confirming.
-        </Alert>
-      </Snackbar>
     </Box>
   );
 }

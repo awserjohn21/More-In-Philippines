@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-13, after `db/migrations/137_screening_form_downloaded_at.sql`.
+2026-11-20, after `db/migrations/139_refund_settle_on_mark_paid.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -898,10 +898,10 @@ Two refund models share the table. An old Lightning payment (`source_invoice_id`
 through the lawyer's LNURL mint and verified (`refund_bolt11`, `verification_method`, LUD-21 /
 NIP-57 / preimage). An on-chain or XBTPay Lightning payment (`source_onchain_payment_id`) is
 relayed, not verified: the client pastes `refund_destination`, the lawyer pays it and says it
-was paid. A Lightning one then settles (`settled`, `settled_at`; migration 134). An on-chain one
-becomes `marked_paid`, and the paywall's watcher follows the payment to `refund_destination`:
-`confirming` once a payment is seen (`refund_txid`, `refund_received_sats`), `settled` when it has
-`refund_confirmations_required` confirmations (migration 137).
+was paid, which settles it on either rail (`settled`, `settled_at`; migrations 134 and 139). From
+migration 136 to 139 an on-chain one went through `marked_paid` and `confirming` while the paywall's
+watcher followed the payment on the chain; 139 settled every row left there, and nothing writes those
+two statuses or the watch columns any more. They stay until a later migration drops them.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -934,10 +934,10 @@ becomes `marked_paid`, and the paywall's watcher follows the payment to `refund_
 | refund_confirmations | integer | NOT NULL | 0 |
 | refund_confirmations_required | integer | | |
 
-> Note: `refund_watch_from_height` is the chain height when the paywall first saw the destination,
-> so a payment mined before the lawyer pressed the button still counts; only the paywall can read
-> the chain. `refund_confirmations_required` is written by the paywall because only it knows its
-> setting. `marked_paid_at` drives the "Not seen on the network yet" wording after 24 hours.
+> Note: `marked_paid_at` is when the lawyer said they paid, shown in the lawyer's record.
+> `refund_watch_from_height`, `refund_txid`, `refund_received_sats` and `refund_confirmations*` were
+> written by the removed chain watcher (136 to 139) and are kept only for rows it followed; the
+> screens still show the transaction of such a settled refund.
 
 - PRIMARY KEY (id)
 - CHECK `rr_status_check`: status IN ('needs_client_lightning_address','pending','awaiting_payment',

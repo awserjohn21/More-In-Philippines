@@ -229,7 +229,7 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
     case 'refund_marked_paid':
       return (
         <Caption>
-          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid. Waiting to see it on the network.`}
+          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid.`}
         </Caption>
       );
 

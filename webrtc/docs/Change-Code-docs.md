@@ -226,8 +226,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `135` | dev3 | `135_drop_host_org_directory_state.sql` — drops `host_org_directory_state` (070), retired by 109: nothing reads or writes it. Its seed row leaves `make-schema.py` and `make-prod-schema.sh`. |
 | `136` | dev8 | `136_refund_chain_watch.sql` — `refund_requests` gains `destination_given_at`, `marked_paid_at`, `refund_watch_from_height`, `refund_txid`, `refund_received_sats`, `refund_confirmations`, `refund_confirmations_required`; `rr_status_check` gains `marked_paid`, `confirming` (full list rewritten); partial index `idx_refund_requests_chain_watch`. An on-chain hand-paid refund is followed on the chain by the paywall watcher and settles when it confirms. Additive only. |
 | `137` | dev6 | `137_screening_form_downloaded_at.sql` — `screening_submissions.form_downloaded_at` (timestamptz, nullable): when a lawyer first saves an approved pro bono form's files, stamped by `POST /screening/submissions/{id}/downloaded` with `COALESCE(form_downloaded_at, NOW())` so a repeat save never resets it. Backs the attorney portal's top-bar expiry countdown (`ProBonoExpiryChip`), which also reads the real retention window from the new `GET /screening/submissions/retention` and hides entirely when the sweep is disabled. Additive only. |
+| `139` | dev7 | `139_refund_settle_on_mark_paid.sql` — data only: every `refund_requests` row on `marked_paid` or `confirming` becomes `settled` (`settled_at` from `marked_paid_at`). A hand-paid on-chain refund now closes when the lawyer says it was paid, and the paywall's refund watcher is removed. The two statuses and 136's watch columns stay for one deploy, then a later migration drops them. Idempotent. |
 
-Next free number: **138**.
+Next free number: **140**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
