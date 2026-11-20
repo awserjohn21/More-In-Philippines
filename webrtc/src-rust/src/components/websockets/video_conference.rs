@@ -14,7 +14,8 @@ use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
-    account_is_active, booking_ends_at, record_admission, room_access, RoomAccess,
+    account_is_active, booking_ends_at, clear_room_admissions, has_live_admission,
+    record_admission, room_access, RoomAccess,
 };
 use crate::components::errors::ApiError;
 use crate::components::services::notifications::{
@@ -370,6 +371,9 @@ impl WebSocketManager {
                     crate::components::api::guest_links::close_room_guest_links(&pool, id).await
                 {
                     error!(error = ?e, room_id = id, "[session] failed to close guest links");
+                }
+                if let Err(e) = clear_room_admissions(&pool, id).await {
+                    error!(error = ?e, room_id = id, "[session] failed to clear admissions");
                 }
             });
         }
@@ -755,6 +759,10 @@ pub struct WebSocketSession {
     /// admits it live. Without it the knock lobby was advisory: any authenticated account that
     /// sent `join` was put on the roster and dialled by every peer.
     admitted: bool,
+    /// Did the lawyer already admit this account in the current meeting? Then its knock (every
+    /// page load knocks) lets it straight back in, so a refresh does not make the lawyer admit
+    /// it twice. A booked client never admitted is `admitted` but not this, and still knocks.
+    readmit: bool,
     /// End of the booking this socket entered on, looked up at upgrade (`booking_ends_at`).
     /// Sets the session clock: the host's starts it, a client's switches a walk-in clock.
     booking_ends_at: Option<DateTime<Utc>>,
@@ -2542,6 +2550,16 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 "[lobby] knock websocket message received"
                             );
                             self.id = Some(knock.peer_id.clone());
+                            if self.readmit {
+                                info!(
+                                    peer_id = knock.peer_id,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    "[lobby] admitted earlier this meeting, let back in without a knock"
+                                );
+                                ctx.text(json!({ "type": "admitted" }).to_string());
+                                return;
+                            }
                             self.manager.do_send(KnockSession {
                                 id: knock.peer_id,
                                 addr: ctx.address().recipient(),
@@ -2945,6 +2963,8 @@ pub async fn ws_index(
     // a legitimate participant back into the lobby mid-call.
     let access = room_access(pool.get_ref(), &claims, room_id_i32).await?;
     let admitted = access.allowed();
+    let readmit = access == RoomAccess::Participant
+        && has_live_admission(pool.get_ref(), room_id_i32, claims.user_id).await?;
     let booking_ends_at = if admitted {
         let client = (access != RoomAccess::Host).then_some(claims.user_id);
         booking_ends_at(pool.get_ref(), room_id_i32, client).await?
@@ -2967,6 +2987,7 @@ pub async fn ws_index(
             hb: Instant::now(),
             user_id: claims.user_id,
             admitted,
+            readmit,
             booking_ends_at,
             joined: false,
         },
