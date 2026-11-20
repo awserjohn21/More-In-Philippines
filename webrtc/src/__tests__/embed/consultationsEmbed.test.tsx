@@ -172,6 +172,19 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.queryByRole('button', { name: /npub1sar…sarah/ })).not.toBeInTheDocument();
   });
 
+  // The long sentence ran past a phone-width card and pushed every pill off screen.
+  it('gives a booking whose payment is confirming a short pill, with the full wording when opened', async () => {
+    const [, upcoming] = makeBookings();
+    serve({ active: [{ ...upcoming, attorney_confirmed: false }] });
+    renderPage();
+
+    const card = await screen.findByRole('button', { name: /npub1mic…helle/ });
+    expect(within(card).getByText('Payment confirming')).toBeInTheDocument();
+    expect(within(card).queryByText('Waiting for your payment to confirm')).not.toBeInTheDocument();
+    await userEvent.click(card);
+    expect(await screen.findByText('Waiting for your payment to confirm')).toBeInTheDocument();
+  });
+
   it('expands a card in place to show its actions and when it can be joined', async () => {
     renderPage();
     const upcoming = await screen.findByRole('button', { name: /npub1mic…helle/ });

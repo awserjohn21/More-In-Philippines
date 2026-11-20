@@ -224,20 +224,19 @@ export default function BookingPage() {
       return;
     }
 
-    // No booking attempt in flight yet (no proof/hash submitted, not yet booked) —
-    // nothing could have been declined server-side, so resume without a round trip.
-    if (!rec.booked && !rec.paymentProofKey && !rec.lightningPaymentHash) {
+    // No booking attempt in flight yet (no payment hash, not yet booked) —
+    // nothing could have been cancelled server-side, so resume without a round trip.
+    if (!rec.booked && !rec.lightningPaymentHash) {
       setResumePayment(rec);
       setStep('payment');
       setPaymentOpen(true);
       return;
     }
 
-    // A booking attempt was made (e.g. manual-verification proof submitted) — the
-    // lawyer may have since declined it, which frees the slot and never revisits this
-    // localStorage record. Confirm against the server before trusting it, otherwise a
-    // declined booking's stale record permanently reopens the "awaiting confirmation"
-    // screen instead of the calendar.
+    // A booking attempt was made — it may since have been cancelled, which frees the slot
+    // and never revisits this localStorage record. Confirm against the server before
+    // trusting it, otherwise a stale record permanently reopens the payment screen instead
+    // of the calendar.
     let cancelled = false;
     (async () => {
       try {

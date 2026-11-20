@@ -1,16 +1,14 @@
 // The lawyer's Clients tab: their open matters ten at a time, beside one client's file -- the
-// client's name, consultation counts, the bookings waiting on the lawyer (with payment proof,
-// Verify and Reject), their reschedule requests (Accept and Decline), their sessions past and
-// upcoming (each with its time range, today's marked "Today"), and a Message button that opens Chat.
+// client's name, consultation counts, their reschedule requests (Accept and Decline), their
+// sessions past and upcoming (each with its time range, today's marked "Today"), and a Message
+// button that opens Chat.
 //
-// This runs when a lawyer opens the Clients tab, changes page or filter (All, To verify, Booked),
-// picks a client, or follows "Open file" from a booking. It goes wrong as: "Open file" landing on
-// the wrong client, "Could not load your clients." (the page request failed),
-// "No matters yet" shown to a lawyer who has clients, a client shown by a short key instead of a
-// name (no profile could be found), "Could not load this client's sessions.", "View payment
-// proof" reporting "That proof is no longer stored.", a request that stays after Verify or Reject,
-// a client's reschedule request missing from their file, or the buttons staying greyed out while
-// the answer is sent.
+// This runs when a lawyer opens the Clients tab, changes page or filter (All, Booked), picks a
+// client, or follows "Open file" from a booking. It goes wrong as: "Open file" landing on the
+// wrong client, "Could not load your clients." (the page request failed), "No matters yet" shown
+// to a lawyer who has clients, a client shown by a short key instead of a name (no profile could
+// be found), "Could not load this client's sessions.", or a client's reschedule request missing
+// from their file.
 
 import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
@@ -24,22 +22,14 @@ import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
-import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
-import HighlightOffOutlinedIcon from "@mui/icons-material/HighlightOffOutlined";
-import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { embedFilterSx, embedMedallionSx, embedRowSx, embedTitleSx } from "../../Routes/embedPatterns";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadataMany } from "../../Utils/NostrUtilsGlobal";
 import { InitialsAvatar } from "../../Utils/LawyerPrimitives";
 import { PhonePager } from "../../SuperAdmin/hostChrome";
-import { showAlert } from "../../Utils/AlertContext";
-import { resolveDocumentUrl } from "../../Utils/documentViewer";
-import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
 import { usePageTitle } from "../../Chat/unreadTitle";
 import {
-  allDatesPassed,
-  datePassed,
   matterSubline,
   shortNpub,
   splitMatterBookings,
@@ -62,23 +52,12 @@ const MONO = '"DM Mono", ui-monospace, monospace';
 
 const FILTERS: { key: MatterFilter; label: string }[] = [
   { key: "all", label: "All" },
-  { key: "verify", label: "To verify" },
   { key: "booked", label: "Booked" },
 ];
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
 const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-
-const srOnly = {
-  position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
-} as const;
-
-// Same look as the client's My Consultations rows, so one booking reads alike on both sides.
-const ACTION_SX = {
-  textTransform: "none", fontWeight: 600, fontSize: "0.85rem", minHeight: 40, px: 1.75,
-  "@media (pointer: coarse)": { minHeight: 44 },
-} as const;
 
 /** The matter a `?matter=` link names, or null for a missing or non-numeric value. */
 function matterFromLink(value: string | null): number | null {
@@ -112,7 +91,6 @@ function clientLabel(m: Matter, names: Map<string, string>) {
 
 /** The newest thing known about a client, as the embed's card pill. */
 function latestStatus(m: Matter): { label: string; color: string } {
-  if (m.awaiting_confirmation > 0) return { label: "Pending verification", color: "warning.main" };
   if (m.next_consultation) return { label: "Scheduled", color: "success.main" };
   if (m.last_consultation) return { label: "Completed", color: "text.secondary" };
   return { label: "No sessions", color: "text.secondary" };
@@ -124,101 +102,6 @@ function ClientAvatar({ name, size }: { name: string | null; size: number }) {
     <Avatar sx={{ width: size, height: size, flexShrink: 0, bgcolor: "primary.main", color: "primary.contrastText" }}>
       <PersonOutlinedIcon sx={{ fontSize: size * 0.5 }} />
     </Avatar>
-  );
-}
-
-/**
- * One booking waiting on the lawyer, with the controls to answer it.
- *
- * Payment proof is shown inline rather than linked: `confirm_booking`'s own comment describes
- * this tier as "a lawyer reviewing payment proof by hand", and until now nothing rendered the
- * screenshot — so the lawyer was confirming blind. `resolveDocumentUrl` fetches the bytes and
- * wraps them in a blob: URL, keeping the presigned URL's credential out of browser history.
- */
-function PendingRequest({
-  booking, busy, showPassedTag, onDecide,
-}: {
-  booking: LawyerBooking;
-  busy: boolean;
-  showPassedTag: boolean;
-  onDecide: (id: number, action: "confirm" | "decline") => void;
-}) {
-  const embedded = useIsEmbedded();
-  const [proofUrl, setProofUrl] = useState<string | null>(null);
-  const [proofError, setProofError] = useState<string | null>(null);
-  const [loadingProof, setLoadingProof] = useState(false);
-
-  // Revoked on unmount — a blob: URL holds its bytes until it is.
-  useEffect(() => () => { if (proofUrl) URL.revokeObjectURL(proofUrl); }, [proofUrl]);
-
-  const showProof = async () => {
-    if (!booking.payment_proof_key) return;
-    setLoadingProof(true);
-    setProofError(null);
-    try {
-      const url = await resolveDocumentUrl(booking.payment_proof_key);
-      setProofUrl(url ?? null);
-      if (!url) setProofError("That proof is no longer stored.");
-    } catch (err) {
-      setProofError(bookingActionError(err));
-    } finally {
-      setLoadingProof(false);
-    }
-  };
-
-  return (
-    <Box sx={{ ...(embedded ? { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) } : { bgcolor: "brand.card", border: 1, borderColor: "divider" }), borderRadius: "12px", px: 2.25, py: 1.75, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2.25 }}>
-      <SessionDate start={new Date(booking.start_time)} now={Date.now()} />
-      <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 600 }}>Consultation</Typography>
-        <TimeLine booking={booking} />
-        {booking.reason && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>{booking.reason}</Typography>
-        )}
-        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.25, mt: 0.75 }}>
-          <Chip size="small" label="To verify" sx={{ bgcolor: "warning.light", color: "warning.main", fontWeight: 600 }} />
-          {showPassedTag && <Chip size="small" color="error" variant="outlined" label="Date passed" />}
-          {booking.payment_proof_key ? (
-            !proofUrl && (
-              <ButtonBase onClick={showProof} disabled={loadingProof} sx={SESSION_PILL_SX}>
-                <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
-                {loadingProof ? "Loading proof…" : "View payment proof"}
-              </ButtonBase>
-            )
-          ) : (
-            <Box component="span" sx={SESSION_PILL_SX}>
-              <DescriptionOutlinedIcon sx={{ fontSize: 13 }} />
-              No payment proof attached
-            </Box>
-          )}
-        </Box>
-        {proofUrl && (
-          <Box component="img" src={proofUrl} alt="Payment proof" sx={{ display: "block", mt: 1, maxWidth: "100%", borderRadius: 1, ...(!embedded && { border: "1px solid", borderColor: "divider" }) }} />
-        )}
-        {proofError && <Alert severity="warning" sx={{ py: 0, mt: 1 }}>{proofError}</Alert>}
-      </Box>
-      <Box sx={{ display: "flex", flex: { xs: "1 1 100%", sm: "0 0 auto" } }}>
-        <Button
-          variant="text"
-          disabled={busy}
-          startIcon={<CheckCircleOutlineIcon />}
-          onClick={() => onDecide(booking.id, "confirm")}
-          sx={{ ...ACTION_SX, flex: { xs: 1, sm: "none" }, borderRadius: "8px 0 0 8px" }}
-        >
-          Verify
-        </Button>
-        <Button
-          variant="text"
-          color="error"
-          disabled={busy}
-          startIcon={<HighlightOffOutlinedIcon />}
-          onClick={() => onDecide(booking.id, "decline")}
-          sx={{ ...ACTION_SX, flex: { xs: 1, sm: "none" }, borderRadius: "0 8px 8px 0", borderLeft: "1px solid", borderColor: "divider" }}
-        >
-          Reject
-        </Button>
-      </Box>
-    </Box>
   );
 }
 
@@ -291,11 +174,9 @@ function Stat({ label, value, color }: { label: string; value: string; color?: s
 }
 
 /**
- * One client's file: who they are, their numbers, the bookings waiting on the lawyer and their
- * sessions, loaded for this matter alone (`?matter_id=`) instead of the lawyer's whole history.
+ * One client's file: who they are, their numbers, their reschedule requests and their sessions,
+ * loaded for this matter alone (`?matter_id=`) instead of the lawyer's whole history.
  */
-// Shows the chosen client's file. Verify and Reject here answer the client's booking; a failed
-// answer shows the server's message and leaves the request in place.
 function ClientFile({
   matter, names, isPhone, onBack, onAnswered,
 }: {
@@ -307,8 +188,6 @@ function ClientFile({
 }) {
   const [bookings, setBookings] = useState<LawyerBooking[] | null>(null);
   const [loadError, setLoadError] = useState(false);
-  /** The slot currently being decided, so only its own buttons disable. */
-  const [busyId, setBusyId] = useState<number | null>(null);
   const [requests, setRequests] = useState<RescheduleRequest[]>([]);
   /** Bumped after a reschedule answer so the file loads again with the new times. */
   const [reload, setReload] = useState(0);
@@ -337,28 +216,9 @@ function ClientFile({
     return () => { live = false; };
   }, [matter.id, reload]);
 
-  const decide = async (slotId: number, action: "confirm" | "decline") => {
-    setBusyId(slotId);
-    try {
-      if (action === "confirm") await confirmBooking(slotId);
-      else await declineBooking(slotId);
-      // A confirmed booking becomes a session; a declined one is cancelled and leaves the file.
-      setBookings((prev) => prev && (action === "confirm"
-        ? prev.map((b) => (b.id === slotId ? { ...b, attorney_confirmed: true } : b))
-        : prev.filter((b) => b.id !== slotId)));
-      showAlert(action === "confirm" ? "Booking confirmed" : "Booking declined", "success");
-      onAnswered();
-    } catch (err) {
-      showAlert(bookingActionError(err), "danger");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const now = Date.now();
   const label = clientLabel(matter, names);
   const split = bookings ? splitMatterBookings(bookings, now) : null;
-  const passedAll = split ? allDatesPassed(split.pending, now) : false;
   const sessions = split
     ? [
       ...split.upcoming.map((b) => ({ b, status: "Upcoming" as const })),
@@ -420,36 +280,6 @@ function ClientFile({
       {loadError && <Alert severity="warning" sx={{ mt: 3 }}>Could not load this client's sessions.</Alert>}
       {!split && !loadError && <Skeleton variant="rectangular" height={120} sx={{ mt: 3, borderRadius: "8px" }} />}
 
-      {split && split.pending.length > 0 && (
-        <Box sx={{ mt: 3.5 }}>
-          <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700 }}>
-            Needs verification · {split.pending.length}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
-            These bookings couldn't be checked automatically. Check the payment proof or pro bono code, then verify or reject.
-          </Typography>
-          {passedAll && (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, px: 1.5, py: 1.25, borderRadius: "8px", bgcolor: "error.light", color: "error.main", fontWeight: 600 }}>
-              <AccessTimeIcon fontSize="small" />
-              <Typography sx={{ fontWeight: 600, fontSize: "0.9rem" }}>
-                {split.pending.length === 1 ? "This date has already passed." : `All ${split.pending.length} dates have already passed.`}
-              </Typography>
-            </Box>
-          )}
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {split.pending.map((b) => (
-              <PendingRequest
-                key={b.id}
-                booking={b}
-                busy={busyId === b.id}
-                showPassedTag={!passedAll && datePassed(b, now)}
-                onDecide={decide}
-              />
-            ))}
-          </Box>
-        </Box>
-      )}
-
       {split && mine.length > 0 && (
         <Box sx={{ mt: 3.5 }}>
           <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, mb: 1.25 }}>
@@ -494,7 +324,7 @@ function ClientFile({
  * The card previously ended in an "Open file" button whose only effect was an alert reading
  * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
  */
-// Shows the lawyer's clients ten at a time with the To verify and Booked filters, and opens a
+// Shows the lawyer's clients ten at a time with the All and Booked filters, and opens a
 // client's file when one is picked (on a phone, on its own screen with "All clients" to go back).
 export default function ClientsPage() {
   usePageTitle("Clients");
@@ -647,9 +477,6 @@ export default function ClientsPage() {
             <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", fontWeight: 500 }}>
               Active matters
             </Typography>
-            {!!data?.awaiting && (
-              <Chip size="small" color="warning" label={`${data.awaiting} awaiting your confirmation`} />
-            )}
             <Box sx={{ flex: 1, height: "1px", bgcolor: "divider", minWidth: 24 }} />
             {data && (
               <Typography variant="caption" color="text.disabled">
@@ -782,12 +609,6 @@ export default function ClientsPage() {
                             {matterSubline(m, fmt)}
                           </Box>
                         </Box>
-                        {m.awaiting_confirmation > 0 && (
-                          <Box component="span" sx={{ flexShrink: 0, minWidth: 24, height: 24, px: 0.75, borderRadius: "12px", bgcolor: "warning.main", color: "warning.contrastText", fontSize: "0.75rem", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                            {m.awaiting_confirmation}
-                            <Box component="span" sx={srOnly}> to verify</Box>
-                          </Box>
-                        )}
                         {isPhone && <ChevronRightIcon fontSize="small" sx={{ color: "text.secondary" }} />}
                       </ButtonBase>
                     );

@@ -1,5 +1,5 @@
 // Loads the client's consultations and works out each one's status and the lawyer's name for My
-// Consultations and the Dashboard. Upcoming and unconfirmed ones update as soon as the lawyer acts;
+// Consultations and the Dashboard. Upcoming and unconfirmed ones update as soon as anything changes;
 // past and cancelled ones load 20 at a time behind "Load more", with the totals for the tiles.
 //
 // This runs when a client opens the Dashboard or My Consultations. It goes wrong as: the message
@@ -93,7 +93,7 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     time: formatTime(start),
     startTime: b.start_time,
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
-    // Awaiting-lawyer-review bookings stay flagged even past their scheduled time —
+    // A booking whose payment is still confirming stays flagged even past its scheduled time —
     // a silently-expired unconfirmed booking should still read as "needs attention,"
     // not roll into "completed" and disappear from view. A cancelled booking is its
     // own terminal state regardless of confirmation or timing.

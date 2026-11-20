@@ -5,9 +5,13 @@ describe("paymentLabel", () => {
     expect(paymentLabel("pro_bono", false)).toBe("Pro bono");
   });
 
-  it("calls anything the client reported themselves self-reported", () => {
-    expect(paymentLabel("lud16_manual_confirm", false)).toBe("Self-reported payment");
-    expect(paymentLabel(null, true)).toBe("Self-reported payment");
+  // The pasted preimage is checked against the invoice by the server, so it is a real payment.
+  it("calls a payment proven by a pasted preimage paid", () => {
+    expect(paymentLabel("lud16_manual_confirm", false)).toBe("Paid with payment proof");
+  });
+
+  it("calls an older booking paid by screenshot a screenshot payment", () => {
+    expect(paymentLabel(null, true)).toBe("Screenshot payment");
   });
 
   it("calls every other payment paid", () => {

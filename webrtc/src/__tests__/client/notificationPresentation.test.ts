@@ -133,8 +133,9 @@ describe('clientNotificationAction', () => {
     }
   });
 
-  it('offers Open messages for a refund owed, and View consultation once sent', () => {
-    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_pending' }))).toBe('Open messages');
+  // Refunds left Messages: a refund owed is followed on My Consultations, like the later steps.
+  it('offers View consultation for a refund owed, and once sent', () => {
+    expect(clientNotificationAction(item(NOW, { notif_type: 'refund_pending' }))).toBe('View consultation');
     expect(clientNotificationAction(item(NOW, { notif_type: 'refund_settled' }))).toBe('View consultation');
   });
 

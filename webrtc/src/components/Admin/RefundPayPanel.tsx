@@ -1,8 +1,8 @@
 // Shows a lawyer a refund they pay by hand: how much is owed, where the client asked for it to go
 // with a Copy button, and "I have paid this refund" to say it was sent. An on-chain refund then
 // waits to be seen on the network and shows its confirmations; a Lightning one closes on the
-// lawyer's word. This runs when the lawyer opens Refund in Messages, or a cancelled booking in the
-// app. They would report the address missing, Copy doing nothing, "This refund can't be marked as
+// lawyer's word. This runs when the lawyer opens a refund notification, which lands on the
+// cancelled booking's page. They would report the address missing, Copy doing nothing, "This refund can't be marked as
 // paid right now", or a refund stuck on "Waiting to see it on the network".
 
 import { useState } from 'react';
@@ -72,8 +72,7 @@ function StepRail({ n, on, last }: { n: number; on: boolean; last: boolean }) {
 }
 
 /**
- * The lawyer's side of a hand-paid refund (`relayed: true`), shared by the Messages dialog and
- * the booking page. A Lightning refund closes on the lawyer's word; an on-chain one is followed on
+ * The lawyer's side of a hand-paid refund (`relayed: true`), shown on the booking page. A Lightning refund closes on the lawyer's word; an on-chain one is followed on
  * the network until it confirms.
  */
 export default function RefundPayPanel({

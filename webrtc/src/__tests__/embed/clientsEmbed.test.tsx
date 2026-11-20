@@ -60,7 +60,8 @@ describe("Clients tab in the embed", () => {
   it("shows a row per client with the latest status and consult count", async () => {
     renderAt("/app/admin/clients");
     const maria = (await screen.findByText("Maria Santos")).closest('[data-testid="client-card"]') as HTMLElement;
-    expect(maria).toHaveTextContent("Pending verification · 3 consults");
+    expect(maria).toHaveTextContent("Completed · 3 consults");
+    expect(maria).not.toHaveTextContent(/verification/);
     const juan = screen.getByText("Juan Dela Cruz").closest('[data-testid="client-card"]') as HTMLElement;
     expect(within(juan).getByText("Scheduled")).toBeInTheDocument();
     const paulo = screen.getByText("Paulo Garcia").closest('[data-testid="client-card"]') as HTMLElement;
@@ -85,11 +86,12 @@ describe("Clients tab in the embed", () => {
   it("offers the existing filters as pills and asks the server when one is picked", async () => {
     renderAt("/app/admin/clients");
     await screen.findByText("Maria Santos");
-    fireEvent.click(screen.getByRole("button", { name: /^To verify/ }));
+    expect(screen.queryByRole("button", { name: /^To verify/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Booked/ }));
     expect(mockedApi.get).toHaveBeenCalledWith("/api/matters", {
-      params: { status: "open", limit: 5, offset: 0, filter: "verify" },
+      params: { status: "open", limit: 5, offset: 0, filter: "booked" },
     });
-    expect(screen.getByRole("button", { name: /^To verify/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Booked/ })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens the client file when a card is tapped", async () => {

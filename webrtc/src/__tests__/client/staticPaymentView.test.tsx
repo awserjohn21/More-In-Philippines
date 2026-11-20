@@ -8,7 +8,7 @@ import { ThemeProvider } from "@mui/material";
 import StaticPaymentView from "../../components/Client/Calendar/StaticPaymentView";
 import { lightTheme } from "../../theme";
 
-import { json, renderModal, STATIC_INVOICE } from "../../test/xbtpayTestKit";
+import { json, renderModal, STATIC_INVOICE, clickContinue } from "../../test/xbtpayTestKit";
 
 const mockPaywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -51,7 +51,7 @@ async function startStaticPayment() {
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+  await clickContinue();
   fireEvent.click(await screen.findByRole("checkbox"));
   fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
   await screen.findByText("Waiting for payment");

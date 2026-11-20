@@ -1,5 +1,5 @@
 // The client's My Consultations page: a one-line summary, a Ready-to-join card, an agenda
-// grouped by what still needs the client's attention (Waiting on your lawyer, Upcoming, Past,
+// grouped by what still needs the client's attention (Not confirmed yet, Upcoming, Past,
 // Cancelled), a getting-started panel with "Find a lawyer" when the account has nothing booked
 // yet, and a payment history.
 //
@@ -49,7 +49,7 @@ function formatAdviceTime(minutes: number): string {
  * views render identically.
  */
 // Shows the client's consultations grouped by status. The up-next card is the one ready to join;
-// the agenda below it groups the rest into Waiting on your lawyer, Upcoming, Past and Cancelled,
+// the agenda below it groups the rest into Not confirmed yet, Upcoming, Past and Cancelled,
 // with past and cancelled paged a screen at a time. The summary line and Past/Cancelled counts
 // use the server's totals, not just what has loaded. The payment history loads separately and can
 // fail without hiding the rest.
@@ -116,7 +116,7 @@ export default function ConsultationsPage() {
   const adviceText = formatAdviceTime(adviceMinutes);
   const summaryText = [
     `${scheduled.length} upcoming`,
-    ...(waitingRows.length > 0 ? [`${waitingRows.length} waiting on your lawyer`] : []),
+    ...(waitingRows.length > 0 ? [`${waitingRows.length} not confirmed yet`] : []),
     `${completedCount} completed`,
     `${adviceText} of advice so far`,
   ].join(' · ');
@@ -249,11 +249,11 @@ export default function ConsultationsPage() {
               <>
                 {upNext && <UpNextCard consultation={upNext} />}
 
-                {/* Waiting on your lawyer: pending verification, plus a scheduled booking with
-                    an open reschedule request. Hidden when there is nothing to wait on. */}
+                {/* Not confirmed yet: a payment still confirming on the network, plus a scheduled
+                    booking with an open reschedule request. Hidden when there is nothing to wait on. */}
                 {waitingRows.length > 0 && (
                   <Box data-testid="agenda-waiting" sx={{ mb: 4 }}>
-                    <AgendaGroupHeading title="Waiting on your lawyer" count={waitingRows.length} />
+                    <AgendaGroupHeading title="Not confirmed yet" count={waitingRows.length} />
                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                       {waitingRows.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
                     </Box>
@@ -418,7 +418,7 @@ function EmptyGettingStarted({ onFindLawyer }: { onFindLawyer: () => void }) {
         <Box sx={{ flex: 1, minWidth: 240 }}>
           <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>Your first consultation starts here</Typography>
           <Typography variant="body2" color="text.secondary">
-            Pick a lawyer and a time that suits you. Once it is booked and your lawyer confirms,
+            Pick a lawyer and a time that suits you. Once it is booked and paid,
             it appears on this page, and the Join now button turns on five minutes before the start.
           </Typography>
         </Box>
@@ -431,7 +431,7 @@ function EmptyGettingStarted({ onFindLawyer }: { onFindLawyer: () => void }) {
         </Button>
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
-        <WhatYouWillSeeCard title="Waiting on your lawyer" text="Bookings not yet confirmed, and time changes you asked for." />
+        <WhatYouWillSeeCard title="Not confirmed yet" text="Bookings whose payment is still confirming, and time changes you asked for." />
         <WhatYouWillSeeCard title="Upcoming" text="Confirmed sessions, with Reschedule and Cancel." />
         <WhatYouWillSeeCard title="Past" text="Completed and cancelled sessions, newest first." />
       </Box>

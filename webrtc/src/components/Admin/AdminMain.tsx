@@ -1,7 +1,6 @@
 // The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room
 // (with a Guest link button to bring one person in without an account),
-// "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
-// "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
+// "Needs your decision" (reschedule requests; a paid booking is final and never waits here),
 // and a Today / Coming up agenda beside it. The session running now, or else the next booked one
 // (later today or on another day), becomes a highlighted "Next session" card with an "Open booking"
 // button; the rest of today sits under "Also today", ended ones greyed. The phone's Schedule tab
@@ -11,7 +10,7 @@
 // This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
 // or cancels while it stays open.
 // It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
-// client booked (the booking list failed to load and the failure was only logged), a request that
+// client asked to reschedule (the list failed to load and the failure was only logged), a request that
 // stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
 // empty" or "A client is in Room N" that does not match who is in the room, a client shown as a
 // short key instead of a name, no room assigned ("No room assigned yet."), or the notice "Your
@@ -21,11 +20,10 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, ButtonBase, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
 } from "@mui/material"
 import CloseIcon from "@mui/icons-material/Close"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
-import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
 import { embedCardSx, embedEmptySx, embedFilterSx, embedMedallionSx, embedPillSx, embedRowSx, embedRowsSx, embedSectionSx, embedSubSx, embedTitleSx } from "../Routes/embedPatterns"
@@ -40,7 +38,6 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
 import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
-import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 import SlotMove from "./SlotMove"
 import NextSessionCard from "./NextSessionCard"
@@ -48,7 +45,7 @@ import NextSessionCard from "./NextSessionCard"
 const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
   clientLabel, groupRequests, roomState, shortNpub, slotWhen,
-  type LawyerBooking, type RequestFilter, type RequestItem, type RescheduleRequest,
+  type RequestItem, type RescheduleRequest,
 } from "./dashboardRequests"
 // Type-only imports (erased at compile time, no runtime dependency added). Both endpoints below
 // are already modelled elsewhere, and this payload is copied in four files as it is — reusing
@@ -116,7 +113,6 @@ const AdminMain = () => {
     const [dataLoading, setDataLoading] = useState(true)
     const [weekEvents, setWeekEvents] = useState<BookingResponse[]>([])
     const [now, setNow] = useState(() => new Date())
-    const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
     const [rescheduleRequests, setRescheduleRequests] = useState<RescheduleRequest[]>([])
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
@@ -130,7 +126,6 @@ const AdminMain = () => {
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
     const [previewOpen, setPreviewOpen] = useState(false)
-    const [filter, setFilter] = useState<RequestFilter>("all")
     const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
     const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
     const { waiting } = useLawyerPresenceHeartbeat(isLawyer === true)
@@ -151,7 +146,7 @@ const AdminMain = () => {
         if (bookingRevision > 0) reloadBookingsRef.current()
     }, [bookingRevision])
 
-    /** Fetches user, user room, data, week events, and pending booking requests; booking data reloads on live changes. */
+    /** Fetches user, user room, data, week events, and reschedule requests; booking data reloads on live changes. */
     useEffect(() => {
         let mounted = true
 
@@ -203,20 +198,6 @@ const AdminMain = () => {
                 .catch(() => {})
         }
 
-        const fetchRequests = async () => {
-            try {
-                const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings', { params: { pending: true } })
-                const pending = Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : []
-                if (mounted) {
-                    setRequests(pending)
-                    setRequestsLoading(false)
-                }
-                resolveClientNames(pending)
-            } catch (err) {
-                console.warn("Could not fetch booking requests", err)
-                if (mounted) setRequestsLoading(false)
-            }
-        }
         const fetchRescheduleRequests = async () => {
             try {
                 const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
@@ -224,10 +205,11 @@ const AdminMain = () => {
                 resolveClientNames(Array.isArray(list) ? list : [])
             } catch (err) {
                 console.warn("Could not fetch reschedule requests", err)
+            } finally {
+                if (mounted) setRequestsLoading(false)
             }
         }
 
-        fetchRequests()
         fetchRescheduleRequests()
 
         const fetchUser = async () => {
@@ -303,7 +285,6 @@ const AdminMain = () => {
         // A booking the client cancels after this tab loaded must leave "Upcoming"; the
         // week events once loaded only on mount and stayed stale forever.
         reloadBookingsRef.current = () => {
-            fetchRequests()
             fetchRescheduleRequests()
             fetchWeekEvents()
         }
@@ -335,10 +316,10 @@ const AdminMain = () => {
         .filter((e) => e !== nextSession)
         .sort((a, b) => Number(isOver(a)) - Number(isOver(b)))
     const laterUpcoming = comingUp.filter((e) => e !== nextSession)
-    const { groups, counts } = groupRequests(requests, rescheduleRequests, now, filter)
+    const { groups, counts } = groupRequests([], rescheduleRequests, now, "all")
     const roomMode = roomState(room, MAX_USERS)
     // The calendar rows carry a client id but no npub, so a name exists only once the same client
-    // also has a pending request; otherwise the row cannot say who it is with.
+    // also has a reschedule request; otherwise the row cannot say who it is with.
     const sessionName = (e: BookingResponse) =>
         e.client_id != null && clientNames[e.client_id] ? clientLabel(clientNames[e.client_id], null) : 'Client consultation'
     const todayRow = (e: BookingResponse, i: number) => {
@@ -520,23 +501,7 @@ const AdminMain = () => {
                     )}
                 </Box>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: { xs: "1 1 100%", md: "0 0 auto" } }}>
-                    {item.kind === "booking" ? (
-                        <>
-                            <BookingActionButtons
-                                bookingId={item.data.id}
-                                showProofHint={false}
-                                stretch={isMobile}
-                                onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                            />
-                            <IconButton
-                                aria-label="View submission"
-                                onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                                sx={{ width: 44, height: 44, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
-                            >
-                                <VisibilityOutlinedIcon fontSize="small" />
-                            </IconButton>
-                        </>
-                    ) : (
+                    {item.kind === "reschedule" && (
                         <RescheduleActionButtons
                             requestId={item.data.id}
                             quiet
@@ -569,7 +534,7 @@ const AdminMain = () => {
                             {isBooking ? "" : "Move to "}{when.day} · {when.time}
                         </Typography>
                     </Box>
-                    {passed ? embedPill("Date passed", "error.main") : isBooking ? embedPill("Pending", "warning.main") : embedPill("Reschedule", "info.main")}
+                    {passed ? embedPill("Date passed", "error.main") : embedPill("Reschedule", "info.main")}
                 </Box>
                 {d.reason && (
                     <Typography sx={{ fontSize: 14, textAlign: "left", overflowWrap: "anywhere" }}>{d.reason}</Typography>
@@ -582,23 +547,8 @@ const AdminMain = () => {
                 data-testid="request-card"
                 sx={[embedCardSx, { display: "grid", gap: 1.5 }]}
             >
-                {item.kind === "booking" ? (
-                    <ButtonBase
-                        onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                        sx={{ display: "grid", gap: 1.25, width: "100%", justifyContent: "stretch", justifyItems: "stretch", textAlign: "left" }}
-                    >
-                        {head}
-                    </ButtonBase>
-                ) : head}
-                {item.kind === "booking" ? (
-                    <BookingActionButtons
-                        bookingId={item.data.id}
-                        showProofHint={false}
-                        stretch
-                        acceptDecline
-                        onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                    />
-                ) : (
+                {head}
+                {item.kind === "reschedule" && (
                     <RescheduleActionButtons
                         requestId={item.data.id}
                         stretch
@@ -639,7 +589,7 @@ const AdminMain = () => {
 
                     {embedTab === "calendar" ? (
                         <Suspense fallback={<Skeleton variant="rounded" height={320} />}>
-                            <EmbedWeekCalendar weekEvents={weekEvents} requests={requests} clientNames={clientNames} />
+                            <EmbedWeekCalendar weekEvents={weekEvents} clientNames={clientNames} />
                         </Suspense>
                     ) : requestsLoading ? (
                         <EmbedCardSkeletons count={2} height={152} />
@@ -679,13 +629,6 @@ const AdminMain = () => {
             </Box>
         )
     }
-
-    const filterButtons: { key: RequestFilter; label: string; count: number }[] = [
-        { key: "all", label: "All", count: counts.all },
-        { key: "bookings", label: "Bookings", count: counts.bookings },
-        { key: "reschedules", label: "Reschedules", count: counts.reschedules },
-        { key: "passed", label: "Date passed", count: counts.passed },
-    ]
 
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
@@ -776,26 +719,6 @@ const AdminMain = () => {
                                 <Typography component="h2" sx={sectionHeading}>Needs your decision</Typography>
                                 <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
                             </Box>
-                            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, mb: 1.75 }}>
-                                {PROOF_HINT}
-                            </Typography>
-
-                            <Box sx={{ display: { xs: "grid", md: "flex" }, gridTemplateColumns: "repeat(2, minmax(0, 1fr))", flexWrap: "wrap", gap: 1 }}>
-                                {filterButtons.map((f) => (
-                                    <Button
-                                        key={f.key}
-                                        aria-pressed={filter === f.key}
-                                        variant={filter === f.key ? "contained" : "outlined"}
-                                        color={filter === f.key ? "primary" : "inherit"}
-                                        onClick={() => setFilter(f.key)}
-                                        sx={{ borderRadius: 999, textTransform: "none", fontWeight: 600, gap: 1, minHeight: { xs: 44, md: 40 }, justifyContent: "center", whiteSpace: "nowrap", ...(filter !== f.key && { borderColor: "divider" }) }}
-                                    >
-                                        {f.label}
-                                        <Box component="span" sx={{ minWidth: 22, px: 0.9, borderRadius: 999, fontSize: 12, bgcolor: "action.selected" }}>{f.count}</Box>
-                                    </Button>
-                                ))}
-                            </Box>
-
                             {requestsLoading ? (
                                 <Skeleton variant="rounded" height={120} sx={{ mt: 1.75, borderRadius: "12px" }} />
                             ) : groups.length === 0 ? (
