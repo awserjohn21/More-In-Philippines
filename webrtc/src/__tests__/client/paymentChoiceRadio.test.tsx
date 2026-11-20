@@ -103,6 +103,7 @@ describe("payment choice step", () => {
     const warning = screen.getByText("This lawyer hasn't set up Bitcoin payments yet.");
     // Outside the greyed-out card, so it isn't faded with it.
     expect((await bitcoin()).closest("label")).not.toContainElement(warning);
+    expect(warning.closest('[role="status"]')).not.toBeNull();
     expect(screen.getByText("Payment Mode in Bitcoin")).toHaveStyle({ textDecoration: "line-through" });
     expect(screen.getByText("Self-hosted, no middleman")).toHaveStyle({ textDecoration: "line-through" });
     fireEvent.click(await bitcoin());

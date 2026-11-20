@@ -158,8 +158,10 @@ export function MethodTabs({ value, onChange }: { value: PayWay; onChange: (v: P
 }
 
 /** A tinted line of guidance: `info` for what to do, `warning` for a deadline. */
-export function Notice({ tone, children }: { tone: "info" | "warning"; children: ReactNode }) {
-  const Icon = tone === "info" ? InfoOutlinedIcon : ScheduleIcon;
+/** The warning tone shows a clock, since its notices are deadlines; `info` swaps in the info icon
+ * for a warning that isn't about time. */
+export function Notice({ tone, info = tone === "info", children }: { tone: "info" | "warning"; info?: boolean; children: ReactNode }) {
+  const Icon = info ? InfoOutlinedIcon : ScheduleIcon;
   return (
     <Box
       role={tone === "info" ? "note" : "status"}

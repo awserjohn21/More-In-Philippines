@@ -34,7 +34,7 @@ import XbtpayPaymentView from "./XbtpayPaymentView";
 import StaticPaymentView, { type OnchainStaticInfo } from "./StaticPaymentView";
 import { PaymentDetectedView, PaymentPaidView } from "./PaymentOutcomeViews";
 import { THICK_BAR } from "./paymentQrStyle";
-import { PinnedFooter } from "./paymentScreenParts";
+import { Notice, PinnedFooter } from "./paymentScreenParts";
 import { useEmbedSheetTitle } from "../../Routes/embedSheetTitle";
 
 
@@ -961,7 +961,7 @@ export default function PaymentModal({
                     title="Payment Mode in Bitcoin" about="Pay in Bitcoin — settled securely on BTC Pay Server."
                     points={["Self-hosted, no middleman", "Secure hosted checkout", "No processing fees"]}
                     outsideNote={noBitcoinRoute && (
-                        <Typography variant="body2" color="warning.main">This lawyer hasn&apos;t set up Bitcoin payments yet.</Typography>
+                        <Notice tone="warning" info>This lawyer hasn&apos;t set up Bitcoin payments yet.</Notice>
                     )}
                 />
                 ) : (

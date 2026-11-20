@@ -6,7 +6,7 @@
 // Continue button is disabled" when nothing is picked yet or payments are off.
 import { Alert, Box, Button, ButtonBase, Typography } from '@mui/material';
 import { PAYMENTS_ENABLED, NO_BOOKING_ROUTE_BODY } from './paymentsGate';
-import { PinnedFooter } from './paymentScreenParts';
+import { Notice, PinnedFooter } from './paymentScreenParts';
 
 export type PhoneMethod = 'code' | 'request' | 'pay';
 
@@ -80,7 +80,7 @@ export default function PhoneMethodChoice({ lawyerBadged, canUseCode, payUnavail
           onClick={() => onMethod('pay')}
         />
         {PAYMENTS_ENABLED && payUnavailable && (
-          <Typography variant="body2" color="warning.main">This lawyer hasn&apos;t set up Bitcoin payments yet.</Typography>
+          <Notice tone="warning" info>This lawyer hasn&apos;t set up Bitcoin payments yet.</Notice>
         )}
       </Box>
       {!PAYMENTS_ENABLED && !lawyerBadged && <Alert severity="info" sx={{ mt: 1.5 }}>{NO_BOOKING_ROUTE_BODY}</Alert>}

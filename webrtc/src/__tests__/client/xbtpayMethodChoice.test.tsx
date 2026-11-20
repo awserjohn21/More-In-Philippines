@@ -202,6 +202,7 @@ describe("Pay in Bitcoin · choose how to pay, on a phone", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: /Pay for this consult/ })).toBeDisabled());
     const warning = screen.getByText("This lawyer hasn't set up Bitcoin payments yet.");
     expect(screen.getByRole("radio", { name: /Pay for this consult/ })).not.toContainElement(warning);
+    expect(warning.closest('[role="status"]')).not.toBeNull();
     expect(screen.getByText("Pay for this consult")).toHaveStyle({ textDecoration: "line-through" });
     expect(screen.getByText("Pay in Bitcoin.")).toHaveStyle({ textDecoration: "line-through" });
   });
