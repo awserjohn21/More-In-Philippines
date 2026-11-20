@@ -3,7 +3,7 @@
 // message another lawyer. This runs when the lawyer opens Chat or picks a conversation or client.
 // When it fails they report "No conversations yet" despite messages, a thread that won't load, a
 // booked client missing from My clients, no booking shown for a client, a missed reschedule
-// request, or the Invoice, Contract and Refund buttons missing for a client.
+// request, or the Invoice and Contract buttons missing for a client.
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
@@ -22,7 +22,6 @@ import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
-import ReplayIcon from "@mui/icons-material/Replay";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata, fetchMetadataMany, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
@@ -53,7 +52,6 @@ import { useConversationAttachments } from "../../Chat/useConversationAttachment
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
 import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
-import RefundModal from "./RefundModal";
 import NewMessageDialog from "../../Client/NewMessageDialog";
 import type { LawyerBooking } from "../Clients/clientRoster";
 import type { RescheduleRequest } from "../dashboardRequests";
@@ -163,7 +161,6 @@ export default function LawyerMessages() {
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
 
   const [replyText, setReplyText] = useState("");
-  const [refundOpen, setRefundOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [startingNpub, setStartingNpub] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -519,7 +516,7 @@ export default function LawyerMessages() {
     setMobileView("thread");
   }, [selectedNpub, hasUnsent]);
 
-  // ── deep-link from a notification (e.g. "refund pending" → this client's thread) ──────
+  // ── deep-link to a client's thread (?peer=), e.g. "Message" from the Clients tab ──────
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -1023,24 +1020,22 @@ export default function LawyerMessages() {
             bgcolor: "background.paper",
           }}
         >
-          {/* Action pills. "Refund" is real — it opens RefundModal against this
-              conversation's client. The other two have no backend yet (no amount entry,
-              no upload), so clicking shows an honest "not wired up" toast rather than
-              inserting a fabricated invoice or contract card. "Attach" isn't here —
-              that's the AttachmentPicker below. A colleague has nothing to invoice or refund. */}
+          {/* Action pills. Neither has a backend yet (no amount entry, no upload), so clicking
+              shows an honest "not wired up" toast rather than inserting a fabricated invoice or
+              contract card. "Attach" isn't here — that's the AttachmentPicker below. A colleague
+              has nothing to invoice. Refunds live on the booking page, opened from the bell. */}
           {!activeConv?.peerIsLawyer && (
             <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
               {[
                 { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
                 { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
-                { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
               ].map((pill) => (
                 <Chip
                   key={pill.label}
                   icon={pill.icon}
                   label={pill.label}
                   size="small"
-                  onClick={() => (pill.label === "Refund" ? setRefundOpen(true) : notWiredUp(pill.label))}
+                  onClick={() => notWiredUp(pill.label)}
                   sx={{
                     bgcolor: "action.hover",
                     border: "1px solid",
@@ -1135,15 +1130,6 @@ export default function LawyerMessages() {
           error={attachmentsError}
           onRefresh={refreshAttachments}
           decryptAttachment={decryptAttachment}
-        />
-      )}
-
-      {activeConv && !activeConv.peerIsLawyer && (
-        <RefundModal
-          open={refundOpen}
-          onClose={() => setRefundOpen(false)}
-          peerNpub={activeConv.peerNpub}
-          clientName={activeConv.displayName}
         />
       )}
 

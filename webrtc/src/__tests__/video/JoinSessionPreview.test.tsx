@@ -91,7 +91,9 @@ describe("JoinSessionPreview", () => {
   it("shows the session details under the title and the time limit under the preview", () => {
     renderPreview();
     expect(screen.getByText("Oct 19 · 2:00 PM · Privileged & confidential")).toBeInTheDocument();
-    expect(screen.getByText(/50-minute limit/)).toBeInTheDocument();
+    expect(screen.getByText(/60-minute limit/)).toBeInTheDocument();
+    expect(screen.getByText(/warning 10 minutes before/)).toBeInTheDocument();
+    expect(screen.getByText(/closes at 80 minutes/)).toBeInTheDocument();
   });
 
   it("lists microphones on the mic button and switches to the one chosen", async () => {

@@ -7,7 +7,7 @@ import { useState, type ReactNode } from "react";
 import { Box, Typography } from "@mui/material";
 import type { XbtpayInvoice } from "./pendingPayment";
 import {
-  PayLayout, AmountBlock, CopyField, OpenInWalletButton, MethodTabs, PaymentSteps, Notice,
+  PayLayout, AmountBlock, CopyField, OpenInWalletButton, MethodTabs, Notice,
   formatDeadline, monoSx, type PayWay,
 } from "./paymentScreenParts";
 
@@ -44,17 +44,6 @@ export default function XbtpayPaymentView({ invoice, compact = false, footerBg }
           footerBg={footerBg}
           qrSvg={invoice.qrSvg ?? ""}
           qrCaption="Scan with a wallet that holds XBT"
-          steps={
-            <PaymentSteps compact={compact} steps={compact ? [
-              { label: "Waiting", note: deadline ? `Pay by\n${deadline}` : "We'll see it here.", state: "current" },
-              { label: "Detected", note: "Booking secured", state: "todo" },
-              { label: "Confirmed", note: "After 1 block", state: "todo" },
-            ] : [
-              { label: "Waiting for payment", note: deadline ? `Pay before ${deadline}.` : "We'll detect it here automatically.", state: "current" },
-              { label: "Detected", note: "Your booking is secured the moment we see it.", state: "todo" },
-              { label: "Confirmed", note: "After 1 block on the network.", state: "todo" },
-            ]} />
-          }
           footer={compact && invoice.bip21 ? <OpenInWalletButton fullWidth href={invoice.bip21} /> : undefined}
           lead={<AmountBlock label="You pay" sats={invoice.amountSats} sub={<FeeLine amountBtc={invoice.amountBtc} />} />}
         >
@@ -89,15 +78,6 @@ function LightningScreen({ invoice, expiry, lightningOnly, compact, footerBg }: 
       footerBg={footerBg}
       qrSvg={invoice.lightningQrSvg ?? ""}
       qrCaption="Scan with a Lightning wallet"
-      steps={
-        <PaymentSteps compact={compact} steps={compact ? [
-          { label: "Waiting", note: "We'll see it here.", state: "current" },
-          { label: "Paid", note: "Settles at once.", state: "todo" },
-        ] : [
-          { label: "Waiting for payment", note: "We'll detect it here automatically.", state: "current" },
-          { label: "Paid", note: "Lightning settles at once, so there's no confirming step.", state: "todo" },
-        ]} />
-      }
       footer={compact ? wallet : undefined}
       lead={
         <>

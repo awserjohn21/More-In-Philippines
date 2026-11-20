@@ -20,18 +20,6 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
 const mockedGet = (api as unknown as { get: jest.Mock }).get;
 const mockedMany = fetchMetadataMany as jest.Mock;
 
-const pendingBooking = {
-  id: 1,
-  client_id: 5,
-  client_npub: 'npub1clienta',
-  start_time: '2030-01-10T02:00:00Z',
-  end_time: '2030-01-10T03:00:00Z',
-  status: 'booked',
-  reason: 'Land dispute',
-  attorney_confirmed: false,
-  created_at: null,
-};
-
 const reschedule = {
   id: 9,
   slot_id: 2,
@@ -54,7 +42,6 @@ describe('AdminMain dashboard fetches', () => {
       return new Map(pubkeys.filter((p) => names[p]).map((p) => [p, { display_name: names[p] }]));
     });
     mockedGet.mockImplementation((url: string) => {
-      if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: [pendingBooking] });
       if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: [reschedule] });
       if (url === '/db_api/lawyer_unavailable_slots') return Promise.resolve({ data: [] });
       if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
@@ -65,12 +52,12 @@ describe('AdminMain dashboard fetches', () => {
     });
   });
 
-  it('asks only for bookings still waiting on the lawyer', async () => {
+  // A paid booking is final, so there is no list of bookings waiting on the lawyer to load.
+  it('does not ask for bookings waiting on the lawyer', async () => {
     render(<MemoryRouter><AdminMain /></MemoryRouter>);
 
-    await waitFor(() =>
-      expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings', { params: { pending: true } })
-    );
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings/reschedule_requests'));
+    expect(mockedGet).not.toHaveBeenCalledWith('/db_api/lawyer_bookings', expect.anything());
   });
 
   it('asks for calendar entries from the start of today, not the whole history', async () => {
@@ -88,16 +75,14 @@ describe('AdminMain dashboard fetches', () => {
   it('resolves client names in batches instead of one relay request per row', async () => {
     render(<MemoryRouter><AdminMain /></MemoryRouter>);
 
-    expect(await screen.findByText('Client Ana')).toBeInTheDocument();
     expect(await screen.findByText('Client Ben')).toBeInTheDocument();
     const asked = mockedMany.mock.calls.flatMap(([pubkeys]) => pubkeys as string[]);
-    expect(asked).toEqual(expect.arrayContaining(['hex-npub1clienta', 'hex-npub1clientb']));
+    expect(asked).toEqual(['hex-npub1clientb']);
   });
 });
 
 describe('AdminMain live booking updates', () => {
   const BOOKING_URLS = [
-    '/db_api/lawyer_bookings',
     '/db_api/lawyer_bookings/reschedule_requests',
     '/db_api/lawyer_unavailable_slots',
   ];
@@ -121,7 +106,7 @@ describe('AdminMain live booking updates', () => {
     jest.useRealTimers();
   });
 
-  it('refetches requests, reschedules and the week when a booking changes', async () => {
+  it('refetches reschedules and the week when a booking changes', async () => {
     render(<MemoryRouter><AdminMain /></MemoryRouter>);
     await waitFor(() => BOOKING_URLS.forEach((u) => expect(bookingCalls(u)).toBe(1)));
 

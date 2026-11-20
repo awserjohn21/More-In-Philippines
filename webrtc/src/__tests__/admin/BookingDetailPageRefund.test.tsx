@@ -1,5 +1,5 @@
-// The booking page shows the refund a lawyer pays by hand for a cancelled booking, and a booking
-// with no refund still opens without an error.
+// The booking page shows the refund a lawyer owes for a cancelled booking, paid by hand or through
+// the old Lightning invoice, and a booking with no refund still opens without an error.
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
@@ -15,6 +15,9 @@ jest.mock("../../components/Utils/apiClient", () => ({
 jest.mock("../../hooks/useAppNavigate", () => ({ useAppNavigate: () => jest.fn(), useIsEmbedded: () => true }));
 jest.mock("../../components/Utils/documentViewer", () => ({
   resolveDocumentUrl: jest.fn(() => Promise.resolve(null)),
+}));
+jest.mock("../../components/Utils/paywallClient", () => ({
+  paywallFetch: jest.fn(() => Promise.resolve({ ok: true, json: async () => ({ bolt11: "lnbc500u1refund", qr_svg: "", verification_method: "preimage" }) })),
 }));
 jest.mock("../../components/Client/Calendar/RescheduleDialog", () => ({
   __esModule: true,
@@ -87,11 +90,13 @@ describe("BookingDetailPage refund", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows nothing for the old Lightning refund", async () => {
-    serve(() => Promise.resolve({ data: { ...refund, relayed: false, original_rail: "lightning" } }));
+  // Refunds are reached from the notification that opens this page, no longer from Messages.
+  it("shows the Lightning refund steps for the old Lightning refund", async () => {
+    serve(() => Promise.resolve({ data: { ...refund, relayed: false, original_rail: "lightning", refund_destination: null } }));
     renderPage();
 
-    expect(await screen.findByRole("region", { name: "The booking" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Refund" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Refund" })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("lnbc500u1refund")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "I have paid this refund" })).not.toBeInTheDocument();
   });
 });

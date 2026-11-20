@@ -39,7 +39,7 @@ import DeviceSettingsDialog from "./DeviceSettingsDialog";
 // The room's hard cap (`session_max_duration` in websockets/video_conference.rs) is kept equal to
 // the booked slot, so the slot length is the number to show. A hardcoded "30" here outlived the
 // cap's move to 50 and told clients their session would end twenty minutes early.
-import { SLOT_MINUTES } from "../Client/Calendar/bookingAvailability";
+import { SESSION_BOOKED_MINUTES, SESSION_LEEWAY_MINUTES, SESSION_WARNING_LEAD_MINUTES } from "../Client/Calendar/bookingAvailability";
 
 interface JoinSessionPreviewProps {
   open: boolean;
@@ -558,7 +558,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         {/* The limit gets its own line: it is the one thing here that changes how the session behaves. */}
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.85)", fontWeight: 500, display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0, textAlign: "center" }}>
           <AccessTimeIcon sx={{ fontSize: 14, flexShrink: 0 }} />
-          {SLOT_MINUTES}-minute limit · ends automatically, with a warning 5 minutes before
+          {SESSION_BOOKED_MINUTES}-minute limit · a warning {SESSION_WARNING_LEAD_MINUTES} minutes before · the room closes at {SESSION_BOOKED_MINUTES + SESSION_LEEWAY_MINUTES} minutes
         </Typography>
       </Box>
 

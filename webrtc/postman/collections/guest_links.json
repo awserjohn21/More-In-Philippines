@@ -334,7 +334,7 @@
       "response": []
     },
     {
-      "name": "200 - the lawyer lists the unused link",
+      "name": "200 - the lawyer lists the new link with no guests yet",
       "event": [
         {
           "listen": "prerequest",
@@ -382,9 +382,9 @@
           "script": {
             "exec": [
               "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
-              "pm.test(\"Lists the new link as unused\", function () {",
+              "pm.test(\"Lists the new link with nobody in the room yet\", function () {",
               "    const l = pm.response.json().links.find(function (x) { return x.id === Number(pm.collectionVariables.get(\"guestLinkId\")); });",
-              "    pm.expect(l.status).to.eql(\"unused\");",
+              "    pm.expect(l.guests_inside).to.eql(0);",
               "});"
             ],
             "type": "text/javascript",

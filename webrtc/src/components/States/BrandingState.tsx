@@ -2,6 +2,22 @@ import { create } from "zustand";
 import api from "../Utils/apiClient";
 import type { IconInkToken, TileBgToken, TileInkChoice } from "../Utils/brandIcon";
 
+/** One mode's colours for an organization's screens, worked out by the server. */
+export interface OrgPalette {
+  surface: string;
+  card: string;
+  border: string;
+  text: string;
+  muted: string;
+  disabled: string;
+  accent: string;
+  on_accent: string;
+  bar: string;
+  on_bar: string;
+  highlight: string;
+  mark_ink: string;
+}
+
 /** Mirrors the backend `HostBrandingResponse`. `null` on a field means "built-in default". */
 export interface HostBranding {
   product_name: string | null;
@@ -27,6 +43,8 @@ export interface HostBranding {
   /** The icon's colour on light and on dark surfaces; `null` or `auto` is white or black by contrast. */
   icon_ink_light: IconInkToken | null;
   icon_ink_dark: IconInkToken | null;
+  /** `null` before the first read, or from a server that does not send them. */
+  palettes: { light: OrgPalette; dark: OrgPalette } | null;
 }
 
 export const EMPTY_BRANDING: HostBranding = {
@@ -48,6 +66,7 @@ export const EMPTY_BRANDING: HostBranding = {
   icon_tile_ink: null,
   icon_ink_light: null,
   icon_ink_dark: null,
+  palettes: null,
 };
 
 /** The name shown wherever branding has not been set. */

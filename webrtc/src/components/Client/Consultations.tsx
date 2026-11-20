@@ -1,7 +1,8 @@
 // The client's My Consultations page: a one-line summary, a Ready-to-join card, an agenda
-// grouped by what still needs the client's attention (Waiting on your lawyer, Upcoming, Past,
+// grouped by what still needs the client's attention (Not confirmed yet, Upcoming, Past,
 // Cancelled), a getting-started panel with "Find a lawyer" when the account has nothing booked
-// yet, and a payment history.
+// yet, and a payment history. On the phone the same bookings sit under three pills: Upcoming,
+// Completed and Cancelled.
 //
 // This runs when a client opens My Consultations. It goes wrong as: a warning "Could not load your
 // consultations. Please refresh to try again.", the getting-started panel showing for a client who
@@ -49,7 +50,7 @@ function formatAdviceTime(minutes: number): string {
  * views render identically.
  */
 // Shows the client's consultations grouped by status. The up-next card is the one ready to join;
-// the agenda below it groups the rest into Waiting on your lawyer, Upcoming, Past and Cancelled,
+// the agenda below it groups the rest into Not confirmed yet, Upcoming, Past and Cancelled,
 // with past and cancelled paged a screen at a time. The summary line and Past/Cancelled counts
 // use the server's totals, not just what has loaded. The payment history loads separately and can
 // fail without hiding the rest.
@@ -62,7 +63,7 @@ export default function ConsultationsPage() {
   const embedded = useIsEmbedded();
   const appNavigate = useAppNavigate();
   // Phone only: one list at a time instead of four stacked sections.
-  const [tab, setTab] = useState<'upcoming' | 'completed'>('upcoming');
+  const [tab, setTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const CardView = embedded ? EmbedConsultationCard : ConsultationCard;
 
   const upNext = useMemo(
@@ -97,26 +98,25 @@ export default function ConsultationsPage() {
   const cancelledCount = totals?.cancelled ?? cancelled.length;
   const [embedPageIndex, setEmbedPageIndex] = useState(0);
   const embedPage = useMemo(() => {
-    const loaded = tab === 'upcoming'
-      ? [...pendingVerification, ...scheduled]
-      // Cancelled rows wait until every completed one is in, so the pages keep the server's order.
-      : hasMore.completed ? past : [...past, ...cancelled];
-    const total = tab === 'upcoming' ? loaded.length : completedCount + cancelledCount;
+    const loaded = tab === 'upcoming' ? [...pendingVerification, ...scheduled]
+      : tab === 'completed' ? past : cancelled;
+    const total = tab === 'upcoming' ? loaded.length : tab === 'completed' ? completedCount : cancelledCount;
     const pages = Math.max(1, Math.ceil(total / EMBED_PAGE_SIZE));
     const page = Math.min(embedPageIndex, pages - 1);
     const end = (page + 1) * EMBED_PAGE_SIZE;
     return { items: loaded.slice(page * EMBED_PAGE_SIZE, end), total, pages, page, short: loaded.length < Math.min(total, end) };
-  }, [tab, pendingVerification, scheduled, past, cancelled, hasMore.completed, completedCount, cancelledCount, embedPageIndex]);
+  }, [tab, pendingVerification, scheduled, past, cancelled, completedCount, cancelledCount, embedPageIndex]);
+  const historyTab = tab === 'upcoming' ? null : tab;
+  const tabHasMore = historyTab !== null && hasMore[historyTab];
+  const tabLoadingMore = historyTab !== null && loadingMore[historyTab];
   useEffect(() => {
-    if (!embedded || tab !== 'completed' || !embedPage.short) return;
-    if (hasMore.completed) { if (!loadingMore.completed) void loadMore('completed'); }
-    else if (hasMore.cancelled && !loadingMore.cancelled) void loadMore('cancelled');
-  }, [embedded, tab, embedPage.short, hasMore.completed, hasMore.cancelled, loadingMore.completed, loadingMore.cancelled, loadMore]);
+    if (embedded && historyTab && embedPage.short && tabHasMore && !tabLoadingMore) void loadMore(historyTab);
+  }, [embedded, historyTab, embedPage.short, tabHasMore, tabLoadingMore, loadMore]);
   const adviceMinutes = totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0);
   const adviceText = formatAdviceTime(adviceMinutes);
   const summaryText = [
     `${scheduled.length} upcoming`,
-    ...(waitingRows.length > 0 ? [`${waitingRows.length} waiting on your lawyer`] : []),
+    ...(waitingRows.length > 0 ? [`${waitingRows.length} not confirmed yet`] : []),
     `${completedCount} completed`,
     `${adviceText} of advice so far`,
   ].join(' · ');
@@ -225,6 +225,7 @@ export default function ConsultationsPage() {
               >
                 <ToggleButton value="upcoming">Upcoming</ToggleButton>
                 <ToggleButton value="completed">Completed</ToggleButton>
+                <ToggleButton value="cancelled">Cancelled</ToggleButton>
               </ToggleButtonGroup>
             )}
 
@@ -238,7 +239,7 @@ export default function ConsultationsPage() {
             {embedded && (
               <Box sx={{ display: 'grid', gap: 1.75, mb: 4 }}>
                 {embedPage.total === 0
-                  ? <EmptyNote text={tab === 'upcoming' ? 'No upcoming consultations.' : 'No completed consultations.'} />
+                  ? <EmptyNote text={`No ${tab} consultations.`} />
                   : embedPage.items.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
                 <PhonePager page={embedPage.page} pageCount={embedPage.pages} onChange={setEmbedPageIndex} />
               </Box>
@@ -249,11 +250,11 @@ export default function ConsultationsPage() {
               <>
                 {upNext && <UpNextCard consultation={upNext} />}
 
-                {/* Waiting on your lawyer: pending verification, plus a scheduled booking with
-                    an open reschedule request. Hidden when there is nothing to wait on. */}
+                {/* Not confirmed yet: a payment still confirming on the network, plus a scheduled
+                    booking with an open reschedule request. Hidden when there is nothing to wait on. */}
                 {waitingRows.length > 0 && (
                   <Box data-testid="agenda-waiting" sx={{ mb: 4 }}>
-                    <AgendaGroupHeading title="Waiting on your lawyer" count={waitingRows.length} />
+                    <AgendaGroupHeading title="Not confirmed yet" count={waitingRows.length} />
                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                       {waitingRows.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
                     </Box>
@@ -418,7 +419,7 @@ function EmptyGettingStarted({ onFindLawyer }: { onFindLawyer: () => void }) {
         <Box sx={{ flex: 1, minWidth: 240 }}>
           <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>Your first consultation starts here</Typography>
           <Typography variant="body2" color="text.secondary">
-            Pick a lawyer and a time that suits you. Once it is booked and your lawyer confirms,
+            Pick a lawyer and a time that suits you. Once it is booked and paid,
             it appears on this page, and the Join now button turns on five minutes before the start.
           </Typography>
         </Box>
@@ -431,7 +432,7 @@ function EmptyGettingStarted({ onFindLawyer }: { onFindLawyer: () => void }) {
         </Button>
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
-        <WhatYouWillSeeCard title="Waiting on your lawyer" text="Bookings not yet confirmed, and time changes you asked for." />
+        <WhatYouWillSeeCard title="Not confirmed yet" text="Bookings whose payment is still confirming, and time changes you asked for." />
         <WhatYouWillSeeCard title="Upcoming" text="Confirmed sessions, with Reschedule and Cancel." />
         <WhatYouWillSeeCard title="Past" text="Completed and cancelled sessions, newest first." />
       </Box>

@@ -100,7 +100,6 @@ jest.mock("../../components/Chat/ConversationDetailsPanel", () => ({ __esModule:
 jest.mock("../../components/Chat/ChatSignerNotice", () => ({ __esModule: true, ChatSignerNotice: () => null }));
 jest.mock("../../components/Chat/ChatElsewhereNotice", () => ({ __esModule: true, ChatElsewhereNotice: () => null }));
 jest.mock("../../components/Chat/ChatDiagPanel", () => ({ __esModule: true, default: () => null }));
-jest.mock("../../components/Admin/Messages/RefundModal", () => ({ __esModule: true, default: () => null }));
 
 const rescheduleRow = (slotId: number, npub: string) => ({
 	id: 700 + slotId,

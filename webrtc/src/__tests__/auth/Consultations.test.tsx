@@ -166,13 +166,13 @@ describe('Consultations (Bookings) page', () => {
   it('shows a summary line with real counts, classified by real start/end times', async () => {
     renderPage();
 
-    // 1 ready (in progress) + 1 upcoming -> 2 "upcoming"; neither is waiting on the lawyer;
+    // 1 ready (in progress) + 1 upcoming -> 2 "upcoming"; neither is unconfirmed;
     // 1 completed (45 min) from the server totals.
     const summary = await screen.findByTestId('summary-line');
     expect(summary).toHaveTextContent('2 upcoming');
     expect(summary).toHaveTextContent('1 completed');
     expect(summary).toHaveTextContent('45m of advice so far');
-    expect(summary).not.toHaveTextContent('waiting on your lawyer');
+    expect(summary).not.toHaveTextContent('not confirmed yet');
   });
 
   it('shows the UpNext card for the in-progress consultation, with a placeholder name before enrichment resolves', async () => {
@@ -222,7 +222,7 @@ describe('Consultations (Bookings) page', () => {
     expect(screen.queryByTestId('agenda-waiting')).not.toBeInTheDocument();
   });
 
-  it('shows the Waiting group when a booking is pending verification', async () => {
+  it('shows the Not confirmed yet group when a booking\'s payment is still confirming', async () => {
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
     serve({ active: [{
@@ -232,7 +232,11 @@ describe('Consultations (Bookings) page', () => {
     }] });
     renderPage();
 
-    expect(await screen.findByTestId('agenda-waiting')).toBeInTheDocument();
+    const waiting = await screen.findByTestId('agenda-waiting');
+    expect(within(waiting).getByText('Not confirmed yet')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting on your lawyer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('summary-line')).toHaveTextContent('1 not confirmed yet');
+    expect(screen.getByTestId('summary-line')).not.toHaveTextContent(/on your lawyer/);
   });
 
   it('puts a scheduled booking with a pending reschedule request in Waiting, not Upcoming', async () => {
@@ -255,7 +259,7 @@ describe('Consultations (Bookings) page', () => {
   });
 
   it('keeps a past unconfirmed booking flagged rather than rolling it into Completed', async () => {
-    // The lawyer never confirmed and the slot has come and gone. Classifying by the clock
+    // The payment never confirmed and the slot has come and gone. Classifying by the clock
     // alone would call that "completed" and retire it from view, so the client would never
     // learn it was not honoured; it stays pending_verification instead.
     // The server's active list carries it (unconfirmed counts as active whatever the time), and

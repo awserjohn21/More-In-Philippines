@@ -1,6 +1,6 @@
 # Shared DB catch-up (local → shared LAN DB)
 
-**Goal:** bring the shared team dev DB (`auto_admin@192.168.1.74:5432/auto_db`) up to the schema
+**Goal:** bring the shared team dev DB (`auto_admin@192.168.1.90:5432/auto_db`) up to the schema
 that development has been running against locally, so every dev on `./scripts/switch-env.sh lan`
 gets a working schema.
 
@@ -56,7 +56,7 @@ is mandatory, not optional.
 ```bash
 # Shared connection — take from webrtc/.env's "# LAN" line (never commit the password).
 # Example shape (fill in the real password):
-SHARED='postgresql://auto_admin:<PW>@192.168.1.74:5432/auto_db'
+SHARED='postgresql://auto_admin:<PW>@192.168.1.90:5432/auto_db'
 
 # 1. BACKUP shared first (schema + data). Keep this file until the team confirms shared is healthy.
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M).dump
@@ -879,3 +879,30 @@ objects they create or remove, not by any tracking table:
 
 Not applied: `114_lawyer_profile_geohash_years.sql` (PR #380 is still open, so its number can change before it
 merges) and `112_refresh_tokens_per_session.sql` (on `john-dev`, unmerged).
+
+## Applied to shared 2026-11-19: 110, 125, 127–137 (112 still held)
+
+The shared DB now answers at `192.168.1.90` (it was `192.168.1.74`). Against it, sign-in failed with `42P01`
+(`lost_key_reports` missing, 110) and host branding failed with `42703` (`host_branding.logo_kind` missing, 128).
+Every migration from 110 to 137 was then checked against shared by the objects it creates or removes:
+
+| Migration | Check on shared | Before |
+|---|---|---|
+| 110 | `lost_key_reports` exists | missing |
+| 111, 113–124, 126 | `lar.revoked_note`, `users.country`, `lawyer_profiles.practicing_since`, `pro_bono_codes.counts_toward_limit`, the 116/117/118 indexes, `app_download_links`, `federation_orgs`, `host_branding.privacy_contact_email`, `lar.previously_approved`, no `unique_user_month`, `rooms.host_last_seen_at`, `room_guest_links` | present |
+| 112 | `refresh_tokens_token_hash_key` exists | missing, **held** (see the 112 section above) |
+| 125 | `btcpay_onchain_payments.watch_status` | missing |
+| 127 | the `watch_status` CHECK allows `cancelled` | missing |
+| 128 / 129 / 130 | `host_branding.logo_kind` / `.icon_ink_dark` / `.icon_tile_bg` | missing |
+| 131 | `lawyer_approval_requests.rejection_parts` | missing |
+| 132 | `chat_gates` exists | missing |
+| 133 | function `notify_app_event` exists | missing |
+| 134 | `btcpay_onchain_payments.paid_via` | missing |
+| 135 | `host_org_directory_state` is gone (the 107/070 leftover above; it held 1 unused row) | missing |
+| 136 | `refund_requests.refund_txid` | missing |
+| 137 | `screening_submissions.form_downloaded_at` | missing |
+
+Backup first: `~/db_backups/shared_auto_db_20261119_1518_pre110-137.dump` (operator's machine, `pg_dump -Fc`). Then each
+missing file, in number order, with
+`psql "$SHARED" -v ON_ERROR_STOP=1 --single-transaction -f db/migrations/<file>.sql`. All 13 succeeded, and the checks
+above all read present afterwards. 112 was left out on purpose.

@@ -29,10 +29,6 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
   convertToHex: jest.fn((npub: string) => npub),
   fetchMetadataMany: jest.fn(),
 }));
-jest.mock("../../components/Admin/Calendar/BookingActionButtons", () => ({
-  __esModule: true,
-  default: () => <div data-testid="booking-actions" />,
-}));
 jest.mock("../../components/Client/Calendar/RescheduleDialog", () => ({
   __esModule: true,
   default: ({ open }: { open: boolean }) => (open ? <div>Reschedule picker</div> : null),
@@ -188,7 +184,8 @@ describe("booking page opened from a reschedule notification", () => {
     expect(screen.getByText(/Was .*Nov 20/)).toBeInTheDocument();
   });
 
-  it('shows an unconfirmed booking as a "Booking request" with its payment review open', async () => {
+  // A paid booking is final: an unconfirmed one is only waiting on the network, not on the lawyer.
+  it("asks no decision about an unconfirmed booking and keeps its payment closed", async () => {
     requests = [];
     booking = makeBooking({
       attorney_confirmed: false,
@@ -197,10 +194,10 @@ describe("booking page opened from a reschedule notification", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Booking request")).toBeInTheDocument();
-    expect(screen.getByTestId("booking-actions")).toBeInTheDocument();
-    expect(screen.getByText(/Self-reported payment — verify before confirming/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hide proof/ })).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Waiting for payment to confirm")).toBeInTheDocument();
+    expect(screen.queryByText("Booking request")).not.toBeInTheDocument();
+    expect(screen.queryByText("Needs your decision")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /View proof/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("names the client from their profile and opens their file", async () => {
@@ -241,7 +238,7 @@ describe("booking page opened from a reschedule notification", () => {
     fireEvent.click(toggle);
 
     expect(await screen.findByRole("button", { name: /Hide proof/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/review the screenshot before confirming/)).toBeInTheDocument();
+    expect(screen.getByText(/Screenshot the client sent/)).toBeInTheDocument();
   });
 
   it("still shows the booking when the request list fails to load", async () => {

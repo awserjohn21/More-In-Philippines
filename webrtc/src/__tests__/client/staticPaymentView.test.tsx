@@ -2,13 +2,13 @@
  * The own-wallet payment screen: the lawyer's static address in the same layout as XBTPay,
  * with no Lightning | On-chain tabs and the amount a few sats under the fee.
  */
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import StaticPaymentView from "../../components/Client/Calendar/StaticPaymentView";
 import { lightTheme } from "../../theme";
 
-import { json, renderModal, STATIC_INVOICE } from "../../test/xbtpayTestKit";
+import { json, renderModal, STATIC_INVOICE, clickContinue } from "../../test/xbtpayTestKit";
 
 const mockPaywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -51,10 +51,10 @@ async function startStaticPayment() {
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+  await clickContinue();
   fireEvent.click(await screen.findByRole("checkbox"));
   fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
-  await screen.findByText("Waiting for payment");
+  await screen.findByText("Send exactly");
 }
 
 describe("Own-wallet payment screen", () => {
@@ -80,10 +80,10 @@ describe("Own-wallet payment screen", () => {
     expect(screen.getByText(/a payment split in two, can't be matched/)).toBeInTheDocument();
   });
 
-  it("tracks three steps without promising a block count", async () => {
+  // A paid booking is final the moment the payment is seen, so the step row said nothing new.
+  it("shows no progress steps and promises no block count", async () => {
     await startStaticPayment();
-    expect(within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.getByText("Once the network confirms it.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
     expect(screen.queryByText(/1 block/)).not.toBeInTheDocument();
   });
 
@@ -94,7 +94,7 @@ describe("Own-wallet payment screen", () => {
 });
 
 describe("Own-wallet payment screen on a phone", () => {
-  it("tracks the payment as Waiting, Detected, Confirmed with short notes", () => {
+  it("says when the payment is due, with no progress steps", () => {
     render(
       <ThemeProvider theme={lightTheme}>
         <StaticPaymentView
@@ -107,11 +107,7 @@ describe("Own-wallet payment screen on a phone", () => {
         />
       </ThemeProvider>,
     );
-    const items = within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual([
-      expect.stringMatching(/^WaitingPay by\n.+\d/),
-      "DetectedBooking secured",
-      "ConfirmedOnce confirmed",
-    ]);
+    expect(screen.getByText(/Pay before/)).toHaveTextContent(/Pay before .+\d/);
+    expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
   });
 });

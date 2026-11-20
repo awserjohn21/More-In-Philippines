@@ -90,7 +90,6 @@ jest.mock("../../components/Chat/AttachmentBubble", () => ({ __esModule: true, A
 jest.mock("../../components/Chat/AttachmentArchivePanel", () => ({ __esModule: true, AttachmentArchivePanel: () => null }));
 jest.mock("../../components/Chat/ChatElsewhereNotice", () => ({ __esModule: true, ChatElsewhereNotice: () => null }));
 jest.mock("../../components/Chat/ChatDiagPanel", () => ({ __esModule: true, default: () => null }));
-jest.mock("../../components/Admin/Messages/RefundModal", () => ({ __esModule: true, default: () => null }));
 
 const NOTICE = /Encrypted chat isn't available with this sign-in/;
 

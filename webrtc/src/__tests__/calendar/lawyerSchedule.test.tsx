@@ -143,16 +143,15 @@ describe("Schedule tab: week planner", () => {
     expect(block).toHaveTextContent("Maria Santos");
   });
 
-  it("shows a booking waiting on you as To verify, and Verify confirms it", async () => {
+  // A paid booking is final: one not yet confirmed is waiting on the network, not on the lawyer.
+  it("shows an unconfirmed booking as Booked, with Details and no Verify", async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: /Ramon Bautista, To verify/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Ramon Bautista, Booked/ }));
 
     const panel = selectedPanel();
-    expect(within(panel).getByText("To verify")).toBeInTheDocument();
-    expect(within(panel).getByRole("button", { name: "Reject" })).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("button", { name: "Verify" }));
-
-    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/db_api/confirm_booking/2", undefined));
+    expect(within(panel).getByRole("button", { name: "Details" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Verify" })).toBeNull();
+    expect(within(panel).queryByText("To verify")).toBeNull();
   });
 
   it("offers Edit and Delete only on your own blocks", async () => {
@@ -167,11 +166,11 @@ describe("Schedule tab: week planner", () => {
     expect(await screen.findByText("Cancel Unavailable Slot")).toBeInTheDocument();
   });
 
-  it("counts the week's bookings and requests in the tiles", async () => {
+  it("counts the week's bookings and blocked hours in the tiles", async () => {
     renderPage();
-    await screen.findByRole("button", { name: /Ramon Bautista, To verify/ });
-    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/Booked\s*1/);
-    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/To verify\s*1/);
+    await screen.findByRole("button", { name: /Ramon Bautista, Booked/ });
+    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/Booked\s*2/);
+    expect(screen.getByRole("group", { name: "This week" })).not.toHaveTextContent(/To verify/);
     expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/Blocked\s*1/);
   });
 
@@ -194,9 +193,10 @@ describe("Schedule tab: week planner", () => {
   it("inside the app, says the week's counts in one line instead of tiles", async () => {
     setPhone(true);
     renderInApp();
-    await screen.findByRole("button", { name: /Ramon Bautista, To verify/ });
+    await screen.findByRole("button", { name: /Ramon Bautista, Booked/ });
     expect(screen.queryByRole("group", { name: "This week" })).toBeNull();
-    expect(screen.getByTestId("count-line")).toHaveTextContent(/1 booked · 1 to verify · .+ blocked/);
+    expect(screen.getByTestId("count-line")).toHaveTextContent(/2 booked · .+ blocked/);
+    expect(screen.getByTestId("count-line")).not.toHaveTextContent(/to verify/);
   });
 
   it("opens on one day on a phone, and the date cards change the day", async () => {

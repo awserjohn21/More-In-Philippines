@@ -14,7 +14,8 @@ use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
-    account_is_active, booking_ends_at, record_admission, room_access, RoomAccess,
+    account_is_active, booking_ends_at, clear_room_admissions, has_live_admission,
+    record_admission, room_access, RoomAccess,
 };
 use crate::components::errors::ApiError;
 use crate::components::services::notifications::{
@@ -120,13 +121,17 @@ pub struct WebSocketManager {
 /// a suspended VM resuming) can't shorten or extend a live session.
 struct SessionClock {
     started: Instant,
-    /// How long this session may run: to the booking's end for a booked session, the walk-in
-    /// cap otherwise. Sent as `totalSeconds`, which clients count down against.
-    total: Duration,
-    /// Whether `total` came from a booking. A walk-in clock switches to the first booked
+    /// When the booked time is over, measured from `started`: 60 minutes from the booking's start
+    /// for a booked session, from the session's start for a walk-in. Nothing ends here; the
+    /// warning counts down to it and the banner switches to the room-closing countdown after it.
+    booked: Duration,
+    /// When the room is force-ended: always `booked` plus the 20-minute leeway. Sent as
+    /// `totalSeconds`, which older clients count down against.
+    cap: Duration,
+    /// Whether the marks came from a booking. A walk-in clock switches to the first booked
     /// joiner's booking; a booked one never changes, so the next client cannot stretch it.
-    booked: bool,
-    /// Whether the "5 minutes remaining" warning has already gone out. Without this the sweep
+    from_booking: bool,
+    /// Whether the "10 minutes left" warning has already gone out. Without this the sweep
     /// would re-send it on every tick for the whole final stretch.
     warned: bool,
 }
@@ -176,23 +181,49 @@ fn host_absence_grace() -> Duration {
 /// session time, because a pausable cap is an extension mechanism by another name. Only an
 /// explicit "End Session" stops it early.
 ///
-/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than the
-/// full length. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is
+/// `SESSION_BOOKED_DURATION_SECS` exists to make the flow testable in a couple of minutes rather
+/// than the full hour. Deliberately **not** wired into `docker-compose.deploy.yaml` — the limit is
 /// policy, and a deployed override would be a hole in it.
 ///
-/// **50 minutes, to match the bookable slot.** Booking hands out 50-minute slots on the hour
-/// (`bookingAvailability.ts`'s `SLOT_MINUTES`, 08:00–08:50, 09:00–09:50, …), and a cap below
-/// the slot silently terminates a consultation the client paid for and was scheduled for —
-/// previously at 30 minutes, twenty minutes early. That ending is not cosmetic: it erases the
-/// session's documents (`erase_ended_session`). Keep the two numbers equal.
-fn session_max_duration() -> Duration {
+/// **60 minutes booked, room closed at 80.** Booking hands out 50-minute slots on the hour
+/// (`bookingAvailability.ts`'s `SLOT_MINUTES`); the stated limit is the hour, and the room keeps
+/// running 20 minutes past it so a consultation running over is not cut off mid-sentence. Ending
+/// is not cosmetic: it erases the session's documents (`erase_ended_session`).
+fn session_booked_duration() -> Duration {
     Duration::from_secs(
-        std::env::var("SESSION_MAX_DURATION_SECS")
+        std::env::var("SESSION_BOOKED_DURATION_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|v| *v > 0)
-            .unwrap_or(50 * 60),
+            .unwrap_or(60 * 60),
     )
+}
+
+/// How long the room keeps running past the booked time. A constant, not an env var: the owner's
+/// rule is "20 minutes, never more", and anything configurable here is an extension mechanism.
+const SESSION_LEEWAY: Duration = Duration::from_secs(20 * 60);
+
+/// Where the booked mark sits past a booking's `end_time`: a 50-minute slot plus these 10 minutes
+/// is the hour counted from the booking's start. Keep `SLOT_MINUTES + this == booked time`.
+const BOOKED_PAST_SLOT_END: Duration = Duration::from_secs(10 * 60);
+
+/// The booked mark and force-end for a new clock, from the time left until the booking's end
+/// (`None` for a walk-in), plus whether they came from a booking.
+fn clock_marks(left_to_booking_end: Option<Duration>) -> (Duration, Duration, bool) {
+    let booked = left_to_booking_end
+        .map(|left| left + BOOKED_PAST_SLOT_END)
+        .unwrap_or_else(session_booked_duration);
+    (
+        booked,
+        booked + SESSION_LEEWAY,
+        left_to_booking_end.is_some(),
+    )
+}
+
+/// The marks a walk-in clock takes when a booked client joins `elapsed` into it.
+fn marks_after(elapsed: Duration, left_to_booking_end: Duration) -> (Duration, Duration) {
+    let booked = elapsed + left_to_booking_end + BOOKED_PAST_SLOT_END;
+    (booked, booked + SESSION_LEEWAY)
 }
 
 /// Time from now to a booking's end, or `None` without one or once it has passed (a socket held
@@ -204,17 +235,17 @@ fn time_until(deadline: Option<DateTime<Utc>>) -> Option<Duration> {
         .filter(|d| !d.is_zero())
 }
 
-/// How long before the cap participants are warned. Clamped below the cap itself: a lead equal to
-/// or longer than the session would make the warning threshold zero or negative, firing it at t=0
+/// How long before the booked mark participants are warned. Clamped below the booked time: a lead
+/// equal to or longer than it would make the warning threshold zero or negative, firing it at t=0
 /// for every session.
 fn session_warning_lead() -> Duration {
-    let max = session_max_duration();
+    let max = session_booked_duration();
     let lead = Duration::from_secs(
         std::env::var("SESSION_WARNING_LEAD_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|v| *v > 0)
-            .unwrap_or(300),
+            .unwrap_or(600),
     );
     if lead >= max {
         // Half the session is a sane fallback: still a real warning, still strictly inside.
@@ -229,7 +260,7 @@ fn session_warning_lead() -> Duration {
 enum ClockAction {
     /// Nothing to do — either too early, or the warning has already gone out.
     Idle,
-    /// Send the "N minutes remaining" warning, once.
+    /// Send the "booked time ends soon" warning, once.
     Warn,
     /// The cap is reached; end the session.
     End,
@@ -241,17 +272,12 @@ enum ClockAction {
 /// `End` is checked before `Warn` so that a tick delayed past the cap (a busy server, a suspended
 /// process) still ends the session rather than emitting a pointless warning and waiting another
 /// interval.
-fn session_clock_action(
-    clock: &SessionClock,
-    now: Instant,
-    max: Duration,
-    lead: Duration,
-) -> ClockAction {
+fn session_clock_action(clock: &SessionClock, now: Instant, lead: Duration) -> ClockAction {
     let elapsed = now.saturating_duration_since(clock.started);
-    if elapsed >= max {
+    if elapsed >= clock.cap {
         return ClockAction::End;
     }
-    if !clock.warned && elapsed >= max.saturating_sub(lead) {
+    if !clock.warned && elapsed >= clock.booked.saturating_sub(lead) {
         return ClockAction::Warn;
     }
     ClockAction::Idle
@@ -345,6 +371,9 @@ impl WebSocketManager {
                     crate::components::api::guest_links::close_room_guest_links(&pool, id).await
                 {
                     error!(error = ?e, room_id = id, "[session] failed to close guest links");
+                }
+                if let Err(e) = clear_room_admissions(&pool, id).await {
+                    error!(error = ?e, room_id = id, "[session] failed to clear admissions");
                 }
             });
         }
@@ -574,7 +603,7 @@ impl WebSocketManager {
         let lead = session_warning_lead();
         let now = Instant::now();
 
-        let mut to_warn: Vec<(String, u64, u64)> = Vec::new();
+        let mut to_warn: Vec<(String, u64, u64, u64)> = Vec::new();
         let mut to_end: Vec<String> = Vec::new();
 
         {
@@ -583,28 +612,30 @@ impl WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             for (room_id, clock) in clocks.iter_mut() {
-                match session_clock_action(clock, now, clock.total, lead) {
+                match session_clock_action(clock, now, lead) {
                     ClockAction::End => to_end.push(room_id.clone()),
                     ClockAction::Warn => {
                         clock.warned = true;
-                        let remaining = clock
-                            .total
-                            .saturating_sub(now.saturating_duration_since(clock.started))
-                            .as_secs();
-                        to_warn.push((room_id.clone(), remaining, clock.total.as_secs()));
+                        let elapsed = now.saturating_duration_since(clock.started);
+                        to_warn.push((
+                            room_id.clone(),
+                            clock.cap.saturating_sub(elapsed).as_secs(),
+                            clock.cap.as_secs(),
+                            clock.booked.saturating_sub(elapsed).as_secs(),
+                        ));
                     }
                     ClockAction::Idle => {}
                 }
             }
         }
 
-        for (room_id, remaining, total) in to_warn {
+        for (room_id, remaining, total, booked_remaining) in to_warn {
             info!(
                 room_id,
                 remaining_secs = remaining,
                 "[session] approaching time limit — warning participants"
             );
-            self.broadcast_time_warning(&room_id, remaining, total);
+            self.broadcast_time_warning(&room_id, remaining, total, booked_remaining);
         }
 
         for room_id in to_end {
@@ -613,9 +644,17 @@ impl WebSocketManager {
         }
     }
 
-    /// Tells everyone in a room how long they have left. Carries the number rather than a rendered
+    /// Tells everyone in a room how long they have left. Carries numbers rather than a rendered
     /// string so the client can phrase it (or count down) without a wire change.
-    fn broadcast_time_warning(&self, room_id: &str, remaining_secs: u64, total_secs: u64) {
+    /// `remainingSeconds` stays "until the room closes", so a client from before the booked mark
+    /// existed still counts down to the real end.
+    fn broadcast_time_warning(
+        &self,
+        room_id: &str,
+        remaining_secs: u64,
+        total_secs: u64,
+        booked_remaining_secs: u64,
+    ) {
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let Some(room) = rooms.get(room_id) else {
@@ -625,6 +664,7 @@ impl WebSocketManager {
             "type": "session-time-warning",
             "remainingSeconds": remaining_secs,
             "totalSeconds": total_secs,
+            "bookedRemainingSeconds": booked_remaining_secs,
         })
         .to_string();
         for peer_id in room.keys() {
@@ -719,6 +759,10 @@ pub struct WebSocketSession {
     /// admits it live. Without it the knock lobby was advisory: any authenticated account that
     /// sent `join` was put on the roster and dialled by every peer.
     admitted: bool,
+    /// Did the lawyer already admit this account in the current meeting? Then its knock (every
+    /// page load knocks) lets it straight back in, so a refresh does not make the lawyer admit
+    /// it twice. A booked client never admitted is `admitted` but not this, and still knocks.
+    readmit: bool,
     /// End of the booking this socket entered on, looked up at upgrade (`booking_ends_at`).
     /// Sets the session clock: the host's starts it, a client's switches a walk-in clock.
     booking_ends_at: Option<DateTime<Utc>>,
@@ -1227,22 +1271,23 @@ impl Handler<RegisterSession> for WebSocketManager {
             // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
             // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
             // here, and none of them may hand the session a fresh cap.
-            let (clock_is_new, clock_total) = {
+            let (clock_is_new, clock_cap, clock_booked) = {
                 let mut clocks = self
                     .session_clocks
                     .lock()
                     .unwrap_or_else(|p| p.into_inner());
                 let is_new = !clocks.contains_key(&msg.room_id);
                 let clock = clocks.entry(msg.room_id.clone()).or_insert_with(|| {
-                    let booked = time_until(msg.booking_ends_at);
+                    let (booked, cap, from_booking) = clock_marks(time_until(msg.booking_ends_at));
                     SessionClock {
                         started: Instant::now(),
-                        total: booked.unwrap_or_else(session_max_duration),
-                        booked: booked.is_some(),
+                        booked,
+                        cap,
+                        from_booking,
                         warned: false,
                     }
                 });
-                (is_new, clock.total)
+                (is_new, clock.cap, clock.booked)
             };
 
             // Anyone already waiting in the room has been showing a timer counting from their own
@@ -1262,7 +1307,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                     let content = json!({
                         "type": "session-time",
                         "elapsedSeconds": 0,
-                        "totalSeconds": clock_total.as_secs(),
+                        "totalSeconds": clock_cap.as_secs(),
+                        "bookedSeconds": clock_booked.as_secs(),
                     })
                     .to_string();
                     for peer_id in room.keys() {
@@ -1446,14 +1492,17 @@ impl Handler<RegisterSession> for WebSocketManager {
             ) {
                 // A booked client joining a walk-in session (the lawyer opened the room before
                 // any window) moves it onto their booking, for everyone in the room.
-                if !is_admin && !clock.booked {
-                    clock.total = clock.started.elapsed() + left;
-                    clock.booked = true;
+                if !is_admin && !clock.from_booking {
+                    let (booked, cap) = marks_after(clock.started.elapsed(), left);
+                    clock.booked = booked;
+                    clock.cap = cap;
+                    clock.from_booking = true;
                     clock.warned = false;
                     let content = json!({
                         "type": "session-time",
                         "elapsedSeconds": clock.started.elapsed().as_secs(),
-                        "totalSeconds": clock.total.as_secs(),
+                        "totalSeconds": clock.cap.as_secs(),
+                        "bookedSeconds": clock.booked.as_secs(),
                     })
                     .to_string();
                     if let Some(room) = rooms.get(&msg.room_id) {
@@ -1471,9 +1520,10 @@ impl Handler<RegisterSession> for WebSocketManager {
                 }
             }
             if let Some(clock) = clocks.get(&msg.room_id) {
-                let max = clock.total;
+                let max = clock.cap;
                 let elapsed = clock.started.elapsed();
                 let remaining = max.saturating_sub(elapsed);
+                let booked_remaining = clock.booked.saturating_sub(elapsed);
 
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
@@ -1483,11 +1533,14 @@ impl Handler<RegisterSession> for WebSocketManager {
                         "type": "session-time",
                         "elapsedSeconds": elapsed.as_secs(),
                         "totalSeconds": max.as_secs(),
+                        "bookedSeconds": clock.booked.as_secs(),
                     })
                     .to_string(),
                 });
 
-                if !remaining.is_zero() && remaining <= session_warning_lead() {
+                if !remaining.is_zero()
+                    && elapsed >= clock.booked.saturating_sub(session_warning_lead())
+                {
                     let _ = msg.addr.try_send(WebRTCMessage {
                         from: "server".to_string(),
                         to: Some(msg.id.clone()),
@@ -1496,6 +1549,7 @@ impl Handler<RegisterSession> for WebSocketManager {
                             "type": "session-time-warning",
                             "remainingSeconds": remaining.as_secs(),
                             "totalSeconds": max.as_secs(),
+                            "bookedRemainingSeconds": booked_remaining.as_secs(),
                         })
                         .to_string(),
                     });
@@ -2496,6 +2550,16 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 "[lobby] knock websocket message received"
                             );
                             self.id = Some(knock.peer_id.clone());
+                            if self.readmit {
+                                info!(
+                                    peer_id = knock.peer_id,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    "[lobby] admitted earlier this meeting, let back in without a knock"
+                                );
+                                ctx.text(json!({ "type": "admitted" }).to_string());
+                                return;
+                            }
                             self.manager.do_send(KnockSession {
                                 id: knock.peer_id,
                                 addr: ctx.address().recipient(),
@@ -2899,6 +2963,8 @@ pub async fn ws_index(
     // a legitimate participant back into the lobby mid-call.
     let access = room_access(pool.get_ref(), &claims, room_id_i32).await?;
     let admitted = access.allowed();
+    let readmit = access == RoomAccess::Participant
+        && has_live_admission(pool.get_ref(), room_id_i32, claims.user_id).await?;
     let booking_ends_at = if admitted {
         let client = (access != RoomAccess::Host).then_some(claims.user_id);
         booking_ends_at(pool.get_ref(), room_id_i32, client).await?
@@ -2921,6 +2987,7 @@ pub async fn ws_index(
             hb: Instant::now(),
             user_id: claims.user_id,
             admitted,
+            readmit,
             booking_ends_at,
             joined: false,
         },
@@ -2993,6 +3060,10 @@ mod tests {
         }
     }
 
+    const BOOKED: Duration = Duration::from_secs(3600);
+    const CAP: Duration = Duration::from_secs(4800);
+    const LEAD: Duration = Duration::from_secs(600);
+
     fn clock(age: Duration, warned: bool) -> (SessionClock, Instant) {
         let now = Instant::now();
         // Subtracting from `now` rather than sleeping keeps these tests instant and
@@ -3001,94 +3072,132 @@ mod tests {
         (
             SessionClock {
                 started,
-                total: MAX,
-                booked: false,
+                booked: BOOKED,
+                cap: CAP,
+                from_booking: false,
                 warned,
             },
             now,
         )
     }
 
-    const MAX: Duration = Duration::from_secs(1800);
-    const LEAD: Duration = Duration::from_secs(300);
-
-    #[test]
-    fn stays_idle_well_before_either_threshold() {
-        let (c, now) = clock(Duration::from_secs(60), false);
-        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Idle);
+    fn mins(m: u64) -> Duration {
+        Duration::from_secs(m * 60)
     }
 
     #[test]
-    fn warns_once_the_lead_window_opens() {
-        let (c, now) = clock(Duration::from_secs(1500), false);
-        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Warn);
+    fn stays_idle_well_before_the_warning() {
+        let (c, now) = clock(mins(1), false);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Idle);
     }
 
     #[test]
-    fn does_not_warn_twice() {
-        // The no-repeat guard: without it every sweep tick for the last five minutes
-        // would re-send the warning.
-        let (c, now) = clock(Duration::from_secs(1500), true);
-        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Idle);
+    fn the_warning_fires_once_ten_minutes_before_the_booked_mark() {
+        let (c, now) = clock(mins(49), false);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Idle);
+        let (c, now) = clock(mins(50), false);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Warn);
+        // The no-repeat guard: without it every sweep tick would re-send the warning.
+        let (c, now) = clock(mins(55), true);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Idle);
+    }
+
+    #[test]
+    fn the_room_keeps_running_at_the_booked_mark_and_ends_at_the_cap() {
+        let (c, now) = clock(mins(60), true);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Idle);
+        let (c, now) = clock(mins(79), true);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::Idle);
+        let (c, now) = clock(mins(80), true);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::End);
     }
 
     #[test]
     fn ends_at_the_cap_even_if_the_warning_never_went_out() {
         // A tick delayed past the cap (busy server, suspended process) must end the
         // session rather than emit a late warning and wait another interval.
-        let (c, now) = clock(Duration::from_secs(1800), false);
-        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
+        let (c, now) = clock(mins(90), false);
+        assert_eq!(session_clock_action(&c, now, LEAD), ClockAction::End);
     }
 
     #[test]
-    fn ends_after_the_cap_when_already_warned() {
-        let (c, now) = clock(Duration::from_secs(2400), true);
-        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
+    fn a_booked_clock_counts_from_the_booking_start() {
+        // A 50-minute slot whose end is 50 minutes away: booked time ends at 60, the room at 80.
+        let (booked, cap, from_booking) = clock_marks(Some(mins(50)));
+        assert_eq!((booked, cap, from_booking), (mins(60), mins(80), true));
     }
 
-    /// Serializes the two tests that mutate SESSION_MAX_DURATION_SECS / SESSION_WARNING_LEAD_SECS.
-    /// `session_max_duration()`/`session_warning_lead()` read real process env vars, so unlike
-    /// most pure-function tests these share genuine global state; cargo's default threaded
-    /// runner can interleave one test's `set_var` with another's read, flipping an assertion
-    /// with no code change. Taken by each test function for its whole body, not inside
-    /// `temp_env_var` itself — `warning_lead_is_clamped_below_the_cap` nests two `temp_env_var`
-    /// calls, and `std::sync::Mutex` is not reentrant.
+    #[test]
+    fn a_walk_in_counts_from_the_session_start() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (booked, cap, from_booking) = clock_marks(None);
+        assert_eq!((booked, cap, from_booking), (mins(60), mins(80), false));
+    }
+
+    #[test]
+    fn a_walk_in_moved_onto_a_booking_takes_its_marks() {
+        // Twenty minutes into a walk-in, a booked client arrives whose slot ends in 30 minutes.
+        let (booked, cap) = marks_after(mins(20), mins(30));
+        assert_eq!((booked, cap), (mins(60), mins(80)));
+    }
+
+    #[test]
+    fn the_cap_is_always_twenty_minutes_past_the_booked_time() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        temp_env_var("SESSION_BOOKED_DURATION_SECS", "120", || {
+            assert_eq!(clock_marks(None).1, Duration::from_secs(120) + mins(20));
+        });
+        let (booked, cap, _) = clock_marks(Some(mins(5)));
+        assert_eq!(cap - booked, mins(20));
+    }
+
+    /// Serializes the tests that mutate SESSION_BOOKED_DURATION_SECS / SESSION_WARNING_LEAD_SECS.
+    /// The helpers read real process env vars, so unlike most pure-function tests these share
+    /// genuine global state; cargo's threaded runner can interleave one test's `set_var` with
+    /// another's read, flipping an assertion with no code change. Taken by each test function for
+    /// its whole body, not inside `temp_env_var` itself — `std::sync::Mutex` is not reentrant.
     static ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn warning_lead_is_clamped_below_the_cap() {
+    fn a_lead_longer_than_the_booked_time_is_clamped_below_it() {
         let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        // A lead >= the cap would put the warning threshold at or before zero, firing it
-        // for every session at t=0. Guard against a misconfigured env var.
-        temp_env_var("SESSION_MAX_DURATION_SECS", "100", || {
+        // A lead >= the booked time would put the warning threshold at or before zero,
+        // firing it for every session at t=0. Guard against a misconfigured env var.
+        temp_env_var("SESSION_BOOKED_DURATION_SECS", "100", || {
             temp_env_var("SESSION_WARNING_LEAD_SECS", "500", || {
-                assert!(session_warning_lead() < session_max_duration());
+                assert!(session_warning_lead() < session_booked_duration());
             });
         });
     }
 
     #[test]
-    fn config_falls_back_on_absent_or_nonsense_values() {
+    fn bad_or_zero_env_values_fall_back_to_sixty_and_ten() {
         let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
-        });
-        temp_env_var("SESSION_MAX_DURATION_SECS", "0", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
-        });
+        for bad in ["not-a-number", "0"] {
+            temp_env_var("SESSION_BOOKED_DURATION_SECS", bad, || {
+                temp_env_var("SESSION_WARNING_LEAD_SECS", bad, || {
+                    assert_eq!(session_booked_duration(), mins(60));
+                    assert_eq!(session_warning_lead(), mins(10));
+                    assert_eq!(clock_marks(None).1, mins(80));
+                });
+            });
+        }
     }
 
-    /// The cap must not sit below the bookable slot. Booking hands out 50-minute slots
-    /// (`bookingAvailability.ts`'s `SLOT_MINUTES`); a shorter cap would force-end a
-    /// consultation the client booked and paid for, and that ending erases its documents.
-    ///
+    /// The booked time must not sit below the bookable slot. Booking hands out 50-minute slots
+    /// (`bookingAvailability.ts`'s `SLOT_MINUTES`); a shorter booked time would warn and then
+    /// end a consultation the client booked and paid for, and that ending erases its documents.
     /// Pinned here because the two numbers live in different languages and nothing else
-    /// connects them — the previous 30-minute cap against a 50-minute slot is exactly the
-    /// silent mismatch this catches.
+    /// connects them.
     #[test]
-    fn the_cap_is_never_shorter_than_a_booked_slot() {
+    fn the_slot_fits_inside_the_booked_time() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         const SLOT_MINUTES: u64 = 50;
-        assert!(session_max_duration() >= Duration::from_secs(SLOT_MINUTES * 60));
+        assert!(session_booked_duration() >= mins(SLOT_MINUTES));
+        assert_eq!(
+            BOOKED_PAST_SLOT_END + mins(SLOT_MINUTES),
+            session_booked_duration()
+        );
     }
 
     /// Sets an env var for the duration of `body`, restoring whatever was there before.
