@@ -293,6 +293,9 @@ interface PresenceMessage {
   doc?: PresentedDoc | null;
   /** On "session-time-warning": how long the session has left, and its full length. */
   remainingSeconds?: number;
+  /** On "session-time-warning": how long until the booked time ends (0 once past). Absent from
+   *  older servers. */
+  bookedRemainingSeconds?: number;
   totalSeconds?: number;
   /** On "session-time": how long the room's session has already been running, server-measured. */
   elapsedSeconds?: number;
@@ -783,6 +786,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
    *  "session-time-warning" remainingSeconds — see SessionEndingWarning for why a fixed
    *  deadline beats a decrementing counter here. */
   const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
+  const [bookedEndsAt, setBookedEndsAt] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -3785,6 +3789,9 @@ const buildDspChainSafe = async (
         if (typeof msg.remainingSeconds === "number") {
           setSessionEndsAt(Date.now() + msg.remainingSeconds * 1000);
         }
+        if (typeof msg.bookedRemainingSeconds === "number") {
+          setBookedEndsAt(Date.now() + msg.bookedRemainingSeconds * 1000);
+        }
         return;
       }
 
@@ -5118,7 +5125,7 @@ const buildDspChainSafe = async (
       )}
 
       {/* ── Session time limit — shown to everyone, admin included ── */}
-      {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} />}
+      {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} bookedEndsAt={bookedEndsAt} />}
 
       <PresenceLinkBanner
         state={presenceLink}

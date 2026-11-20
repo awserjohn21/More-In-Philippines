@@ -35,13 +35,19 @@ export function formatSlotRange(start: Date, end: Date): string {
  * Consultation length, and the gap before the next one starts. Together they set the cadence:
  * 50 + 10 = one slot per hour, always starting on the hour.
  *
- * `SLOT_MINUTES` must stay at or below the room's own hard cap (`session_max_duration` in
- * `websockets/video_conference.rs`): a slot longer than the cap books time the room terminates
- * before reaching, and that termination erases the session's documents. Change one, change the
- * other.
+ * `SLOT_MINUTES` must stay at or below the room's booked time (`session_booked_duration` in
+ * `websockets/video_conference.rs`): a slot longer than it books time the room warns about and
+ * then ends, and that ending erases the session's documents. Change one, change the other.
  */
 export const SLOT_MINUTES = 50;
 export const SLOT_GAP_MINUTES = 10;
+
+/** The room's stated limit, counted from the booking's start; mirrors the server's booked time. */
+export const SESSION_BOOKED_MINUTES = 60;
+/** How long before the booked time ends everyone is warned. */
+export const SESSION_WARNING_LEAD_MINUTES = 10;
+/** How long the room keeps running past the booked time before it is closed for everyone. */
+export const SESSION_LEEWAY_MINUTES = 20;
 
 /**
  * Fixed 9 daily slots: 8:00–8:50, 9:00–9:50, … 16:00–16:50.
