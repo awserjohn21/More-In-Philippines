@@ -10,11 +10,12 @@ import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, Alert, Skeleton,
-  useTheme, useMediaQuery, Tooltip, Badge,
+  useTheme, useMediaQuery, Tooltip, Badge, SvgIcon,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import { alpha, darken, getContrastRatio, lighten } from "@mui/material/styles";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ChatDiagPanel from "../../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../../Chat/chatDiagVisibility";
@@ -64,6 +65,19 @@ import { usePageTitle } from "../../Chat/unreadTitle";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
+
+/**
+ * A Host's one accent serves both modes, so a navy brand colour lands on the near-black dark
+ * ground and all but vanishes. Lighten it (darken in light mode) in small steps only until it
+ * reaches the 3:1 an icon needs, so it stays as close to the brand as it can.
+ */
+function readableAccent(accent: string, background: string, isDark: boolean): string {
+  let ink = accent;
+  for (let k = 0.15; getContrastRatio(ink, background) < 3 && k < 1; k += 0.15) {
+    ink = isDark ? lighten(accent, k) : darken(accent, k);
+  }
+  return ink;
+}
 
 function notWiredUp(feature: string) {
   showAlert(`${feature} isn't wired up yet.`, "info");
@@ -839,6 +853,8 @@ export default function LawyerMessages() {
       );
     }
     if (!activeConv) {
+      const isDark = theme.palette.mode === "dark";
+      const ink = readableAccent(theme.palette.primary.main, theme.palette.background.default, isDark);
       return (
         <Box
           sx={{
@@ -847,17 +863,59 @@ export default function LawyerMessages() {
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            gap: 1.5,
+            textAlign: "center",
+            px: 3,
             bgcolor: "background.default",
           }}
         >
-          <LockOutlinedIcon sx={{ fontSize: 48, color: "text.disabled" }} />
-          <Typography variant="body2" color="text.secondary">
-            Select a conversation to read messages
+          <Box
+            sx={{
+              width: 56,
+              height: 56,
+              borderRadius: "50%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: alpha(ink, isDark ? 0.14 : 0.1),
+              boxShadow: `0 0 0 8px ${alpha(ink, isDark ? 0.05 : 0.04)}`,
+            }}
+          >
+            <SvgIcon
+              data-testid="chat-empty-icon"
+              htmlColor={ink}
+              sx={{ fontSize: 26, fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "round" }}
+            >
+              <path d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+              <path d="M8.5 10.5h7M8.5 13h4" />
+            </SvgIcon>
+          </Box>
+          <Typography component="h2" sx={{ mt: 2.5, fontSize: 18, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.01em" }}>
+            Select a conversation
           </Typography>
-          <Typography variant="caption" color="text.disabled">
-            {chatEncryptionLabel(CHAT_TRANSPORT).caption}
+          <Typography sx={{ mt: 0.5, fontSize: 14, lineHeight: 1.5, color: "text.secondary" }}>
+            Choose one from the list to view your messages.
           </Typography>
+          <Box
+            sx={{
+              mt: 2.5,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.25,
+              py: 0.5,
+              borderRadius: 999,
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            <LockOutlinedIcon htmlColor={ink} sx={{ fontSize: 13 }} />
+            <Typography sx={{ fontSize: 12, lineHeight: 1.4, color: "text.secondary" }}>
+              {CHAT_TRANSPORT === "websocket"
+                ? chatEncryptionLabel(CHAT_TRANSPORT).caption
+                : "End-to-end encrypted. Only you and the other person can read these."}
+            </Typography>
+          </Box>
         </Box>
       );
     }

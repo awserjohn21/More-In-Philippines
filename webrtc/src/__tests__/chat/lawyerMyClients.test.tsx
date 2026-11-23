@@ -5,6 +5,8 @@
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider, getContrastRatio } from "@mui/material/styles";
+import { applyBranding, darkTheme, lightTheme } from "../../theme";
 import api from "../../components/Utils/apiClient";
 import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
 import { showAlert } from "../../components/Utils/AlertContext";
@@ -275,4 +277,36 @@ it("shows no My clients section when the bookings can't be loaded", async () => 
 	renderPage();
 	await screen.findByRole("list", { name: "Lawyers" });
 	expect(screen.queryByRole("region", { name: "My clients" })).not.toBeInTheDocument();
+});
+
+describe("with no conversation selected", () => {
+	const NAVY = "#1f3a5f";
+	const renderThemed = (theme: typeof darkTheme) =>
+		render(
+			<ThemeProvider theme={theme}>
+				<MemoryRouter>
+					<LawyerMessages />
+				</MemoryRouter>
+			</ThemeProvider>,
+		);
+
+	it("asks the lawyer to pick a chat and says how messages are protected", async () => {
+		renderPage();
+		expect(await screen.findByRole("heading", { name: "Select a conversation" })).toBeInTheDocument();
+		expect(screen.getByText("Choose one from the list to view your messages.")).toBeInTheDocument();
+		expect(screen.getByText("End-to-end encrypted. Only you and the other person can read these.")).toBeInTheDocument();
+	});
+
+	it("lifts a dark Host accent until the icon reads on the dark background", async () => {
+		const theme = applyBranding(darkTheme, { accent_color: NAVY });
+		renderThemed(theme);
+		const ink = (await screen.findByTestId("chat-empty-icon")).getAttribute("color")!;
+		expect(ink).not.toBe(NAVY);
+		expect(getContrastRatio(ink, theme.palette.background.default)).toBeGreaterThanOrEqual(3);
+	});
+
+	it("keeps the Host accent exactly when it already reads on the background", async () => {
+		renderThemed(applyBranding(lightTheme, { accent_color: NAVY }));
+		expect((await screen.findByTestId("chat-empty-icon")).getAttribute("color")).toBe(NAVY);
+	});
 });
