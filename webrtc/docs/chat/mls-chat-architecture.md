@@ -183,6 +183,15 @@ the code deals with explicitly:
   of both people and re-sends what never arrived, unless the peer has written in the current room
   since inviting (it still reaches them). Each invitation is answered once (`answered` in the
   record), because relays replay invitations on every reload.
+- **The other person's new device** (they reinstalled the app, got a new phone, or logged out
+  and back in). The room they were in was built for keys that are gone, and a client can't start
+  a new conversation, so this side has to act. Each 1:1 room's device ids for the other person are
+  recorded (`putRoomDevices`): exactly when this browser builds it, and from their live keys the
+  first time it checks a room it didn't build. `answerNewPeerDevice` runs on chat open, when the
+  tab comes back to the front, and on the 90 s key refresh. A live device id missing from the
+  record builds a room with every live device. Only own messages newer than the other person's
+  last message in the old room are re-sent, because their phone never sends receipts and the
+  usual rule would re-send up to 50 messages they already saw.
 - **Delivery to someone offline or logged out** (`VITE_CHAT_OFFLINE_DELIVERY`,
   on by default). Chat keys and invitations up to a week old are accepted
   (`DM_KEY_PACKAGE_MAX_AGE_S`, `OFFLINE_WELCOME_MAX_AGE_S`), and conversations
