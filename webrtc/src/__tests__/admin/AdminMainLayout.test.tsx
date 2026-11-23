@@ -79,16 +79,29 @@ describe('AdminMain decision inbox', () => {
   it('calls an empty room empty, even though the lawyer is signed in', async () => {
     mount({ userCount: 0 });
 
-    expect(await screen.findByText('Room 1 is empty')).toBeInTheDocument();
+    expect(await screen.findByText('Room 1')).toBeInTheDocument();
+    expect(screen.getByText('Empty')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '0 of 5 people' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Join session' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open room' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guest link' })).toBeEnabled();
   });
 
   it('offers Join session only once someone is in the room', async () => {
     mount({ userCount: 1 });
 
-    expect(await screen.findByText('A client is in Room 1')).toBeInTheDocument();
+    expect(await screen.findByText('A client is here')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '1 of 5 people' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Join session' })).toBeInTheDocument();
+  });
+
+  it('shows a full room as Full with no way in but the guest link', async () => {
+    mount({ userCount: 5 });
+
+    expect(await screen.findByRole('img', { name: '5 of 5 people' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Full' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Open room' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guest link' })).toBeEnabled();
   });
 
   it('draws a reschedule as its current slot and its requested slot', async () => {

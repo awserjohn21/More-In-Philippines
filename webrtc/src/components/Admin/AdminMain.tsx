@@ -11,8 +11,9 @@
 // or cancels while it stays open.
 // It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
 // client asked to reschedule (the list failed to load and the failure was only logged), a request that
-// stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
-// empty" or "A client is in Room N" that does not match who is in the room, a client shown as a
+// stays in the list after the lawyer answered it, a reschedule request that is missing, a room card
+// whose "Empty", "A client is here" or "Full" (inside the app: "Room N is empty" or "A client is in
+// Room N") does not match who is in the room, a client shown as a
 // short key instead of a name, no room assigned ("No room assigned yet."), or the notice "Your
 // account isn't verified as a lawyer yet, so the dashboard isn't available." for an account that is
 // still pending approval.
@@ -23,6 +24,9 @@ import {
   Button, Skeleton, Alert, Container, Avatar, useMediaQuery, useTheme,
 } from "@mui/material"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded"
+import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded"
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
 import { embedCardSx, embedEmptySx, embedFilterSx, embedMedallionSx, embedPillSx, embedRowSx, embedRowsSx, embedSectionSx, embedSubSx, embedTitleSx } from "../Routes/embedPatterns"
@@ -381,64 +385,101 @@ const AdminMain = () => {
     // Inside the app the room is a row under its heading, like the phone app's lists; the website
     // keeps its tinted card.
     const roomCard = (flat = false) => {
-        if (roomLoading) return flat ? <EmbedRowSkeletons count={1} /> : <Skeleton variant="rounded" height={76} sx={{ borderRadius: "12px" }} />
+        if (roomLoading) return flat ? <EmbedRowSkeletons count={1} /> : <Skeleton variant="rounded" height={100} sx={{ borderRadius: "12px" }} />
         if (!room || roomMode === "none") return null
         const occupied = roomMode === "occupied"
-        const title = roomMode === "full" ? `Room ${room.room_id} is full`
-            : occupied ? `A client is in Room ${room.room_id}`
-            : `Room ${room.room_id} is empty`
-        const dot = (
-                <Box sx={(t) => ({
-                    width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
-                    bgcolor: occupied ? "success.main" : "text.secondary",
-                    ...(occupied && {
-                        "@keyframes livePulse": {
-                            "0%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0.45)}` },
-                            "70%": { boxShadow: `0 0 0 9px ${alpha(t.palette.success.main, 0)}` },
-                            "100%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0)}` },
-                        },
-                        animation: "livePulse 1.8s ease-out infinite",
-                    }),
-                })} />
+        const full = roomMode === "full"
+        const guestLink = (
+            <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
         )
-        return (
-            <Box sx={flat
-                ? { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, minHeight: 56, py: 1 }
-                : (t) => ({
-                    display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, px: 2, py: 1.75, borderRadius: "12px",
-                    border: "1px solid",
-                    bgcolor: occupied ? alpha(t.palette.success.main, 0.12) : "background.paper",
-                    borderColor: occupied ? alpha(t.palette.success.main, 0.5) : "divider",
-                })}>
-                {flat ? <Box sx={embedMedallionSx}>{dot}</Box> : dot}
-                <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
-                    <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
-                </Box>
-                {/* Inside the app the room opens from its Dashboard: this frame has no camera, and the
-                    app's own room screen keeps the call going in the background. */}
-                {flat ? (
+        if (flat) {
+            const title = full ? `Room ${room.room_id} is full`
+                : occupied ? `A client is in Room ${room.room_id}`
+                : `Room ${room.room_id} is empty`
+            return (
+                <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, minHeight: 56, py: 1 }}>
+                    <Box sx={embedMedallionSx}>
+                        <Box sx={(t) => ({
+                            width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
+                            bgcolor: occupied ? "success.main" : "text.secondary",
+                            ...(occupied && {
+                                "@keyframes livePulse": {
+                                    "0%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0.45)}` },
+                                    "70%": { boxShadow: `0 0 0 9px ${alpha(t.palette.success.main, 0)}` },
+                                    "100%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0)}` },
+                                },
+                                animation: "livePulse 1.8s ease-out infinite",
+                            }),
+                        })} />
+                    </Box>
+                    <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+                        <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
+                    </Box>
+                    {/* Inside the app the room opens from its Dashboard: this frame has no camera, and the
+                        app's own room screen keeps the call going in the background. */}
                     <Typography variant="body2" sx={{ flexBasis: "100%", fontWeight: 600 }}>Open your room from your Dashboard.</Typography>
-                ) : roomMode === "full" ? (
-                    <Button variant="outlined" disabled sx={{ minHeight: 44 }}>Full</Button>
-                ) : (
-                    <Button
-                        variant={occupied ? "contained" : "outlined"}
-                        color={occupied ? "primary" : "inherit"}
-                        onClick={joinSession}
-                        sx={{ minHeight: 44, textTransform: "none", fontWeight: 600 }}
-                    >
-                        {occupied ? "Join session" : "Open room"}
+                    <Button variant="text" onClick={() => setGuestLinkOpen(true)} sx={{ minHeight: 44, textTransform: "none" }}>
+                        Guest link
                     </Button>
-                )}
-                <Button
-                    variant="text"
-                    onClick={() => setGuestLinkOpen(true)}
-                    sx={{ minHeight: 44, textTransform: "none" }}
-                >
-                    Guest link
-                </Button>
-                <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
+                    {guestLink}
+                </Box>
+            )
+        }
+        const seatColor = full ? "warning.main" : "success.main"
+        const status = full ? "Full" : occupied ? "A client is here" : "Empty"
+        return (
+            <Box sx={(t) => ({
+                display: "flex", flexDirection: "column", gap: 0.75, px: 2.25, py: 2, borderRadius: "12px",
+                border: "1px solid",
+                bgcolor: occupied ? alpha(t.palette.success.main, 0.08) : "background.paper",
+                borderColor: occupied ? alpha(t.palette.success.main, 0.45) : "divider",
+            })}>
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: 20 }}>
+                    <Typography sx={{ ...overline, fontSize: 11, letterSpacing: "0.12em" }}>Your room</Typography>
+                    {/* Negative margins keep the 44px touch target without making the header row taller. */}
+                    <Button
+                        variant="text"
+                        onClick={() => setGuestLinkOpen(true)}
+                        startIcon={<LinkRoundedIcon sx={{ fontSize: "16px !important" }} />}
+                        sx={(t) => ({
+                            minHeight: 44, my: -1.5, mr: -1.25, px: 1.25, textTransform: "none", fontSize: 13, fontWeight: 500,
+                            color: alpha(t.palette.text.primary, 0.85),
+                            "& .MuiButton-startIcon": { mr: 0.75 },
+                        })}
+                    >
+                        Guest link
+                    </Button>
+                </Box>
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+                    <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
+                        <Typography noWrap sx={{ fontFamily: sectionHeading.fontFamily, fontSize: 30, fontWeight: 600, lineHeight: 1 }}>
+                            Room {room.room_id}
+                        </Typography>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                            <Box role="img" aria-label={`${room.user_count} of ${MAX_USERS} people`} sx={{ display: "flex", gap: 0.25 }}>
+                                {Array.from({ length: MAX_USERS }, (_, i) => i < room.user_count
+                                    ? <PersonRoundedIcon key={i} sx={{ fontSize: 16, color: seatColor }} />
+                                    : <PersonOutlineRoundedIcon key={i} sx={{ fontSize: 16, color: "text.disabled" }} />)}
+                            </Box>
+                            <Typography variant="body2" sx={{ fontSize: 13, color: full ? "warning.main" : occupied ? "success.main" : "text.secondary" }}>
+                                {status}
+                            </Typography>
+                        </Box>
+                    </Box>
+                    {full ? (
+                        <Button variant="outlined" disabled sx={{ minHeight: 44, px: 2.75, flexShrink: 0, textTransform: "none", fontWeight: 600 }}>Full</Button>
+                    ) : (
+                        <Button
+                            variant="contained"
+                            onClick={joinSession}
+                            sx={{ minHeight: 44, px: 2.75, flexShrink: 0, textTransform: "none", fontWeight: 600 }}
+                        >
+                            {occupied ? "Join session" : "Open room"}
+                        </Button>
+                    )}
+                </Box>
+                {guestLink}
             </Box>
         )
     }
