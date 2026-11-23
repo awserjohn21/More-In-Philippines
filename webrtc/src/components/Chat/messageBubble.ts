@@ -1,21 +1,23 @@
-// The colour of your own messages in the client and lawyer Messages pages: a pale champagne in
-// light mode and a deep gold-brown in dark mode, both tinted from the brand gold so a Host's
-// highlight colour still shows. If your own chat bubbles look hard to read or the wrong colour,
-// this is where that is decided.
-import { alpha, darken, lighten, type Theme } from "@mui/material/styles";
+// The colour of your own messages in the client and lawyer Messages pages: a solid bubble in the
+// Host's accent colour, with white or dark text, whichever reads. If your own chat bubbles look
+// hard to read or the wrong colour, this is where that is decided.
+import { darken, getContrastRatio, lighten, type Theme } from "@mui/material/styles";
 
-// The light-mode brand gold, for a theme without this app's `brand` palette.
-const FALLBACK_GOLD = "#A9752A";
+const LIGHT_INK = "#FFFFFF";
+const DARK_INK = "#102D37";
+const READABLE = 4.5;
 
 /**
- * Background and edge for your own message bubble. A tint, not the gold itself: solid gold put
- * the message text at 3.6:1 in light mode and 2:1 in dark. These amounts keep it above 4.5:1
- * for any Host highlight colour, black and white included.
+ * Background and text for your own message bubble. A Host can pick any accent, and a mid-tone
+ * one reaches 4.5:1 with neither ink, so the bubble steps away from the accent only as far as
+ * the text needs, keeping it as close to the brand as it can.
  */
-export function ownBubbleColors(theme: Theme): { bgcolor: string; borderColor: string } {
-  const gold = theme.palette.brand?.gold ?? FALLBACK_GOLD;
-  return {
-    bgcolor: theme.palette.mode === "dark" ? darken(gold, 0.65) : lighten(gold, 0.7),
-    borderColor: alpha(gold, 0.35),
-  };
+export function ownBubbleColors(theme: Theme): { bgcolor: string; color: string } {
+  const accent = theme.palette.primary.main;
+  const color = getContrastRatio(LIGHT_INK, accent) >= getContrastRatio(DARK_INK, accent) ? LIGHT_INK : DARK_INK;
+  let bgcolor = accent;
+  for (let k = 0.1; getContrastRatio(color, bgcolor) < READABLE && k < 1; k += 0.1) {
+    bgcolor = color === LIGHT_INK ? darken(accent, k) : lighten(accent, k);
+  }
+  return { bgcolor, color };
 }

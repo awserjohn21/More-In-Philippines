@@ -6,6 +6,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, getContrastRatio } from "@mui/material/styles";
+import { chatSurfaces } from "../../components/Chat/chatSurfaces";
 import { applyBranding, darkTheme, lightTheme } from "../../theme";
 import api from "../../components/Utils/apiClient";
 import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
@@ -302,7 +303,12 @@ describe("with no conversation selected", () => {
 		renderThemed(theme);
 		const ink = (await screen.findByTestId("chat-empty-icon")).getAttribute("color")!;
 		expect(ink).not.toBe(NAVY);
-		expect(getContrastRatio(ink, theme.palette.background.default)).toBeGreaterThanOrEqual(3);
+		expect(getContrastRatio(ink, theme.palette.background.paper)).toBeGreaterThanOrEqual(3);
+	});
+
+	it("sits on the same white as an open chat", async () => {
+		renderThemed(lightTheme);
+		expect(await screen.findByTestId("chat-empty-pane")).toHaveStyle({ backgroundColor: chatSurfaces(lightTheme).thread });
 	});
 
 	it("keeps the Host accent exactly when it already reads on the background", async () => {

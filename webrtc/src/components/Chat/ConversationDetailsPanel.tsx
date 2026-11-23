@@ -12,6 +12,7 @@ import { AttachmentArchiveList } from "./AttachmentArchivePanel";
 import { ChatEncryptionChip } from "./ChatEncryptionChip";
 import { ChatSecurityLink } from "./ChatSecurityLink";
 import { CHAT_HEADER_MIN_HEIGHT } from "./chatLayout";
+import { chatSurfaces } from "./chatSurfaces";
 
 interface ConversationDetailsPanelProps {
 	conversationName: string;
@@ -45,9 +46,7 @@ export function ConversationDetailsPanel({
 				display: "flex",
 				flexDirection: "column",
 				overflowY: "auto",
-				borderLeft: "1px solid",
-				borderColor: "divider",
-				bgcolor: "background.paper",
+				bgcolor: (t) => chatSurfaces(t).sidebar,
 			}}
 		>
 			<Stack
@@ -58,8 +57,6 @@ export function ConversationDetailsPanel({
 					boxSizing: "border-box",
 					px: 2,
 					py: 1,
-					borderBottom: "1px solid",
-					borderColor: "divider",
 				}}
 			>
 				<Box sx={{ flex: 1, minWidth: 0 }}>
@@ -75,7 +72,7 @@ export function ConversationDetailsPanel({
 				</IconButton>
 			</Stack>
 
-			<Box component="section" aria-label="Files" sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
+			<Box component="section" aria-label="Files" sx={{ pb: 1.5 }}>
 				<Stack direction="row" sx={{ alignItems: "center", px: 2.5, pt: 1.5, pb: 0.5 }}>
 					<Typography variant="caption" sx={{ ...SECTION_TITLE_SX, flex: 1 }}>
 						Files
