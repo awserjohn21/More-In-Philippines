@@ -43,11 +43,8 @@ pub enum NotifType {
     /// The client asked for an on-chain or XBTPay Lightning refund by pasting where it should
     /// go (or changed that); sent to the lawyer, who pays it from their own wallet.
     RefundRequested,
-    /// The lawyer said an on-chain refund was paid and MoreInLaw is now waiting to see it on the
-    /// network; sent to the client.
-    RefundMarkedPaid,
-    /// A refund is closed: a Lightning refund on the lawyer's word, or an on-chain one once the
-    /// network confirmed it; sent to the client.
+    /// A refund is closed: a hand-paid one on the lawyer's word, any rail, or an old Lightning
+    /// one once verified; sent to the client.
     RefundSettled,
     /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
@@ -88,7 +85,6 @@ impl NotifType {
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
             Self::RefundRequested => "refund_requested",
-            Self::RefundMarkedPaid => "refund_marked_paid",
             Self::RefundSettled => "refund_settled",
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
@@ -118,7 +114,6 @@ impl NotifType {
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
             Self::RefundRequested => "Refund requested",
-            Self::RefundMarkedPaid => "Refund marked paid",
             Self::RefundSettled => "Refund sent",
             Self::BookingCreated => "New booking",
             Self::BookingReminder => "Consultation in 1 hour",

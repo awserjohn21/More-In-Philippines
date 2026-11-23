@@ -1,6 +1,6 @@
 // Checks the lawyer's side of a hand-paid refund: the amount and where to send it, Copy, and
-// "I have paid this refund", including the refusal when the refund can't be marked yet, then
-// waiting to be seen on the network, the confirmations, and the record of who did what.
+// "I have paid this refund", including the refusal when the refund can't be marked yet, that
+// pressing it closes the refund straight away, and the record of who did what.
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -31,7 +31,7 @@ const base: RelayedRefund = {
 
 const renderPanel = (
   overrides: Partial<RelayedRefund> = {},
-  props: { onSettled?: jest.Mock; onClose?: jest.Mock; onMessageClient?: jest.Mock } = {},
+  props: { onSettled?: jest.Mock; onClose?: jest.Mock } = {},
 ) =>
   render(
     <ThemeProvider theme={lightTheme}>
@@ -40,15 +40,12 @@ const renderPanel = (
         clientName="Maria Santos"
         onSettled={props.onSettled ?? jest.fn()}
         onClose={props.onClose}
-        onMessageClient={props.onMessageClient}
       />
     </ThemeProvider>,
   );
 
 const FORBIDDEN = /confirmed|verified|received/i;
-const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 const TXID = '3f9a1cdeadbeef00112233445566778899aabbccddeeff00112233445566c21e';
-const ADDRESS = 'xbt1q7k2m8v4n9p3r5t7w0y2a4c6e8g0j2l4n6q8s9f2m';
 const PAID = 'I have paid this refund';
 
 describe('RefundPayPanel', () => {
@@ -64,15 +61,10 @@ describe('RefundPayPanel', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN);
   });
 
-  it('says an on-chain refund is watched', () => {
-    renderPanel();
-    expect(screen.getByText("MoreInLaw will watch for the payment to Maria Santos's address and tell you both when it confirms.")).toBeInTheDocument();
-  });
-
-  it('says a Lightning refund is not checked', () => {
-    renderPanel({ original_rail: 'lightning' });
-    expect(screen.getByText('MoreInLaw does not check Lightning payments. Pressing this tells Maria Santos you paid.')).toBeInTheDocument();
-    expect(screen.queryByText(/will watch for the payment/)).not.toBeInTheDocument();
+  it.each(['onchain', 'lightning'])('says a %s refund is not checked, with no network wording', (rail) => {
+    renderPanel({ original_rail: rail });
+    expect(screen.getByText('MoreInLaw does not check the payment. Pressing this tells Maria Santos you paid.')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/network|watch/i);
   });
 
   it('copies the destination', async () => {
@@ -83,9 +75,9 @@ describe('RefundPayPanel', () => {
     expect(writeText).toHaveBeenCalledWith('xbt1qdestination');
   });
 
-  it('marks it as paid', async () => {
+  it('marks an on-chain refund as paid, which settles it', async () => {
     const onSettled = jest.fn();
-    const marked = { ...base, status: 'marked_paid', marked_paid_at: '2026-11-12T10:00:00Z' };
+    const marked = { ...base, status: 'settled', marked_paid_at: '2026-11-12T10:00:00Z', settled_at: '2026-11-12T10:00:00Z' };
     mockedPost.mockResolvedValueOnce({ data: marked });
     renderPanel({}, { onSettled });
 
@@ -114,41 +106,12 @@ describe('RefundPayPanel', () => {
     expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument();
   });
 
-  it('waits to see a marked-paid refund on the network, with nothing left to press', () => {
-    renderPanel({ status: 'marked_paid', marked_paid_at: hoursAgo(1) });
-    expect(screen.getByText(/You marked this refund paid on .*\. Waiting to see it on the network\./)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: PAID })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Not seen on the network yet/)).not.toBeInTheDocument();
-  });
-
-  it('says it was not seen after 24 hours and offers Message', async () => {
-    const onMessageClient = jest.fn();
-    renderPanel({ status: 'marked_paid', marked_paid_at: hoursAgo(25) }, { onMessageClient });
-    expect(screen.getByText(/Not seen on the network yet\. Check that your wallet sent it to the address above/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Message' }));
-    expect(onMessageClient).toHaveBeenCalled();
-  });
-
-  it('shows the confirmations, the transaction and any shortfall', () => {
-    renderPanel({
-      status: 'confirming',
-      refund_destination: ADDRESS,
-      refund_txid: TXID,
-      refund_received_sats: 49_000,
-      refund_confirmations: 2,
-      refund_confirmations_required: 3,
-    });
-    expect(screen.getByRole('img', { name: '2 of 3 confirmations' })).toBeInTheDocument();
-    expect(screen.getByText('3f9a1c…c21e')).toBeInTheDocument();
-    expect(screen.getByText('Going to xbt1q7k2…9f2m')).toBeInTheDocument();
-    expect(screen.getByText('Received 49,000 of 50,000 sats.')).toBeInTheDocument();
-  });
-
-  it('says a Lightning refund was marked as sent once settled', () => {
-    renderPanel({ status: 'settled', original_rail: 'lightning', settled_at: '2026-11-12T10:00:00Z' });
+  it.each(['onchain', 'lightning'])('says a settled %s refund was marked as sent', (rail) => {
+    renderPanel({ status: 'settled', original_rail: rail, settled_at: '2026-11-12T10:00:00Z' });
     expect(screen.getByText(/You marked this refund as sent/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: PAID })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(FORBIDDEN);
+    expect(document.body.textContent).not.toMatch(/network/i);
   });
 
   it('says Refunded with the transaction once the network confirmed it', () => {

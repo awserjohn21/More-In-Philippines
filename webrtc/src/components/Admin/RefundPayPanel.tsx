@@ -1,17 +1,15 @@
 // Shows a lawyer a refund they pay by hand: how much is owed, where the client asked for it to go
-// with a Copy button, and "I have paid this refund" to say it was sent. An on-chain refund then
-// waits to be seen on the network and shows its confirmations; a Lightning one closes on the
-// lawyer's word. This runs when the lawyer opens a refund notification, which lands on the
-// cancelled booking's page. They would report the address missing, Copy doing nothing, "This refund can't be marked as
-// paid right now", or a refund stuck on "Waiting to see it on the network".
+// with a Copy button, and "I have paid this refund" to say it was sent, which closes the refund.
+// This runs when the lawyer opens a refund notification, which lands on the cancelled booking's
+// page. They would report the address missing, Copy doing nothing, or "This refund can't be marked
+// as paid right now".
 
 import { useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import api, { extractApiError, extractApiErrorCode } from '../Utils/apiClient';
-import RefundConfirmations from '../Client/RefundConfirmations';
-import { notSeenTooLong, shortAddress, shortHash } from '../Client/refundProgress';
+import { shortHash } from '../Client/refundProgress';
 
 /** The refund summary the refund routes answer with (`RefundSummary`, refund_actions.rs). The
  *  chain-watch fields are absent from a server older than migration 136. */
@@ -72,8 +70,8 @@ function StepRail({ n, on, last }: { n: number; on: boolean; last: boolean }) {
 }
 
 /**
- * The lawyer's side of a hand-paid refund (`relayed: true`), shown on the booking page. A Lightning refund closes on the lawyer's word; an on-chain one is followed on
- * the network until it confirms.
+ * The lawyer's side of a hand-paid refund (`relayed: true`), shown on the booking page. Any rail
+ * closes on the lawyer's word: MoreInLaw does not check the payment.
  */
 export default function RefundPayPanel({
   refund,
@@ -81,24 +79,18 @@ export default function RefundPayPanel({
   startTime,
   onSettled,
   onClose,
-  onMessageClient,
 }: {
   refund: RelayedRefund;
   clientName: string;
   startTime?: string | null;
   onSettled: (summary: RelayedRefund) => void;
   onClose?: () => void;
-  /** Offered beside "Not seen on the network yet"; the host knows the client's chat address. */
-  onMessageClient?: () => void;
 }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const destination = refund.refund_destination;
   const settled = refund.status === 'settled';
-  const onNetwork = refund.status === 'marked_paid' || refund.status === 'confirming';
-  const confirming = refund.status === 'confirming';
-  const lightning = refund.original_rail === 'lightning';
   // The server refuses mark-paid until the client's own payment has confirmed.
   const waitingOnPayment = refund.status === 'awaiting_original_confirmation';
   const cancelledOn = formatWhen(startTime, true);
@@ -171,7 +163,7 @@ export default function RefundPayPanel({
         <Alert severity="info">{clientName} has not said where to send it yet. You will be told when they do.</Alert>
       )}
 
-      {!settled && destination && !onNetwork && (
+      {!settled && destination && (
         <Box component="ol" aria-label="Refund steps" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column' }}>
           <Box component="li" sx={{ display: 'flex', gap: 1.5 }}>
             <StepRail n={1} on last={false} />
@@ -203,49 +195,13 @@ export default function RefundPayPanel({
                 I have paid this refund
               </Button>
               <Typography variant="body2" color="text.secondary">
-                {lightning
-                  ? `MoreInLaw does not check Lightning payments. Pressing this tells ${clientName} you paid.`
-                  : `MoreInLaw will watch for the payment to ${clientName}'s address and tell you both when it confirms.`}
+                {`MoreInLaw does not check the payment. Pressing this tells ${clientName} you paid.`}
               </Typography>
               {waitingOnPayment && (
                 <Alert severity="info">{clientName}'s own payment has not confirmed yet. You can mark this as paid once it has.</Alert>
               )}
             </Box>
           </Box>
-        </Box>
-      )}
-
-      {onNetwork && !confirming && (
-        <>
-          <Alert severity="info">
-            {`You marked this refund paid${formatWhen(refund.marked_paid_at, false) ? ` on ${formatWhen(refund.marked_paid_at, false)}` : ''}. Waiting to see it on the network.`}
-          </Alert>
-          {destination && (
-            <Box component="code" sx={{ fontFamily: MONO, fontSize: '0.75rem', wordBreak: 'break-all', color: 'text.secondary' }}>{destination}</Box>
-          )}
-          {notSeenTooLong(refund.marked_paid_at ?? null, new Date()) && (
-            <Alert severity="warning" action={onMessageClient && <Button color="inherit" size="small" onClick={onMessageClient}>Message</Button>}>
-              Not seen on the network yet. Check that your wallet sent it to the address above, or message {clientName}.
-            </Alert>
-          )}
-        </>
-      )}
-
-      {confirming && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-          <Typography variant="body2" color="text.secondary">Seen on the network. Confirmations:</Typography>
-          <RefundConfirmations confirmations={refund.refund_confirmations ?? 0} required={refund.refund_confirmations_required ?? null} />
-          <Typography variant="body2" color="text.secondary">
-            {`${refund.refund_confirmations ?? 0} of ${refund.refund_confirmations_required ?? 3}. You will get an alert when it is done.`}
-          </Typography>
-          {shortfall && <Typography variant="body2" sx={{ fontWeight: 600 }}>{shortfall}</Typography>}
-          {txid && (
-            <>
-              <Typography variant="body2" color="text.secondary">Transaction</Typography>
-              <Box component="code" sx={{ fontFamily: MONO, fontSize: '0.8rem' }}>{shortHash(txid)}</Box>
-            </>
-          )}
-          {destination && <Typography variant="body2" color="text.secondary">Going to {shortAddress(destination)}</Typography>}
         </Box>
       )}
 

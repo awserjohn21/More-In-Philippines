@@ -129,9 +129,9 @@ export interface Consultation {
     /** What the client pasted for a hand-paid refund. */
     refundDestination: string | null;
     settledAt: string | null;
-    /** When the lawyer said they had paid; "Not seen on the network yet" counts from it. */
+    /** When the lawyer said they had paid. */
     markedPaidAt?: string | null;
-    /** The refund payment once the network has shown it. */
+    /** Only on refunds the old network watcher followed, before migration 139. */
     refundTxid?: string | null;
     /** What actually arrived, whatever the amount. */
     receivedSats?: number | null;

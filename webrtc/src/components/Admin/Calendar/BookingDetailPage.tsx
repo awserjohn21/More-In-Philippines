@@ -272,7 +272,6 @@ export default function BookingDetailPage() {
                     refund={refund}
                     clientName={label}
                     onSettled={setRefund}
-                    onMessageClient={clientNpub ? () => navigate(`/admin/messages?peer=${encodeURIComponent(clientNpub)}`) : undefined}
                   />
                 ) : (
                   <RefundLightningPanel refund={refund} clientName={label} onSettled={setRefund} />
