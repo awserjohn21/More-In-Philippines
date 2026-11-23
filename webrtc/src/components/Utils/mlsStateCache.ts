@@ -241,6 +241,55 @@ export async function markLeftOutAnswered(npub: string, peerPubkeyHex: string, u
   }
 }
 
+const ROOM_DEVICES_KEY_PREFIX = "room-devices:";
+
+/**
+ * Which of the peer's devices the current 1:1 room was built with, or held when this device first
+ * checked it. The room itself doesn't record device ids, and without this a reinstalled phone,
+ * which can no longer read the room, looks the same as the phone that could.
+ */
+export interface RoomDevicesRecord {
+  groupId: string;
+  deviceIds: string[];
+}
+
+export async function getRoomDevices(npub: string, peerPubkeyHex: string): Promise<RoomDevicesRecord | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = (await db.get(STORE_NAME, `${ROOM_DEVICES_KEY_PREFIX}${peerPubkeyHex}`)) as
+      | Partial<RoomDevicesRecord>
+      | undefined;
+    db.close();
+    if (
+      !value ||
+      typeof value.groupId !== "string" ||
+      !Array.isArray(value.deviceIds) ||
+      !value.deviceIds.every((id) => typeof id === "string")
+    ) {
+      return null;
+    }
+    return { groupId: value.groupId, deviceIds: value.deviceIds };
+  } catch {
+    return null;
+  }
+}
+
+export async function putRoomDevices(npub: string, peerPubkeyHex: string, record: RoomDevicesRecord): Promise<void> {
+  if (!canUseIndexedDB() || record.groupId.length === 0) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, record, `${ROOM_DEVICES_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+  } catch {
+    // Non-fatal: the next check writes it again, and only then can a new device be noticed.
+  }
+}
+
 /** This install's device id for the account. Kept with the chat keys, so a logout (which
  * deletes them) makes the next login a new device, which it is. */
 export async function getCachedDeviceId(npub: string): Promise<string | null> {

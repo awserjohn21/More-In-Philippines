@@ -5745,6 +5745,10 @@ CREATE INDEX IF NOT EXISTS idx_refund_requests_chain_watch
 -- before the retention sweep clears form_data.
 ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;
 
+
+
+
+
 -- Mirror of db/migrations/138_room_guest_sessions.sql. A lawyer's guest link is shared by many
 -- guests, each with their own session row; the old single-guest columns stay, unwritten.
 CREATE TABLE IF NOT EXISTS public.room_guest_sessions (
