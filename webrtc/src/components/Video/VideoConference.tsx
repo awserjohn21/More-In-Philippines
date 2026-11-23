@@ -119,6 +119,10 @@ import {
   recordTurnProvisioning,
   isTurnKnownProvisioned,
 } from "./sessionDiagnostics";
+import { sampleAudioFromReport, type AudioBaseline } from "../Utils/audioStats";
+import { startDspCutMonitor } from "../Utils/dspCutMonitor";
+import { createAudioEventTracker, type AudioEventKind, type AudioEventData } from "./audioEventTracker";
+import { createAudioHealthReporter, type AudioHealthReporter } from "./audioHealthReporter";
 import VideoDiagPanel from "./VideoDiagPanel";
 import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
@@ -901,6 +905,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
    *  peer's join/leave can't invalidate everyone else's baseline (the old single shared counter
    *  did exactly that). */
   const statsBaselinesRef = useRef<Map<string, StatsBaseline>>(new Map());
+  const audioBaselinesRef = useRef<Map<string, AudioBaseline>>(new Map());
+  const audioPathRef = useRef<Map<string, string>>(new Map());
+  const audioIceStateRef = useRef<Map<string, string>>(new Map());
+  const audioReporterRef = useRef<AudioHealthReporter | null>(null);
+  const audioEventsRef = useRef<ReturnType<typeof createAudioEventTracker> | null>(null);
+  const micCutMonitorStopRef = useRef<(() => void) | null>(null);
+  const micTrackUnwatchRef = useRef<(() => void) | null>(null);
+  const remoteTrackUnwatchRef = useRef<Map<string, () => void>>(new Map());
+  const stallWatchedRef = useRef<WeakSet<HTMLVideoElement>>(new WeakSet());
   /** Rolling history, exposed via window.__videoStats() for a tester to paste back. */
   const statsHistoryRef = useRef<MeshSample[]>([]);
   /** Read once at mount, then togglable at runtime via window.__videoStatsOn(). Lazily
@@ -1231,6 +1244,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
       for (const id of Array.from(statsBaselinesRef.current.keys())) {
         if (!liveIds.has(id)) statsBaselinesRef.current.delete(id);
       }
+      for (const id of Array.from(audioBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) audioBaselinesRef.current.delete(id);
+      }
 
       if (pcs.length === 0) {
         setConnQuality("none");
@@ -1243,6 +1259,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const report = await pc.getStats();
           const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
           if (sample) samples.push(sample);
+          const audio = sampleAudioFromReport(peerId, report, audioBaselinesRef.current);
+          if (audio) {
+            audioReporterRef.current?.onAudioSample(audio);
+            const lastPath = audioPathRef.current.get(peerId);
+            if (audio.path !== "unknown" && lastPath !== audio.path) {
+              audioPathRef.current.set(peerId, audio.path);
+              // The first reading is the starting path, not a change; it rides on the report.
+              if (lastPath !== undefined) recordAudioEvent("path-changed", { path: audio.path }, peerId);
+            }
+          }
 
           // Diagnostics: the stats report is the only place the *remote* side's candidates are
           // visible — peerjs owns the signaling channel and never surfaces the candidates it
@@ -1406,6 +1432,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const outgoing = outgoingAudioTrackRef.current;
     if (outgoing) outgoing.enabled = !next;
     setIsMuted(next);
+    recordAudioEvent(next ? "self-muted" : "self-unmuted");
+    audioReporterRef.current?.setContext({ selfMuted: next });
     socketRef.current?.send(JSON.stringify({
       type: next ? "mute" : "unmute",
       room, from: openPeerIdRef.current,
@@ -1557,6 +1585,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       window.clearTimeout(signalCheckTimerRef.current);
       signalCheckTimerRef.current = null;
     }
+    micCutMonitorStopRef.current?.(); micCutMonitorStopRef.current = null;
     // Stage cleanups disconnect their nodes; the context is ours to close afterwards.
     rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
     enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
@@ -1572,6 +1601,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
    */
   const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
     dspLog.error(`${reason} — falling back to unprocessed audio`);
+    recordAudioEvent("dsp-fallback-raw");
     const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
 
     // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
@@ -1635,10 +1665,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (stateOf() === "closed") return;          // ordinary teardown
 
       dspLog.warn(`rnnoise: context ${stateOf()} — attempting resume`);
+      recordAudioEvent("dsp-suspended", { state: stateOf() });
       try {
         await ctx.resume();
         if (stateOf() === "running") {
           dspLog.info("rnnoise: context resumed, chain intact");
+          recordAudioEvent("dsp-resumed");
           return;
         }
       } catch { /* fall through to the fallback */ }
@@ -1920,6 +1952,43 @@ const buildDspChainSafe = async (
       built.channelCount,
     );
     scheduleSignalCheck(rawStream, built.stream, built.ctx);
+
+    watchMicTrack(rawStream.getAudioTracks()[0] ?? null);
+    audioReporterRef.current?.setContext({
+      nc: built.rnnoise === "active",
+      voiceEq: built.voiceEnhancement === "active",
+    });
+    micCutMonitorStopRef.current?.();
+    micCutMonitorStopRef.current = built.ctx
+      ? startDspCutMonitor(rawStream, built.stream, {
+          // Ten-second windows, so a cut reaches the log within seconds rather than a minute.
+          summaryEveryMs: 10_000,
+          onSummary: (summary) => audioReporterRef.current?.onMicCut(summary),
+        })
+      : null;
+  };
+
+  /** OS-level mute, a Bluetooth handover or an unplugged headset all surface here first. */
+  const watchMicTrack = (track: MediaStreamTrack | null) => {
+    micTrackUnwatchRef.current?.();
+    micTrackUnwatchRef.current = null;
+    if (!track) return;
+    const onMute = () => recordAudioEvent("mic-track-muted");
+    const onUnmute = () => recordAudioEvent("mic-track-unmuted");
+    const onEnded = () => recordAudioEvent("mic-track-ended");
+    track.addEventListener("mute", onMute);
+    track.addEventListener("unmute", onUnmute);
+    track.addEventListener("ended", onEnded);
+    micTrackUnwatchRef.current = () => {
+      track.removeEventListener("mute", onMute);
+      track.removeEventListener("unmute", onUnmute);
+      track.removeEventListener("ended", onEnded);
+    };
+  };
+
+  const recordAudioEvent = (e: AudioEventKind, d?: AudioEventData, peerId?: string) => {
+    audioEventsRef.current?.record(e, d, peerId);
+    recordDiag("audio", e, peerId, d);
   };
 
   /**
@@ -3090,6 +3159,10 @@ const buildDspChainSafe = async (
       const cs = pc.connectionState;
       const ice = pc.iceConnectionState;
       recordIceState(peerId, cs, ice);
+      if (audioIceStateRef.current.get(peerId) !== ice) {
+        audioIceStateRef.current.set(peerId, ice);
+        recordAudioEvent("ice-state", { state: ice }, peerId);
+      }
       if (cs === "connected" || ice === "connected" || ice === "completed") {
         meta.negotiated = true;
         meta.disconnectedSince = null;
@@ -3786,6 +3859,10 @@ const buildDspChainSafe = async (
       }
 
       if (type === "session-time-warning") {
+        recordDiag("signal", "session-time-warning", undefined, {
+          remainingSeconds: msg.remainingSeconds,
+          bookedRemainingSeconds: msg.bookedRemainingSeconds,
+        });
         if (typeof msg.remainingSeconds === "number") {
           setSessionEndsAt(Date.now() + msg.remainingSeconds * 1000);
         }
@@ -4779,6 +4856,82 @@ const buildDspChainSafe = async (
     }
   };
 
+  // Audio health for the server log: once a minute per participant, at once on a dropout or a
+  // warning event. Reads everything through refs, so it lives for the whole call.
+  useEffect(() => {
+    const send = (json: string) => {
+      // Before join the server refuses room messages and logs each refusal; nothing to say yet.
+      const ws = socketRef.current;
+      if (!hasSentJoinRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(json);
+    };
+    const remoteUnwatch = remoteTrackUnwatchRef.current;
+    let reporter: AudioHealthReporter | null = null;
+    const events = createAudioEventTracker({ onEvent: (ev) => reporter?.onEvent(ev) });
+    reporter = createAudioHealthReporter(send, { events });
+    audioEventsRef.current = events;
+    audioReporterRef.current = reporter;
+
+    const onVisibility = () =>
+      recordAudioEvent(document.visibilityState === "hidden" ? "tab-hidden" : "tab-visible");
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const onDeviceChange = () => {
+      navigator.mediaDevices
+        ?.enumerateDevices()
+        .then((devices) =>
+          // Counts only: device labels carry people's names ("Juan's AirPods").
+          recordAudioEvent("devices-changed", {
+            audio_in: devices.filter((d) => d.kind === "audioinput").length,
+            audio_out: devices.filter((d) => d.kind === "audiooutput").length,
+          }),
+        )
+        .catch(() => {});
+    };
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+
+    type PressureRecord = { state: string };
+    type PressureObserverCtor = new (cb: (records: PressureRecord[]) => void) => {
+      observe: (source: "cpu", opts?: { sampleInterval?: number }) => Promise<void>;
+      disconnect: () => void;
+    };
+    const Pressure = (window as unknown as { PressureObserver?: PressureObserverCtor }).PressureObserver;
+    let lastPressure = "";
+    let pressure: InstanceType<PressureObserverCtor> | null = null;
+    try {
+      if (Pressure) {
+        pressure = new Pressure((records) => {
+          const state = records[records.length - 1]?.state;
+          if (state && state !== lastPressure) {
+            lastPressure = state;
+            recordAudioEvent("cpu-pressure", { state });
+          }
+        });
+        pressure.observe("cpu", { sampleInterval: 2000 }).catch(() => {});
+      }
+    } catch { /* not available in this browser */ }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+      try { pressure?.disconnect(); } catch { /* already gone */ }
+      micCutMonitorStopRef.current?.();
+      micCutMonitorStopRef.current = null;
+      micTrackUnwatchRef.current?.();
+      micTrackUnwatchRef.current = null;
+      remoteUnwatch.forEach((unwatch) => unwatch());
+      remoteUnwatch.clear();
+      reporter?.stop();
+      audioReporterRef.current = null;
+      audioEventsRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
+  }, []);
+
+  useEffect(() => {
+    audioReporterRef.current?.setContext({ sharingScreen: isSharingScreen, selfMuted: isMuted });
+  }, [isSharingScreen, isMuted]);
+
   const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
     (localVideoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el;
     if (!el || !localStreamRef.current) return;
@@ -4837,6 +4990,7 @@ const buildDspChainSafe = async (
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    watchRemoteAudio(peerId, stream);
     // If a recording is already running, fold the new arrival in — otherwise anyone who
     // joins mid-recording is silent in the file.
     addPeerToRecordingMix(peerId, stream);
@@ -4858,7 +5012,14 @@ const buildDspChainSafe = async (
       if (videoEl) {
         attachTimersRef.current.delete(peerId);
         videoEl.srcObject = stream;
-        videoEl.play().catch(console.warn);
+        if (!stallWatchedRef.current.has(videoEl)) {
+          stallWatchedRef.current.add(videoEl);
+          videoEl.addEventListener("stalled", () => recordAudioEvent("playback-stalled", undefined, peerId));
+        }
+        videoEl.play().catch((e) => {
+          console.warn(e);
+          recordAudioEvent("playback-failed", undefined, peerId);
+        });
         trySetSinkId(videoEl, speakerDeviceIdRef.current);
         attachSpeakerAnalyser(peerId, stream);
         return;
@@ -4872,6 +5033,22 @@ const buildDspChainSafe = async (
       attachTimersRef.current.set(peerId, window.setTimeout(tryAttach, ATTACH_RETRY_MS));
     };
     tryAttach();
+  };
+
+  /** A remote track goes "muted" when its packets stop arriving: the listener's view of a cut. */
+  const watchRemoteAudio = (peerId: string, stream: MediaStream) => {
+    remoteTrackUnwatchRef.current.get(peerId)?.();
+    remoteTrackUnwatchRef.current.delete(peerId);
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    const onMute = () => recordAudioEvent("remote-track-muted", undefined, peerId);
+    const onUnmute = () => recordAudioEvent("remote-track-unmuted", undefined, peerId);
+    track.addEventListener("mute", onMute);
+    track.addEventListener("unmute", onUnmute);
+    remoteTrackUnwatchRef.current.set(peerId, () => {
+      track.removeEventListener("mute", onMute);
+      track.removeEventListener("unmute", onUnmute);
+    });
   };
 
   // Ref callback for all remote video elements. On mount, immediately re-attaches

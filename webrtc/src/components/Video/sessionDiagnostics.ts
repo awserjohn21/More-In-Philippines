@@ -41,7 +41,7 @@
 import { redact, trimToByteBudget } from "../ErrorHandling/logRedaction";
 import { getAppVersion } from "../ErrorHandling/appVersion";
 
-export type DiagCategory = "signal" | "ice" | "media" | "roster" | "stats" | "error";
+export type DiagCategory = "signal" | "ice" | "media" | "roster" | "stats" | "error" | "audio";
 
 /** One recorded event. Deliberately flat and JSON-safe — this is the wire shape. */
 export interface VideoDiagEvent {

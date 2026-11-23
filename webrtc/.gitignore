@@ -126,3 +126,6 @@ ort-lib/
 *.pem
 *+*.pem
 *+*-key.pem
+
+# Speech clip for the noise-gate test (e2e/support/make-speech-fixture.sh); generated, never committed.
+e2e/.audio/

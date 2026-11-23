@@ -153,3 +153,4 @@ public issue.
 - Per-call quality telemetry: `src/components/Utils/videoStats.ts`, enabled with
   `__videoStatsOn()` or `?videostats`
 - LAN test setup: [LAN_TESTING_VIDEO_CONFERENCE.md](./LAN_TESTING_VIDEO_CONFERENCE.md)
+- Sound cutting out during a call: [Reading a call's audio-health log](../video/audio-health-logs.md)
