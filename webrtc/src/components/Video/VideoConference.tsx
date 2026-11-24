@@ -123,6 +123,8 @@ import { sampleAudioFromReport, type AudioBaseline } from "../Utils/audioStats";
 import { startDspCutMonitor } from "../Utils/dspCutMonitor";
 import { createAudioEventTracker, type AudioEventKind, type AudioEventData } from "./audioEventTracker";
 import { createAudioHealthReporter, type AudioHealthReporter } from "./audioHealthReporter";
+import { createConnectionReporter, type ConnSnapshot, type LinkReport } from "./connectionReporter";
+import { mediaFlowFromReport, type FlowBaseline, type MediaFlow } from "../Utils/mediaFlow";
 import VideoDiagPanel from "./VideoDiagPanel";
 import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
@@ -907,6 +909,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const statsBaselinesRef = useRef<Map<string, StatsBaseline>>(new Map());
   const audioBaselinesRef = useRef<Map<string, AudioBaseline>>(new Map());
   const audioPathRef = useRef<Map<string, string>>(new Map());
+  const flowBaselinesRef = useRef<Map<string, FlowBaseline>>(new Map());
+  const mediaFlowRef = useRef<Map<string, MediaFlow>>(new Map());
   const audioIceStateRef = useRef<Map<string, string>>(new Map());
   const audioReporterRef = useRef<AudioHealthReporter | null>(null);
   const audioEventsRef = useRef<ReturnType<typeof createAudioEventTracker> | null>(null);
@@ -1247,6 +1251,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       for (const id of Array.from(audioBaselinesRef.current.keys())) {
         if (!liveIds.has(id)) audioBaselinesRef.current.delete(id);
       }
+      for (const id of Array.from(flowBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) {
+          flowBaselinesRef.current.delete(id);
+          mediaFlowRef.current.delete(id);
+        }
+      }
 
       if (pcs.length === 0) {
         setConnQuality("none");
@@ -1259,6 +1269,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const report = await pc.getStats();
           const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
           if (sample) samples.push(sample);
+          mediaFlowRef.current.set(peerId, mediaFlowFromReport(peerId, report, flowBaselinesRef.current));
           const audio = sampleAudioFromReport(peerId, report, audioBaselinesRef.current);
           if (audio) {
             audioReporterRef.current?.onAudioSample(audio);
@@ -4925,6 +4936,68 @@ const buildDspChainSafe = async (
       audioReporterRef.current = null;
       audioEventsRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
+  }, []);
+
+  // Connection report for the server log: who this browser is linked to and whether each link
+  // carries sound and picture. Read-only over refs and peer connections, so it cannot change
+  // the call; its own timer, because the stats loop stops when there is no connection at all,
+  // which is the case it most needs to report.
+  useEffect(() => {
+    const send = (json: string): boolean => {
+      const ws = socketRef.current;
+      if (!hasSentJoinRef.current || !ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(json);
+      return true;
+    };
+    // Ranked on raw pc states, not classifyCall: metaFor stamps an unseen call as new, and a
+    // diagnostic must not reset any connection's negotiation budget.
+    const rank = (call: MediaConnection): number => {
+      const pc = call.peerConnection;
+      if (!pc) return 1;
+      const ice = pc.iceConnectionState;
+      if (pc.connectionState === "connected" || ice === "connected" || ice === "completed") return 3;
+      if (pc.connectionState === "new" || pc.connectionState === "connecting") return 2;
+      return 0;
+    };
+    const snapshot = (): ConnSnapshot => {
+      const peer = peerRef.current;
+      const signaling: ConnSnapshot["signaling"] =
+        !peer || peer.destroyed || peer.disconnected ? "down" : peer.open ? "open" : "connecting";
+      const myId = openPeerIdRef.current;
+      const ids = new Set(Object.keys(participantsRef.current));
+      for (const id of Object.keys(peer?.connections ?? {})) {
+        if (connectionsTo(id).length > 0) ids.add(id);
+      }
+      const dials = new Map(getPeerSummaries().map((s) => [s.peerId, s.dialAttempts]));
+      const links = [...ids]
+        .filter((id) => id !== myId && !ownPeerIdsRef.current.has(id))
+        .sort()
+        .map((id): LinkReport => {
+          const best = connectionsTo(id).reduce<MediaConnection | null>(
+            (a, c) => (a === null || rank(c) > rank(a) ? c : a),
+            null,
+          );
+          const pc = best?.peerConnection;
+          const flow = mediaFlowRef.current.get(id);
+          const path = audioPathRef.current.get(id);
+          return {
+            p: id,
+            state: !best ? (pendingPeerIdsRef.current.has(id) ? "parked" : "none") : pc ? pc.connectionState : "awaiting-answer",
+            ice: pc?.iceConnectionState ?? "-",
+            path: path === "direct" || path === "relay" ? path : "unknown",
+            audio: pc ? flow?.audio ?? "unknown" : "none",
+            video: pc ? flow?.video ?? "unknown" : "none",
+            vcodec: pc ? flow?.vcodec ?? "-" : "-",
+            vdec: pc ? flow?.vdec ?? "-" : "-",
+            dials: dials.get(id) ?? 0,
+            offer: weOwnTheOffer(myId, id) ? "ours" : "theirs",
+          };
+        });
+      return { signaling, links };
+    };
+    const reporter = createConnectionReporter(send, snapshot);
+    return () => reporter.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
   }, []);
 

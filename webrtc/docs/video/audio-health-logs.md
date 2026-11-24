@@ -99,6 +99,90 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `cpu-pressure` | serious, critical | The computer is under load (Chrome only) |
 | `dropped` | yes | More than 20 events in a minute; this many were not written |
 
+## Connection lines (`[conn]`)
+
+Who each person is connected to, and whether each link carries sound and picture. Written when a
+link changes (after it has held for about 6 s), every 5 minutes, and when the person leaves. One
+line per other person:
+
+```
+[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open trigger=change | other=22-15-57 state=connected ice=connected path=direct audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
+```
+
+The browser reports what it can see. The server adds what only it knows: everyone else in the
+room. A room member the browser never mentioned gets its own `state=unseen` line.
+
+Code: `src/components/Video/connectionReporter.ts`, `src/components/Utils/mediaFlow.ts`
+(browser); `src-rust/src/components/websockets/conn_report.rs` (format, tests).
+
+| Field | Means |
+|---|---|
+| `browser` | Browser name and major version. `chrome-ios`, `firefox-ios` and `edge-ios` are those apps on an iPhone. `facebook`, `instagram`, `line` and `google-app` are in-app browsers, and `ios-webview` is some other iPhone app. |
+| `signaling` | This person's connection to our PeerJS signaling server: `open`, `connecting` or `down`. Not `open` means they cannot be introduced to anyone. |
+| `state` | `connected` means the link works. `new`, `connecting`, `disconnected`, `failed` and `closed` are the browser's link states. For the other values, see the next table. |
+| `ice` | The network half of the link, for comparing with `state` |
+| `path` | `direct` or `relay` (through our TURN server). Loss on 2026-11-24 was on relay links only. |
+| `audio`, `video` | Packets actually moving to and from that person: `send+recv`, `send`, `recv`, `none` (`unknown` on the first reading) |
+| `vcodec` | Video format arriving from that person: `vp8`, `vp9`, `h264` or `av1`. `-` when no video arrives, or when the browser does not say (some Firefox versions). |
+| `vdec` | `ok`: this browser is turning their video into pictures. `stuck`: video arrives but nothing is played, for two readings in a row. `-`: no video arriving, for example a camera that is off. |
+| `dials` | How many times this browser tried to call that person |
+| `offer` | Which side should start the call for this pair: `ours` or `theirs` |
+| `room=absent` | This browser still shows someone the server no longer has in the room (a ghost) |
+
+The level is `WARN` when `state` is not `connected`, `signaling` is not `open`, there is
+`room=absent`, or `vdec=stuck`. Sound or video flow alone is never a warning: a muted microphone
+or a camera that is off looks the same.
+
+| `state` | Points to |
+|---|---|
+| `unseen` (server line) | The server has them in the room, but this browser never heard of them. Its room list missed them. |
+| `parked` | It knows them, but it is waiting for its own PeerJS connection or camera before calling. Check `signaling`. |
+| `none` | It knows them and has no call with them. If `offer=theirs`, check the other person's line for this pair. |
+| `awaiting-answer` | A call came in from them and has not been answered yet |
+
+### Checking a call's connections, step by step
+
+The `[conn]` lines go through the same script as `[audio-health]`, and every mode picks up both.
+
+1. **During a test call**, follow it live and leave it running:
+   `webrtc/scripts/audio-health-logs.sh live --room 22 --server prod`
+2. **Note the time** whenever someone says they can't see or hear another person. The `t=`
+   clock is minutes since that person joined.
+3. **After the call**, pull the whole call from Cloud Logging:
+   `webrtc/scripts/audio-health-logs.sh call 22 --since 3h --server prod > call.log`
+4. **List who is who.** Each person has one `peer=`, plus their `side` and `browser`:
+   `grep '\[conn\]' call.log | grep -o 'side=[a-z]* peer=[^ ]* browser=[^ ]*' | sort -u`
+5. **Find the problems.** Look at the warning lines first:
+   `grep '\[conn\]' call.log | grep WARN`
+6. **Read both ends of a pair.** Each pair has two views, A's line for B and B's line for A:
+   `grep '\[conn\]' call.log | grep -E 'peer=<A>.*other=<B>|peer=<B>.*other=<A>'`
+   Then use the tables above, and the two cases below, to name the cause.
+7. **Line up with sound.** The same person's `[audio-health]` lines have the same `peer=`.
+   A `path=relay` link with loss in `[audio-health]` and `path=relay` in `[conn]` is the same
+   link.
+
+Locally (`npm run dev`), pipe the backend's output through
+`webrtc/scripts/audio-health-logs.sh format --room <id>` instead.
+
+### Two people in the room who never connect
+
+As on the first join of the second call on 2026-11-24: both people sat in the room for 6 minutes
+with `[audio-health] other=-`. Their `[conn]` lines show which side stopped. `signaling` other
+than `open`, or `state=parked`, means the browser never reached the PeerJS signaling server.
+`state=unseen` means the room list never told it about the other person. `state=none` with
+`offer=ours` and `dials=0` means it should have called and did not.
+
+### Can hear but can't see
+
+Read the viewer's line for the person they can't see:
+
+- `video=send+recv vdec=stuck`: the video arrives but their browser can't play it. Note `vcodec`
+  and `browser`.
+- No `recv` in `video` while the sender's line shows `send` to them: the video never reached that
+  connection.
+- `vdec=ok` while they still see black: the screen is not showing it. These lines do not cover
+  that case yet.
+
 ## Logs Explorer queries
 
 `call` runs these for you; for the GCP console:
@@ -108,6 +192,9 @@ Written the moment they happen. Paired events carry how long the gap lasted:
   the severity dropdown does not filter these)
 - each person's verdict for a call: `jsonPayload.message:"[audio-health] SUMMARY" AND jsonPayload.message:"room=22"`
 - every call where speech was cut: `jsonPayload.message:"mic=cut"`
+- every connection line in one call: `jsonPayload.message:"[conn]" AND jsonPayload.message:"room=22"`
+- pairs that were never introduced: `jsonPayload.message:"state=unseen"`
+- video arriving that could not be played: `jsonPayload.message:"vdec=stuck"`
 - lining up the time warning: `jsonPayload.message:"room" AND (jsonPayload.message:"[audio-health]" OR jsonPayload.message:"time limit")`
 
 The server's own `[session] approaching time limit` line is in the same log, so a report like

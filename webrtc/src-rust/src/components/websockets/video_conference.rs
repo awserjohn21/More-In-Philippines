@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use super::audio_health::{self, AudioHealthTotals, LineCtx};
+use super::conn_report::{self, ConnReport};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
     account_is_active, booking_ends_at, clear_room_admissions, has_live_admission,
@@ -780,6 +781,7 @@ pub struct WebSocketSession {
     /// across a PeerJS re-join, so one call reads as one timeline.
     joined_at: Option<Instant>,
     last_audio_health: Option<Instant>,
+    last_conn_report: Option<Instant>,
     audio_totals: AudioHealthTotals,
 }
 
@@ -864,6 +866,30 @@ impl WebSocketSession {
             }
         }
         self.audio_totals.add(&report, t_ms);
+    }
+
+    /// Hands one participant's connection report to the manager, which alone knows who else is
+    /// in the room and so can name the members this browser never mentioned.
+    fn log_conn_report(&mut self, text: &str) {
+        if !audio_health::accept_report(&mut self.last_conn_report, Instant::now()) {
+            return;
+        }
+        let Some(report) = conn_report::parse_conn_report(text) else {
+            warn!(room_id = self.room_id, "[conn] rejected a malformed report");
+            return;
+        };
+        let Some(self_id) = self.id.clone() else {
+            return;
+        };
+        let (peer, side) = self.audio_line_ctx();
+        self.manager.do_send(ConnReportLog {
+            room_id: self.room_id.clone(),
+            self_id,
+            side,
+            peer,
+            t_ms: self.since_join_ms(),
+            report,
+        });
     }
 
     /// Room signals are only accepted from a socket whose `join` was accepted. Logs the refusal
@@ -2209,6 +2235,48 @@ impl Handler<WebRTCMessage> for WebSocketManager {
     }
 }
 
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct ConnReportLog {
+    pub room_id: String,
+    pub self_id: String,
+    pub side: &'static str,
+    pub peer: String,
+    pub t_ms: u64,
+    pub report: ConnReport,
+}
+
+impl Handler<ConnReportLog> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: ConnReportLog, _: &mut Self::Context) {
+        let members: Vec<String> = {
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            rooms
+                .get(&msg.room_id)
+                .map(|room| {
+                    room.keys()
+                        .filter(|id| **id != msg.self_id)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let ctx = LineCtx {
+            room: &msg.room_id,
+            side: msg.side,
+            peer: &msg.peer,
+        };
+        for line in conn_report::format_conn_lines(&msg.report, &ctx, msg.t_ms, &members) {
+            if line.warn {
+                warn!("{}", line.text);
+            } else {
+                info!("{}", line.text);
+            }
+        }
+    }
+}
+
 impl Handler<RecordingBroadcast> for WebSocketManager {
     type Result = ();
 
@@ -2497,9 +2565,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
                     .unwrap_or_default();
 
-                // audio-health is logged as its own formatted lines; the raw payload would
-                // repeat every report once a minute per participant.
-                if msg_type != "audio-health" {
+                // audio-health and conn-report are logged as their own formatted lines; the raw
+                // payload would repeat every report, and conn-report's carries full peer ids.
+                if msg_type != "audio-health" && msg_type != "conn-report" {
                     info!(payload = %text, "[ws] received text message");
                 }
 
@@ -2512,6 +2580,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
 
                 match msg_type.as_str() {
                     "audio-health" => self.log_audio_health(&text),
+                    "conn-report" => self.log_conn_report(&text),
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
                             if join.room != self.room_id {
@@ -3094,6 +3163,7 @@ pub async fn ws_index(
             joined: false,
             joined_at: None,
             last_audio_health: None,
+            last_conn_report: None,
             audio_totals: AudioHealthTotals::default(),
         },
         &req,
