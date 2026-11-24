@@ -108,6 +108,10 @@ setup (including the push guard, step 5) in [MIGRATION_GUIDE.md](MIGRATION_GUIDE
 - Commits carry the author's npub as name and email, never a real name; the push guard
   refuses anything else. Never a raw `git push`, `git push --all` or `ngit send`.
 
+## Issues
+
+**No private information in issues.** Issues and PRs are public on Nostr. Never write client or people's private names, the firm's name, internal product names, contact details, office addresses or secrets in them. The names to avoid are listed in CLAUDE.local.md (never committed). Backlog tickets created in the CPG app stay on the office server until a maintainer publishes them.
+
 ## Comment budget
 
 **Comment the why. Never the what.** The code already says what it does.
