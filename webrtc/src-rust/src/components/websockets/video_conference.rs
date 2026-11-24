@@ -1,3 +1,8 @@
+//! Keeps a video call's shared state in step: who is in, the lobby, raised hands, the shown file.
+//! This runs when the user joins or leaves a call, knocks, is let in, shares a screen, or presents
+//! or stops a file; problems look like being stuck in the lobby, others not seeing a shared file,
+//! or a stuck presentation.
+
 use actix::{
     Actor, ActorContext, Addr, AsyncContext, Context, Handler, Message, Recipient, StreamHandler,
 };
@@ -83,10 +88,11 @@ pub struct WebSocketManager {
     /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
     /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
     host_absent_since: Arc<Mutex<HashMap<String, Instant>>>,
-    /// Document currently presented per room: room_id → raw present-doc JSON.
-    /// Retained so a late joiner is shown what is already on the room's stage,
-    /// mirroring `screen_shares`. Cleared on stop-present-doc and session end.
-    presented_docs: Arc<Mutex<HashMap<String, String>>>,
+    /// Document currently presented per room: room_id → (raw present-doc JSON, presenter's
+    /// user id). Retained so a late joiner is shown what is already on the room's stage,
+    /// mirroring `screen_shares`. Cleared on stop-present-doc and session end. The presenter
+    /// is kept because only they or the room's lawyer may take it down.
+    presented_docs: Arc<Mutex<HashMap<String, (String, i32)>>>,
     /// Rooms whose shared document editor is open: room_id → raw editor-open JSON.
     /// Broadcast rather than local, because opening the editor has to open it for
     /// everyone — `selectedQuill` is the lawyer's own Zustand state and reaches nobody
@@ -790,6 +796,16 @@ fn owns_room(user_id: i32, room_id: &str) -> bool {
     room_id.parse::<i32>().is_ok_and(|id| id == user_id)
 }
 
+/// Anyone in the call may present, and the stage holds one file at a time, so a stop clears it
+/// for everyone: only the room's lawyer or whoever put the file up may do that.
+fn may_stop_presentation(
+    room_id: &str,
+    sender_user_id: i32,
+    presenter_user_id: Option<i32>,
+) -> bool {
+    owns_room(sender_user_id, room_id) || presenter_user_id == Some(sender_user_id)
+}
+
 /// The presence messages a socket may send before its `join` is accepted: the lobby itself.
 /// Everything else — room broadcasts, screen share, recording, end-session, raw signalling —
 /// requires having joined. `admit`/`deny` are open here; who may send those is its own check.
@@ -1045,6 +1061,7 @@ pub struct RecordingBroadcast {
 pub struct RoomBroadcast {
     pub room_id: String,
     pub from_peer_id: String,
+    pub from_user_id: i32,
     pub content: String,
 }
 
@@ -1482,7 +1499,7 @@ impl Handler<RegisterSession> for WebSocketManager {
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            if let Some(content) = presented.get(&msg.room_id) {
+            if let Some((content, _)) = presented.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
                     to: Some(msg.id.clone()),
@@ -2318,12 +2335,22 @@ impl Handler<RoomBroadcast> for WebSocketManager {
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            presented.insert(msg.room_id.clone(), msg.content.clone());
+            presented.insert(msg.room_id.clone(), (msg.content.clone(), msg.from_user_id));
         } else if msg.content.contains("\"stop-present-doc\"") {
             let mut presented = self
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
+            let presenter = presented.get(&msg.room_id).map(|(_, user_id)| *user_id);
+            if !may_stop_presentation(&msg.room_id, msg.from_user_id, presenter) {
+                warn!(
+                    room_id = msg.room_id,
+                    from = msg.from_peer_id,
+                    user_id = msg.from_user_id,
+                    "[ws] ignoring stop-present-doc from someone who is neither the lawyer nor the presenter"
+                );
+                return;
+            }
             presented.remove(&msg.room_id);
         } else if msg.content.contains("\"editor-open\"") {
             let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
@@ -2744,6 +2771,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,
+                            from_user_id: self.user_id,
                             content: text.to_string(),
                         });
                     }
@@ -2796,7 +2824,7 @@ impl Handler<IsDocumentPresented> for WebSocketManager {
             .presented_docs
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let Some(raw) = presented.get(&msg.room_id) else {
+        let Some((raw, _)) = presented.get(&msg.room_id) else {
             return false;
         };
         // The map holds the raw broadcast payload, so the id is read back out of it rather
@@ -3134,6 +3162,34 @@ mod tests {
         fn negative_and_zero_ids_still_have_to_match() {
             assert!(owns_room(-1, "-1"));
             assert!(!owns_room(0, "42"));
+        }
+    }
+
+    /// Anyone may present, but only one file is on the stage at a time, so a stop clears it for
+    /// the whole room. Before this rule any participant could clear the lawyer's file mid-call.
+    mod may_stop_presentation {
+        use super::*;
+
+        #[test]
+        fn the_lawyer_may_stop_anyones_presentation() {
+            assert!(may_stop_presentation("42", 42, Some(7)));
+        }
+
+        #[test]
+        fn the_presenter_may_stop_their_own() {
+            assert!(may_stop_presentation("42", 7, Some(7)));
+        }
+
+        #[test]
+        fn a_bystander_may_not_stop_someone_elses() {
+            assert!(!may_stop_presentation("42", 8, Some(7)));
+            assert!(!may_stop_presentation("42", 7, Some(42)));
+        }
+
+        #[test]
+        fn with_nothing_presented_only_the_lawyer_may_stop() {
+            assert!(may_stop_presentation("42", 42, None));
+            assert!(!may_stop_presentation("42", 7, None));
         }
     }
 

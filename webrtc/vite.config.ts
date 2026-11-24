@@ -89,5 +89,12 @@ export default defineConfig(({ command }) => {
       https,
       port: 5173,
     },
+    build: {
+      // Never inline a script as a data: URL. The site's Content-Security-Policy
+      // (caddy/routes.caddy) refuses data: scripts, and the noise-suppression worklets, being
+      // small, were inlined: in production noise cancellation silently fell back to the
+      // browser's own. Other small assets may still inline as before.
+      assetsInlineLimit: (filePath: string) => (/\.[cm]?js$/.test(filePath) ? false : undefined),
+    },
   }
 })
