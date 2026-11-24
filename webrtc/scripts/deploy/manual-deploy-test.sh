@@ -38,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     *) die "usage: manual-deploy-test.sh [--repo <nostr-url|folder>]" ;;
   esac
 done
+require_repo "$repo"
 
 # shellcheck disable=SC2012 # request files are named by hex event ids
 req=$(ls -1tr -- "$SPOOL"/*.json 2>/dev/null | head -1) || true

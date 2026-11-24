@@ -100,9 +100,9 @@ setup_test() {
   make_fakes
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
-    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0
+    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0 DEPLOY_ENV_FILE="$T/deploy.env"
   unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT DEPLOY_AS_SELF FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
-    FAKE_ROLL_EXITS FAKE_PUBLISHED GITWORKSHOP_CACHE
+    FAKE_ROLL_EXITS FAKE_PUBLISHED GITWORKSHOP_CACHE TEAM_REPO
 }
 
 deploy() { "$SCRIPT" --repo "$T/gw.git" "$@" >"$T/out" 2>&1; }
@@ -111,6 +111,59 @@ nothing_shipped() {
   if calls | grep -qE '^docker (build|push)|^gcloud compute|^gcloud storage cp'; then
     fail "shipped something after refusing: $(calls)"
   fi
+}
+
+t_refuses_without_gcp_project() {
+  unset GCP_PROJECT
+  if deploy --no-chunks "$MAIN"; then fail "deployed with no project"; return; fi
+  grep -q "GCP_PROJECT" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_chunk_bucket() {
+  unset CHUNK_BUCKET
+  if deploy "$MAIN"; then fail "deployed with no chunk bucket"; return; fi
+  grep -q "CHUNK_BUCKET" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_no_chunks_needs_no_chunk_bucket() {
+  unset CHUNK_BUCKET
+  deploy --no-chunks "$MAIN" || fail "$(cat "$T/out")"
+}
+
+t_refuses_without_repo() {
+  if "$SCRIPT" --no-chunks "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_takes_the_repo_from_the_settings_file() {
+  echo "TEAM_REPO=$T/gw.git" >"$DEPLOY_ENV_FILE"
+  "$SCRIPT" --no-chunks "$MAIN" >"$T/out" 2>&1 || fail "$(cat "$T/out")"
+}
+
+t_reads_the_settings_file() {
+  unset GCP_PROJECT
+  echo "GCP_PROJECT=file-project" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "--project=file-project" || fail "$(calls)"
+}
+
+t_a_setting_in_the_shell_beats_the_file() {
+  echo "GCP_PROJECT=file-project" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called "file-project"; then fail "used the file over the shell: $(calls)"; return; fi
+  called "--project=test-project" || fail "$(calls)"
+}
+
+t_the_settings_file_is_read_never_run() {
+  unset GCP_PROJECT
+  # shellcheck disable=SC2016 # the $( ) must reach the file unexpanded
+  printf '# a comment\n\nGCP_PROJECT="quoted-project"\nX=$(touch %s/ran)\n' "$T" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  [[ ! -e "$T/ran" ]] || { fail "ran a command from the settings file"; return; }
+  called "--project=quoted-project" || fail "quotes not stripped: $(calls)"
 }
 
 t_refuses_an_argument_that_is_not_a_commit_id() {

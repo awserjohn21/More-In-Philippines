@@ -742,14 +742,14 @@ jobs:
     permissions:
       contents: read
       id-token: write # lets the job request the GitHub OIDC token Workload Identity exchanges
-    # Each setting prefers a repository variable of the same name and falls back to the value
-    # below, so CD works before anyone adds the variables. None of these is a secret.
+    # Each setting is a repository variable of the same name, with no default: a fork that has
+    # not set its own must not build into or deploy to MoreInLaw's project. None is a secret.
     env:
-      AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
-      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
-      VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
-      ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
+      AR_HOST: ${{ vars.AR_HOST }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+      VM: ${{ vars.VM_NAME }}
+      ZONE: ${{ vars.VM_ZONE }}
       TAG: ${{ github.sha }}
     steps:
       # Full history and tags, so `git describe` can find the last release. blob:none skips
@@ -914,9 +914,9 @@ jobs:
       id-token: write
     env:
       CARGO_BUILD_JOBS: 3
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
-      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
-      CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET || 'moreinlaw-chunk' }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+      CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -29,12 +29,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # Same settings and defaults as ci.yaml's deploy job -- keep the two in sync.
+    # Same settings as ci.yaml's deploy job -- keep the two in sync.
     env:
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
-      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
-      VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
-      ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+      VM: ${{ vars.VM_NAME }}
+      ZONE: ${{ vars.VM_ZONE }}
     steps:
       # Only to name the release label for that SHA (`git describe`); nothing is built.
       - name: Checkout repository

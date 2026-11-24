@@ -381,8 +381,8 @@ go on to a step that publishes.
   and ask each one to accept.
 - **Empty `HOST_GITHUB_*`** on the test and production servers, so nothing
   files tickets to the archived repository (AD.4).
-- **Turn the mini PC's deploy timer back on.** First point `AUTODEPLOY_REPO`
-  in `/home/autodeploy/.config/autodeploy.env` at the team repository. Then
+- **Turn the mini PC's deploy timer back on.** First point `TEAM_REPO`
+  in `/home/autodeploy/.config/moreinlaw/deploy.env` at the team repository. Then
   `sudo systemctl enable --now autodeploy.timer`.
 - **Do one real pull request from start to end:** pull request, ngit-ci
   green, merge, test server deploy, mirror (GS.7).

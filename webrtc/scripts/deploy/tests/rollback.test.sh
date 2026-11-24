@@ -90,15 +90,28 @@ setup_test() {
   make_fakes
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
-    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp"
+    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp" DEPLOY_ENV_FILE="$T/deploy.env"
   mkdir -p "$T/tmp"
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS TEAM_REPO
 }
 
 rollback() { "$SCRIPT" --repo "$T/gw.git" "$@" >"$T/out" 2>&1; }
 
 server_untouched() {
   if called '^gcloud compute'; then fail "touched the server after refusing: $(calls)"; fi
+}
+
+t_refuses_without_vm_settings() {
+  unset VM_NAME VM_ZONE
+  if rollback "$MAIN"; then fail "rolled back with no VM"; return; fi
+  grep -q "VM_NAME" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_repo() {
+  if "$SCRIPT" "$MAIN" >"$T/out" 2>&1; then fail "rolled back with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
 }
 
 t_refuses_an_argument_that_is_not_a_commit_id() {

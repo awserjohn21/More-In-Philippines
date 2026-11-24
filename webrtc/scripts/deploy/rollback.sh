@@ -10,7 +10,7 @@
 # Usage:
 #   webrtc/scripts/deploy/rollback.sh [--repo <nostr-url|folder>] <commit-id>
 #
-#   --repo  the gitworkshop repository, the team's by default
+#   --repo  the gitworkshop repository, TEAM_REPO by default
 #
 # Nothing is built: it refuses a commit that is not on gitworkshop's main, or
 # whose four images are gone from Artifact Registry (its cleanup keeps the 10
@@ -34,6 +34,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $# -eq 1 ]] || die "usage: rollback.sh [--repo <nostr-url|folder>] <commit-id>"
 require_commit_id "$1"
+require_repo "$repo"
+require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT VM_NAME VM_ZONE
 require_tools git gcloud
 require_sign_in
 

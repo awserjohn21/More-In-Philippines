@@ -47,11 +47,11 @@ jobs:
       contents: write # the tag and the release
       actions: read # confirm CI passed on the commit
       id-token: write # sign in to Google Cloud to label the images
-    # Same settings and defaults as ci.yaml's deploy job -- keep the three workflows in sync.
+    # Same settings as ci.yaml's deploy job -- keep the three workflows in sync.
     env:
-      AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
-      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      AR_HOST: ${{ vars.AR_HOST }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
       # Inputs come in through env, never pasted into a script, and are checked before use.
       VERSION: ${{ inputs.version }}
       STAGE: ${{ inputs.stage }}

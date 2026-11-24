@@ -37,6 +37,7 @@ while [[ $# -gt 0 ]]; do
     *) die "usage: auto-deploy-test.sh [--repo <nostr-url|folder>]" ;;
   esac
 done
+require_repo "$repo"
 
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"

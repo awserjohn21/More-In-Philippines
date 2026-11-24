@@ -40,11 +40,11 @@ jobs:
       contents: read
       id-token: write # lets the job request the GitHub OIDC token Workload Identity exchanges
     env:
-      AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
-      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
-      VM: ${{ vars.PROD_VM_NAME || 'moreinlaw-prod' }}
-      ZONE: ${{ vars.PROD_VM_ZONE || 'asia-southeast1-b' }}
+      AR_HOST: ${{ vars.AR_HOST }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+      VM: ${{ vars.PROD_VM_NAME }}
+      ZONE: ${{ vars.PROD_VM_ZONE }}
       # The SHA comes in through env, never pasted into a script, and is checked before any use.
       SHA: ${{ inputs.sha }}
     steps:

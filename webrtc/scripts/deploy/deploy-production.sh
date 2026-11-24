@@ -10,7 +10,7 @@
 # Usage:
 #   webrtc/scripts/deploy/deploy-production.sh [--repo <nostr-url|folder>] <commit-id>
 #
-#   --repo  the gitworkshop repository, the team's by default
+#   --repo  the gitworkshop repository, TEAM_REPO by default
 #
 # Nothing is built, so production only ever runs what the test server ran: it
 # refuses a commit that is not on gitworkshop's main, that predates
@@ -27,8 +27,8 @@ set -euo pipefail
 
 # shellcheck source=deploy-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/deploy-lib.sh"
-VM="${PROD_VM_NAME:-moreinlaw-prod}"
-ZONE="${PROD_VM_ZONE:-asia-southeast1-b}"
+VM="${PROD_VM_NAME:-}"
+ZONE="${PROD_VM_ZONE:-}"
 
 repo="$TEAM_REPO"
 while [[ $# -gt 0 ]]; do
@@ -40,6 +40,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $# -eq 1 ]] || die "usage: deploy-production.sh [--repo <nostr-url|folder>] <commit-id>"
 require_commit_id "$1"
+require_repo "$repo"
+require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT PROD_VM_NAME PROD_VM_ZONE
 require_tools git gcloud
 require_sign_in
 

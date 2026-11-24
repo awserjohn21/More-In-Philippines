@@ -97,9 +97,9 @@ setup_test() {
   # VM_NAME / VM_ZONE are the test server's; production must never read them.
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project \
     VM_NAME=test-vm VM_ZONE=test-zone PROD_VM_NAME=prod-vm PROD_VM_ZONE=prod-zone \
-    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp"
+    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp" DEPLOY_ENV_FILE="$T/deploy.env"
   mkdir -p "$T/tmp"
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS TEAM_REPO
 }
 
 # The confirmation is typed on stdin: the VM's name, unless a test says otherwise.
@@ -185,10 +185,31 @@ t_deploys_to_the_production_vm_never_the_test_vm() {
   called "^gcloud compute ssh prod-vm .*--zone=prod-zone" || fail "$(calls)"
 }
 
-t_its_defaults_are_production() {
+t_refuses_without_production_vm_settings() {
   unset PROD_VM_NAME PROD_VM_ZONE
-  ANSWER=moreinlaw-prod deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called "^gcloud compute ssh moreinlaw-prod .*--zone=asia-southeast1-b" || fail "$(calls)"
+  if deploy "$MAIN"; then fail "deployed with no production VM"; return; fi
+  grep -q "PROD_VM_NAME" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_ar_host() {
+  unset AR_HOST
+  if deploy "$MAIN"; then fail "deployed with no registry"; return; fi
+  grep -q "AR_HOST" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_repo() {
+  if printf 'prod-vm\n' | "$SCRIPT" "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_takes_production_settings_from_the_file() {
+  unset PROD_VM_NAME PROD_VM_ZONE
+  printf 'PROD_VM_NAME=file-vm\nPROD_VM_ZONE=file-zone\n' >"$DEPLOY_ENV_FILE"
+  ANSWER=file-vm deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "^gcloud compute ssh file-vm .*--zone=file-zone" || fail "$(calls)"
 }
 
 t_sends_that_commits_own_production_deploy_files() {

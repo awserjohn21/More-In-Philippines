@@ -54,6 +54,8 @@ esac
 [[ "$stage" != stable || "$version" != *-* ]] || die "$version has a pre-release part, so it cannot be released as stable"
 [[ ${#args[@]} -eq 1 ]] || require_commit_id "${args[1]}"
 tag="v$version"
+require_repo "$repo"
+require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT
 require_tools git gcloud ngit
 npub=$(git config nostr.npub || true)
 [[ "$npub" == npub1* ]] || die "no nostr.npub in your git config; the tag is signed off as your npub, never your name"

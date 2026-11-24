@@ -78,6 +78,27 @@ as the service account `cd-deployer@white-list-504802-c8.iam.gserviceaccount.com
 Workload Identity Federation. There's no stored key, and Google trusts only jobs running on
 this repo's `main` branch.
 
+### Deploy settings: MoreInLaw's `deploy.env`
+
+The deploy scripts in `webrtc/scripts/deploy/` have no built-in values. They read
+`~/.config/moreinlaw/deploy.env` (template: `deploy.env.example`; how it works:
+`webrtc/scripts/README.md`, "Deploy settings"). MoreInLaw's own values:
+
+| Setting | Value |
+|---|---|
+| `TEAM_REPO` | `nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online` |
+| `GCP_PROJECT` | `white-list-504802-c8` |
+| `AR_HOST` | `asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test` |
+| `GCP_DEPLOY_SA` | a laptop: `cd-deployer@white-list-504802-c8.iam.gserviceaccount.com`; serverlan: `test-deployer@white-list-504802-c8.iam.gserviceaccount.com` |
+| `VM_NAME` / `VM_ZONE` | `autodrafter-video-test` / `us-west1-b` |
+| `PROD_VM_NAME` / `PROD_VM_ZONE` | `moreinlaw-prod` / `asia-southeast1-b` |
+| `CHUNK_BUCKET` | `moreinlaw-chunk` |
+
+serverlan also sets `CLOUDSDK_CORE_PROJECT` to the project, `CLOUDSDK_CORE_ACCOUNT` to its
+`test-deployer` account, and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` to that account's key file
+in `/home/autodeploy/.config/`. A fork sets its own values for every row; with any missing, the
+scripts stop before touching anything.
+
 ---
 
 ## 2. How a change reaches users
