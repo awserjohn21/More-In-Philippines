@@ -43,13 +43,12 @@ export function MyClientsSection({ clients, selectedNpub, onSelect }: {
   onSelect: (npub: string) => void;
 }) {
   return (
-    <Box component="section" aria-labelledby="my-clients-heading" sx={{ mt: 1.5, pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}>
+    <Box component="section" aria-labelledby="my-clients-heading" sx={{ mt: 1.5, pt: 1.5 }}>
       <Stack direction="row" sx={{ px: 2.5, pb: 0.75, alignItems: "baseline", justifyContent: "space-between" }}>
         <Typography
           id="my-clients-heading"
           component="h2"
-          variant="caption"
-          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}
         >
           My clients
         </Typography>

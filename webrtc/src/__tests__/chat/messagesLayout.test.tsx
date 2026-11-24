@@ -6,6 +6,9 @@
 import type { ComponentType } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { buildTheme } from "../../theme";
+import { chatSurfaces } from "../../components/Chat/chatSurfaces";
 import type { ChatMessage } from "../../components/Utils/chatSocket";
 import ClientMessages from "../../components/Client/ClientMessages";
 import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
@@ -141,11 +144,13 @@ describe.each([
 		}));
 	});
 
-	const openThread = async () => {
+	const openThread = async (theme = buildTheme("light")) => {
 		render(
-			<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
-				<Page />
-			</MemoryRouter>,
+			<ThemeProvider theme={theme}>
+				<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
+					<Page />
+				</MemoryRouter>
+			</ThemeProvider>,
 		);
 		await screen.findByText("message 0");
 	};
@@ -176,6 +181,34 @@ describe.each([
 		const current = document.querySelectorAll('[aria-current="true"]');
 		expect(current).toHaveLength(1);
 		expect(current[0]).toHaveTextContent(/npub1peer/);
+	});
+
+	test.each(["light", "dark"] as const)("the conversation list sits on the sidebar tint (%s)", async (mode) => {
+		const theme = buildTheme(mode);
+		await openThread(theme);
+		const sidebar = screen.getByTestId("chat-sidebar");
+		expect(sidebar).toHaveStyle({ backgroundColor: chatSurfaces(theme).sidebar });
+	});
+
+	test.each(["light", "dark"] as const)("the chat header is set apart by a shadow, not a line (%s)", async (mode) => {
+		const theme = buildTheme(mode);
+		await openThread(theme);
+		const header = screen.getByTestId("chat-thread-header");
+		expect(getComputedStyle(header).borderBottomStyle).not.toBe("solid");
+		expect(getComputedStyle(screen.getByTestId("chat-list-header")).borderBottomStyle).not.toBe("solid");
+		expect(header).toHaveStyle({ boxShadow: chatSurfaces(theme).headerShadow });
+	});
+
+	test("the open conversation is shaded with the selected tint", async () => {
+		const theme = buildTheme("light");
+		await openThread(theme);
+		expect(document.querySelector('[aria-current="true"]')).toHaveStyle({ backgroundColor: chatSurfaces(theme).selected });
+	});
+
+	test("the encryption label reads in sentence case", async () => {
+		await openThread();
+		expect(screen.getByText("End-to-end encrypted")).toBeInTheDocument();
+		expect(screen.queryByText("END-TO-END ENCRYPTED")).not.toBeInTheDocument();
 	});
 
 	test("the extension tip sits at the top of the chat, above the messages", async () => {

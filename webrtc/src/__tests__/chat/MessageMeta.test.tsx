@@ -12,6 +12,12 @@ describe("MessageMeta", () => {
     expect(icon.parentElement).toBe(screen.getByText("10:47 AM").parentElement);
   });
 
+  it("takes the bubble's ink on your own solid bubble, so the time stays readable", () => {
+    render(<MessageMeta time="10:47 AM" status="sent" color="#ffffff" />);
+    expect(screen.getByText("10:47 AM")).toHaveStyle({ color: "#ffffff" });
+    expect(screen.getByRole("img", { name: "Sent" })).toHaveStyle({ color: "#ffffff" });
+  });
+
   it.each([
     ["sent", "Sent"],
     ["sending", "Sending"],

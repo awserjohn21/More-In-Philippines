@@ -10,11 +10,12 @@ import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, Alert, Skeleton,
-  useTheme, useMediaQuery, Tooltip, Badge,
+  useTheme, useMediaQuery, Tooltip, Badge, SvgIcon,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import { alpha, darken, getContrastRatio, lighten } from "@mui/material/styles";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ChatDiagPanel from "../../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../../Chat/chatDiagVisibility";
@@ -38,6 +39,7 @@ import { ciphertextHashFromUrl } from "../../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../../Chat/messageBubble";
+import { chatSurfaces, composerFieldSx } from "../../Chat/chatSurfaces";
 import MessageMeta from "../../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
 import { ChatSignerNotice } from "../../Chat/ChatSignerNotice";
@@ -64,6 +66,19 @@ import { usePageTitle } from "../../Chat/unreadTitle";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
+
+/**
+ * A Host's one accent serves both modes, so a navy brand colour lands on the near-black dark
+ * ground and all but vanishes. Lighten it (darken in light mode) in small steps only until it
+ * reaches the 3:1 an icon needs, so it stays as close to the brand as it can.
+ */
+function readableAccent(accent: string, background: string, isDark: boolean): string {
+  let ink = accent;
+  for (let k = 0.15; getContrastRatio(ink, background) < 3 && k < 1; k += 0.15) {
+    ink = isDark ? lighten(accent, k) : darken(accent, k);
+  }
+  return ink;
+}
 
 function notWiredUp(feature: string) {
   showAlert(`${feature} isn't wired up yet.`, "info");
@@ -152,6 +167,7 @@ export default function LawyerMessages() {
   // folder opens the Files drawer there instead.
   const panelDocked = useMediaQuery(theme.breakpoints.up("lg"));
   const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
+  const surfaces = useMemo(() => chatSurfaces(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -576,16 +592,16 @@ export default function LawyerMessages() {
           py: 1.5,
           borderRadius: "10px",
           cursor: "pointer",
-          bgcolor: isActive ? "action.selected" : "transparent",
+          bgcolor: isActive ? surfaces.selected : "transparent",
           transition: "background-color 180ms ease",
-          "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
+          "&:hover": { bgcolor: isActive ? surfaces.selected : surfaces.hover },
         }}
       >
         <Avatar
           src={conv.peerProfilePic ?? undefined}
           sx={{
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             bgcolor: avatarColorKey(conv.peerNpub),
             fontFamily: '"Cormorant Garamond", serif',
             fontSize: "1.1rem",
@@ -655,23 +671,23 @@ export default function LawyerMessages() {
       sx={{
         width: { xs: "100%", md: 320 },
         flexShrink: 0,
-        borderRight: { md: "1px solid" },
-        borderColor: { md: "divider" },
         display: "flex",
         flexDirection: "column",
-        bgcolor: "background.paper",
+        bgcolor: surfaces.sidebar,
       }}
+      data-testid="chat-sidebar"
     >
       <Box
+        data-testid="chat-list-header"
         sx={{
           minHeight: CHAT_HEADER_MIN_HEIGHT, boxSizing: "border-box",
-          px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
+          px: 2.5, py: 2,
           display: "flex", alignItems: "center",
         }}
       >
         <Typography
-          variant="caption"
-          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1 }}
+          component="h2"
+          sx={{ fontSize: 16, fontWeight: 600, color: "text.primary", flex: 1 }}
         >
           Conversations
         </Typography>
@@ -734,7 +750,7 @@ export default function LawyerMessages() {
                 <Typography
                   variant="caption"
                   component="h2"
-                  sx={{ display: "block", px: 2.5, pt: 1.5, pb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}
+                  sx={{ display: "block", px: 2.5, pt: 1.5, pb: 0.5, fontSize: 12, fontWeight: 600, color: "text.secondary" }}
                 >
                   {group.label}
                 </Typography>
@@ -770,9 +786,7 @@ export default function LawyerMessages() {
                 <Typography
                   variant="caption"
                   sx={{
-                    bgcolor: "background.paper",
-                    border: "1px solid",
-                    borderColor: "divider",
+                    bgcolor: surfaces.theirBubble,
                     px: 1.5,
                     py: 0.25,
                     borderRadius: 10,
@@ -791,11 +805,8 @@ export default function LawyerMessages() {
                   px: 2,
                   py: 1.25,
                   borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                  border: "1px solid",
-                  borderColor: isMe ? ownBubble.borderColor : "transparent",
-                  bgcolor: isMe ? ownBubble.bgcolor : "background.paper",
-                  color: "text.primary",
-                  boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+                  bgcolor: isMe ? ownBubble.bgcolor : surfaces.theirBubble,
+                  color: isMe ? ownBubble.color : "text.primary",
                   wordBreak: "break-word",
                 }}
               >
@@ -814,6 +825,7 @@ export default function LawyerMessages() {
                 )}
                 {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
                 <MessageMeta
+                  color={isMe ? ownBubble.color : undefined}
                   time={format(date, "h:mm a")}
                   status={msg.status}
                   onRetry={() => msg.clientId && retryMessage(msg.clientId)}
@@ -823,7 +835,7 @@ export default function LawyerMessages() {
           </Box>
         );
       }),
-    [messages, resolvedPeerId, ownBubble, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
+    [messages, resolvedPeerId, ownBubble, surfaces, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
   );
 
   const renderThread = () => {
@@ -839,25 +851,68 @@ export default function LawyerMessages() {
       );
     }
     if (!activeConv) {
+      const isDark = theme.palette.mode === "dark";
+      const ink = readableAccent(theme.palette.primary.main, surfaces.thread, isDark);
       return (
         <Box
+          data-testid="chat-empty-pane"
           sx={{
             flex: 1,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            gap: 1.5,
-            bgcolor: "background.default",
+            textAlign: "center",
+            px: 3,
+            bgcolor: surfaces.thread,
           }}
         >
-          <LockOutlinedIcon sx={{ fontSize: 48, color: "text.disabled" }} />
-          <Typography variant="body2" color="text.secondary">
-            Select a conversation to read messages
+          <Box
+            sx={{
+              width: 56,
+              height: 56,
+              borderRadius: "50%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: alpha(ink, isDark ? 0.14 : 0.1),
+              boxShadow: `0 0 0 8px ${alpha(ink, isDark ? 0.05 : 0.04)}`,
+            }}
+          >
+            <SvgIcon
+              data-testid="chat-empty-icon"
+              htmlColor={ink}
+              sx={{ fontSize: 26, fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "round" }}
+            >
+              <path d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+              <path d="M8.5 10.5h7M8.5 13h4" />
+            </SvgIcon>
+          </Box>
+          <Typography component="h2" sx={{ mt: 2.5, fontSize: 18, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.01em" }}>
+            Select a conversation
           </Typography>
-          <Typography variant="caption" color="text.disabled">
-            {chatEncryptionLabel(CHAT_TRANSPORT).caption}
+          <Typography sx={{ mt: 0.5, fontSize: 14, lineHeight: 1.5, color: "text.secondary" }}>
+            Choose one from the list to view your messages.
           </Typography>
+          <Box
+            sx={{
+              mt: 2.5,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.25,
+              py: 0.5,
+              borderRadius: 999,
+              bgcolor: surfaces.theirBubble,
+            }}
+          >
+            <LockOutlinedIcon htmlColor={ink} sx={{ fontSize: 13 }} />
+            <Typography sx={{ fontSize: 12, lineHeight: 1.4, color: "text.secondary" }}>
+              {CHAT_TRANSPORT === "websocket"
+                ? chatEncryptionLabel(CHAT_TRANSPORT).caption
+                : "End-to-end encrypted. Only you and the other person can read these."}
+            </Typography>
+          </Box>
         </Box>
       );
     }
@@ -866,14 +921,17 @@ export default function LawyerMessages() {
       <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         {/* Thread header */}
         <Box
+          data-testid="chat-thread-header"
           sx={{
             minHeight: CHAT_HEADER_MIN_HEIGHT,
             boxSizing: "border-box",
             px: 2.5,
             py: 0.75,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
+            bgcolor: surfaces.thread,
+            boxShadow: surfaces.headerShadow,
+            // Above the messages, or they paint over the shadow that replaces the divider.
+            position: "relative",
+            zIndex: 1,
             display: "flex",
             alignItems: "center",
             gap: 1.5,
@@ -988,7 +1046,7 @@ export default function LawyerMessages() {
             display: "flex",
             flexDirection: "column",
             gap: 1,
-            bgcolor: "background.default",
+            bgcolor: surfaces.thread,
           }}
         >
           <ChatDiagPanel
@@ -1015,9 +1073,7 @@ export default function LawyerMessages() {
             px: { xs: 1.5, sm: 2.5 },
             pt: 1.25,
             pb: 1.5,
-            borderTop: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
+            bgcolor: surfaces.thread,
           }}
         >
           {/* Action pills. Neither has a backend yet (no amount entry, no upload), so clicking
@@ -1037,9 +1093,7 @@ export default function LawyerMessages() {
                   size="small"
                   onClick={() => notWiredUp(pill.label)}
                   sx={{
-                    bgcolor: "action.hover",
-                    border: "1px solid",
-                    borderColor: "divider",
+                    bgcolor: "transparent",
                     color: pill.color,
                     fontSize: "0.68rem",
                     "& .MuiChip-icon": { color: pill.color },
@@ -1073,7 +1127,7 @@ export default function LawyerMessages() {
                   handleSend();
                 }
               }}
-              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "action.hover" } }}
+              sx={composerFieldSx(surfaces.field)}
             />
             <IconButton
               color="primary"
