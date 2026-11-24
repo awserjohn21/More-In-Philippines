@@ -15,10 +15,6 @@ jest.mock("../../hooks/useAppNavigate", () => ({ useAppNavigate: () => jest.fn()
 jest.mock("../../components/Utils/documentViewer", () => ({
   resolveDocumentUrl: jest.fn(() => Promise.resolve(null)),
 }));
-jest.mock("../../components/Admin/Calendar/BookingActionButtons", () => ({
-  __esModule: true,
-  default: () => null,
-}));
 jest.mock("../../components/Client/Calendar/RescheduleDialog", () => ({
   __esModule: true,
   default: () => null,

@@ -3,7 +3,6 @@ import { MemoryRouter } from "react-router-dom";
 
 import ClientsPage from "../../components/Admin/Clients/ClientsPage";
 import api from "../../components/Utils/apiClient";
-import { showAlert } from "../../components/Utils/AlertContext";
 import { fetchMetadataMany } from "../../components/Utils/NostrUtilsGlobal";
 
 jest.mock("../../components/Utils/apiClient", () => {
@@ -189,34 +188,37 @@ describe("Clients tab: a paged client list beside one client's file", () => {
     expect(screen.getByRole("button", { name: /npub1jua…tail1/ })).toBeInTheDocument();
   });
 
-  it("takes the awaiting chip and the matter count from the server", async () => {
+  // A paid booking is final, so nothing here waits on the lawyer's confirmation.
+  it("takes the matter count from the server and shows nothing awaiting confirmation", async () => {
     wireApi();
     renderPage();
 
-    expect(await screen.findByText("6 awaiting your confirmation")).toBeInTheDocument();
-    expect(screen.getByText("21 matters")).toBeInTheDocument();
+    expect(await screen.findByText("21 matters")).toBeInTheDocument();
+    expect(screen.queryByText(/awaiting your confirmation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/to verify/i)).not.toBeInTheDocument();
   });
 
-  it("opens the first client's file with its requests to verify and its sessions", async () => {
+  it("opens the first client's file with every booking as a session and nothing to verify", async () => {
     wireApi();
     renderPage();
 
     const file = await clientFile();
-    await waitFor(() => expect(within(file).getAllByRole("button", { name: "Verify" })).toHaveLength(2));
+    await waitFor(() => expect(within(file).getAllByText("Completed")).toHaveLength(3));
     expect(mockedApi.get).toHaveBeenCalledWith("/db_api/lawyer_bookings", { params: { matter_id: 100 } });
     expect(within(file).getByText("Sessions")).toBeInTheDocument();
-    expect(within(file).getByText("Completed")).toBeInTheDocument();
+    expect(within(file).queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+    expect(within(file).queryByText(/Needs verification/)).not.toBeInTheDocument();
     expect(within(file).getByText(/5:00\s*–\s*6:00\s*PM/)).toBeInTheDocument();
     expect(within(file).getAllByText(/Virtual Room/).length).toBeGreaterThan(0);
   });
 
-  it("shows each request's time as a range and marks it to verify", async () => {
+  it("shows an unconfirmed booking's time as a range, unmarked", async () => {
     wireApi();
     renderPage();
 
     const file = await clientFile();
     await waitFor(() => expect(within(file).getAllByText(/4:00\s*–\s*5:00\s*PM/)).toHaveLength(2));
-    expect(within(file).getAllByText("To verify")).toHaveLength(2);
+    expect(within(file).queryByText("To verify")).not.toBeInTheDocument();
   });
 
   it("marks a session that is today with \"Today\" in place of the weekday", async () => {
@@ -292,28 +294,6 @@ describe("Clients tab: a paged client list beside one client's file", () => {
     });
   });
 
-  it("says once that every waiting date has passed, instead of tagging each row", async () => {
-    wireApi();
-    renderPage();
-
-    const file = await clientFile();
-    expect(await within(file).findByText("All 2 dates have already passed.")).toBeInTheDocument();
-    expect(within(file).queryByText("Date passed")).not.toBeInTheDocument();
-  });
-
-  it("tags only the rows whose date has passed when some are still ahead", async () => {
-    wireApi({
-      bookings: {
-        100: [BOOKING({ id: 1 }), BOOKING({ id: 2, start_time: "2099-02-01T08:00:00Z", end_time: "2099-02-01T09:00:00Z" })],
-      },
-    });
-    renderPage();
-
-    const file = await clientFile();
-    await waitFor(() => expect(within(file).getAllByText("Date passed")).toHaveLength(1));
-    expect(within(file).queryByText(/dates have already passed/)).not.toBeInTheDocument();
-  });
-
   it("opens another client's file when they are picked from the list", async () => {
     wireApi();
     renderPage();
@@ -335,41 +315,11 @@ describe("Clients tab: a paged client list beside one client's file", () => {
       params: { status: "open", limit: 10, offset: 10, filter: "all" },
     }));
 
-    fireEvent.click(screen.getByRole("button", { name: /To verify/ }));
+    expect(screen.queryByRole("button", { name: /To verify/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Booked/ }));
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith("/api/matters", {
-      params: { status: "open", limit: 10, offset: 0, filter: "verify" },
+      params: { status: "open", limit: 10, offset: 0, filter: "booked" },
     }));
-  });
-
-  it("verifying a request answers it, drops it from the file and refreshes the page", async () => {
-    wireApi();
-    renderPage();
-
-    const file = await clientFile();
-    await waitFor(() => expect(within(file).getAllByRole("button", { name: "Verify" })).toHaveLength(2));
-    const pagesBefore = mattersCalls().length;
-
-    fireEvent.click(within(file).getAllByRole("button", { name: "Verify" })[0]);
-
-    await waitFor(() => expect(within(file).getAllByRole("button", { name: "Verify" })).toHaveLength(1));
-    expect(mockedApi.post).toHaveBeenCalledWith("/db_api/confirm_booking/1");
-    expect(showAlert).toHaveBeenCalledWith("Booking confirmed", "success");
-    await waitFor(() => expect(mattersCalls().length).toBeGreaterThan(pagesBefore));
-  });
-
-  it("keeps the request and says why when the answer fails", async () => {
-    wireApi();
-    mockedApi.post.mockRejectedValue(new Error("Booking not found"));
-    renderPage();
-
-    const file = await clientFile();
-    await waitFor(() => expect(within(file).getAllByRole("button", { name: "Reject" })).toHaveLength(2));
-
-    fireEvent.click(within(file).getAllByRole("button", { name: "Reject" })[0]);
-
-    await waitFor(() => expect(showAlert).toHaveBeenCalledWith(expect.any(String), "danger"));
-    expect(mockedApi.post).toHaveBeenCalledWith("/db_api/decline_booking/1");
-    expect(within(file).getAllByRole("button", { name: "Reject" })).toHaveLength(2);
   });
 
   it("links Message to this client's chat", async () => {
@@ -406,7 +356,7 @@ describe("Clients tab: a paged client list beside one client's file", () => {
     });
     renderPage();
 
-    fireEvent.click(screen.getByRole("button", { name: /To verify/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Booked/ }));
     await screen.findAllByText("Maria Santos");
     await act(async () => { first.resolve({ data: page([MARIA, JUAN]) }); });
 

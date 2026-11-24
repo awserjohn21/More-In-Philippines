@@ -21,6 +21,7 @@ import { publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
+import { signChallenge, signerForKey } from "../../../Utils/nostrLogin";
 import { downloadBlob } from "../../../Utils/downloadFile";
 import AuthPageShell from "../../../Auth/AuthPageShell";
 import SignupProgress, { SignupStepStatuses } from "../../../Auth/SignupProgress";
@@ -135,9 +136,11 @@ const AccountCreation = () => {
             // No live-check photo exists yet at this point (see file header) — profile
             // pic is left blank for now rather than substituted with something else;
             // it can be set properly later once a real photo exists.
+            // The server creates an account only for a key that proves it holds it.
             await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: true,
+                login: await signChallenge(await signerForKey(newNsec)),
             });
 
             setFormData("npub", newNpub);

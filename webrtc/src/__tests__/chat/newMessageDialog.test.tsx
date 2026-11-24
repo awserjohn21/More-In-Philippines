@@ -446,7 +446,7 @@ describe("LawyerMessages — messaging a colleague", () => {
 		expect(await within(dialog).findByText("You can't message this lawyer.")).toBeInTheDocument();
 	});
 
-	it("shows Invoice, Contract and Refund only when the other person is a client", async () => {
+	it("shows Invoice and Contract only when the other person is a client, and never Refund", async () => {
 		const user = userEvent.setup();
 		const CLIENT = "npub1clientxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 		serve([row(1, BONG, true), row(2, CLIENT, false)]);
@@ -459,7 +459,7 @@ describe("LawyerMessages — messaging a colleague", () => {
 
 		await user.click(screen.getByText(listName(CLIENT)));
 		expect(await screen.findByPlaceholderText("Reply to client…")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /refund/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /refund/i })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /invoice/i })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /contract/i })).toBeInTheDocument();
 	});

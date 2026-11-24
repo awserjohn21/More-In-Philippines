@@ -38,13 +38,87 @@ pub fn jwt_secret() -> &'static str {
     JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
 }
 
+/// True when a signup would create an account or make a client an applicant -- the two things a
+/// stranger must not be able to do to someone else's key.
+fn signup_needs_proof(existing_role: Option<&str>, is_lawyer: bool) -> bool {
+    match existing_role {
+        None => true,
+        Some("client") => is_lawyer,
+        Some(_) => false,
+    }
+}
+
+/// The signed challenge must be this key's own: a login for another key, however valid, is
+/// not proof for the npub being registered. Keys are compared parsed, so npub and hex agree.
+async fn check_signup_proof(
+    store: &ChallengeStore,
+    form: &SignupRequest,
+    login: &VerifyLoginRequest,
+) -> Result<(), ApiError> {
+    verify_challenge(store, login).await?;
+    let registering = PublicKey::parse(&form.npub).ok();
+    let proven = PublicKey::parse(&login.npub).ok();
+    if registering.is_none() || registering != proven {
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
+    }
+    Ok(())
+}
+
+/// Answers an unsigned post for an account that already exists, with what an older phone expects
+/// back and nothing written beyond a lawyer's missing room (see `register_user`).
+async fn unsigned_repeat(pool: &sqlx::PgPool, npub: &str, role: Option<&str>) -> HttpResponse {
+    let role = role.unwrap_or("client");
+    let failed = |e: sqlx::Error| {
+        error!(error = ?e, npub = %npub, "[AUTH] unsigned signup repeat failed");
+        HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "Failed to register user.",
+            "code": "USER_REGISTER_FAILED"
+        }))
+    };
+    let user_id = match sqlx::query_scalar::<_, i32>("SELECT id FROM users WHERE npub = $1")
+        .bind(npub)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => return failed(e),
+    };
+    if role == "lawyer" {
+        if let Err(e) = create_room_for_user(pool, user_id, npub).await {
+            return failed(e);
+        }
+    }
+    info!(user_id, npub = %npub, "[AUTH] unsigned signup repeat answered, nothing changed");
+    signup_response(user_id, npub, role)
+}
+
+fn signup_response(user_id: i32, npub: &str, role: &str) -> HttpResponse {
+    let is_lawyer = role == "lawyer";
+    HttpResponse::Ok().json(serde_json::json!({
+        "message": if is_lawyer {
+            "Lawyer registered and room created successfully."
+        } else {
+            "User registered successfully (no room created)."
+        },
+        "user_id": user_id,
+        "user_name": npub,
+        "role": role,
+        "is_lawyer": is_lawyer
+    }))
+}
+
 /// Inserts a new user (npub, role) into the database -- `lawyer` when `is_lawyer` is requested,
 /// otherwise `client`.
 ///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
+///
+/// This runs when someone creates an account on the website or the phone app, and when a
+/// lawyer's app sends their papers for verification. A person on an app build too old to prove
+/// their key, making a new account, sees that they need to update the app or reload the page.
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
+    store: web::Data<ChallengeStore>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
     // Lawyers land in 'pending' and must be approved by a Super Admin / Paralegal
@@ -54,13 +128,19 @@ pub async fn register_user(
     // the approval chokepoint — never at signup — so no unvetted account is ever
     // attested as a verified lawyer.
     //
-    // This route takes no token and no proof of the key, and lawyers' npubs are public, so a post
-    // for an account that already exists must not change what it holds: an approved lawyer is left
-    // alone, the profile picture is only ever set when the account is created, and the live-check
-    // photo is written only while empty (the sign-up wizard posts it in a second request). Anything
-    // looser let a stranger suspend every approved lawyer, or swap their identity-review photo, with
-    // one request each. A client applying as a lawyer still goes to 'pending' (the phone app relies
-    // on that).
+    // Lawyers' npubs are public, so naming a key proves nothing: creating an account, or making a
+    // client an applicant, needs the key's own signed challenge (`login`), the same one a login
+    // sends. A post without it for an account that already exists is still answered, because
+    // phone builds that predate the proof resend their signup on every verification submission,
+    // but it changes nothing: an approved lawyer is left alone, a rejected one stays rejected,
+    // and the profile picture and live-check photo are never touched. Anything looser let a
+    // stranger suspend every approved lawyer, undo a Host's rejection, swap their identity-review
+    // photo, or open an application in someone else's name, with one request each. Re-opening a
+    // rejected application is the job of the rate-limited, authenticated affidavit resubmission
+    // endpoint (`create_affidavit_submission`), not this route. The only repair an unsigned
+    // repeat may make is creating a lawyer's missing room, which is idempotent and carries nothing
+    // from the request. A proved post for an existing account runs the guarded upsert below, so
+    // the sign-up wizard can still add its live-check photo to a pending application.
     //
     // `role` holds one value, so only a client (or an existing lawyer) can apply as a lawyer. A
     // paralegal or Host who tries is refused up front with 409 `ROLE_CONFLICT`, before anything
@@ -77,39 +157,56 @@ pub async fn register_user(
         return e.error_response();
     }
 
-    if form.is_lawyer {
-        let held = sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
-            .fetch_optional(pool.get_ref())
-            .await;
-        match held {
-            Ok(Some(role)) if role != "client" && role != "lawyer" => {
-                return error_response(
-                    StatusCode::CONFLICT,
-                    "This account already holds a different role and cannot apply as a lawyer",
-                    "ROLE_CONFLICT",
-                );
-            }
-            Ok(_) => {}
-            Err(e) => {
-                error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
-                return HttpResponse::InternalServerError().json(serde_json::json!({
-                    "error": "Failed to register user.",
-                    "code": "USER_REGISTER_FAILED"
-                }));
-            }
+    let held = match sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
+        .fetch_optional(pool.get_ref())
+        .await
+    {
+        Ok(held) => held,
+        Err(e) => {
+            error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to register user.",
+                "code": "USER_REGISTER_FAILED"
+            }));
         }
+    };
+
+    if form.is_lawyer
+        && held
+            .as_deref()
+            .is_some_and(|r| r != "client" && r != "lawyer")
+    {
+        return error_response(
+            StatusCode::CONFLICT,
+            "This account already holds a different role and cannot apply as a lawyer",
+            "ROLE_CONFLICT",
+        );
     }
 
-    // One transaction for the user, the lawyer's profile row and their approval request. The sync
-    // trigger (migration 079) copies the new lawyer's `users.approval_status` -- the column default,
-    // 'approved' -- into the request row the moment the users row exists, and the upsert below is what
-    // makes it 'pending'. Outside a transaction that 'approved' would be briefly observable.
+    match &form.login {
+        Some(login) => {
+            if let Err(e) = check_signup_proof(&store, &form, login).await {
+                return e.error_response();
+            }
+        }
+        None if signup_needs_proof(held.as_deref(), form.is_lawyer) => {
+            return ApiError::Coded {
+                status: StatusCode::UNAUTHORIZED,
+                code: "SIGNUP_PROOF_REQUIRED",
+                message: "This sign-up needs a newer version of MoreInLaw. Update the app or reload the page, then try again.".into(),
+            }
+            .error_response();
+        }
+        None => return unsigned_repeat(pool.get_ref(), &form.npub, held.as_deref()).await,
+    }
+
+    // One transaction for the user, the lawyer's profile row and their approval request.
     //
-    // Whether the lawyer is already approved is read first, and the row locked, instead of adding
-    // `WHERE approval_status <> 'approved'` to the upsert below: on the trigger path above a new
-    // lawyer's row already reads 'approved' inside this transaction and must still become 'pending',
-    // which that WHERE would skip. The lock keeps a Host's approval from landing between the read and
-    // the write and being undone.
+    // Whether the lawyer is already approved is read first, and the row locked, so an approved
+    // lawyer's block below is skipped outright. The upsert itself no longer touches approval_status
+    // on conflict -- a rejected or pending resend keeps whatever status it already has -- but
+    // skipping still keeps a stray live_check_photo or updated_at bump off an approved lawyer whose
+    // photo was never actually submitted. The lock keeps a Host's approval from landing mid-transaction.
     let user_result = async {
         let mut tx = pool.begin().await?;
 
@@ -157,8 +254,7 @@ pub async fn register_user(
                 "INSERT INTO lawyer_approval_requests (user_id, approval_status, live_check_photo)
                  VALUES ($1, 'pending', $2)
                  ON CONFLICT (user_id) DO UPDATE
-                    SET approval_status  = 'pending',
-                        live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,
+                    SET live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,
                                                     EXCLUDED.live_check_photo),
                         updated_at       = now()",
                 user.id,
@@ -202,17 +298,7 @@ pub async fn register_user(
             // badge only once approved, from the `approve_lawyer` chokepoint.
             info!(user_id = user.id, npub = %user.npub, role = %user.role, "[AUTH] user registered");
 
-            HttpResponse::Ok().json(serde_json::json!({
-                "message": if is_lawyer {
-                    "Lawyer registered and room created successfully."
-                } else {
-                    "User registered successfully (no room created)."
-                },
-                "user_id": user.id,
-                "user_name": user.npub,
-                "role": user.role,
-                "is_lawyer": is_lawyer
-            }))
+            signup_response(user.id, &user.npub, &user.role)
         }
         Err(e) => {
             error!(error = ?e, npub = %form.npub, is_lawyer = form.is_lawyer, "[AUTH] user registration failed");
@@ -1763,6 +1849,96 @@ mod npub_binding_tests {
             .await
             .expect_err("an npub that does not parse cannot be matched to a signer");
         assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    fn signup_for(npub: &str) -> SignupRequest {
+        SignupRequest {
+            npub: npub.to_string(),
+            is_lawyer: true,
+            submission_id: None,
+            profile_pic_url: None,
+            live_check_photo: None,
+            login: None,
+        }
+    }
+
+    #[test]
+    fn only_creating_an_account_or_becoming_a_lawyer_needs_proof() {
+        assert!(signup_needs_proof(None, true));
+        assert!(signup_needs_proof(None, false));
+        assert!(signup_needs_proof(Some("client"), true));
+        assert!(!signup_needs_proof(Some("client"), false));
+        assert!(!signup_needs_proof(Some("lawyer"), true));
+        assert!(!signup_needs_proof(Some("lawyer"), false));
+        assert!(!signup_needs_proof(Some("paralegal"), true));
+        assert!(!signup_needs_proof(Some("host"), true));
+    }
+
+    #[tokio::test]
+    async fn a_valid_signup_proof_passes() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_for_another_key_is_refused() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let (store, login) =
+            login_signed_by(&attacker, &attacker.public_key().to_bech32().unwrap());
+        let err = check_signup_proof(
+            &store,
+            &signup_for(&victim.public_key().to_bech32().unwrap()),
+            &login,
+        )
+        .await
+        .expect_err("the attacker's own proof must not register the victim's key");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_spelled_as_hex_still_matches_the_npub() {
+        let user = Keys::generate();
+        let hex = user.public_key().to_hex();
+        let (store, login) = login_signed_by(&user, &hex);
+        let npub = user.public_key().to_bech32().unwrap();
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_for_the_wrong_challenge_is_refused() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        store
+            .challenges
+            .lock()
+            .unwrap()
+            .insert(npub.clone(), "a different challenge".to_string());
+        let err = check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .expect_err("a proof for another challenge must not pass");
+        assert!(matches!(err, ApiError::ChallengeMismatch(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_is_single_use() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+        let err = check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .expect_err("a replayed proof must not pass");
+        assert!(matches!(err, ApiError::ChallengeNotFound(_)), "{err:?}");
     }
 
     #[tokio::test]

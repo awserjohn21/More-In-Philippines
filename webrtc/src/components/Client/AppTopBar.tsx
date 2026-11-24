@@ -269,6 +269,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       case 'reschedule_accepted':
       case 'reschedule_declined':
       case 'booking_reminder':
+      case 'booking_reminder_soon':
       case 'booking_rescheduled':
         // Rejections/reschedule decisions land here too: /consultations is where the
         // client sees the booking's current state (new time, or that it's unchanged) and
@@ -282,6 +283,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         // only screening route is the blank submission form, and dumping a just-rejected
         // client back into it reads as the app not having registered the rejection.
         break;
+      case 'refund_pending':
       case 'refund_settled':
       case 'refund_marked_paid':
       case 'refund_seen':
@@ -291,15 +293,6 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         setNotifAnchor(null);
         navigate('/consultations');
         break;
-      case 'refund_pending': {
-        // Unlike the other booking-status types, a refund owed is something the lawyer may
-        // follow up on in chat — route there (deep-linked to that lawyer's thread when
-        // the notification names one) instead of the read-only /consultations page.
-        setNotifAnchor(null);
-        const peerNpub = parseNotificationBody(n.body)?.lawyer_npub;
-        navigate(peerNpub ? `/messages?peer=${encodeURIComponent(peerNpub)}` : '/messages');
-        break;
-      }
     }
   };
 

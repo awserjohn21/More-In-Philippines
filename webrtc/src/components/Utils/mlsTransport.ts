@@ -544,6 +544,11 @@ export interface InboxHandlers {
    * `welcomeFrom` is who built the room: the account's own pubkey means one of its other devices.
    */
   onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
+  /**
+   * A room the other person built that holds none of this device's keys, so this device is not
+   * in it and its messages there reach nobody. `createdAt` is the invitation's own time.
+   */
+  onInvitationForOtherDevice?: (info: { from: string; createdAt?: number }) => void;
   onError?: (code: string) => void;
   /** The extension refused or never answered while opening an invitation; `retryRefused` tries it again. */
   onSignerRefused?: (err: SignerRefusedError) => void;
@@ -695,7 +700,17 @@ export function openInbox(
       // An invitation reaches every device of the account it is addressed to, including the
       // device that built the room. One whose room holds none of this device's keys is not ours.
       if (String(err).includes(NOT_OUR_INVITATION)) {
-        console.debug("[mls] invitation holds none of this device's keys (built here, or for another device); skipped", e.id);
+        const builder = typeof rumor.pubkey === "string" ? rumor.pubkey : undefined;
+        console.debug(
+          "[mls] invitation holds none of this device's keys (built here, or for another device); skipped",
+          e.id,
+          builder === ownPubkeyHex ? "built by this account" : `built by ${builder?.slice(0, 8)}`,
+        );
+        // An invitation the other person built, not one of this account's own devices: they moved
+        // to a room this device isn't in, and only this device can bring it back into one.
+        if (builder && builder !== ownPubkeyHex) {
+          handlers.onInvitationForOtherDevice?.({ from: builder, createdAt: createdAt ?? undefined });
+        }
         return;
       }
       // console.warn so this reaches clientLogBuffer.ts's ring buffer --

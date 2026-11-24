@@ -183,6 +183,113 @@ export const getCachedCreatedGroup = (npub: string, peerPubkeyHex: string) =>
 export const putCachedCreatedGroup = (npub: string, peerPubkeyHex: string, record: PeerRoomRecord) =>
   putPeerRoomRecord(npub, `${CREATED_KEY_PREFIX}${peerPubkeyHex}`, record);
 
+const LEFT_OUT_KEY_PREFIX = "left-out:";
+
+/**
+ * The newest invitation from a peer into a room this device is not in, and whether a room that
+ * includes it has since been built. Relays and the unwrap cache replay invitations on every
+ * reload, so without `answered` each reload would build another room.
+ */
+export interface LeftOutRecord {
+  at: number;
+  answered: boolean;
+}
+
+export async function getLeftOut(npub: string, peerPubkeyHex: string): Promise<LeftOutRecord | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = (await db.get(STORE_NAME, `${LEFT_OUT_KEY_PREFIX}${peerPubkeyHex}`)) as Partial<LeftOutRecord> | undefined;
+    db.close();
+    return value && typeof value.at === "number" ? { at: value.at, answered: value.answered === true } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Notes an invitation that left this device out; never moves backwards. Returns the record as stored. */
+export async function putLeftOut(npub: string, peerPubkeyHex: string, at: number): Promise<LeftOutRecord | null> {
+  const known = await getLeftOut(npub, peerPubkeyHex);
+  if (known && known.at >= at) return known;
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const record: LeftOutRecord = { at, answered: false };
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, record, `${LEFT_OUT_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+    return record;
+  } catch {
+    // Non-fatal: the chat keeps working, it just can't recover this once without a reload.
+    return null;
+  }
+}
+
+/** A room including every live device now exists, so any invitation noted up to `upToAt` is settled. */
+export async function markLeftOutAnswered(npub: string, peerPubkeyHex: string, upToAt: number): Promise<void> {
+  const known = await getLeftOut(npub, peerPubkeyHex);
+  if (!known || known.answered || known.at > upToAt || !canUseIndexedDB()) return;
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, { at: known.at, answered: true }, `${LEFT_OUT_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+  } catch {
+    // Non-fatal: costs at most one more rebuild after a reload.
+  }
+}
+
+const ROOM_DEVICES_KEY_PREFIX = "room-devices:";
+
+/**
+ * Which of the peer's devices the current 1:1 room was built with, or held when this device first
+ * checked it. The room itself doesn't record device ids, and without this a reinstalled phone,
+ * which can no longer read the room, looks the same as the phone that could.
+ */
+export interface RoomDevicesRecord {
+  groupId: string;
+  deviceIds: string[];
+}
+
+export async function getRoomDevices(npub: string, peerPubkeyHex: string): Promise<RoomDevicesRecord | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = (await db.get(STORE_NAME, `${ROOM_DEVICES_KEY_PREFIX}${peerPubkeyHex}`)) as
+      | Partial<RoomDevicesRecord>
+      | undefined;
+    db.close();
+    if (
+      !value ||
+      typeof value.groupId !== "string" ||
+      !Array.isArray(value.deviceIds) ||
+      !value.deviceIds.every((id) => typeof id === "string")
+    ) {
+      return null;
+    }
+    return { groupId: value.groupId, deviceIds: value.deviceIds };
+  } catch {
+    return null;
+  }
+}
+
+export async function putRoomDevices(npub: string, peerPubkeyHex: string, record: RoomDevicesRecord): Promise<void> {
+  if (!canUseIndexedDB() || record.groupId.length === 0) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, record, `${ROOM_DEVICES_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+  } catch {
+    // Non-fatal: the next check writes it again, and only then can a new device be noticed.
+  }
+}
+
 /** This install's device id for the account. Kept with the chat keys, so a logout (which
  * deletes them) makes the next login a new device, which it is. */
 export async function getCachedDeviceId(npub: string): Promise<string | null> {

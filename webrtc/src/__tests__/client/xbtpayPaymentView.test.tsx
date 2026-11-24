@@ -3,14 +3,14 @@
  * full fee as the amount, an Open in wallet link, and the waiting → detected → paid →
  * expired screens.
  */
-import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, cleanup } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentView";
 import { PaymentPaidView } from "../../components/Client/Calendar/PaymentOutcomeViews";
 import type { XbtpayInvoice } from "../../components/Client/Calendar/pendingPayment";
 import { lightTheme } from "../../theme";
-import { json, renderModal, XBTPAY_INVOICE } from "../../test/xbtpayTestKit";
+import { json, renderModal, XBTPAY_INVOICE, clickContinue } from "../../test/xbtpayTestKit";
 
 const mockPaywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -68,7 +68,7 @@ const view = (invoice: XbtpayInvoice, compact = false) =>
 const before = (a: HTMLElement, b: HTMLElement) =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-const steps = () => within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem");
+const noSteps = () => expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
 
 describe("XbtpayPaymentView", () => {
   it("shows the tabs with Lightning first when both are offered", () => {
@@ -90,11 +90,10 @@ describe("XbtpayPaymentView", () => {
     expect(screen.getByText("Scan with a Lightning wallet")).toBeInTheDocument();
   });
 
-  it("tracks a Lightning payment in two steps", () => {
+  // A paid booking is final the moment the payment is seen, so the step row said nothing new.
+  it("shows no progress steps for a Lightning payment", () => {
     view(BOTH);
-    expect(steps()).toHaveLength(2);
-    expect(screen.getByText("Waiting for payment").closest("li")).toHaveAttribute("aria-current", "step");
-    expect(screen.getByText(/no confirming step/)).toBeInTheDocument();
+    noSteps();
   });
 
   it("switches to the address QR with the on-chain details", () => {
@@ -111,11 +110,10 @@ describe("XbtpayPaymentView", () => {
     expect(screen.queryByText(/BTC/)).not.toBeInTheDocument();
   });
 
-  it("tracks an on-chain payment in three steps, confirmed after 1 block", () => {
+  it("shows no progress steps for an on-chain payment, and still says when it expires", () => {
     view(CHAIN_ONLY);
-    expect(steps()).toHaveLength(3);
-    expect(screen.getByText(/Pay before/)).toBeInTheDocument();
-    expect(screen.getByText("After 1 block on the network.")).toBeInTheDocument();
+    noSteps();
+    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
   });
 
   it("shows no tabs for an on-chain-only store", () => {
@@ -160,21 +158,13 @@ describe("XbtpayPaymentView on a phone", () => {
     expect(before(screen.getByTestId("ln-qr"), screen.getByText("50,000 sats"))).toBe(true);
   });
 
-  it("tracks a Lightning payment with the short phone notes", () => {
+  it("shows no progress steps on a phone either", () => {
     view(BOTH, true);
-    expect(screen.getByText("Waiting").closest("li")).toHaveAttribute("aria-current", "step");
-    expect(screen.getByText("We'll see it here.")).toBeInTheDocument();
-    expect(screen.getByText("Settles at once.")).toBeInTheDocument();
-    expect(screen.queryByText("Waiting for payment")).not.toBeInTheDocument();
-  });
-
-  it("tracks an on-chain payment as Waiting, Detected, Confirmed", () => {
+    noSteps();
+    cleanup();
     view(CHAIN_ONLY, true);
-    expect(steps().map((li) => li.textContent)).toEqual([
-      expect.stringMatching(/^WaitingPay by\n.+\d/),
-      "DetectedBooking secured",
-      "ConfirmedAfter 1 block",
-    ]);
+    noSteps();
+    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
   });
 
   it("shows the amount in XBT, in the same font on Lightning and on-chain", () => {
@@ -191,7 +181,7 @@ describe("XbtpayPaymentView on a phone", () => {
   it("keeps Open in wallet as the last thing on the screen", () => {
     view(BOTH, true);
     const link = screen.getByRole("link", { name: "Open in wallet" });
-    expect(before(screen.getByRole("list", { name: "Payment progress" }), link)).toBe(true);
+    expect(before(screen.getByLabelText("Lightning invoice"), link)).toBe(true);
   });
 });
 
@@ -217,10 +207,10 @@ describe("XBTPay payment through the modal", () => {
     renderModal();
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
-    await screen.findByText("Waiting for payment");
+    await screen.findByText("You pay");
   }
   const poll = () => act(async () => { await jest.advanceTimersByTimeAsync(5000); });
 
@@ -239,8 +229,7 @@ describe("XBTPay payment through the modal", () => {
     await poll();
     expect(await screen.findByText("Your booking is confirmed.")).toBeInTheDocument();
     expect(screen.getByText(/We saw your payment of 50,000 sats\..*which takes one block/)).toBeInTheDocument();
-    expect(screen.getByText("Confirming").closest("li")).toHaveAttribute("aria-current", "step");
-    expect(screen.getByText("0 of 1 block")).toBeInTheDocument();
+    noSteps();
     expect(screen.getByText("Transaction")).toBeInTheDocument();
     expect(screen.getByText("abc123")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /abc123/ })).not.toBeInTheDocument();
@@ -286,7 +275,7 @@ describe("XBTPay payment through the modal", () => {
     renderModal({ embedded: false });
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
     expect(await screen.findByText("Pay with Lightning")).toBeInTheDocument();
@@ -296,11 +285,11 @@ describe("XBTPay payment through the modal", () => {
     const onPaymentSuccess = jest.fn().mockResolvedValue(undefined);
     renderModal({ phoneChoice: true, onPaymentSuccess });
     fireEvent.click(await screen.findByRole("radio", { name: /Pay for this consult/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await clickContinue();
+    await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
-    await screen.findByText("Waiting");
+    await screen.findByText("You pay");
     status = { ...status, status: "paid", paid: true, txid: "hash999", paid_via: "lightning", amount_received_sats: 50000 };
     await poll();
     await waitFor(() => expect(onPaymentSuccess).toHaveBeenCalledTimes(1));

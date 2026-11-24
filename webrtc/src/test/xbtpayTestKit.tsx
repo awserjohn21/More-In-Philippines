@@ -1,6 +1,6 @@
 // Shared fixtures for the XBTPay payment tests: the mocked paywall, and the paywall's JSON
 // shapes from PR 4 (docs/XBTPAY.md), so the tests fail if the screen stops reading them.
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import PaymentModal from "../components/Client/Calendar/PaymentModal";
@@ -57,4 +57,10 @@ export function renderModal(over: Record<string, unknown> = {}) {
       />
     </ThemeProvider>,
   );
+}
+
+/** Continue stays on screen greyed out until the lawyer's options load, so wait for it to open. */
+export async function clickContinue() {
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }

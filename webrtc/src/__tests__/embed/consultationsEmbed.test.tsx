@@ -172,6 +172,19 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.queryByRole('button', { name: /npub1sar…sarah/ })).not.toBeInTheDocument();
   });
 
+  // The long sentence ran past a phone-width card and pushed every pill off screen.
+  it('gives a booking whose payment is confirming a short pill, with the full wording when opened', async () => {
+    const [, upcoming] = makeBookings();
+    serve({ active: [{ ...upcoming, attorney_confirmed: false }] });
+    renderPage();
+
+    const card = await screen.findByRole('button', { name: /npub1mic…helle/ });
+    expect(within(card).getByText('Payment confirming')).toBeInTheDocument();
+    expect(within(card).queryByText('Waiting for your payment to confirm')).not.toBeInTheDocument();
+    await userEvent.click(card);
+    expect(await screen.findByText('Waiting for your payment to confirm')).toBeInTheDocument();
+  });
+
   it('expands a card in place to show its actions and when it can be joined', async () => {
     renderPage();
     const upcoming = await screen.findByRole('button', { name: /npub1mic…helle/ });
@@ -229,5 +242,48 @@ describe('Consultations on the phone (/app)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(await screen.findAllByRole('button', { name: /npub1jam…james/ })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /Load more/i })).not.toBeInTheDocument();
+  });
+
+  // Cancelled bookings used to sit under Completed; the website lists them on their own.
+  it('lists cancelled consultations under their own Cancelled pill, not under Completed', async () => {
+    const [, , past] = makeBookings();
+    const dropped = { ...past, id: 9, lawyer_npub: 'npub1dana00000000000000dana', status: 'cancelled' };
+    serve({
+      active: [],
+      completed: { items: [past], next_cursor: null },
+      cancelled: { items: [dropped], next_cursor: null },
+      summary: { completed: 1, completed_minutes: 45, cancelled: 1 },
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Completed' }));
+    expect(await screen.findByRole('button', { name: /npub1jam…james/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /npub1dan…/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelled' }));
+    expect(await screen.findByRole('button', { name: /npub1dan…/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /npub1jam…james/ })).not.toBeInTheDocument();
+  });
+
+  it('says so plainly when nothing was cancelled', async () => {
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelled' }));
+    expect(await screen.findByText('No cancelled consultations.')).toBeInTheDocument();
+  });
+
+  it('pages cancelled ones, fetching the next batch from the server when a page needs it', async () => {
+    const [, , past] = makeBookings();
+    const batch = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...past, id: from + i, status: 'cancelled' }));
+    serve({
+      active: [],
+      cancelled: { items: batch(800, 5), next_cursor: { before_start: past.start_time, before_id: 800 } },
+      morePages: { 800: { items: batch(900, 2), next_cursor: null } },
+      summary: { completed: 0, completed_minutes: 0, cancelled: 7 },
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelled' }));
+    expect(await screen.findByText('Page 1 of 2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findAllByRole('button', { name: /npub1jam…james/ })).toHaveLength(2);
   });
 });

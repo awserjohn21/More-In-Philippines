@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { Box, Typography, Button, Alert } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
 import CheckIcon from "@mui/icons-material/Check";
-import { PaymentSteps, fieldLabelSx, monoSx } from "./paymentScreenParts";
+import { fieldLabelSx, monoSx } from "./paymentScreenParts";
 
 const paidPulse = (colour: string) => keyframes`
   0% { box-shadow: 0 0 0 0 ${colour}; }
@@ -36,11 +36,6 @@ export function PaymentDetectedView({ amountSats, txid, oneBlock, forwardError, 
           booking either way.
         </Typography>
       </Box>
-      <PaymentSteps steps={[
-        { label: "Sent", state: "done" },
-        { label: "Detected", note: "Booking secured", state: "done" },
-        { label: "Confirming", note: oneBlock ? "0 of 1 block" : "Waiting for the network", state: "current" },
-      ]} />
       {txid && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
           <Typography component="span" sx={fieldLabelSx}>Transaction</Typography>

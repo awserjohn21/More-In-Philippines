@@ -28,6 +28,7 @@ export const NOTIFICATION_TONE: Record<NotificationType, NotificationTone> = {
   booking_cancelled: 'error',
   referral_declined: 'error',
   booking_reminder: 'warning',
+  booking_reminder_soon: 'warning',
   refund_pending: 'warning',
   refund_requested: 'warning',
   refund_marked_paid: 'info',
@@ -55,6 +56,15 @@ function toDate(at: string | Date | null): Date | null {
   if (at === null) return null;
   const d = at instanceof Date ? at : new Date(at);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** "today at 3:00 PM", or "Sat, Nov 14 at 3:00 PM" when the consultation is on another day. */
+export function reminderWhen(start: Date, now: Date = new Date()): string {
+  const time = start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = differenceInCalendarDays(start, now) === 0
+    ? 'today'
+    : start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${day} at ${time}`;
 }
 
 function dayGroupOf(at: string | Date | null, now: Date): DayGroup {
@@ -113,14 +123,14 @@ export function clientNotificationAction(n: NotificationItem): string | null {
     case 'reschedule_accepted':
     case 'reschedule_declined':
     case 'booking_reminder':
+    case 'booking_reminder_soon':
     case 'booking_rescheduled':
     case 'refund_settled':
     case 'refund_marked_paid':
     case 'refund_seen':
     case 'refund_confirmed':
-      return 'View consultation';
     case 'refund_pending':
-      return 'Open messages';
+      return 'View consultation';
     default:
       return null;
   }

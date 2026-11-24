@@ -39,8 +39,6 @@ interface Props {
   btcpayConfigured: boolean;
   // Same "configured" convention as btcpayConfigured, for the NWC connection string.
   nwcConfigured: boolean;
-  bolt12Offer: string;
-  setBolt12Offer: (v: string) => void;
   /** The lawyer's saved on-chain address (users/lawyer_payment_methods.onchain_address, which
    * GET /db_api/user already returns). Optional so the parent can be wired up separately: until
    * it passes this, the field starts empty and saving it still works. */
@@ -61,8 +59,6 @@ export default function WalletSettings({
   setBtcpayStoreId,
   btcpayConfigured,
   //nwcConfigured,
-  bolt12Offer,
-  //setBolt12Offer,
   onchainAddress,
 }: Props) {
   const embedded = useIsEmbedded();
@@ -161,7 +157,6 @@ export default function WalletSettings({
           btcpay_store_id: btcpayStoreId.trim() || undefined,
           btcpay_api_key: trimmedKey || undefined,
           //nwc_connection: trimmedNwc || undefined,
-          bolt12_offer: bolt12Offer.trim() || undefined,
           // Empty leaves the saved address as it is (the backend COALESCEs it), so clearing
           // the field never wipes it by accident. The backend checks it's a real address.
           onchain_address: onchainAddressInput.trim() || undefined,
@@ -588,40 +583,6 @@ export default function WalletSettings({
               </Button>
             )}
 
-            <Divider sx={{ my: 1 }} />
-            <Typography variant="caption"
-              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
-              BOLT12 offer
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Optional. A reusable Lightning offer for wallets that support paying BOLT12
-              directly, advertised alongside the invoice above as an alternate way to pay. This
-              doesn't affect automatic payment confirmation — payments made via this offer still
-              rely on NWC matching (if configured) or manual confirmation, since MoreInLaw can't
-              see the invoice your wallet generates for it.
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
-              We can't automatically verify this offer belongs to the same wallet as your
-              Lightning address above — double-check it does before saving.
-            </Typography>
-
-            <TextField
-              label="BOLT12 offer"
-              placeholder="lno1..."
-              value={bolt12Offer}
-              onChange={(e) => setBolt12Offer(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <CurrencyBitcoinIcon fontSize="small" color="warning" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
           </>
         )} */}
 

@@ -1,5 +1,4 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
@@ -45,31 +44,25 @@ function mount(waiting: string[]) {
   );
 }
 
-describe('AdminMain client-waiting notice', () => {
+describe('AdminMain knock notice', () => {
   beforeEach(() => {
     mockedGet.mockReset();
     mockedPost.mockReset();
   });
 
-  it('names the client who is waiting and joins the room from the notice', async () => {
+  it('a knock shows no dashboard snackbar, so the saved notification is the one notice', async () => {
     mount(['Ana']);
 
-    expect(await screen.findByText('Ana is waiting in your room')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Join room' }));
-
-    expect(await screen.findByText('In the room')).toBeInTheDocument();
+    await screen.findByText(/Room 1/);
+    await waitFor(() => expect(mockedPost).toHaveBeenCalled());
+    expect(screen.queryByText(/waiting in your room/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Join room' })).not.toBeInTheDocument();
   });
 
-  it('counts several waiting clients', async () => {
-    mount(['Ana', 'Ben']);
-
-    expect(await screen.findByText('2 clients are waiting in your room')).toBeInTheDocument();
-  });
-
-  it('shows nothing when no one is waiting', async () => {
+  it('still pings presence so the lawyer shows as online', async () => {
     mount([]);
 
     await screen.findByText(/Room 1/);
-    expect(screen.queryByText(/waiting in your room/)).not.toBeInTheDocument();
+    await waitFor(() => expect(mockedPost).toHaveBeenCalledWith('/api/presence/heartbeat'));
   });
 });

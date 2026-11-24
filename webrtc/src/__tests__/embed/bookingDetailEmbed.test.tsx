@@ -10,7 +10,6 @@ jest.mock("../../components/Utils/apiClient", () => ({
 }));
 jest.mock("../../hooks/useAppNavigate", () => ({ useAppNavigate: () => jest.fn(), useIsEmbedded: () => true }));
 jest.mock("../../components/Utils/documentViewer", () => ({ resolveDocumentUrl: jest.fn(() => Promise.resolve(null)) }));
-jest.mock("../../components/Admin/Calendar/BookingActionButtons", () => ({ __esModule: true, default: () => null }));
 jest.mock("../../components/Client/Calendar/RescheduleDialog", () => ({ __esModule: true, default: () => null }));
 
 const booking = {
@@ -19,8 +18,8 @@ const booking = {
   payment_tier: "lud16_manual_confirm", lightning_payment_hash: "5b1f0c9e", payment_proof_key: null,
 };
 
-describe("booking request inside the app's sheet", () => {
-  it("shows the booking as a plain card and warns in a panel with no stripe or emoji", async () => {
+describe("booking inside the app's sheet", () => {
+  it("shows the booking as a plain card with no stripe, emoji or decision to make", async () => {
     (api.get as jest.Mock).mockImplementation((url: string) =>
       Promise.resolve({ data: url.includes("lawyer_bookings") ? booking : { user: { id: 1 } } }));
     const { container } = render(
@@ -28,8 +27,8 @@ describe("booking request inside the app's sheet", () => {
         <Routes><Route path="/app/admin/bookings/:id" element={<BookingDetailPage />} /></Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText("Self-reported payment — verify before confirming")).toBeInTheDocument();
-    expect(screen.getByText("Consultation")).toBeInTheDocument();
+    expect(await screen.findByText("Consultation")).toBeInTheDocument();
+    expect(screen.queryByText("Needs your decision")).not.toBeInTheDocument();
     expect(screen.getByText(/Unpaid wages/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Back to Dashboard/ })).not.toBeInTheDocument();
     expect(container.querySelector(".accent-edge")).toBeNull();

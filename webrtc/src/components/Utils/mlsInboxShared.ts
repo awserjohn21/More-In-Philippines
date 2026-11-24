@@ -46,6 +46,8 @@ export interface WelcomeListenerHandlers {
   /** `welcomeCreatedAt` is forwarded verbatim from the transport — see the
    * matching field on mlsTransport.ts's `InboxHandlers`. */
   onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
+  /** See the matching field on mlsTransport.ts's `InboxHandlers`. */
+  onInvitationForOtherDevice?: (info: { from: string; createdAt?: number }) => void;
   onError?: (code: string) => void;
   /** The extension refused or ignored a request while opening an invitation. */
   onSignerRefused?: (err: SignerRefusedError) => void;
@@ -183,6 +185,9 @@ export function getSharedInbox(
       onGroupJoined: (info) => {
         log(`line open: group ${short(info.mlsGroupId)} (via welcome)`);
         newEntry.welcomeListeners.forEach((l) => l.onGroupJoined?.(info));
+      },
+      onInvitationForOtherDevice: (info) => {
+        newEntry.welcomeListeners.forEach((l) => l.onInvitationForOtherDevice?.(info));
       },
       onError: (code) => {
         // console.warn (not just the console.debug `log` helper above) so this

@@ -35,6 +35,16 @@ jest.mock("../../components/Utils/NostrUtilsExt", () => ({
   publishMetadataExtension: jest.fn(),
 }));
 
+// The real signer needs nostr-tools and a challenge from the server; what matters here is that
+// the signup post carries the proof for whichever key is being registered.
+const FAKE_PROOF = { npub: "npub1proof", signature: "sig", event: { content: "challenge" } };
+const mockSignChallenge = jest.fn();
+const mockSignerForKey = jest.fn();
+jest.mock("../../components/Utils/nostrLogin", () => ({
+  signChallenge: (...args: unknown[]) => mockSignChallenge(...args),
+  signerForKey: (...args: unknown[]) => mockSignerForKey(...args),
+}));
+
 const mockedAxiosPost = jest.fn().mockResolvedValue({ data: {} });
 // `create` is stubbed because the shell this page renders under now reaches `apiClient`
 // (AuthPageShell -> BrandGlyph -> BrandingState), which calls `axios.create` at module scope.
@@ -70,6 +80,8 @@ beforeEach(() => {
   usePendingKeyState.getState().clearPendingKey();
   useRegisterState.getState().clearFormData();
   mockedAxiosPost.mockClear();
+  mockSignerForKey.mockReset().mockResolvedValue({ npub: "npub1proof" });
+  mockSignChallenge.mockReset().mockResolvedValue(FAKE_PROOF);
 });
 
 describe("CSignup — role chooser", () => {
@@ -195,8 +207,9 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
     expect(generateSecretKey).toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
       expect.stringContaining("/api/signup"),
-      expect.objectContaining({ npub: "npub1generated", is_lawyer: false })
+      expect.objectContaining({ npub: "npub1generated", is_lawyer: false, login: FAKE_PROOF })
     );
+    expect(mockSignerForKey).toHaveBeenCalledWith("nsec1generated");
     expect(mockPublishMetadata).toHaveBeenCalledWith("nsec1generated", expect.anything());
     expect(await screen.findByDisplayValue("npub1generated")).toBeInTheDocument();
   });
@@ -214,8 +227,9 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
     expect(generateSecretKey).not.toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
       expect.stringContaining("/api/signup"),
-      expect.objectContaining({ npub: "npub1pending", is_lawyer: false })
+      expect.objectContaining({ npub: "npub1pending", is_lawyer: false, login: FAKE_PROOF })
     );
+    expect(mockSignerForKey).toHaveBeenCalledWith("nsec1pending");
     expect(mockPublishMetadata).toHaveBeenCalledWith("nsec1pending", expect.anything());
     expect(mockPublishMetadataExtension).not.toHaveBeenCalled();
     expect(await screen.findByDisplayValue("npub1pending")).toBeInTheDocument();
@@ -231,8 +245,9 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
 
     expect(mockedAxiosPost).toHaveBeenCalledWith(
       expect.stringContaining("/api/signup"),
-      expect.objectContaining({ npub: "npub1ext", is_lawyer: false })
+      expect.objectContaining({ npub: "npub1ext", is_lawyer: false, login: FAKE_PROOF })
     );
+    expect(mockSignerForKey).toHaveBeenCalledWith("");
     expect(mockPublishMetadataExtension).toHaveBeenCalledTimes(1);
     expect(mockPublishMetadata).not.toHaveBeenCalled();
     // No nsec to show, and no password field claiming to hold one.

@@ -182,15 +182,18 @@ fn insert_uncounted_code_sql() -> &'static str {
     RETURNING id"
 }
 
-/// The request field still missing, if any: a certificate where one is required, otherwise a
-/// reason when there is no certificate, so the lawyer always has something to weigh.
+/// The request field still missing, if any: a certificate and its signed declaration where a
+/// certificate is required, otherwise a reason when there is no certificate, so the lawyer always
+/// has something to weigh.
 fn missing_part(
     certificate_required: bool,
     certificate: Option<&str>,
+    signed: Option<&str>,
     reason: Option<&str>,
 ) -> Option<&'static str> {
     let reason_given = reason.is_some_and(|r| !r.trim().is_empty());
     match (certificate, certificate_required) {
+        (Some(_), true) if signed.is_none() => Some("signed_declaration_key"),
         (Some(_), _) => None,
         (None, true) => Some("certificate_key"),
         (None, false) if reason_given => None,
@@ -260,9 +263,15 @@ pub async fn create_screening_submission(
         .as_deref()
         .map(str::trim)
         .filter(|r| !r.is_empty());
+    let signed_key = payload
+        .signed_declaration_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
     if let Some(field) = missing_part(
         certificate_required(country.as_deref()),
         certificate_key,
+        signed_key,
         reason,
     ) {
         return Err(ApiError::BadRequest(format!("{field} is required")));
@@ -297,11 +306,6 @@ pub async fn create_screening_submission(
         }
     }
 
-    let signed_key = payload
-        .signed_declaration_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
     if let Some(key) = signed_key {
         if !is_own_upload_key(key, claims.user_id) {
             return Err(ApiError::BadRequest(
@@ -754,18 +758,29 @@ mod tests {
     #[test]
     fn a_request_without_a_certificate_needs_a_reason() {
         assert_eq!(
-            missing_part(true, None, Some("cannot afford a lawyer")),
+            missing_part(true, None, None, Some("cannot afford a lawyer")),
             Some("certificate_key")
         );
-        assert_eq!(missing_part(true, Some("k"), None), None);
+        assert_eq!(missing_part(true, Some("k"), Some("s"), None), None);
         assert_eq!(
-            missing_part(false, None, Some("cannot afford a lawyer")),
+            missing_part(false, None, None, Some("cannot afford a lawyer")),
             None
         );
-        assert_eq!(missing_part(false, None, None), Some("reason"));
-        assert_eq!(missing_part(false, None, Some("   ")), Some("reason"));
+        assert_eq!(missing_part(false, None, None, None), Some("reason"));
+        assert_eq!(missing_part(false, None, None, Some("   ")), Some("reason"));
         // A certificate given anyway (a Filipino abroad, say) stands in for the reason.
-        assert_eq!(missing_part(false, Some("k"), None), None);
+        assert_eq!(missing_part(false, Some("k"), None, None), None);
+    }
+
+    #[test]
+    fn a_philippine_request_needs_a_signed_copy() {
+        assert_eq!(
+            missing_part(true, Some("k"), None, None),
+            Some("signed_declaration_key")
+        );
+        assert_eq!(missing_part(true, Some("k"), Some("s"), None), None);
+        // Outside the Philippines a certificate is optional, and so is its signed copy.
+        assert_eq!(missing_part(false, Some("k"), None, None), None);
     }
 
     #[test]

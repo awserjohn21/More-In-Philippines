@@ -23,25 +23,6 @@ const mockedMany = fetchMetadataMany as jest.Mock;
 
 const FULL_NPUB = 'npub1m7lzt4j4nff4g0hytxx9n4yvzudk9jtvlf0000000000000000000000000';
 
-const booking = (over: Record<string, unknown>) => ({
-  id: 1,
-  client_id: 5,
-  client_npub: 'npub1clienta',
-  start_time: '2030-01-10T02:00:00Z',
-  end_time: '2030-01-10T03:00:00Z',
-  status: 'booked',
-  reason: null,
-  attorney_confirmed: false,
-  created_at: null,
-  ...over,
-});
-
-const passedBooking = booking({
-  id: 1,
-  start_time: '2020-01-10T02:00:00Z',
-  end_time: '2020-01-10T03:00:00Z',
-});
-const laterBooking = booking({ id: 2, client_id: 7, client_npub: 'npub1clientc' });
 const reschedule = {
   id: 9,
   slot_id: 2,
@@ -69,17 +50,15 @@ function LocationProbe() {
 }
 
 function mount({
-  bookings = [passedBooking, laterBooking],
   slots = [] as Record<string, unknown>[],
   reschedules = [reschedule],
   userCount = 0,
-  names = { 'hex-npub1clienta': 'Client Ana', 'hex-npub1clientb': 'Client Ben', 'hex-npub1clientc': 'Client Cam' } as Record<string, string>,
+  names = { 'hex-npub1clienta': 'Client Ana', 'hex-npub1clientb': 'Client Ben' } as Record<string, string>,
 } = {}) {
   mockedMany.mockImplementation(async (pubkeys: string[]) => {
     return new Map(pubkeys.filter((p) => names[p]).map((p) => [p, { display_name: names[p] }]));
   });
   mockedGet.mockImplementation((url: string) => {
-    if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: bookings });
     if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: reschedules });
     if (url === '/db_api/lawyer_unavailable_slots') return Promise.resolve({ data: slots });
     if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
@@ -120,54 +99,37 @@ describe('AdminMain decision inbox', () => {
     expect(await screen.findByRole('group', { name: /From Fri, Jan 11.*to Sat, Jan 12/, hidden: true })).toBeInTheDocument();
   });
 
-  it('says the proof-check sentence once, not on every booking', async () => {
+  // A paid booking is final, so nothing about it waits on the lawyer here.
+  it('lists no booking to verify and never asks for pending bookings', async () => {
     mount();
 
-    await screen.findByText('Client Cam');
-    expect(screen.getAllByText(/couldn't be verified automatically/i)).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Verify' })).toHaveLength(2);
+    await screen.findByText('Client Ben');
+    expect(screen.queryByRole('button', { name: 'Verify' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't be verified automatically/i)).not.toBeInTheDocument();
+    expect(mockedGet).not.toHaveBeenCalledWith('/db_api/lawyer_bookings', expect.anything());
   });
 
   it('shows a short key, never the whole npub, for a client with no profile name', async () => {
-    mount({ bookings: [booking({ id: 3, client_id: 8, client_npub: FULL_NPUB })], reschedules: [], names: {} });
+    mount({ reschedules: [{ ...reschedule, client_id: 8, client_npub: FULL_NPUB }], names: {} });
 
     expect(await screen.findByText(shortNpub(FULL_NPUB))).toBeInTheDocument();
     expect(screen.queryByText(FULL_NPUB)).not.toBeInTheDocument();
   });
 
-  it('lists a booking whose date has gone under "Date already passed"', async () => {
+  it('counts reschedule requests, with no booking filters left to choose', async () => {
     mount();
 
-    const heading = await screen.findByText(/Date already passed/);
-    const group = heading.closest('[data-group]') as HTMLElement;
-    expect(group).not.toBeNull();
-    expect(within(group).getByText('Client Ana')).toBeInTheDocument();
-    expect(within(group).queryByText('Client Cam')).not.toBeInTheDocument();
-    expect(screen.getByText(/1 has a date that has passed/)).toBeInTheDocument();
-  });
-
-  it('counts bookings plus reschedules, and the Reschedules filter hides the bookings', async () => {
-    mount();
-
-    await screen.findByText('Client Cam');
+    await screen.findByText('Client Ben');
     expect(
-      screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '3 requests'),
+      screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '1 request'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^All\s*3$/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Bookings\s*2$/ })).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: /^Reschedules\s*1$/ }));
-
-    expect(screen.getByRole('button', { name: /^Reschedules\s*1$/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByText('Client Cam')).not.toBeInTheDocument();
-    expect(screen.queryByText('Client Ana')).not.toBeInTheDocument();
-    expect(screen.getByText('Client Ben')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bookings/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
   });
 
   it('switches between Decisions and Schedule on a phone', async () => {
     mount();
-    await screen.findByText('Client Cam');
+    await screen.findByText('Client Ben');
 
     const decisions = screen.getByRole('button', { name: /^Decisions/ });
     const schedule = screen.getByRole('button', { name: /^Schedule/ });
@@ -183,7 +145,7 @@ describe('AdminMain decision inbox', () => {
   });
 
   it('says "You\'re all caught up." when nothing is waiting', async () => {
-    mount({ bookings: [], reschedules: [] });
+    mount({ reschedules: [] });
 
     expect(await screen.findByText("You're all caught up.")).toBeInTheDocument();
   });
@@ -203,7 +165,7 @@ describe('AdminMain next session', () => {
     jest.useRealTimers();
   });
 
-  const empty = { bookings: [], reschedules: [] };
+  const empty = { reschedules: [] };
 
   it('spotlights the next session when nothing is left today', async () => {
     mount({ ...empty, slots: [slot(41, tomorrow4pm)] });

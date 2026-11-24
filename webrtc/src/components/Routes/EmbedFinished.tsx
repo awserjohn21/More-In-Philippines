@@ -13,6 +13,7 @@ export type FinishedState = {
   notice?: string;
   steps?: string[];
   rows?: { label: string; value: string }[];
+  cancelBy?: string;
   next?: "requests";
 };
 
@@ -30,6 +31,7 @@ export function FinishedView({
   message,
   steps,
   rows,
+  cancelBy,
   doneLabel = "Done",
   onDone,
 }: Omit<FinishedState, "notice"> & { doneLabel?: string; onDone: () => void }) {
@@ -52,6 +54,7 @@ export function FinishedView({
         </Box>
       )}
       {message && <Typography variant="body1" sx={{ whiteSpace: "pre-line" }}>{message}</Typography>}
+      {cancelBy && <Typography variant="body1">Cancel by <Box component="strong" sx={{ fontWeight: 600 }}>{cancelBy}</Box>.</Typography>}
       {rows && rows.length > 0 && (
         <Box component="dl" sx={{ m: 0, width: "100%", textAlign: "left", borderTop: 1, borderColor: "divider" }}>
           {rows.map((row) => (

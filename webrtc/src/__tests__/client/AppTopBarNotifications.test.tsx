@@ -257,6 +257,28 @@ describe('AppTopBar notifications bell', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/consultations'));
   });
 
+  it('opens My Consultations from a refund owed, not the lawyer\'s chat', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/api/notifications'
+        ? Promise.resolve({
+            data: [{
+              id: 10, notif_type: 'refund_pending', title: 'Refund pending',
+              body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub' }),
+              reference_id: 7, created_at: '2026-08-06T00:00:00Z', read_at: null,
+            }],
+          })
+        : defaultGetImpl(url),
+    );
+    renderTopBar();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    await user.click(await screen.findByText('Refund pending'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/consultations'));
+    expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining('/messages'));
+  });
+
   it('renders the pro bono approval with no code and routes the tap to booking', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderTopBar();

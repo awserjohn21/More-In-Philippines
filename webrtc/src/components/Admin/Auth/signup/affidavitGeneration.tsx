@@ -22,6 +22,8 @@ import { SignupProps } from "../../../Props/SignupProps";
 
 import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
+import { getNamespacedAccountInfo } from "../../../Utils/AuthContext";
+import { signChallenge, signerForKey } from "../../../Utils/nostrLogin";
 import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
 import LivenessFlashOverlay from "../../../Utils/LivenessFlashOverlay";
@@ -133,10 +135,14 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
                 const npub = formData.npub || searchParams.get("npub") || "";
                 if (npub) {
+                    // The signed-in lawyer's own key proves the post is theirs; the server ignores
+                    // a live-check photo from anyone who cannot.
+                    const nsec = String(getNamespacedAccountInfo("lawyer")?.nsec ?? "");
                     await axios.post(`${API_URL}/api/signup`, {
                         npub,
                         is_lawyer: true,
                         live_check_photo: compressed,
+                        login: await signChallenge(await signerForKey(nsec)),
                     });
                 }
             } catch (err) {

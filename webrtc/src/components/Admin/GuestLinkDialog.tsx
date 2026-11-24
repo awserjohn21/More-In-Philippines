@@ -1,6 +1,6 @@
-// Lets a lawyer make a link that brings one person into their video room without an account,
-// copy it, and cancel links not yet used. It fails as "Couldn't create the link" or a link
-// that will not copy. This runs when a lawyer presses Guest link on their dashboard room card.
+// Lets a lawyer make one link that brings anyone into their video room without an account, copy it,
+// see how many guests are in the room through it, and cancel it. It fails as "Couldn't create the
+// link" or a link that will not copy. This runs when a lawyer presses Guest link on their dashboard.
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -20,7 +20,7 @@ interface OpenLink {
   id: number;
   created_at: string;
   expires_at: string;
-  status: "unused" | "in_use";
+  guests_inside: number;
 }
 
 export default function GuestLinkDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -75,8 +75,9 @@ export default function GuestLinkDialog({ open, onClose }: { open: boolean; onCl
       <DialogTitle>Guest link to your room</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Send this to one person. They join without an account and knock; you let them in. The link
-          stops working 10 minutes after they leave, or when you end the session.
+          Send this link to anyone you want to meet. Each person knocks and you let them in. Up to 5
+          people fit in the room, you included. The link stops working when it expires, when you cancel
+          it, or when you end the meeting.
         </Typography>
         {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -94,7 +95,7 @@ export default function GuestLinkDialog({ open, onClose }: { open: boolean; onCl
           </Box>
         ) : (
           <>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>If nobody uses it, it expires after</Typography>
+            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>New guests can use it for</Typography>
             <RadioGroup row value={String(hours)} onChange={(e) => setHours(Number(e.target.value))} sx={{ mb: 1 }}>
               {LIFETIMES.map(([h, label]) => (
                 <FormControlLabel key={h} value={String(h)} control={<Radio />} label={label} />
@@ -112,7 +113,11 @@ export default function GuestLinkDialog({ open, onClose }: { open: boolean; onCl
                   display: "flex", alignItems: "center", gap: 1, py: 1, borderTop: "1px solid", borderColor: "divider",
                 }}>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography variant="body2">{l.status === "in_use" ? "Guest is using it" : "Not used yet"}</Typography>
+                    <Typography variant="body2">
+                      {l.guests_inside === 0
+                        ? "No one has used it yet"
+                        : `${l.guests_inside} ${l.guests_inside === 1 ? "guest" : "guests"} in the room`}
+                    </Typography>
                     <Typography variant="caption" color="text.secondary">
                       Made {new Date(l.created_at).toLocaleString()}
                     </Typography>

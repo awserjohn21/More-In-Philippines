@@ -12,6 +12,16 @@ if (!URL.createObjectURL) {
   URL.createObjectURL = jest.fn(() => 'blob:mock-url');
 }
 
+// The real signer needs nostr-tools and a challenge from the server; what matters here is that
+// the live-check photo post carries the lawyer's own proof.
+const FAKE_PROOF = { npub: 'npub1testlawyer', signature: 'sig', event: { content: 'challenge' } };
+const mockSignChallenge = jest.fn();
+const mockSignerForKey = jest.fn();
+jest.mock('../../components/Utils/nostrLogin', () => ({
+  signChallenge: (...args: unknown[]) => mockSignChallenge(...args),
+  signerForKey: (...args: unknown[]) => mockSignerForKey(...args),
+}));
+
 const mockedApiPost = jest.fn();
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -132,6 +142,8 @@ describe('AffidavitGeneration — liveness phase (upload deferred until liveness
     // this — handleSubmit reads it to build the id_card_key upload.
     useIdState.setState({ formData: { id: 'data:image/jpeg;base64,IDPHOTO', liveCheckPhoto: '' } });
     mockedApiPost.mockReset().mockResolvedValue({ data: {} });
+    mockSignerForKey.mockReset().mockResolvedValue({ npub: 'npub1testlawyer' });
+    mockSignChallenge.mockReset().mockResolvedValue(FAKE_PROOF);
     mockedUploadAffidavitFile.mockReset().mockResolvedValue('mock-storage-key');
     mockedCreateAffidavitSubmission.mockReset().mockResolvedValue({ id: 42 });
     global.fetch = jest.fn().mockResolvedValue({
@@ -226,7 +238,11 @@ describe('AffidavitGeneration — liveness phase (upload deferred until liveness
     await waitFor(() => expect(useIdState.getState().formData.liveCheckPhoto).toBe('data:image/jpeg;base64,LIVEPHOTO'));
     expect(mockedApiPost).toHaveBeenCalledWith(
       'http://localhost:6969/api/signup',
-      expect.objectContaining({ npub: 'npub1testlawyer', live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO' })
+      expect.objectContaining({
+        npub: 'npub1testlawyer',
+        live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO',
+        login: FAKE_PROOF,
+      })
     );
 
     // The scan/ID-card upload no longer happens here at all — only once the

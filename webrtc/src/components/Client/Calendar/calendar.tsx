@@ -282,7 +282,6 @@ export default function Calendar() {
             // invoice_id backs the `invoices` table only — on-chain's rec.invoiceId points
             // at the separate btcpay_onchain_payments table, so it's never sent here.
             ...(rec.method === "lightning" ? { invoice_id: rec.invoiceId } : {}),
-            ...(rec.paymentProofKey ? { payment_proof_key: rec.paymentProofKey } : {}),
           });
         } catch (e) {
           taken = axios.isAxiosError(e) && e.response?.status === 409;
@@ -291,25 +290,6 @@ export default function Calendar() {
       }
       return taken;
     };
-
-    // Screenshot-proof sub-path (lud16_manual_confirm, or a zap payment proved via the
-    // same upload UI): nothing ever sets invoices.paid for these — check-payment would
-    // never resolve true. Book directly instead of polling a dead end — the lawyer's own
-    // Confirm/Decline is the real gate here, and the client can watch that from their
-    // booking list (this quiet path never reopens the in-modal progress bar).
-    if (rec.method === "lightning" && rec.paymentProofKey) {
-      const taken = await bookNow();
-      showAlert(
-        taken
-          ? "That time slot was taken in the meantime. Please pick another time."
-          : "Your payment screenshot was submitted — waiting for the lawyer to review and confirm your booking.",
-        taken ? "warning" : "info",
-      );
-      fetchUnavailableSlots({silent: true});
-      fetchMyBookings();
-      clearPendingPayment(rec.lawyerId);
-      return;
-    }
 
     const path = rec.method === "lightning"
       ? `/check-payment?invoice_id=${rec.invoiceId}`
@@ -346,10 +326,9 @@ export default function Calendar() {
     if (isPendingPaymentStale(rec)) { void settleQuietly(rec); return; }
 
     // Any lightning record with a cached invoice reopens the modal, same as onchain —
-    // even bolt11/bolt12/nip57_zap_verify, which can resolve on their own via the
+    // even bolt11/nip57_zap_verify, which can resolve on their own via the
     // check-payment poll: dropping the record here instead would leave the DB-side hold
-    // intact but no UI left to finish paying, or to manually re-check a BOLT12-offer
-    // match, for the rest of the 30-minute hold. Only records with no cached invoice at
+    // intact but no UI left to finish paying for the rest of the 30-minute hold. Only records with no cached invoice at
     // all (nothing to render) fall through to the quiet settle-and-drop path.
     if (rec.method === "lightning" && !isLightningResumable(rec)) {
       void settleQuietly(rec); return;
@@ -1237,7 +1216,7 @@ export default function Calendar() {
                           label={
                             booking.status === "cancelled" ? "cancelled"
                               : booking.attorney_confirmed ? "booked"
-                              : "pending"
+                              : "payment confirming"
                           }
                           color={
                             booking.status === "cancelled" ? "error"
@@ -1792,7 +1771,7 @@ export default function Calendar() {
             // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
             if (embedded) {
               navigate('/booking-done', {
-                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, paid),
+                state: bookedState(selectedDate ?? null, getSelectedTimeSlotDisplay(), lawyer.name, getSelectedTimeSlotTimes().start, paid),
               });
               return;
             }
