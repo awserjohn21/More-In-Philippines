@@ -116,9 +116,10 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
     const useBody = JSON.parse((mockPaywallFetch.mock.calls[useIndex][1] as { body: string }).body);
     expect(useBody.code).toBe(CODE);
     expect(useBody.code_id).toBeUndefined();
+    // The server refuses a booking with neither a payment nor a code it can check itself.
     expect(mockApiPost).toHaveBeenCalledWith(
       expect.stringContaining("add_booked_slot"),
-      expect.anything(),
+      expect.objectContaining({ probono_code: CODE }),
     );
     // The lawyer learns of the booking from the server (booking_created), not a chat message.
     await waitFor(() => expect(mockApiPost).toHaveBeenCalled());

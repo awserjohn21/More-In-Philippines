@@ -7243,3 +7243,14 @@ UPDATE public.refund_requests
        settled_at = COALESCE(settled_at, marked_paid_at, now()),
        updated_at = now()
  WHERE status IN ('marked_paid', 'confirming');
+
+-- Postman/Newman fixture: a lawyer badge for lawyer 24, whom booking.json and
+-- booking_payments.json book. A booking with no payment must carry a pro bono code, and only a
+-- badged lawyer can issue one, so those collections issue lawyer 24's codes themselves.
+INSERT INTO public.account_badges (npub, badge_type, badge_image)
+SELECT 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9', 'lawyer', 'data:image/png;base64,'
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.account_badges
+     WHERE npub = 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9'
+       AND badge_type = 'lawyer' AND revoked_at IS NULL
+);
