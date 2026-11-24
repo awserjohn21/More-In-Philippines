@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
+use super::audio_health::{self, AudioHealthTotals, LineCtx};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
     account_is_active, booking_ends_at, clear_room_admissions, has_live_admission,
@@ -769,6 +770,11 @@ pub struct WebSocketSession {
     /// Has `join` been accepted on this socket? Room signals are ignored until it has, so a
     /// socket that has only knocked cannot broadcast into a room it is not in.
     joined: bool,
+    /// First accepted `join`; the `t=` clock of this participant's `[audio-health]` lines. Kept
+    /// across a PeerJS re-join, so one call reads as one timeline.
+    joined_at: Option<Instant>,
+    last_audio_health: Option<Instant>,
+    audio_totals: AudioHealthTotals,
 }
 
 /// Whether an authenticated account owns the room it is connected to.
@@ -795,6 +801,53 @@ impl WebSocketSession {
     /// This socket's account is the lawyer whose room this is.
     fn is_owning_lawyer(&self) -> bool {
         owns_room(self.user_id, &self.room_id)
+    }
+
+    fn audio_line_ctx(&self) -> (String, &'static str) {
+        let peer: String = self.id.as_deref().unwrap_or("-").chars().take(8).collect();
+        let side = if self.is_owning_lawyer() {
+            "lawyer"
+        } else {
+            "client"
+        };
+        (peer, side)
+    }
+
+    fn since_join_ms(&self) -> u64 {
+        self.joined_at
+            .map_or(0, |at| at.elapsed().as_millis() as u64)
+    }
+
+    /// Logs one participant's sound report. Never broadcast: these are for us, not the room.
+    fn log_audio_health(&mut self, text: &str) {
+        if !audio_health::accept_report(&mut self.last_audio_health, Instant::now()) {
+            return;
+        }
+        let Some(report) = audio_health::parse_audio_health(text) else {
+            warn!(
+                room_id = self.room_id,
+                "[audio-health] rejected a malformed report"
+            );
+            return;
+        };
+        let t_ms = self.since_join_ms();
+        let (peer, side) = self.audio_line_ctx();
+        let ctx = LineCtx {
+            room: &self.room_id,
+            side,
+            peer: &peer,
+        };
+        let lines = audio_health::format_event_lines(&report, &ctx)
+            .into_iter()
+            .chain(audio_health::format_report_lines(&report, &ctx, t_ms));
+        for line in lines {
+            if line.warn {
+                warn!("{}", line.text);
+            } else {
+                info!("{}", line.text);
+            }
+        }
+        self.audio_totals.add(&report, t_ms);
     }
 
     /// Room signals are only accepted from a socket whose `join` was accepted. Logs the refusal
@@ -828,6 +881,21 @@ impl Actor for WebSocketSession {
     }
 
     fn stopping(&mut self, _: &mut Self::Context) -> actix::Running {
+        // Written here, not from a browser "leave" report: a closed or crashed tab, or a lost
+        // network, never sends one, and those are exactly the calls worth reading.
+        let (peer, side) = self.audio_line_ctx();
+        let ctx = LineCtx {
+            room: &self.room_id,
+            side,
+            peer: &peer,
+        };
+        if let Some(line) = self.audio_totals.summary_line(&ctx, self.since_join_ms()) {
+            if line.warn {
+                warn!("{}", line.text);
+            } else {
+                info!("{}", line.text);
+            }
+        }
         if let Some(ref id) = self.id {
             println!("Session {} stopping from room {}", id, self.room_id);
             self.manager.do_send(UnregisterSession {
@@ -2396,13 +2464,17 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                 ctx.stop();
             }
             Ok(ws::Message::Text(text)) => {
-                info!(payload = %text, "[ws] received text message");
-
                 // Peek at the type field first to avoid struct-level ambiguity (knock/join share the same fields).
                 let msg_type = serde_json::from_str::<serde_json::Value>(&text)
                     .ok()
                     .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
                     .unwrap_or_default();
+
+                // audio-health is logged as its own formatted lines; the raw payload would
+                // repeat every report once a minute per participant.
+                if msg_type != "audio-health" {
+                    info!(payload = %text, "[ws] received text message");
+                }
 
                 // Only the lobby messages are open to a socket that has not joined. `knock`
                 // sets `self.id`, so without this a socket still waiting at the door could
@@ -2412,6 +2484,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                 }
 
                 match msg_type.as_str() {
+                    "audio-health" => self.log_audio_health(&text),
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
                             if join.room != self.room_id {
@@ -2441,6 +2514,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 .unwrap_or_else(|| "Participant".to_string());
                             info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
                             self.joined = true;
+                            self.joined_at.get_or_insert_with(Instant::now);
                             // A PeerJS rebuild re-joins this socket under a new id. The old one is
                             // dropped AFTER the new one registers (the manager handles messages in
                             // order), so the host pointer never lapses: dropping it first broadcast
@@ -2990,6 +3064,9 @@ pub async fn ws_index(
             readmit,
             booking_ends_at,
             joined: false,
+            joined_at: None,
+            last_audio_health: None,
+            audio_totals: AudioHealthTotals::default(),
         },
         &req,
         stream,

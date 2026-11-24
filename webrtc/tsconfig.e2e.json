@@ -3,7 +3,9 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
     "target": "ES2022",
     "lib": ["ES2023", "DOM"],
-    "types": ["node"],
+    // vite/client: e2e/support/dsp-harness.ts runs in the page and imports the app's audio
+    // modules, which load their worklets through Vite `?url` imports.
+    "types": ["node", "vite/client"],
     "module": "ESNext",
     "skipLibCheck": true,
 
