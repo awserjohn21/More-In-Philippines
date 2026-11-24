@@ -9,7 +9,7 @@
 #   /peerjs*    -> peerjs   (not stripped: the PeerJS server itself is mounted at /peerjs)
 #   /paywall/*  -> paywall  (prefix stripped: its routes start at the root -- payments, refunds,
 #                            monthly pro bono codes)
-#   /app/version.json -> the Android app's update file, a static file with its own cache rule
+#   /app/version.json -> redirect to moreinlaw.net, where the Android app's update file lives
 #   anything else -> the static SPA
 # The web build points the bundle at these paths (docker-compose.deploy.yaml, ci.yaml).
 
@@ -34,13 +34,12 @@ handle_path /paywall/* {
 	reverse_proxy paywall:8084
 }
 
-# Release contract with the MoreInLaw Android app (see CLAUDE.md). Its own block so a missing
-# file is a real 404, never index.html with a 200, which the app reads as "Could not check";
-# and short-lived so a release reaches phones within minutes.
+# Release contract with the MoreInLaw Android app (see CLAUDE.md). APKs up to 0.9.10 ask this
+# path for new versions; the file now lives on moreinlaw.net, released by MoreInLaw - Offline's
+# release-version.py. Never remove this redirect: without it those phones are never offered an
+# update again. 302, so it can be undone.
 handle /app/version.json {
-	root * /usr/share/caddy
-	header Cache-Control "public, max-age=300"
-	file_server
+	redir https://moreinlaw.net/app/version.json 302
 }
 
 # The static SPA. root and gzip sit inside these two blocks, not at the top, so they stay
