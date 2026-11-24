@@ -81,7 +81,7 @@ this repo's `main` branch.
 ### Deploy settings: MoreInLaw's `deploy.env`
 
 The deploy scripts in `webrtc/scripts/deploy/` have no built-in values. They read
-`~/.config/moreinlaw/deploy.env` (template: `deploy.env.example`; how it works:
+`webrtc/scripts/deploy/deploy.env`, git-ignored (template: `deploy.env.example`; how it works:
 `webrtc/scripts/README.md`, "Deploy settings"). MoreInLaw's own values:
 
 | Setting | Value |

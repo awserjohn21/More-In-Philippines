@@ -17,7 +17,7 @@ Environment=SHELL=/bin/bash
 Environment=PATH=/home/autodeploy/.local/bin:/home/autodeploy/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin
 # Every deploy setting, the gcloud sign-in included, is in this one file
 # (webrtc/scripts/deploy/deploy.env.example); the scripts read it too.
-EnvironmentFile=/home/autodeploy/.config/moreinlaw/deploy.env
+EnvironmentFile=/home/autodeploy/deploy/deploy.env
 ExecStart=/home/autodeploy/deploy/auto-deploy-test.sh
 # A deploy builds four images; deploy-roll.sh's own timeouts end a stuck roll.
 TimeoutStartSec=90min

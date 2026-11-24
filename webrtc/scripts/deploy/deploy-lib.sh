@@ -12,7 +12,9 @@
 # DEPLOY_AS_SELF=1 when gcloud is already signed in as the deploy account
 # (the mini PC's test-deployer key).
 
-DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$HOME/.config/moreinlaw/deploy.env}"
+# Beside the scripts, git-ignored: one place to edit in a clone and in
+# serverlan's copy alike.
+DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy.env}"
 PROG="$(basename "$0" .sh)"
 
 die() { echo "$PROG: $*" >&2; exit 1; }

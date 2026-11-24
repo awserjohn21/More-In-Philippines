@@ -126,3 +126,6 @@ ort-lib/
 *.pem
 *+*.pem
 *+*-key.pem
+
+# Deploy settings: real project, account and server names (deploy.env.example is the template).
+scripts/deploy/deploy.env

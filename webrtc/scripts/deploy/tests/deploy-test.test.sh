@@ -150,6 +150,15 @@ t_reads_the_settings_file() {
   called "--project=file-project" || fail "$(calls)"
 }
 
+t_reads_deploy_env_beside_the_scripts() {
+  unset GCP_PROJECT DEPLOY_ENV_FILE
+  mkdir -p "$T/deploy"
+  cp "$SCRIPT" "$(dirname "$SCRIPT")/deploy-lib.sh" "$T/deploy/"
+  echo "GCP_PROJECT=beside-project" >"$T/deploy/deploy.env"
+  "$T/deploy/deploy-test.sh" --repo "$T/gw.git" --no-chunks "$MAIN" >"$T/out" 2>&1 || { fail "$(cat "$T/out")"; return; }
+  called "--project=beside-project" || fail "$(calls)"
+}
+
 t_a_setting_in_the_shell_beats_the_file() {
   echo "GCP_PROJECT=file-project" >"$DEPLOY_ENV_FILE"
   deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }

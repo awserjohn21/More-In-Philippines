@@ -382,7 +382,7 @@ go on to a step that publishes.
 - **Empty `HOST_GITHUB_*`** on the test and production servers, so nothing
   files tickets to the archived repository (AD.4).
 - **Turn the mini PC's deploy timer back on.** First point `TEAM_REPO`
-  in `/home/autodeploy/.config/moreinlaw/deploy.env` at the team repository. Then
+  in `/home/autodeploy/deploy/deploy.env` at the team repository. Then
   `sudo systemctl enable --now autodeploy.timer`.
 - **Do one real pull request from start to end:** pull request, ngit-ci
   green, merge, test server deploy, mirror (GS.7).

@@ -143,19 +143,19 @@ This is why commit messages matter: a `fix(video): ...` subject is exactly the l
 
 # Deploy settings: `deploy.env`
 
-Every script in `deploy/` reads its settings from one file, `~/.config/moreinlaw/deploy.env`
-(or the file `DEPLOY_ENV_FILE` names). None has a built-in default. A fork that kept
+Every script in `deploy/` reads its settings from one file, `deploy/deploy.env` beside them, which git
+ignores (or the file `DEPLOY_ENV_FILE` names). None has a built-in default. A fork that kept
 MoreInLaw's project, registry or repository would otherwise build and deploy into ours, so a
 missing setting stops the script, naming it, before anything is touched. A value set in your
 shell wins over the file.
 
-Set it up once per machine: copy `deploy/deploy.env.example` to `~/.config/moreinlaw/deploy.env`
-and fill it in. The example lists every setting and which script needs it: `TEAM_REPO`,
+Set it up once per machine: copy `deploy/deploy.env.example` to `deploy/deploy.env` and
+fill it in. The example lists every setting and which script needs it: `TEAM_REPO`,
 `GCP_PROJECT`, `AR_HOST`, `GCP_DEPLOY_SA`, `VM_NAME`, `VM_ZONE`, `PROD_VM_NAME`,
 `PROD_VM_ZONE` and `CHUNK_BUCKET`. MoreInLaw's own values are in `docs/deployment/DEPLOYMENT.md`,
 "Deploy settings: MoreInLaw's `deploy.env`"; never commit a filled-in copy.
 
-**serverlan** keeps the same file at `/home/autodeploy/.config/moreinlaw/deploy.env`. The
+**serverlan** keeps the same file beside its copy of the scripts, `/home/autodeploy/deploy/deploy.env`. The
 `autodeploy` units load it too, so it also holds the key-file sign-in
 (`CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, `CLOUDSDK_CORE_PROJECT`, `CLOUDSDK_CORE_ACCOUNT`)
 that used to sit in the units, and `TEAM_REPO` replaces the old `AUTODEPLOY_REPO`. When
