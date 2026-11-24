@@ -4,7 +4,7 @@ services:
     image: postgres:16
     # No container_name: with self-hosted runners, multiple matrix legs can run concurrently
     # on the same Docker daemon -- a fixed name collides across legs instead of each getting
-    # its own isolated container. COMPOSE_PROJECT_NAME (set per-leg in ci.yaml) gives each leg
+    # its own isolated container. COMPOSE_PROJECT_NAME (set per-leg in .ngit/act/workflows/ci.yml) gives each leg
     # its own auto-namespaced containers/networks/volumes instead.
     # Port mapping is optional here, as the backend will connect via the internal network
     # - "5433:5432" 

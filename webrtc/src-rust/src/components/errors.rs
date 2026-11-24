@@ -1,4 +1,4 @@
-//! Unified handler error type. See `.github/instructions/error-handling.instructions.md`
+//! Unified handler error type. See `.ngit/instructions/error-handling.md`
 //! for the required `{ "error", "code", "details" }` response contract.
 
 use actix_web::{http::StatusCode, HttpResponse, ResponseError};

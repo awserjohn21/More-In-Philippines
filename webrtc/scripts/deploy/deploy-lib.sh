@@ -145,7 +145,7 @@ retry() {
   return 1
 }
 
-# Retries as ci.yaml's job does: OS Login has refused a fresh key for a few
+# Retries: OS Login has refused a fresh key for a few
 # seconds after it was registered.
 check_vm_login() {
   retry vm ssh "$VM" --command true || die "could not log in to $VM over IAP; the server is untouched"

@@ -180,7 +180,7 @@ t_the_release_label_is_the_last_release_tag() {
 }
 
 # The images are already built and the server keeps its newest deploy files,
-# as .github/workflows/rollback.yaml does; nor does a rollback wait on CI.
+# so a rollback ships nothing new; nor does it wait on CI.
 t_builds_ships_and_asks_ci_nothing() {
   rollback "$OLD" || { fail "$(cat "$T/out")"; return; }
   if called '^docker' || called '^ngit' || called '^gcloud compute scp' || called '^gcloud storage'; then fail "$(calls)"; fi

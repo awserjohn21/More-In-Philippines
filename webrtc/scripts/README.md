@@ -52,10 +52,10 @@ fixtures, CI wiring, etc.) if you're adding new tests rather than just running t
 
 # `deploy-roll.sh` and `deploy-migrate.sh`
 
-These two run on the **GCP test VM**, not on your machine. The CD `deploy` job in
-`.github/workflows/ci.yaml` copies them to `/opt/autodrafter/scripts/` and runs
-`deploy-roll.sh <commit-sha> <release-label>` over an IAP tunnel after every merge to `main`;
-`.github/workflows/rollback.yaml` runs it with an earlier SHA. The release label is
+These two run on the **GCP test VM**, not on your machine. `deploy/deploy-test.sh` (and
+`deploy/deploy-production.sh` for production) copies them to `/opt/autodrafter/scripts/` and runs
+`deploy-roll.sh <commit-sha> <release-label>` over an IAP tunnel; `deploy/rollback.sh` runs it
+with an earlier SHA. The release label is
 `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
 at `GET /api/version` and the page puts in bug reports.
 
@@ -171,9 +171,8 @@ Until step 2, serverlan runs its old copy unchanged.
 
 # `deploy/deploy-test.sh`
 
-For after the move to gitworkshop, when nothing deploys from GitHub: a maintainer deploys one
-commit of gitworkshop's `main` to the test server from their own machine, doing what the `deploy`
-and `chunk-sync` jobs in `.github/workflows/ci.yaml` do today.
+Nothing deploys from CI: a maintainer deploys one commit of gitworkshop's `main` to the test
+server from their own machine, building the images, rolling the VM and uploading the code chunks.
 
 ```bash
 webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>

@@ -11,7 +11,7 @@
 #                            monthly pro bono codes)
 #   /app/version.json -> redirect to moreinlaw.net, where the Android app's update file lives
 #   anything else -> the static SPA
-# The web build points the bundle at these paths (docker-compose.deploy.yaml, ci.yaml).
+# The web build points the bundle at these paths (docker-compose.deploy.yaml, scripts/deploy/deploy-test.sh).
 
 handle_path /backend/* {
 	reverse_proxy backend:6969 {

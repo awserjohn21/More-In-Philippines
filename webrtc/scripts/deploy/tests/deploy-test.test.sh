@@ -11,7 +11,6 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../deploy-test.sh"
-REPO_ROOT="$(cd "$HERE/../../../.." && pwd)"
 ROOT_TMP="${TMPDIR:-/tmp}"
 AR="registry.example.invalid/project/repo"
 SA="cd-deployer@project.iam.gserviceaccount.example"
@@ -333,28 +332,6 @@ t_the_release_label_is_the_last_release_tag() {
   deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
   called "deploy-roll.sh $MAIN v1.2.0-1-g${MAIN:0:7} " || { fail "$(calls)"; return; }
   called "^docker build .*--build-arg VITE_APP_VERSION=v1.2.0-1-g${MAIN:0:7} " || fail "$(calls)"
-}
-
-# The web image bakes its URLs in at build time, so a build argument that
-# differs from GitHub's deploy job ships a different app.
-t_web_build_args_match_github_deploy() {
-  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  local want got
-  want=$(python3 -I -B - "$REPO_ROOT/.github/workflows/ci.yaml" "${MAIN:0:7}" <<'PY'
-import re, sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["deploy"]["steps"]
-web = next(s for s in steps if s.get("name") == "Build and push web")
-for line in web["with"]["build-args"].splitlines():
-    line = line.strip()
-    if not line or line.startswith("#"):
-        continue
-    line = re.sub(r"\$\{\{ vars\.\w+ \|\| '([^']*)' \}\}", r"\1", line)
-    line = line.replace("${{ env.APP_VERSION }}", sys.argv[2])
-    print(line)
-PY
-)
-  got=$(calls | grep "^docker build .*Dockerfile.frontend" | grep -o -- '--build-arg [^ ]*' | cut -d' ' -f2)
-  [[ -n "$want" && "$want" == "$got" ]] || fail "GitHub's: $want / this script's: $got"
 }
 
 t_a_failed_build_pushes_nothing() {

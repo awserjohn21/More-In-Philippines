@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Cuts a versioned release of MoreInLaw - Online from gitworkshop, from a maintainer's
-# own machine: what .github/workflows/release.yaml does, for after the move
+# own machine, in place of GitHub's former Release workflow
 # (AD.3 in webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
 # gitworkshop has no Releases page, so the release is an annotated tag on
 # gitworkshop holding the title and the notes, plus the version as a label on

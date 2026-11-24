@@ -79,7 +79,7 @@ First implementation step: `gh issue create` — title `feat(calendar): reusable
 
 ## Error-handling compliance
 
-Per `.github/instructions/error-handling.instructions.md`: the Nager `fetch` and geolocation must never swallow errors — `catch` → `showAlert` (`"warning"` for geolocation-denied / holiday-fetch-degraded, `"danger"` for booking failures) + `console.error`. No empty catches. Holiday fetch failure degrades gracefully (cache fallback) and must not block calendar rendering.
+Per `.ngit/instructions/error-handling.md`: the Nager `fetch` and geolocation must never swallow errors — `catch` → `showAlert` (`"warning"` for geolocation-denied / holiday-fetch-degraded, `"danger"` for booking failures) + `console.error`. No empty catches. Holiday fetch failure degrades gracefully (cache fallback) and must not block calendar rendering.
 
 ---
 

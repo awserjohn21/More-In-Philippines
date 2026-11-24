@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the migrations a change adds, before they reach a server. Run by the `migrations` job in
-# .github/workflows/ci.yaml on every PR and every push to main; run it yourself before pushing.
+# .ngit/act/workflows/ci.yml on every PR and every push to main; run it yourself before pushing.
 #
 # The servers run db/migrations/*.sql through scripts/deploy-migrate.sh: in version order, each
 # file once, in its own transaction, stopping the deploy on the first error. Until this existed,

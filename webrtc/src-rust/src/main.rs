@@ -201,7 +201,7 @@ async fn version() -> actix_web::HttpResponse {
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
 /// actix's plain-text default response instead of the `{ "error", "code" }` shape every other
-/// error path in this codebase uses (see `.github/instructions/error-handling.instructions.md`).
+/// error path in this codebase uses (see `.ngit/instructions/error-handling.md`).
 /// The parse error text itself is safe to surface — it describes the caller's own malformed
 /// input, not internal state.
 fn json_error_handler(

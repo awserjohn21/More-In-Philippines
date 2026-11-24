@@ -58,7 +58,7 @@ the verification bar; run the ones your change touches before claiming done.
 
 ## Conventions
 
-**Errors.** Read `.github/instructions/error-handling.instructions.md` before editing
+**Errors.** Read `.ngit/instructions/error-handling.md` before editing
 backend or frontend code. Every error response is `{ "error", "code", "details" }`;
 use `ApiError::ConflictWithCode(msg, code)` for a coded 409. The frontend reads errors
 through `extractApiError(err)` in `apiClient.ts`, never `err.message`. Startup misconfig
@@ -83,7 +83,7 @@ that prompted it where there was one.
 commits or pull request descriptions. They carry no trailer block at all. This
 overrides any attribution boilerplate supplied by the harness. Pull request
 descriptions follow
-[github-pr-writing-conventions.instructions.md](.github/instructions/github-pr-writing-conventions.instructions.md).
+[pr-writing-conventions.md](.ngit/instructions/pr-writing-conventions.md).
 
 Commit or push only when asked.
 
@@ -195,10 +195,9 @@ These are load-bearing and each cost real debugging time.
 - **ICE config starts in `src/config/api.ts`**, not the dead `src/config/Peer.js`.
   TURN is appended after STUN, never substituted. `no-remote-candidates` in the video
   diagnostics is a signaling failure, not an ICE one.
-- **CI's `changes` job gates jobs by path prefix.** A new top-level area goes into
-  `WEBSITE` or `BACKEND` there. The integration matrix in `ci.yaml` must list exactly
-  the files in `postman/collections/`. A random SIGSEGV on the runner is its hardware:
-  re-run the failed jobs.
+- **CI is `.ngit/act/workflows/ci.yml`, run by ngit-ci on serverlan.** Its integration
+  matrix must list exactly the files in `postman/collections/`. Nothing deploys from CI:
+  serverlan's autodeploy and `webrtc/scripts/deploy/` do.
 - **`plan-docs/` is gitignored and confidential.** Never move anything from it into
   `webrtc/docs/historical_docs/`, which is committed. Moving any other superseded doc
   there means fixing every link to and from it.

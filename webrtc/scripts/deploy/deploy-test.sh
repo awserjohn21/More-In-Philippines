@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Deploys one commit of gitworkshop's main to the test server, from a
-# maintainer's own machine: what GitHub's `deploy` and `chunk-sync` jobs in
-# .github/workflows/ci.yaml do, for after the move to gitworkshop (AD.1 in
+# maintainer's own machine, in place of GitHub's former CD `deploy` and
+# `chunk-sync` jobs (AD.1 in
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
 #
 # Usage:
@@ -88,8 +88,8 @@ act_as_cd_deployer
 gcloud auth configure-docker "${AR_HOST%%/*}" --quiet
 
 # Every image is built before any is pushed, so a failed build ships nothing.
-# The web build arguments must stay those of ci.yaml's "Build and push web"
-# (the drift test in tests/ compares them): VITE_* is baked in at build time.
+# The web build arguments must stay those of docker-compose.deploy.yaml's web
+# service: VITE_* is baked in at build time.
 say "building the four images"
 IMAGES=("$AR_HOST/backend:$sha" "$AR_HOST/web:$sha" "$AR_HOST/yjs:$sha" "$AR_HOST/peerjs:$sha")
 docker build -f webrtc/Dockerfile.backend -t "$AR_HOST/backend:$sha" webrtc

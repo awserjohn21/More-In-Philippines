@@ -26,7 +26,7 @@ MIL-Online/
 ├── webrtc/               # the app: React frontend, Rust backend, paywall. Work happens here.
 ├── db/migrations/        # numbered SQL migrations, shared across branches
 ├── docs/                 # feature write-ups with screenshots
-└── .github/              # CI, error-handling rules, PR conventions
+└── .ngit/                # CI, error-handling rules, PR and issue conventions
 ```
 
 > 📁 **Every command runs from `webrtc/`.** Running `npm` from this folder fails with "no

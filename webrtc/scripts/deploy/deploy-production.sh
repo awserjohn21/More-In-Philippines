@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Puts one commit of gitworkshop's main on the PRODUCTION server, from a
-# maintainer's own machine: what .github/workflows/deploy-production.yaml does,
-# for after the move to gitworkshop (AD.3 in
+# maintainer's own machine, in place of GitHub's former Deploy production
+# workflow (AD.3 in
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md). Production
 # never updates on its own; this is the only way onto it. An older commit is
 # production's rollback.
