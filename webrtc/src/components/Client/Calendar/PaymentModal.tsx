@@ -25,7 +25,8 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
-import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
+import { isProBonoCodeFormat, normaliseProBonoCode } from "../../Utils/proBonoCode";
+import ProBonoCodeBoxes from "./ProBonoCodeBoxes";
 import { PendingPayment, type XbtpayInvoice, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
@@ -1132,6 +1133,14 @@ export default function PaymentModal({
                 Enter your pro bono code (XXXX-XXXX-XXXX-XXXX). Valid for the current month,
                 for one booking with this lawyer.
                 </Typography>
+                {/* Boxes in the app only; a legacy 64-character code cannot fit them, so it keeps the field. */}
+                {embedded && normaliseProBonoCode(proBonoCode).length <= 16 ? (
+                <ProBonoCodeBoxes
+                    code={proBonoCode}
+                    disabled={verifying}
+                    onChange={(code) => { setProBonoCode(code); setErrorMessage(""); }}
+                />
+                ) : (
                 <TextField
                 fullWidth
                 label="Pro Bono Code"
@@ -1143,6 +1152,7 @@ export default function PaymentModal({
                 helperText="16 letters and digits, with or without dashes"
                 sx={{ mb: 2 }}
                 />
+                )}
                 {errorMessage && <Alert severity="error" sx={{ mb: 2, whiteSpace: "pre-line" }}>{errorMessage}</Alert>}
                 <Stack spacing={1}>
                 <Button
