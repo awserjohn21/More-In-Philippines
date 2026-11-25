@@ -58,7 +58,8 @@ def needs_for(jobs, run_jobs):
     out = {}
     for name in run_jobs:
         jid = next((k for k, v in by_id.items() if v == name or k == name), None)
-        deps = [by_id[d] for d in (jobs[jid]["needs"] if jid else []) if d in by_id]
+        # A run may report its jobs by id (Offline's "budgets") or by name; answer in the run's own form.
+        deps = [d if d in present else by_id[d] for d in (jobs[jid]["needs"] if jid else []) if d in by_id]
         out[name] = [d for d in deps if d in present]
     return out
 

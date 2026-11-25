@@ -176,8 +176,8 @@ class Monitor:
         cfg.data.mkdir(parents=True, exist_ok=True)
         self.history = History(cfg.data / "history.json")
         self.repo = sources.Repo(cfg.data / "repo", cfg.repo)
-        self.clones = {repo_name(cfg.repo): self.repo,
-                       repo_name(cfg.offline_repo): sources.Repo(cfg.data / "offline-repo", cfg.offline_repo)}
+        self.clones = {repo_name(u): sources.Shallow(cfg.data / "workflows" / repo_name(u), sources.https_url_of(u))
+                       for u in (cfg.repo, cfg.offline_repo)}
         self.ci = CiWatcher(self.repo, cfg.ci_poll_secs)
         self.state = {"warnings": [{"level": "info", "text": "Starting up; the first check is running."}]}
         self.hub = Hub()
@@ -307,15 +307,12 @@ class Monitor:
         """Reads each shown run's workflow at the run's own commit: Offline's chained jobs exist only on
         main-dev, and a pull request may change its workflow."""
         loaded = False
-        keys = [k for k in {workflow_key(r) for r in run_list(self.board_state)} - {None} - self.workflows.keys()
-                if self.clones.get(k[0]) and self.lookup_tries.get(k, 0) < LOOKUP_ATTEMPTS]
-        # Commits already fetched first: one slow fetch (a first clone takes minutes) must not hold up the rest.
-        for key in sorted(keys, key=lambda k: not self.clones[k[0]].has(k[1])):
+        for key in {workflow_key(r) for r in run_list(self.board_state)} - {None} - self.workflows.keys():
             repo, sha, path = key
-            clone = self.clones[repo]
+            if repo not in self.clones or self.lookup_tries.get(key, 0) >= LOOKUP_ATTEMPTS:
+                continue
             try:
-                clone.ensure(sha)
-                self.workflows[key] = parse_jobs(clone.git("show", f"{sha}:{path}"))
+                self.workflows[key] = parse_jobs(self.clones[repo].show(sha, path))
                 loaded = True
                 self.dirty.set()
             except Exception as e:

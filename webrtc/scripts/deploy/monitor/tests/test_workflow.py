@@ -74,3 +74,14 @@ class AddNeeds(unittest.TestCase):
         self.assertIsNone(workflow_key({"repo": "r", "workflow": "w", "jobs": [{"name": "a"}]}))
         self.assertEqual(workflow_key({"repo": "r", "commit": "c", "workflow": "w", "jobs": [{"name": "a"}]}), ("r", "c", "w"))
         self.assertEqual(len(run_list({"runners": [{"run": {"commit": "c"}}, {}], "queue": [{}], "recent": [{}, {}]})), 4)
+
+
+class NeedsUnderRunNames(unittest.TestCase):
+    def test_a_run_that_reports_job_ids_keeps_needs_of_named_jobs(self):
+        jobs = {"budgets": {"name": "Balance budgets", "needs": []},
+                "rust-android": {"name": "Rust, Android", "needs": ["budgets"]},
+                "verify": {"name": "verify", "needs": ["budgets", "rust-android"]}}
+        self.assertEqual(needs_for(jobs, ["budgets", "rust-android", "verify"]),
+                         {"budgets": [], "rust-android": ["budgets"], "verify": ["budgets", "rust-android"]})
+        self.assertEqual(needs_for(jobs, ["Balance budgets", "Rust, Android"]),
+                         {"Balance budgets": [], "Rust, Android": ["Balance budgets"]})
