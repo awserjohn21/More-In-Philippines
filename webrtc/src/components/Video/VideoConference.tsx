@@ -133,7 +133,7 @@ import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
-import { changedDevices, openCamera, openMicrophone } from "./switchDevices";
+import { changedDevices, followsSystemDefault, openCamera, openMicrophone, realMicId } from "./switchDevices";
 import {
   buildVideoConstraint,
   buildScreenShareConstraint,
@@ -831,6 +831,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const reapplyAudioDspRef = useRef<
     (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<void>
   >(async () => {});
+  // Same idea for switchMicrophone: the mic-track listeners outlive the render that set them up.
+  const switchMicrophoneRef = useRef<
+    (deviceId: string, prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<boolean>
+  >(async () => false);
 
   // Screen share refs
   /** Pending attachStream retries, keyed by peer, so unmount can cancel them (M2). */
@@ -1975,15 +1979,48 @@ const buildDspChainSafe = async (
     if (!track) return;
     const onMute = () => recordAudioEvent("mic-track-muted");
     const onUnmute = () => recordAudioEvent("mic-track-unmuted");
-    const onEnded = () => recordAudioEvent("mic-track-ended");
+    const onEnded = () => {
+      recordAudioEvent("mic-track-ended");
+      void moveToAvailableMic("unplugged", track.getSettings().deviceId);
+    };
     track.addEventListener("mute", onMute);
     track.addEventListener("unmute", onUnmute);
     track.addEventListener("ended", onEnded);
+    // A track on the browser's "default" entry follows the system's choice, so plugging a mic back in
+    // moved the call onto it mid-sentence with a gap. Reopening the same mic by its own id pins it.
+    if (followsSystemDefault(track.getSettings().deviceId)) void moveToAvailableMic("pinned");
     micTrackUnwatchRef.current = () => {
       track.removeEventListener("mute", onMute);
       track.removeEventListener("unmute", onUnmute);
       track.removeEventListener("ended", onEnded);
     };
+  };
+
+  /**
+   * Keeps the call's microphone working when the one in use is unplugged, by moving to the
+   * system's current mic and saying so. When the user reports "my mic stopped after I unplugged my
+   * headset" or "the audio dropped when I plugged it back in", this is where that lands.
+   */
+  const moveToAvailableMic = async (reason: "pinned" | "unplugged", goneId?: string) => {
+    if (teardownRef.current) return;
+    const prefs = { noiseCancellation: noiseCancellationRef.current, voiceEnhancement: voiceEnhancementRef.current };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // The system can take a moment to pick its next default after an unplug.
+      if (attempt === 1) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+      const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => null)) ?? [];
+      const id = realMicId(devices, goneId);
+      if (!id) break;
+      if (await switchMicrophoneRef.current(id, prefs)) {
+        recordAudioEvent("mic-switched", { reason });
+        if (reason === "unplugged") {
+          const label = devices.find((d) => d.deviceId === id)?.label;
+          showAlert(label ? `Microphone disconnected. Now using ${label}.` : "Microphone disconnected. Switched to another microphone.", "info");
+        }
+        return;
+      }
+      if (reason === "pinned") return;
+    }
+    if (reason === "unplugged") showAlert("Microphone disconnected. Plug one in, then pick it in Settings.", "warning");
   };
 
   const recordAudioEvent = (e: AudioEventKind, d?: AudioEventData, peerId?: string) => {
@@ -2324,6 +2361,7 @@ const buildDspChainSafe = async (
     dspLog.info("switch mic: new microphone swapped in");
     return true;
   };
+  switchMicrophoneRef.current = switchMicrophone;
 
   // Starts sharing the user's screen with everyone in the call, from the share-screen button
   // choices "Screen only" and "Screen + audio". It fails when the browser cannot capture a

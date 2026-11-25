@@ -6,7 +6,7 @@
 export type AudioEventKind =
   | "mic-track-muted" | "mic-track-unmuted" | "mic-track-ended"
   | "remote-track-muted" | "remote-track-unmuted"
-  | "devices-changed"
+  | "devices-changed" | "mic-switched"
   | "dsp-suspended" | "dsp-resumed" | "dsp-fallback-raw"
   | "playback-failed" | "playback-stalled"
   | "ice-state" | "path-changed"

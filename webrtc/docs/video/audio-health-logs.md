@@ -107,6 +107,7 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `mic-track-muted` / `-unmuted` / `-ended` | muted, ended | The system took the microphone, a headset switched or was unplugged |
 | `remote-track-muted` / `-unmuted` | muted | The other person's sound stopped arriving |
 | `devices-changed` | | Audio devices changed (`audio_in`, `audio_out` counts) |
+| `mic-switched` | | The call moved microphones on its own: `reason=pinned` at start (the browser's "default" was swapped for the same mic by its own id, so plugging another one in cannot move the call), `reason=unplugged` after the mic in use went away |
 | `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means it was switched off for the rest of the call |
 | `playback-failed` / `playback-stalled` | yes | The listener's browser could not play the other person |
 | `ice-state` | disconnected, failed | Connection state changed |
