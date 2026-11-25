@@ -22,10 +22,11 @@ export function logoutHint(transport: typeof CHAT_TRANSPORT = CHAT_TRANSPORT): s
   return transport === 'mls' ? 'Removes chat history from this device' : null;
 }
 
-// error.dark on a light paper and error.light on a dark one: the default error.main fails
-// contrast on one of the two.
-export const logoutColor = (theme: Theme) =>
-  theme.palette.mode === 'dark' ? theme.palette.error.light : theme.palette.error.dark;
+// A bright red per mode, chosen by dev7 over the theme's brick reds. No one red clears 4.5:1 on
+// both papers (white and #1B2328), hence two. Not error.light: in this theme it is a 16% tint for
+// backgrounds, and Logout drawn in it vanished (1.2:1).
+const LOGOUT_RED = { light: '#D32F2F', dark: '#FF5252' } as const;
+export const logoutColor = (theme: Theme) => LOGOUT_RED[theme.palette.mode];
 
 export function AccountIdentity({
   name,

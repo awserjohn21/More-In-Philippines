@@ -88,7 +88,8 @@ interface PaymentModalProps {
 	onProBonoCodeRefused?: () => void;
 }
 
-export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null };
+/** `confirming`: an XBTPay payment seen but not yet in a block; the booking already stands. */
+export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null; confirming?: boolean };
 
 interface GenerateResponse {
 	id: number;
@@ -846,7 +847,7 @@ export default function PaymentModal({
         : step === "btcpay-method" ? "Choose how to pay"
         : awaitingPayment && xbtpayInvoice ? (xbtpayInvoice.address ? "Pay with XBTPay" : "Pay with Lightning")
         : awaitingPayment && onchainStatic ? "Send from your wallet"
-        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment detected"
+        : step === "onchain-wait" && onchainStatus === "confirming" ? (xbtpayInvoice ? "Payment sent" : "Payment detected")
         : step === "slot-unavailable" ? "Time slot unavailable"
         : step === "terms" ? "Consultation agreement"
         : isProBono ? "Pro bono booking"
@@ -893,7 +894,8 @@ export default function PaymentModal({
     const finishOnchain = async () => {
         stopOnchainPoll();
         if (onPaymentSuccess) {
-            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia }); } catch (e) { console.error(e); }
+            const confirming = onchainStatus === "confirming";
+            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia, ...(confirming && { confirming }) }); } catch (e) { console.error(e); }
         }
         handleClose();
     };
@@ -1219,9 +1221,17 @@ export default function PaymentModal({
                 </>
                 )}
 
-                {onchainStatus === "confirming" && (
+                {onchainStatus === "confirming" && xbtpayInvoice && (
+                <PaymentPaidView
+                    confirming
+                    when={[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                    amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
+                    forwardError={onchainForwardError} onDone={finishOnchain}
+                />
+                )}
+                {onchainStatus === "confirming" && !xbtpayInvoice && (
                 <PaymentDetectedView
-                    amountSats={onchainAmountSats} txid={onchainTxid} oneBlock={Boolean(xbtpayInvoice)}
+                    amountSats={onchainAmountSats} txid={onchainTxid}
                     forwardError={onchainForwardError} onClose={finishOnchain}
                 />
                 )}
