@@ -61,3 +61,22 @@ def needs_for(jobs, run_jobs):
         deps = [by_id[d] for d in (jobs[jid]["needs"] if jid else []) if d in by_id]
         out[name] = [d for d in deps if d in present]
     return out
+
+def run_list(state):
+    return [*(s["run"] for s in state.get("runners", []) if s.get("run")), *state.get("queue", []),
+            *state.get("recent", [])]
+
+
+def workflow_key(run):
+    if run.get("jobs") and run.get("workflow") and run.get("commit"):
+        return (run.get("repo"), run["commit"], run["workflow"])
+    return None
+
+
+def add_needs(state, workflows):
+    """A run whose workflow is not loaded yet keeps no needs, so its jobs share one box until it is."""
+    for r in run_list(state):
+        jobs = workflows.get(workflow_key(r))
+        if jobs:
+            r["needs"] = needs_for(jobs, [j["name"] for j in r["jobs"]])
+    return state

@@ -88,7 +88,8 @@ function Step({ k, s, current }: { k: string; s: Any; current: boolean }) {
   const open = openSteps.has(k) ? openSteps.get(k) : s.state === 'failure' || current
   const lines: string[] = s.lines || [], cut = showAll.has(k) ? 0 : Math.max(0, lines.length - LOG_LIMIT)
   return <details open={open} onToggle={(e) => openSteps.set(k, e.currentTarget.open)}>
-    <summary className={cls}><span>{s.name}</span><span className="t">{current ? 'running ' : s.state === 'failure' ? 'failed ' : ''}{s.secs != null ? dur(s.secs) : ''}</span></summary>
+    <summary className={cls}><St kind={current ? 'running' : s.state ? jobKind(s.state) : 'neutral'} /><span className="n">{s.name}</span>
+      <span className="t">{s.secs != null ? dur(s.secs) : current ? 'running' : ''}</span></summary>
     <div className="lines">
       {cut > 0 && <button className="more" type="button" onClick={() => { showAll.add(k); redraw((n) => n + 1) }}>Show all {lines.length} lines</button>}
       {lines.length ? lines.slice(cut).map((l, j) => <div key={j}><span className="ln">{cut + j + 1}</span><span className={ERR.test(l) ? 'err' : undefined}>{l}</span></div>) : <div className="muted">No output.</div>}

@@ -28,7 +28,7 @@ from .history import History
 from .journal import parse_runs
 from .status import Snapshot, build_state, sha_from_label
 from .stream import RelayStream, nak_events
-from .workflow import needs_for, parse_jobs
+from .workflow import add_needs, parse_jobs, run_list, workflow_key
 from .docker import Docker
 from .host import read_host
 
@@ -176,6 +176,8 @@ class Monitor:
         cfg.data.mkdir(parents=True, exist_ok=True)
         self.history = History(cfg.data / "history.json")
         self.repo = sources.Repo(cfg.data / "repo", cfg.repo)
+        self.clones = {repo_name(cfg.repo): self.repo,
+                       repo_name(cfg.offline_repo): sources.Repo(cfg.data / "offline-repo", cfg.offline_repo)}
         self.ci = CiWatcher(self.repo, cfg.ci_poll_secs)
         self.state = {"warnings": [{"level": "info", "text": "Starting up; the first check is running."}]}
         self.hub = Hub()
@@ -301,26 +303,33 @@ class Monitor:
                 log.exception("connection check failed")
             clock.sleep(max(self.cfg.relay_probe_every - (clock.monotonic() - started), 30))
 
-    # shortcut: a pull request's own workflow edits are not seen; its graph comes from main's copy
-    # of the file. Reading the PR's commit would need every PR fetched into this clone.
-    def workflow(self, path):
-        """The jobs of the workflow file a run names (ngit-ci runs .ngit/act/workflows/ci.yml), at main."""
-        key = (self.head, path)
-        if key not in self.workflows:
+    def load_workflows(self):
+        """Reads each shown run's workflow at the run's own commit: Offline's chained jobs exist only on
+        main-dev, and a pull request may change its workflow."""
+        loaded = False
+        keys = [k for k in {workflow_key(r) for r in run_list(self.board_state)} - {None} - self.workflows.keys()
+                if self.clones.get(k[0]) and self.lookup_tries.get(k, 0) < LOOKUP_ATTEMPTS]
+        # Commits already fetched first: one slow fetch (a first clone takes minutes) must not hold up the rest.
+        for key in sorted(keys, key=lambda k: not self.clones[k[0]].has(k[1])):
+            repo, sha, path = key
+            clone = self.clones[repo]
             try:
-                self.workflows[key] = parse_jobs(self.repo.git("show", f"{self.head}:{path}"))
+                clone.ensure(sha)
+                self.workflows[key] = parse_jobs(clone.git("show", f"{sha}:{path}"))
+                loaded = True
+                self.dirty.set()
             except Exception as e:
-                log.warning("workflow %s unreadable at %s: %s", path, (self.head or "")[:8], e)
-                self.workflows[key] = {}
-        return self.workflows[key]
+                self.lookup_tries[key] = self.lookup_tries.get(key, 0) + 1
+                log.warning("workflow %s unreadable at %s %s: %s", path, repo, sha[:8], e)
+        return loaded
 
-    def with_needs(self, state):
-        online = repo_name(self.cfg.repo)
-        for r in [*(s["run"] for s in state.get("runners", []) if s.get("run")), *state.get("queue", []),
-                  *state.get("recent", [])]:
-            if r.get("repo") == online and r.get("jobs") and r.get("workflow") and self.head:
-                r["needs"] = needs_for(self.workflow(r["workflow"]), [j["name"] for j in r["jobs"]])
-        return state
+    def workflow_loop(self):
+        while True:
+            try:
+                self.load_workflows()
+            except Exception:  # graphs fall back to one box per run; the rest of the page is untouched
+                log.exception("Loading workflows failed")
+            clock.sleep(15)
 
     def rebuild_board(self):
         cfg = self.cfg
@@ -332,7 +341,7 @@ class Monitor:
         if not stream["connected"] and clock.monotonic() - self.started > 60:
             state["warnings"].insert(0, {"level": "error", "text": (
                 f"Not connected to the relays, so the CI view is not live: {stream['error'] or 'connecting'}.")})
-        self.board_state = self.with_needs(state)
+        self.board_state = add_needs(state, self.workflows)
 
     def board_loop(self):
         while True:
@@ -672,7 +681,7 @@ def main():
     monitor.ci.start()
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
-    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop,
+    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.workflow_loop, monitor.act_loop,
                    monitor.connection_loop, monitor.system_loop):
         threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)

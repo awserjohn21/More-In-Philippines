@@ -119,16 +119,27 @@ code,.mono{font-family:var(--font-mono);font-size:.9em}
 @media (prefers-reduced-motion:no-preference){.wf-card.run .wf-job .ic.run{animation:pulse 1.4s ease-in-out infinite}}
 @keyframes pulse{50%{opacity:.25}}
 .note{margin:0;font-size:12px;color:var(--text-muted)}
-.log{margin:0;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font:12px/1.6 var(--font-mono);overflow-x:auto}
+.log{margin:0;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);font:12px/1.6 var(--font-mono);overflow:hidden}
+.log>.muted{display:block;padding:10px 12px}
 .log details{margin:0}
-.log summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:6px;white-space:pre}
+.log details+details{border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent)}
+.log summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:10px 16px minmax(0,1fr) auto;align-items:center;gap:8px;padding:7px 12px;font:13px/1.4 var(--font)}
 .log summary::-webkit-details-marker{display:none}
-.log summary::before{content:"▸"} .log details[open]>summary::before{content:"▾"}
-.log summary .t{color:var(--text-muted)}
-.log summary.bad{color:var(--danger)} .log summary.run .t{color:var(--accent)}
-.log .lines{padding-left:20px;max-height:60vh;overflow:auto}
-.log .lines div{white-space:pre}
-.log .ln{display:inline-block;min-width:3.5em;color:var(--text-muted);user-select:none}
+.log summary:hover{background:color-mix(in srgb,var(--text) 5%,transparent)}
+.log summary::before{content:"";width:6px;height:6px;border:solid var(--text-muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
+.log details[open]>summary::before{transform:rotate(45deg) translate(-2px,-1px)}
+.log summary .ic{width:16px;height:16px}
+.log summary .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log summary .t{color:var(--text-muted);font:12px var(--font-mono);font-variant-numeric:tabular-nums}
+/* The step act is on now, and a failed one: tinted with an edge so a long job shows where it is at a glance. */
+.log summary.run{background:color-mix(in srgb,var(--accent) 7%,transparent);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}
+.log summary.run .t{color:var(--accent)}
+.log summary.bad{background:color-mix(in srgb,var(--danger) 7%,transparent);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--danger) 60%,transparent)}
+.log summary.bad .n{color:var(--danger)}
+.log .lines{padding:8px 12px 10px 46px;max-height:60vh;overflow:auto;background:color-mix(in srgb,var(--bg) 55%,var(--surface-2));border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent)}
+/* Wrapped, with continuation lines hung past the line number, so long lines need no sideways scroll. */
+.log .lines div{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:3.5em;text-indent:-3.5em}
+.log .ln{display:inline-block;min-width:3.5em;color:var(--text-muted);user-select:none;text-indent:0}
 .log .err{color:var(--danger)}
 .log .more{all:unset;cursor:pointer;color:var(--accent);font:12px var(--font)}
 .btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;gap:6px;align-items:center;justify-content:center;font-size:13px;font-weight:600;padding:6px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface);color:var(--text);white-space:nowrap}
