@@ -217,7 +217,7 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
 
       renderModal({ autoProBonoCode: null, onPaymentSuccess });
 
-      fireEvent.change(await screen.findByLabelText(/Pro Bono Code/i), { target: { value: CODE } });
+      fireEvent.change(await screen.findByLabelText(/Code part 1/i), { target: { value: CODE } });
       fireEvent.click(await screen.findByText(/Redeem & book/i));
 
       expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
