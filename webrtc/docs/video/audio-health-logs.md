@@ -135,8 +135,30 @@ The server's own `[session] approaching time limit` line is in the same log, so 
 `e2e/audio-dsp-dropout.spec.ts` plays a speech clip through the real noise-cancellation chain at
 normal, quiet and distant volume and reports how much speech it mutes. Make the clip with
 `bash e2e/support/make-speech-fixture.sh` (or pass your own with `E2E_SPEECH_WAV`), start
-`npm run dev`, then `npx playwright test e2e/audio-dsp-dropout.spec.ts`. On 2026-11-23, with a
-synthetic voice, the current chain muted 2-3% of speech at normal volume, 9-10% when quiet.
+`npm run dev`, then `npx playwright test e2e/audio-dsp-dropout.spec.ts`. What counts as speech
+comes from the clip itself: anything 10 dB above its own background.
+
+To compare gate settings, list them in `E2E_GATE_CANDIDATES`, for example
+`E2E_GATE_CANDIDATES=current,none,o55h300f`. `current` is what ships, `none` is RNNoise with no
+gate, and `o<open>h<hold>f` opens at -open dB, closes 10 dB lower, holds for hold ms, and fades
+in over 5 ms and out over 80 ms.
+
+On 2026-11-25, with 30 s of a real voice on a laptop mic, the share of speech cut was:
+
+| Setting | Normal | Quiet (-10 dB) | Distant (-20 dB) |
+|---|---|---|---|
+| old gate (-45 dB, hard switch, 150 ms hold) | 22.8% | 65.6% | 72.9% |
+| no gate | 3-14% | 10% | 12-16% |
+| `o50h300f` | 18% | 22.6% | 72.3% |
+| `o55h300f` | 14.9% | 11.9% | 62.3% |
+| **`o60h300f` (shipped)** | 6-7% | 18-21% | 26-29% |
+| `o60h500f` | 11.8% | 14.8% | 25.9% |
+
+Ranges are two runs. RNNoise alone cuts 3-14%, so no gate can do better than that. The aim is for
+the gate to add no more than about 3 points on top of it; at quiet volume the shipped gate still adds
+8-11, so one clip is not enough to tune further. Noise in the pauses stayed within 2 dB of the old gate for every
+setting. The gate is kept rather than removed because one clip from a quiet room can't show its real
+job: muting leftover noise between words in a noisy room.
 
 ## Related
 

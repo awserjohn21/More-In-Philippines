@@ -5,7 +5,7 @@
 // Speech/pause truth comes from the clip itself at full level, not from the quieter copies:
 // a quiet speaker whose words fall under the gate is exactly the case being measured, so the
 // quiet copy cannot be the one deciding what counts as speech.
-import { applyRnnoiseToStream } from "../../src/components/Utils/NoiseSuppression";
+import { applyRnnoiseToStream, type GateSettings } from "../../src/components/Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../../src/components/Utils/VoiceEnhancement";
 import { classifyDspWindow, createCutAccumulator } from "../../src/components/Utils/dspCutMonitor";
 
@@ -27,6 +27,7 @@ export interface HarnessResult {
   cutPct: number;
   pauseNoiseDb: number | null;
   firstCutsAtSec: number[];
+  refSpeechDb: number;
 }
 
 const rms = (a: Float32Array) => {
@@ -34,9 +35,19 @@ const rms = (a: Float32Array) => {
   for (let i = 0; i < a.length; i++) s += a[i] * a[i];
   return Math.sqrt(s / a.length);
 };
+/** "current" (production), "none", or o<open>h<hold>f: close is open-10 dB, 5 ms fade in and 80 ms out. */
+function gateFor(candidate: string): GateSettings | "none" | undefined {
+  if (candidate === "current") return undefined;
+  if (candidate === "none") return "none";
+  const m = /^o(\d+)h(\d+)f$/.exec(candidate);
+  if (!m) throw new Error(`unknown gate candidate "${candidate}"`);
+  const openDb = -Number(m[1]);
+  return { openDb, closeDb: openDb - 10, holdMs: Number(m[2]), attackMs: 5, releaseMs: 80 };
+}
+
 const db = (x: number) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
 
-async function runOne(clip: Float32Array, levelDb: number, candidate: string): Promise<HarnessResult> {
+async function runOne(clip: Float32Array, levelDb: number, candidate: string, refSpeechDb: number): Promise<HarnessResult> {
   const srcCtx = new AudioContext({ sampleRate: SR });
   const dspCtx = new AudioContext({ sampleRate: SR });
   const measureCtx = new AudioContext({ sampleRate: SR });
@@ -56,7 +67,7 @@ async function runOne(clip: Float32Array, levelDb: number, candidate: string): P
   // control (no noise removal): it measured 0% at every level, which is what shows the
   // cuts the real chain reports are real and not this harness's timing.
   const passthrough = { stream: raw, cleanup: () => {}, status: "disabled" };
-  const rn = candidate === "eq-only" ? passthrough : await applyRnnoiseToStream(raw, dspCtx);
+  const rn = candidate === "eq-only" ? passthrough : await applyRnnoiseToStream(raw, dspCtx, gateFor(candidate));
   const eq = await applyVoiceEnhancementToStream(rn.stream, dspCtx);
 
   const tap = (stream: MediaStream) => {
@@ -94,7 +105,7 @@ async function runOne(clip: Float32Array, levelDb: number, candidate: string): P
       }
       const end = Math.floor(t * SR);
       const ref = clip.subarray(Math.max(0, end - REF_WINDOW), Math.max(1, end));
-      const isSpeech = db(rms(ref)) > REF_SPEECH_DB;
+      const isSpeech = db(rms(ref)) > refSpeechDb;
       const r = rawRms();
       const o = outRms();
       const w = isSpeech ? classifyDspWindow(r, o, true, -Infinity) : "silence";
@@ -130,6 +141,7 @@ async function runOne(clip: Float32Array, levelDb: number, candidate: string): P
     cutPct: s.speechMs ? Math.round((s.cutMs / s.speechMs) * 1000) / 10 : 0,
     pauseNoiseDb: pauseTicks ? Math.round(db(Math.sqrt(pauseEnergy / pauseTicks)) * 10) / 10 : null,
     firstCutsAtSec,
+    refSpeechDb,
   };
 }
 
@@ -139,11 +151,18 @@ async function runDspHarness(opts: { wavUrl: string; levelsDb: number[]; candida
   const clip = (await decodeCtx.decodeAudioData(bytes)).getChannelData(0).slice();
   await decodeCtx.close();
 
+  // A real recording's background can sit near -50 dB (a laptop mic at 30% gain measured -48),
+  // which would make every pause count as speech and every gate closing as a cut.
+  const levels: number[] = [];
+  for (let i = 0; i + 960 <= clip.length; i += 960) levels.push(db(rms(clip.subarray(i, i + 960))));
+  levels.sort((a, b) => a - b);
+  const refSpeechDb = Math.max(REF_SPEECH_DB, Math.round(levels[Math.floor(levels.length * 0.2)] + 6));
+
   const results: HarnessResult[] = [];
   for (const candidate of opts.candidates) {
     // Levels in parallel: each has its own contexts, and running them one by one would
     // triple a run that already lasts as long as the clip.
-    results.push(...(await Promise.all(opts.levelsDb.map((l) => runOne(clip, l, candidate)))));
+    results.push(...(await Promise.all(opts.levelsDb.map((l) => runOne(clip, l, candidate, refSpeechDb)))));
   }
   return results;
 }
