@@ -19,6 +19,7 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
+import XbtpayAccountBox from "./XbtpayAccountBox";
 
 // The paywall refuses a key with any other scope, so these are the whole list, not examples.
 const XBTPAY_KEY_PERMISSIONS = ["Create invoice", "View invoices", "View store settings"];
@@ -370,6 +371,8 @@ export default function WalletSettings({
               Clients pay you through your own XBTPay store. The money goes straight to your wallet
               or your own Lightning node; MoreInLaw never holds it.
             </Typography>
+
+            <XbtpayAccountBox />
 
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2.5 }}>
               <TextField

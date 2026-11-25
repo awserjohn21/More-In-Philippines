@@ -37,6 +37,11 @@ pub struct Config {
     // the paywall at another server.
     pub xbtpay_url: Option<String>,
 
+    // XBTPay key allowed only to create users (XBTPAY_CREATE_USER_KEY), for the Wallet tab's
+    // "Create my XBTPay account". None = the button is hidden and the endpoint answers 503.
+    pub xbtpay_create_user_key: Option<String>,
+    pub xbtpay_invite_delivery: InviteDelivery,
+
     // Rate limiting (unchanged)
     pub wallet_cooldown: Arc<Mutex<HashMap<String, Instant>>>,
     pub verify_rate_limit: Arc<Mutex<HashMap<i32, Instant>>>,
@@ -77,6 +82,8 @@ impl Config {
             |name| env::var(name).ok(),
             &crate::services::btcpay::ssrf_allow_listed_hosts(),
         )?;
+        let xbtpay_create_user_key = create_user_key(|name| env::var(name).ok());
+        let xbtpay_invite_delivery = invite_delivery(|name| env::var(name).ok())?;
         let onchain = onchain_settings(|name| env::var(name).ok(), payments_enabled())?;
         let onchain_static = onchain_static_mode(
             |name| env::var(name).ok(),
@@ -107,6 +114,8 @@ impl Config {
             btcpay_store_id: payment.btcpay_store_id,
             btcpay_configured: payment.configured,
             xbtpay_url,
+            xbtpay_create_user_key,
+            xbtpay_invite_delivery,
             wallet_cooldown: Arc::new(Mutex::new(HashMap::new())),
             verify_rate_limit: Arc::new(Mutex::new(HashMap::new())),
             http_client,
@@ -139,6 +148,16 @@ impl Config {
             Some(url) => println!("🏪 XBTPay: {url} (lawyers' stores)"),
             None => println!("🏪 XBTPay: not set (lawyers' own BTCPay URLs are used)"),
         }
+        println!(
+            "🔑 XBTPay account button: {}",
+            match (&self.xbtpay_url, &self.xbtpay_create_user_key) {
+                (Some(_), Some(_)) => match self.xbtpay_invite_delivery {
+                    InviteDelivery::Email => "on (link by email)",
+                    InviteDelivery::Screen => "on (link shown on screen)",
+                },
+                _ => "off (XBTPAY_URL / XBTPAY_CREATE_USER_KEY not set)",
+            }
+        );
         match &self.onchain {
             Some(o) => println!(
                 "⛓️  On-chain watcher: {} ({}, {} confirmation(s))",
@@ -231,6 +250,34 @@ fn xbtpay_url(
         }
     }
     Ok(Some(raw.trim_end_matches('/').to_string()))
+}
+
+/// How a lawyer gets XBTPay's set-password link after "Create my XBTPay account".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteDelivery {
+    /// XBTPay emails it; the paywall drops its copy. Production.
+    Email,
+    /// The reply carries it, shown once and never stored. For an XBTPay without email (the demo).
+    Screen,
+}
+
+fn create_user_key(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    get("XBTPAY_CREATE_USER_KEY")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// A typo must stop startup: falling back to email on a server that has none would leave every
+/// new lawyer without a way to set their password.
+fn invite_delivery(get: impl Fn(&str) -> Option<String>) -> Result<InviteDelivery, String> {
+    let raw = get("XBTPAY_INVITE_DELIVERY").unwrap_or_default();
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "email" => Ok(InviteDelivery::Email),
+        "screen" => Ok(InviteDelivery::Screen),
+        other => Err(format!(
+            "XBTPAY_INVITE_DELIVERY must be email or screen, not {other}"
+        )),
+    }
 }
 
 /// Settings for on-chain payments to static addresses. Both ELECTRUM_URL and ONCHAIN_NETWORK
@@ -355,6 +402,41 @@ fn onchain_static_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invite_delivery_defaults_to_email() {
+        assert_eq!(invite_delivery(env_of(&[])).unwrap(), InviteDelivery::Email);
+        assert_eq!(
+            invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", " ")])).unwrap(),
+            InviteDelivery::Email
+        );
+    }
+
+    #[test]
+    fn invite_delivery_reads_screen() {
+        assert_eq!(
+            invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", "Screen")])).unwrap(),
+            InviteDelivery::Screen
+        );
+    }
+
+    #[test]
+    fn invite_delivery_rejects_typo() {
+        assert!(invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", "sreen")])).is_err());
+    }
+
+    #[test]
+    fn create_user_key_blank_is_none() {
+        assert_eq!(create_user_key(env_of(&[])), None);
+        assert_eq!(
+            create_user_key(env_of(&[("XBTPAY_CREATE_USER_KEY", "  ")])),
+            None
+        );
+        assert_eq!(
+            create_user_key(env_of(&[("XBTPAY_CREATE_USER_KEY", " k1 ")])),
+            Some("k1".to_string())
+        );
+    }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |name| {
