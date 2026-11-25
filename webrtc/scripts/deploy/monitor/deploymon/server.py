@@ -6,6 +6,7 @@ state for its size."""
 import json
 import logging
 import os
+import re
 import threading
 import time as clock
 from datetime import datetime, time, timedelta
@@ -27,9 +28,15 @@ from .history import History
 from .journal import parse_runs
 from .status import Snapshot, build_state, sha_from_label
 from .stream import RelayStream, nak_events
+from .workflow import needs_for, parse_jobs
+from .docker import Docker
+from .host import read_host
 
 log = logging.getLogger("deploy-monitor")
 STATIC = Path(__file__).resolve().parent.parent / "static"
+ASSET_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+               ".png": "image/png", ".woff2": "font/woff2", ".map": "application/json"}
 # A production deploy builds nothing, so it borrows cd-deployer minutes before
 # the version changes; a by-hand test deploy builds first, which takes longer.
 AUDIT_WINDOW = {"production": timedelta(minutes=30), "test": timedelta(minutes=90)}
@@ -98,6 +105,10 @@ class Config:
         self.registry_url = env("REGISTRY_URL", "https://asia-southeast1-docker.pkg.dev/v2/")
         # Rechecked this often only while the Connection tab is open; the history keeps relay_probe_every.
         self.live_every = int(env("CONNECTION_LIVE_EVERY", "30"))
+        # Empty leaves the Docker tab saying it is not connected; compose sets it to the proxy.
+        self.docker_proxy = env("DOCKER_PROXY_URL", "")
+        self.host_snapshot = Path(env("HOST_SNAPSHOT", "/host/host.json"))
+        self.system_every = int(env("SYSTEM_EVERY", "10"))
 
 
 class CiWatcher(threading.Thread):
@@ -169,6 +180,7 @@ class Monitor:
         self.state = {"warnings": [{"level": "info", "text": "Starting up; the first check is running."}]}
         self.hub = Hub()
         self.head = None
+        self.workflows = {}
         self.offline_head = None
         self.coordinator = decode_npub(cfg.coordinator)
         self.labels = {repo_name(cfg.repo): "Online", repo_name(cfg.offline_repo): "Offline"}
@@ -195,6 +207,9 @@ class Monitor:
                                      ci_relays=cfg.ci_relays, registry_url=cfg.registry_url or None,
                                      live_every=cfg.live_every)
         self.connection_state = self.connection.summary(datetime.now(cfg.tz))
+        self.docker = Docker(cfg.docker_proxy) if cfg.docker_proxy else None
+        self.docker_state = {"ok": False, "error": "Reading containers…"}
+        self.host_state = {"ok": False, "error": "Reading the host snapshot…"}
         self.audit = None
         if cfg.audit_key.is_file():
             try:
@@ -232,6 +247,7 @@ class Monitor:
         conn = self.connection_state
         return {**self.state, "warnings": [*self.state.get("warnings", []), *conn["warnings"]],
                 "connection": conn, "ci_board": self.board_state, "ci_stream": self.stream.status(),
+                "docker": self.docker_state, "host": self.host_state,
                 "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled(),
                             "cancel_waiting": self.actions.waiting(self.act_logs.started)}}
 
@@ -260,6 +276,19 @@ class Monitor:
     def busy(self):
         return bool(self.board.running()) or self.state.get("pipeline", {}).get("state") in ("deploying", "retrying")
 
+    def system_loop(self):
+        while True:
+            started = clock.monotonic()
+            now = datetime.now(self.cfg.tz)
+            try:
+                self.host_state = read_host(self.cfg.host_snapshot, now)
+                self.docker_state = self.docker.snapshot(now) if self.docker else {
+                    "ok": False, "error": "Not connected: DOCKER_PROXY_URL is unset, so the docker-proxy service is missing."}
+                self.dirty.set()
+            except Exception:  # both tabs keep their last reading
+                log.exception("system check failed")
+            clock.sleep(max(self.cfg.system_every - (clock.monotonic() - started), 2))
+
     def connection_loop(self):
         while True:
             started = clock.monotonic()
@@ -272,6 +301,27 @@ class Monitor:
                 log.exception("connection check failed")
             clock.sleep(max(self.cfg.relay_probe_every - (clock.monotonic() - started), 30))
 
+    # shortcut: a pull request's own workflow edits are not seen; its graph comes from main's copy
+    # of the file. Reading the PR's commit would need every PR fetched into this clone.
+    def workflow(self, path):
+        """The jobs of the workflow file a run names (ngit-ci runs .ngit/act/workflows/ci.yml), at main."""
+        key = (self.head, path)
+        if key not in self.workflows:
+            try:
+                self.workflows[key] = parse_jobs(self.repo.git("show", f"{self.head}:{path}"))
+            except Exception as e:
+                log.warning("workflow %s unreadable at %s: %s", path, (self.head or "")[:8], e)
+                self.workflows[key] = {}
+        return self.workflows[key]
+
+    def with_needs(self, state):
+        online = repo_name(self.cfg.repo)
+        for r in [*(s["run"] for s in state.get("runners", []) if s.get("run")), *state.get("queue", []),
+                  *state.get("recent", [])]:
+            if r.get("repo") == online and r.get("jobs") and r.get("workflow") and self.head:
+                r["needs"] = needs_for(self.workflow(r["workflow"]), [j["name"] for j in r["jobs"]])
+        return state
+
     def rebuild_board(self):
         cfg = self.cfg
         state = self.board.build(datetime.now(cfg.tz), heads={repo_name(cfg.repo): self.head,
@@ -282,7 +332,7 @@ class Monitor:
         if not stream["connected"] and clock.monotonic() - self.started > 60:
             state["warnings"].insert(0, {"level": "error", "text": (
                 f"Not connected to the relays, so the CI view is not live: {stream['error'] or 'connecting'}.")})
-        self.board_state = state
+        self.board_state = self.with_needs(state)
 
     def board_loop(self):
         while True:
@@ -505,17 +555,29 @@ class ActionWorld:
 
 def handler_for(monitor):
     class Handler(BaseHTTPRequestHandler):
-        def send(self, code, body, ctype):
+        def send(self, code, body, ctype, cache="no-store"):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(body)
+
+        def asset(self, name):
+            # Vite writes flat, content-hashed names, so anything with a slash or a leading
+            # dot is not ours and could climb out of the folder.
+            f = STATIC / "assets" / name
+            if not ASSET_NAME.fullmatch(name) or not f.is_file():
+                self.send(404, b"not found\n", "text/plain")
+                return
+            self.send(200, f.read_bytes(), ASSET_TYPES.get(f.suffix, "application/octet-stream"),
+                      "public, max-age=31536000, immutable")
 
         def do_GET(self):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif path.startswith("/assets/"):
+                self.asset(path.removeprefix("/assets/"))
             elif path == "/api/state":
                 self.send(200, monitor.hub.body, "application/json")
             elif path == "/api/stream":
@@ -611,7 +673,7 @@ def main():
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
     for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.act_loop,
-                   monitor.connection_loop):
+                   monitor.connection_loop, monitor.system_loop):
         threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)
     httpd = ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor))

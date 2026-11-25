@@ -2,3 +2,5 @@ tests
 secrets
 __pycache__
 *.md
+web/node_modules
+web/dist
