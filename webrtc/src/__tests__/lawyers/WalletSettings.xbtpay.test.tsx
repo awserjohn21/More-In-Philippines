@@ -159,7 +159,7 @@ describe("Wallet tab: XBTPay store", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    const body = JSON.parse(paywallFetch.mock.calls[0][1].body);
+    const body = JSON.parse(paywallFetch.mock.calls.find(([path]) => path === "/probe-btcpay")[1].body);
     expect(body).toMatchObject({ btcpay_store_id: "STORE1", btcpay_api_key: "secret-key" });
   });
 
