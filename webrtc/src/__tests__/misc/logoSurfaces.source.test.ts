@@ -16,6 +16,10 @@ describe('the logo is told its real background where it is dark', () => {
     expect(read('Landing/PublicFooter.tsx')).toMatch(/<Logomark[^>]*surface="dark"/);
   });
 
+  it('the public bar draws the mark in the teal text ink on a light surface', () => {
+    expect(read('Misc/PublicNav.tsx')).toContain('const ink = bannerImage ? onDark : theme.palette.text.primary');
+  });
+
   it('the badge card band', () => {
     expect(read('ProfileSettings/components/BadgeIdCard.tsx')).toMatch(/<BrandLogoImage[^>]*surface="dark"/);
   });
