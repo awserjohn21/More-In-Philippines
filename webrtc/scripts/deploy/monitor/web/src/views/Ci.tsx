@@ -11,14 +11,14 @@ import { runHref } from './Overview'
 
 const FILTERS: [string, string, string][] = [['all', 'All', '#ci'], ['Online', 'Online', '#ci-online'], ['Offline', 'Offline', '#ci-offline']]
 
-function RunItem({ r, current, pos }: { r: Any; current: boolean; pos?: number }) {
+function RunItem({ r, current, pos, filter }: { r: Any; current: boolean; pos?: number; filter: string }) {
   const who = runAuthor(r)
   const done = (r.jobs || []).filter((j: Any) => j.state === 'success').length
   let meta: React.ReactNode
   if (r.state === 'queued') meta = <>#{pos} in the queue, waiting <Elapsed since={r.queued_at} /></>
   else if (r.state === 'running') meta = r.jobs_total ? done + ' of ' + r.jobs_total + ' jobs done' : <>running <Elapsed since={r.started_at} /></>
   else meta = dur(r.duration_secs)
-  return <li><button type="button" aria-current={current} onClick={() => { location.hash = runHref(r) }}>
+  return <li><button type="button" aria-current={current} onClick={() => { location.hash = runHref(r) + (filter === 'all' ? '' : '-' + filter.toLowerCase()) }}>
     <St kind={runKind(r.state)} />
     <div><b><code>{(r.short || '').slice(0, 8)}</code> {runTitle(r)}</b><span>{r.label}{who ? ', ' + shortNpub(who) : ''}. {meta}</span></div>
   </button></li>
@@ -51,9 +51,9 @@ export function Ci({ filter, runKey }: { filter: string; runKey?: string }) {
     <div className="split">
       <ul className="runlist" aria-label="Runs">
         {queued.length > 0 && <li className="qh">Queue{b.coordinator.online && ', start times estimated from recent runs'}</li>}
-        {queued.map(({ r, pos }: Any) => <RunItem key={r.id} r={r} pos={pos} current={sel === r} />)}
+        {queued.map(({ r, pos }: Any) => <RunItem filter={filter} key={r.id} r={r} pos={pos} current={sel === r} />)}
         {queued.length > 0 && <li className="qh">Last two days</li>}
-        {listed.length ? listed.map((r) => <RunItem key={r.id} r={r} current={sel === r} />) : <li className="note" style={{ padding: '8px 10px' }}>No runs in the last two days.</li>}
+        {listed.length ? listed.map((r) => <RunItem filter={filter} key={r.id} r={r} current={sel === r} />) : <li className="note" style={{ padding: '8px 10px' }}>No runs in the last two days.</li>}
       </ul>
       {sel ? <RunDetail key={sel.id} r={sel} /> : <span />}
     </div>

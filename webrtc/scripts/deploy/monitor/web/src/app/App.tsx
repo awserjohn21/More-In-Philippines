@@ -31,7 +31,11 @@ function useHash() {
 export function route(h: string): { tab: string; filter?: string; run?: string } {
   if (h === 'deploys' || h === 'servers' || h === 'deploy' || h.startsWith('deploy-')) return { tab: 'deploys' }
   if (h === 'ci' || h === 'ci-online' || h === 'ci-offline') return { tab: 'ci', filter: h === 'ci-online' ? 'Online' : h === 'ci-offline' ? 'Offline' : 'all' }
-  if (h.startsWith('run-')) return { tab: 'ci', run: h.slice(4) }
+  if (h.startsWith('run-')) {
+    // The filter rides along (#run-<id>-online) so picking a run keeps the list it was picked from.
+    const [run, f] = h.slice(4).split('-')
+    return { tab: 'ci', filter: f === 'online' ? 'Online' : f === 'offline' ? 'Offline' : 'all', run }
+  }
   if (h === 'connection' || h === 'docker' || h === 'host') return { tab: h }
   return { tab: 'overview' }
 }
