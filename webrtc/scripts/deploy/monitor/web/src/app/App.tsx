@@ -1,13 +1,15 @@
 // The shell: sidebar tabs with a live status badge each, the theme switch, the alerts bell and
 // the routed tab. "Reconnecting…" in the top bar means the live stream from the monitor dropped.
+// A card above the theme switch names the worst CI problem (main failed, a run overdue, the
+// internet too slow for CI) and links to it; when CI is fine it is not shown.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Ctx, type DialogSpec } from './context'
 import { useMonitor } from './useMonitor'
 import { DONE, PIPE, PIPE_SHORT, RUN_WORD, runKind, serverKind, type Any, type Kind } from '../lib/kinds'
-import { clock, mbps } from '../lib/format'
-import { NavIcon, St } from '../ui/icons'
+import { clock, dur, mbps } from '../lib/format'
+import { NavIcon, St, tone } from '../ui/icons'
 import { Dialog } from '../ui/Dialog'
-import { allWarnings, AlertList, dockerSummary, Overview } from '../views/Overview'
+import { allWarnings, AlertList, dockerSummary, Overview, runHref } from '../views/Overview'
 import { Docker } from '../views/Docker'
 import { Host, servicesSummary } from '../views/Host'
 import { Deploys } from '../views/Deploys'
@@ -40,6 +42,36 @@ export function route(h: string): { tab: string; filter?: string; run?: string }
   return { tab: 'overview' }
 }
 
+function netTrouble(c: Any): { down: number; slow: number } | null {
+  if (!c || !c.internet) return null
+  const all = [c.internet.down, c.internet.up, ...c.relays, ...c.git]
+  return { down: all.filter((e: Any) => e.status === 'down').length, slow: all.filter((e: Any) => e.status === 'slow').length }
+}
+
+type Cue = { kind: Kind; title: string; detail: string; href: string }
+export function cue(state: Any): Cue | null {
+  const b = state && state.ci_board
+  if (!b || !b.runners) return null
+  const n = netTrouble(state.connection)
+  const red = b.mains.find((m: Any) => m.run && runKind(m.state) === 'failure')
+  if (red) {
+    // ngit-ci reports a run it killed at the job time limit as a job named __ngit_ci_timeout__.
+    const why = red.state === 'timed_out' || red.run.failed_jobs.includes('__ngit_ci_timeout__') ? 'it ran out of time'
+      : red.run.failed_jobs.join(', ') || (RUN_WORD[red.state] || red.state).toLowerCase()
+    return { kind: 'failure', title: red.label + "'s main failed CI", detail: red.short + ': ' + why + '. Nothing deploys until the next merge passes.', href: runHref(red.run) }
+  }
+  const late = b.runners.map((s: Any) => s.run).find((r: Any) => r && r.overdue)
+  if (late) {
+    return { kind: 'warning', title: 'A CI run is overdue', href: runHref(late),
+      detail: late.label + ' ' + late.short + ' usually takes ' + dur(late.expected_secs) + '.' + (n && (n.down || n.slow) ? ' The internet is slow right now, which may be why.' : '') }
+  }
+  // CI downloads every commit it tests, so a bad connection only matters while there is work.
+  const busy = b.runners.some((s: Any) => s.run) || (b.queue && b.queue.length)
+  if (busy && n && n.down) return { kind: 'failure', title: 'The internet is down', detail: "CI can't download code until it's back.", href: '#connection' }
+  if (busy && n && n.slow) return { kind: 'warning', title: 'The internet is slow', detail: 'CI downloads code, so runs will take longer than usual.', href: '#connection' }
+  return null
+}
+
 type Badge = [Kind, string] | null
 function badges(state: Any): Record<string, Badge> {
   const out: Record<string, Badge> = {}
@@ -58,12 +90,10 @@ function badges(state: Any): Record<string, Badge> {
   if (d) out.docker = d.kind === 'neutral' ? ['neutral', 'not connected'] : state.docker.leftover ? ['warning', state.docker.leftover + ' stale'] : ['success', state.docker.running + ' running']
   const sv = servicesSummary(state && state.host)
   if (state && state.host) out.host = !state.host.ok ? ['neutral', 'no snapshot'] : sv && sv.kind === 'failure' ? ['failure', sv.big] : state.host.stale ? ['warning', 'stale'] : ['success', sv ? sv.big.replace(' up', '') : 'ok']
-  const c = state && state.connection
-  if (c && c.internet) {
-    const all = [c.internet.down, c.internet.up, ...c.relays, ...c.git]
-    const down = all.filter((e: Any) => e.status === 'down').length, slow = all.filter((e: Any) => e.status === 'slow').length
-    const l = c.internet.down.judged
-    out.connection = down ? ['failure', down + ' down'] : slow ? ['warning', 'slow'] : l ? ['success', mbps(l.mbps) + ' Mbps'] : ['neutral', 'measuring']
+  const n = netTrouble(state && state.connection)
+  if (n) {
+    const l = state.connection.internet.down.judged
+    out.connection = n.down ? ['failure', n.down + ' down'] : n.slow ? ['warning', 'slow'] : l ? ['success', mbps(l.mbps) + ' Mbps'] : ['neutral', 'measuring']
   }
   return out
 }
@@ -122,6 +152,7 @@ export function App() {
   useEffect(() => { scrollTo(0, 0) }, [r.tab, r.run])
 
   const bs = badges(state)
+  const cu = cue(state)
   const alerts = state ? allWarnings(state).filter((w: Any) => w.level !== 'info').length : 0
   const updated = live ? 'Live · updated ' + clock(state && state.generated_at) : state && state.generated_at ? 'Reconnecting… (shown: ' + clock(state.generated_at) + ')' : 'Reconnecting…'
   const title = TABS.find(([k]) => k === r.tab)?.[1] || ''
@@ -144,6 +175,8 @@ export function App() {
             <NavIcon name={k} /><span>{label}</span>{b ? <span className="badge"><St kind={b[0]} />{b[1]}</span> : <span />}</a>
         })}</nav>
         <div className="grow" />
+        <div className="cue-slot" role="status">{cu && <a className={'banner cue ' + tone(cu.kind)} href={cu.href}>
+          <St kind={cu.kind} /><div><b>{cu.title}</b><span>{cu.detail}</span></div></a>}</div>
         <div className="seg" role="group" aria-label="Theme">{THEMES.map((t) =>
           <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>
       </aside>
