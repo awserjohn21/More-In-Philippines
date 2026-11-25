@@ -17,7 +17,8 @@ money, so it is never used for lawyers' stores.
 
 ## For lawyers: connecting a store
 
-1. Sign in to the platform's XBTPay with the account the operator created for you.
+1. Sign in to the platform's XBTPay with the account the operator created for you, or make it
+   yourself in Profile → Wallet with **Create my XBTPay account** (see below for operators).
 2. **Create a store.**
 3. **Wallet → Set up a wallet → Create a new wallet**, in XBTPay's own page. Write down the
    recovery words it shows, once, and keep them safe. XBTPay keeps only a watch-only copy:
@@ -61,6 +62,21 @@ recovery words in its response, so whoever runs the call could spend the lawyer'
 - `XBTPAY_URL` (paywall): the server's address, `https://`. When set, every lawyer's store is
   on it, and any store URL a lawyer saved earlier is ignored. Plain `http://` is refused
   unless the host is in `BTCPAY_SSRF_ALLOW_HOSTS`, which is for a LAN test server only.
+- `XBTPAY_CREATE_USER_KEY` (paywall, optional): an XBTPay admin's API key with **only** "Create
+  new users". It turns on **Create my XBTPay account** in Profile → Wallet: an approved lawyer
+  types an email and the paywall asks XBTPay to make that user with no password (one per
+  lawyer, recorded in `lawyer_xbtpay_accounts`). Unset, the box is hidden. Users made this way
+  are unapproved in XBTPay, so keep "new users need admin approval" **off** in XBTPay's server
+  policies, or each one waits for an admin.
+- `XBTPAY_INVITE_DELIVERY` (paywall): how the lawyer gets XBTPay's set-password link.
+  `email` (default) has XBTPay email it, for a server with email set up; `screen` shows it once
+  on the lawyer's screen and never stores it, for a test server without email. Any other value
+  stops the paywall starting. The link's address is whatever address the paywall reached
+  XBTPay on, so on a test server set XBTPay's external URL to the address lawyers open it at.
+  With `screen`, XBTPay can't email password resets either: a lawyer who lost the link needs
+  the operator to send a new one from XBTPay's admin Users page. If XBTPay made the user but the
+  paywall couldn't record it, the lawyer still gets the link, and the paywall log names the
+  XBTPay user id; a second account from two tabs at once is logged the same way, to delete.
 - The platform's own `PLATFORM_WALLET` and `BTCPAY_*` settings are now optional. They only let
   the paywall read old platform-custodial invoices; the forwarders that used them are retired.
 - Publish XBTPay only through an HTTPS reverse proxy; its database, indexer and gateway need
