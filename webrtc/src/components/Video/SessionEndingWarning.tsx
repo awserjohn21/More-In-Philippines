@@ -1,11 +1,13 @@
 // The countdown banner in the video room: first how long until the booked time ends, then how long
 // until the room closes for everyone. It goes wrong as a banner that never appears, counts the wrong
-// time, or stays after the call ended. This runs in the last stretch of every consultation.
+// time, or stays after the call ended. This runs in the last stretch of every consultation. On a phone it
+// shrinks to a "5 min left" pill over the video.
 
 import { memo, useEffect, useReducer } from "react";
 import { Box, Typography, alpha, useTheme } from "@mui/material";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import { SESSION_BOOKED_MINUTES, SESSION_LEEWAY_MINUTES } from "../Client/Calendar/bookingAvailability";
+import { PHONE_CHIP_SX } from "./phoneLayout";
 
 const CAP_MINUTES = SESSION_BOOKED_MINUTES + SESSION_LEEWAY_MINUTES;
 
@@ -16,6 +18,7 @@ interface SessionEndingWarningProps {
   /** Wall-clock ms when the booked time ends. Null from a server that predates it: the banner
    *  then keeps its single "This session ends" message, counting to `endsAt`. */
   bookedEndsAt?: number | null;
+  variant?: "banner" | "chip";
 }
 
 const formatRemaining = (totalSeconds: number) => {
@@ -34,7 +37,7 @@ const formatRemaining = (totalSeconds: number) => {
  * tick (backgrounded tab, slow render) never permanently skews the displayed time — the
  * next tick just recomputes from Date.now() and catches back up.
  */
-const SessionEndingWarning = memo(({ endsAt, bookedEndsAt = null }: SessionEndingWarningProps) => {
+const SessionEndingWarning = memo(({ endsAt, bookedEndsAt = null, variant = "banner" }: SessionEndingWarningProps) => {
   const theme = useTheme();
   const [, tick] = useReducer((n: number) => n + 1, 0);
 
@@ -51,6 +54,16 @@ const SessionEndingWarning = memo(({ endsAt, bookedEndsAt = null }: SessionEndin
   if (remaining <= 0) return null;
   const bookedRemaining =
     bookedEndsAt == null ? null : Math.max(0, Math.round((bookedEndsAt - Date.now()) / 1000));
+
+  if (variant === "chip") {
+    const left = bookedRemaining != null && bookedRemaining > 0 ? bookedRemaining : remaining;
+    return (
+      <Box role="timer" sx={{ ...PHONE_CHIP_SX, bgcolor: "warning.main", color: "warning.contrastText", fontWeight: 600 }}>
+        <AccessTimeIcon sx={{ fontSize: 16 }} />
+        {Math.ceil(left / 60)} min left
+      </Box>
+    );
+  }
 
   const message =
     bookedRemaining == null

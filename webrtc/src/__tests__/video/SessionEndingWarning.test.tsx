@@ -5,7 +5,7 @@ import SessionEndingWarning from "../../components/Video/SessionEndingWarning";
 
 const NOW = new Date("2026-11-20T09:50:00Z").getTime();
 
-const show = (props: { endsAt: number | null; bookedEndsAt?: number | null }) =>
+const show = (props: { endsAt: number | null; bookedEndsAt?: number | null; variant?: "banner" | "chip" }) =>
   render(
     <ThemeProvider theme={lightTheme}>
       <SessionEndingWarning {...props} />
@@ -41,6 +41,17 @@ describe("SessionEndingWarning", () => {
   it("keeps the old single message when the server sends no booked time", () => {
     show({ endsAt: NOW + 5 * 60_000 });
     expect(screen.getByText(/this session ends in 5:00/i)).toBeInTheDocument();
+  });
+
+  it("shrinks to a minutes-left chip on a phone, counting the booked time first", () => {
+    const { rerender } = show({ variant: "chip", bookedEndsAt: NOW + 5 * 60_000, endsAt: NOW + 30 * 60_000 });
+    expect(screen.getByText("5 min left")).toBeInTheDocument();
+    rerender(
+      <ThemeProvider theme={lightTheme}>
+        <SessionEndingWarning variant="chip" bookedEndsAt={NOW - 1_000} endsAt={NOW + 12 * 60_000} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("12 min left")).toBeInTheDocument();
   });
 
   it("shows nothing before the server's warning arrives", () => {

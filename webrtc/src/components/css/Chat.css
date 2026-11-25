@@ -8,6 +8,8 @@
 	   so it is inset by these rather than spanning the viewport — see .chat-sidebar. */
 	--session-header-h: 52px;
 	--session-controls-h: 82px;
+	/* PHONE_BAR_DOCKED_H in PhoneCallBar.tsx. */
+	--phone-bar-docked-h: 108px;
 }
 
 .session-shell {
@@ -235,25 +237,18 @@ html:has(.session-shell) {
    above so it wins on phones; tablets keep the side drawer. */
 @media (max-width: 640px) {
 	.chat-sidebar {
-		top: auto;
-		/* Docks above the control bar, not over it. At `bottom: 0` the open sheet
-		   covered all 82px of band 3, so reading chat on a phone meant losing mute,
-		   camera and Leave until you closed it again — the same "overlay of the
-		   entire room" the base rule above exists to prevent, entered from the
-		   other edge. */
-		bottom: var(--session-controls-h);
+		/* A phone call has no header or control band. The sheet runs from just under half the
+		   screen down to the call bar, which docks to its foot, so the faces stay visible above
+		   it and mute and End stay in reach below. `dvh` wins where understood: `vh` counts
+		   the retractable URL bar. */
+		top: 46vh;
+		top: 46dvh;
+		bottom: var(--phone-bar-docked-h);
 		left: 0;
 		right: 0;
 		width: 100%;
 		max-width: 100%;
-		/* Fills band 2 rather than a fraction of it. At 78vh the sheet docked to the
-		   control bar and left the rest of the band empty above it — a strip of dead
-		   room between the header and the panel. The second declaration wins where
-		   `dvh` is understood: on a phone `100vh` counts the retractable URL bar, so
-		   a vh-only sheet is that bar's height too tall and its top slides under the
-		   header. */
-		height: calc(100vh - var(--session-header-h) - var(--session-controls-h));
-		height: calc(100dvh - var(--session-header-h) - var(--session-controls-h));
+		height: auto;
 		border-left: none;
 		border-top-left-radius: 16px;
 		border-top-right-radius: 16px;
@@ -261,7 +256,7 @@ html:has(.session-shell) {
 		/* Slide up from the bottom edge, not in from the right. The offset must
 		   clear the control bar too — its own height alone leaves 82px of sheet
 		   parked over the bar while closed. */
-		transform: translateY(calc(100% + var(--session-controls-h)));
+		transform: translateY(calc(100% + var(--phone-bar-docked-h)));
 	}
 
 	.chat-sidebar.open {

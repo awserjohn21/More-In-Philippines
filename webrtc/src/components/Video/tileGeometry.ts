@@ -18,10 +18,6 @@ export const STAGE_GUTTER_PX = 24; // the stage band's own bottom padding (p: 3)
 export const MIN_TILE_WIDTH_PX = 200;
 export const TILE_ASPECT = 16 / 9;
 
-/** The same legibility limit read as a height, because that is the dimension a
- *  single column competes over. Derived, so the two can never drift apart. */
-export const MIN_TILE_HEIGHT_PX = Math.round(MIN_TILE_WIDTH_PX / TILE_ASPECT);
-
 /**
  * Which column counts a room of `count` may use. Two and five are fixed because the best-fit
  * answer surprised people: two stacked on a short stage, five became one long row. Every other
@@ -54,21 +50,3 @@ export const fitTileGrid = (count: number, availW: number, availH: number) => {
 
 export const fitTiles = (count: number, availW: number, availH: number) =>
   fitTileGrid(count, availW, availH).tileWidth;
-
-/**
- * Tallest tile that lets `count` of them stack inside `availH` in one column.
- *
- * Phones keep one tile per row — two at phone width are illegible — so the grid
- * search in `fitTiles` has nothing to search and only the vertical fit matters.
- * Without this the tiles were sized by width alone: a full-column 16:9 tile is
- * ~184px on a 360px phone, so a full five-person room needed ~950px inside a band
- * that has ~630px, and the excess fell out of the gallery (which had no overflow at
- * all on phones) into the body band — scrolling the whole room, control bar
- * included, rather than the participant list.
- */
-export const fitPhoneTileHeight = (count: number, availW: number, availH: number) => {
-  const byHeight = (availH - TILE_GAP_PX * (count - 1)) / count;
-  // Never taller than its own 16:9 height at full width, or the tile letterboxes.
-  const byWidth = availW / TILE_ASPECT;
-  return Math.max(Math.floor(Math.min(byHeight, byWidth)), MIN_TILE_HEIGHT_PX);
-};
