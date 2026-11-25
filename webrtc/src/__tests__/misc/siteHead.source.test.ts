@@ -41,8 +41,13 @@ describe("index.html head", () => {
   });
 
   it("declares one icon set: svg, ico and a single 180 touch icon", () => {
-    expect(html).toContain('rel="icon" type="image/svg+xml" href="/icons/favicon.svg"');
-    expect(html).toContain('rel="alternate icon" href="/icons/favicon.ico"');
+    // The sized .ico comes first and the SVG last: Chrome takes the last usable icon, and an
+    // unsized "alternate icon" .ico was beating the SVG, so the tab never switched to white.
+    // ?v bumps the URL because browsers keep favicons in a cache a normal refresh does not clear.
+    const svg = html.indexOf('rel="icon" type="image/svg+xml" href="/icons/favicon.svg?v=');
+    const ico = html.indexOf('rel="icon" href="/icons/favicon.ico?v=');
+    expect(ico).toBeGreaterThan(-1);
+    expect(svg).toBeGreaterThan(ico);
     const touch = html.match(/rel="apple-touch-icon"[^>]*>/g) ?? [];
     expect(touch).toHaveLength(1);
     expect(touch[0]).toContain('sizes="180x180"');
