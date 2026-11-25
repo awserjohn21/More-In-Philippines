@@ -27,7 +27,24 @@ cargo run 2>&1 | webrtc/scripts/audio-health-logs.sh format
 ```
 
 The room ID is the `room` value in the call's address bar. `--server test` points at the test VM.
-Warnings show in red and summaries in bold. If `call` finds nothing, the VM's Ops Agent may not
+The script shortens each server line to one row in your local time, adds who joined and left,
+and hides gcloud's tunnel notices:
+
+```
+10:54:32          ▶ lawyer 22-17-b0  joined
+11:04:31  t 9m59  · lawyer 22-17-b0  mic ok  firefox
+11:16:25          ▶ client 22-17-a8  joined
+11:19:22  t 2m57  ✖ client 22-17-a8  mic CUT 0.4s/3  quiet -46dB  hears 22-17-b0 network-loss  loss 2.6% rtt 263ms relay
+11:19:31  t24m59  ! lawyer 22-17-b0  ice-state  other 22-17-a8  state disconnected
+11:20:33          ■ client 22-17-a8  SUMMARY call 4m07  25/26 bad  cut 9.5s/48  network loss 25  worst t0m(mic)
+11:20:33          ◀ client 22-17-a8  left
+```
+
+`t` is time since that person joined. A row leaves out empty fields, the normal `direct` path and
+settings at their default, and shows the browser only the first time. `✖` and red mark a problem,
+`!` an event, `⏱` the session time limit. Names and full session IDs are never printed. A line
+the script does not recognise is shown as the server wrote it; the field tables below describe
+that raw form, which is also what Logs Explorer holds. Summaries show in bold. If `call` finds nothing, the VM's Ops Agent may not
 be shipping logs: `call 22 --from-vm` reads the container instead. Both commands are read-only.
 
 ## Read the SUMMARY first
