@@ -63,7 +63,8 @@ import LeaveSplitButton from "./LeaveSplitButton";
 import TileMenu from "./TileMenu";
 import CallToast from "./CallToast";
 import PhoneCallBar, { PHONE_BAR_DOCKED_H } from "./PhoneCallBar";
-import { PHONE_CHIP_SX, phoneTiles } from "./phoneLayout";
+import { PHONE_CHIP_SX, phoneTiles, pickSharePip, type PipCorner } from "./phoneLayout";
+import { pipDragHandlers } from "./pipDrag";
 import CallTimer from "./CallTimer";
 import { releasePeerVolume, setPeerVolume } from "./remoteVolume";
 import VolumeDownIcon from "@mui/icons-material/VolumeDown";
@@ -138,7 +139,7 @@ import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
 import { patchRecordingDuration } from "../Utils/recordingDuration";
-import { showAlert, showConfirm } from "../Utils/AlertContext";
+import { setAlertAnchor, showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
@@ -419,6 +420,7 @@ interface ThumbnailTileProps {
   isHost?: boolean;
   /** The host's ⋮ on someone else's tile. */
   hostMenu?: React.ReactNode;
+  pipDrag?: ReturnType<typeof pipDragHandlers>;
   /** The host has turned this person down; shown on the host's screen only. */
   volumeLowered?: boolean;
 }
@@ -492,7 +494,7 @@ const ThumbnailTile = React.memo(({
   attachVideoRef, displayName,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
   isCameraLoading, isPinned, onUnpin,
-  hasStream, stuck, stuckReason, tileWidth, nameLift, handRaised, onTogglePin, isHost, hostMenu, volumeLowered,
+  hasStream, stuck, stuckReason, tileWidth, nameLift, handRaised, onTogglePin, isHost, hostMenu, volumeLowered, pipDrag,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
@@ -536,7 +538,7 @@ const ThumbnailTile = React.memo(({
   );
   const pinControl = isGrid ? gridPinButton : unpinButton;
   return (
-    <Box sx={{
+    <Box {...pipDrag} sx={{
       position: "relative",
       minWidth: 0,
       // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
@@ -760,7 +762,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Screen share state
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
-  const [showSharePreview, setShowSharePreview] = useState(true);
+  useEffect(() => {
+    setAlertAnchor("top");
+    return () => setAlertAnchor("bottom");
+  }, []);
+
+  const [pipCorner, setPipCorner] = useState<PipCorner>("tr");
+  const pipDrag = useMemo(() => pipDragHandlers(setPipCorner), []);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Gallery/speaker layout (design brief §3). Deliberately independent of
@@ -890,7 +898,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
   // processed stream ends up in localStreamRef — leaving the raw capture alive (LED stays on).
   const rawStreamRef = useRef<MediaStream | null>(null);
-  const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
 
@@ -1234,17 +1241,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     localVideoRef.current.play().catch(console.warn);
   }, [isSharingScreen, spotlightPeerId, localPeerId, localVideoRef, localStreamRef]);
 
-  // Attach the saved camera stream to the preview bubble after it mounts.
-  // Originally ported from the Admin/VideoConference.tsx copy of this component, which was
-  // deleted 2026-09-07 once it had no importers left.
-  useEffect(() => {
-    if (!isSharingScreen || !showSharePreview) return;
-    if (!cameraPreviewRef.current || !cameraStreamRef.current) return;
-    cameraPreviewRef.current.srcObject = cameraStreamRef.current;
-    cameraPreviewRef.current.muted = true;
-    cameraPreviewRef.current.play().catch(console.warn);
-  }, [isSharingScreen, showSharePreview]);
-
   /**
    * Mesh-wide connection telemetry, and the source for the connection-quality dot.
    *
@@ -1410,16 +1406,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
       delete w.__videoDiagSave;
     };
   }, []);
-
-  // Attach camera preview stream whenever share preview becomes visible.
-  useEffect(() => {
-    if (isSharingScreen && showSharePreview && cameraStreamRef.current && cameraPreviewRef.current) {
-      const el = cameraPreviewRef.current;
-      el.srcObject = cameraStreamRef.current;
-      el.muted = true;
-      el.play().catch(console.warn);
-    }
-  }, [isSharingScreen, showSharePreview]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -2459,7 +2445,6 @@ const buildDspChainSafe = async (
 
       setIsSharingScreen(true);
       setSpotlightPeerId(openPeerIdRef.current);
-      setShowSharePreview(true);
 
       sendSignal({
         type: "screen-share-start",
@@ -5028,6 +5013,16 @@ const buildDspChainSafe = async (
     el.play().catch(console.warn);
   }, [localVideoRef, localStreamRef]);
 
+  // While you share, localVideoRef belongs to the shared-screen element, so your own tile takes
+  // the camera through its own ref: one ref on both left whichever element mounted first blank.
+  const attachShareCamera = useCallback((el: HTMLVideoElement | null) => {
+    const stream = cameraStreamRef.current ?? localStreamRef.current;
+    if (!el || !stream) return;
+    el.srcObject = stream;
+    el.muted = true;
+    el.play().catch(console.warn);
+  }, [localStreamRef]);
+
   useEffect(() => {
     const THRESHOLD = 0.012;
     const SILENCE_FRAMES = 12; // ~1.2 s at 100 ms poll before clearing indicator
@@ -5213,6 +5208,12 @@ const buildDspChainSafe = async (
     controlsContainer ?? null,
   );
   const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
+  const [stageRef, stageSpace] = useAvailableTileSpace([spotlightPeerId, isPhone], controlsContainer ?? null);
+  // The capture's own pixel size: a shared screen grows to fill the stage but never past it,
+  // since stretching a fixed-resolution capture is what made shares read as soft and blurry.
+  const [shareSize, setShareSize] = useState<{ w: number; h: number } | null>(null);
+  const readShareSize = (e: React.SyntheticEvent<HTMLVideoElement>) =>
+    setShareSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
   const galleryFit =
     isPhone || !galleryMeasured
       ? null
@@ -5478,7 +5479,8 @@ const buildDspChainSafe = async (
         // which is the part that actually affects the whole room.
         const effectiveMode: "spotlight-strip" | "speaker" | "grid" =
           spotlightPeerId ? "spotlight-strip" : layoutMode === "speaker" && !isPhone ? "speaker" : "grid";
-        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId) : speakerIds;
+        // You stay in the row while you share: it is the only place your camera still shows.
+        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId || sid === localPeerId) : speakerIds;
         const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
 
         // Phones always tile by phoneTiles: speaker view's thumbnail row has no room under a floating bar.
@@ -5486,6 +5488,15 @@ const buildDspChainSafe = async (
         const phoneGridIds = phoneSelfPip ? remotePeerIds : [...remotePeerIds, localPeerId];
         const phoneGrid = phoneTiles(phoneGridIds.length);
         const phoneDocked = panelOpen || stageCovered || Boolean(spotlightPeerId);
+        // Sharing from a phone, the small picture is the person watching, not your own face.
+        const sharePipId = isPhone && isLocalSpotlighted ? pickSharePip(remoteActiveSpeakerId, remotePeerIds) : null;
+        const pipSx = {
+          position: "absolute", zIndex: 15, width: 96, height: 136, aspectRatio: "auto", borderRadius: 2, touchAction: "none",
+          border: "1.5px solid rgba(255,255,255,0.22)", boxShadow: "0 10px 24px -8px rgba(0,0,0,0.6)",
+          // Top corners clear the timer chip; bottom corners clear the bar, floating or docked.
+          ...(pipCorner[0] === "t" ? { top: 52 } : { bottom: phoneDocked ? PHONE_BAR_DOCKED_H + 12 : 110 }),
+          ...(pipCorner[1] === "l" ? { left: 12 } : { right: 12 }),
+        } as const;
 
         const rosterContainerSx: SxProps<Theme> =
           isPhone
@@ -5494,7 +5505,7 @@ const buildDspChainSafe = async (
                 gridTemplateColumns: `repeat(${phoneGrid.columns}, 1fr)`, gridAutoRows: "1fr",
               }
           : effectiveMode === "spotlight-strip"
-            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }
+            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5, flexShrink: 0 }
             : effectiveMode === "speaker"
               ? {
                   display: "grid",
@@ -5512,6 +5523,9 @@ const buildDspChainSafe = async (
                   alignContent: isPhone ? "flex-start" : "center",
                   px: `${galleryRowPadX}px`,
                   flex: 1, minHeight: 0,
+                  // The row's height is otherwise its content's, which leaves centring nothing to
+                  // centre in: two 16:9 tiles sat at the top over a band of empty stage.
+                  ...(galleryMeasured && { height: gallerySpace.height }),
                   // Rarely engages now that both layouts fit their tiles to the measured space
                   // — but tiles bottom out at a legibility floor, and scrolling beats clipping
                   // a participant. Phones had no overflow here at all, so the excess escaped
@@ -5544,7 +5558,7 @@ const buildDspChainSafe = async (
             id: sid,
             isLocal: isLocalTile,
             attachVideoRef: isLocalTile ? undefined : attachVideoRef,
-            attachLocalVideo: isLocalTile ? attachLocalVideo : undefined,
+            attachLocalVideo: isLocalTile ? (isSharingScreen ? attachShareCamera : attachLocalVideo) : undefined,
             localStreamReady: isLocalTile ? localStreamReady : undefined,
             isCameraLoading: isLocalTile ? isCameraLoading : undefined,
             displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
@@ -5566,18 +5580,11 @@ const buildDspChainSafe = async (
             } : {}),
           };
           if (isPhone) {
+            if (sid === sharePipId || (isLocalTile && phoneSelfPip && !sharePipId)) {
+              return <ThumbnailTile key={sid} {...commonProps} sx={pipSx} pipDrag={pipDrag} />;
+            }
             if (isLocalTile && phoneSelfPip) {
-              return (
-                <ThumbnailTile
-                  key={sid}
-                  {...commonProps}
-                  sx={{
-                    position: "absolute", right: 12, bottom: phoneDocked ? PHONE_BAR_DOCKED_H + 12 : 110, zIndex: 15,
-                    width: 96, height: 136, aspectRatio: "auto", borderRadius: 2,
-                    border: "1.5px solid rgba(255,255,255,0.22)", boxShadow: "0 10px 24px -8px rgba(0,0,0,0.6)",
-                  }}
-                />
-              );
+              return <ThumbnailTile key={sid} {...commonProps} sx={{ display: "none" }} />;
             }
             const i = phoneGridIds.indexOf(sid);
             return (
@@ -5622,26 +5629,23 @@ const buildDspChainSafe = async (
         };
 
         return (
-          <Box sx={{
+          <Box ref={stageRef} sx={{
             display: "flex", flexDirection: "column", gap: isPhone ? 0 : 1,
             ...(isPhone
               ? { flex: 1, minHeight: 0, position: "relative", bgcolor: "#000", pb: phoneDocked ? `${PHONE_BAR_DOCKED_H}px` : 0 }
               : effectiveMode === "spotlight-strip"
-              // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the video
-              // column at whatever width it happens to have. The column used to share the
-              // stage with the editor column (max ~75% of it while sharing), which incidentally
-              // kept this reasonably sized; on a wide stage this tile would otherwise stretch a
-              // screen-share capture — fixed source resolution — well past it, reading as
-              // oversized and soft/blurry.
-              ? { width: "100%", maxWidth: 1000, mx: "auto" }
+              // SPOTLIGHT MODE — the shared screen takes the stage's full height above the row of
+              // tiles. The <video> itself stops at the capture's pixel size (shareSize), which keeps
+              // a fixed-resolution capture from being stretched soft on a wide stage.
+              ? { width: "100%", height: stageSpace.height > 0 ? stageSpace.height : undefined }
               : { flex: 1, minHeight: 0 }),
           }}>
             {spotlightPeerId && (
               <Box ref={spotlightContainerRef} sx={{
-                position: "relative", width: "100%", aspectRatio: "16/9",
+                position: "relative", width: "100%", flex: 1, minHeight: 0, display: "flex",
                 bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
                 transition: "all 240ms ease",
-                ...(isPhone && { flex: 1, minHeight: 0, aspectRatio: "auto", borderRadius: 0, bgcolor: "#000" }),
+                ...(isPhone && { borderRadius: 0, bgcolor: "#000" }),
               }}>
                 <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
                   <IconButton
@@ -5662,43 +5666,9 @@ const buildDspChainSafe = async (
                     <video
                       ref={localVideoRef}
                       autoPlay playsInline muted
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
-
-                    {/* Camera preview bubble */}
-                    {showSharePreview ? (
-                      <Box sx={{
-                        position: "absolute", bottom: 8, right: 8,
-                        width: 130, aspectRatio: "16/9",
-                        bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
-                        boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                      }}>
-                        <video
-                          ref={cameraPreviewRef}
-                          autoPlay playsInline muted
-                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }}
-                        />
-                        <Tooltip title="Hide camera preview">
-                          <IconButton
-                            size="small"
-                            onClick={() => setShowSharePreview(false)}
-                            sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                          >
-                            <CloseIcon sx={{ fontSize: 12 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </Box>
-                    ) : (
-                      <Tooltip title="Show camera preview">
-                        <IconButton
-                          size="small"
-                          onClick={() => setShowSharePreview(true)}
-                          sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                        >
-                          <VideocamIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    )}
 
                     <NameBar>
                       {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
@@ -5720,7 +5690,8 @@ const buildDspChainSafe = async (
                     <video
                       ref={spotlightVideoRef}
                       autoPlay playsInline muted={remoteAudioMuted}
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
                     <NameBar>
                       <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
@@ -5795,6 +5766,8 @@ const buildDspChainSafe = async (
                   onToggleHand={toggleRaiseHand}
                   onOpenChat={() => onOpenPanel?.("chat")}
                   onPresent={onPresentDocumentRequest}
+                  onShare={canShareDisplay ? () => (isSharingScreen ? confirmStopScreenShare() : setShowAudioPrompt(true)) : undefined}
+                  isSharing={isSharingScreen}
                   onOther={setMoreAnchor}
                   onLeave={async () => {
                     const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
@@ -6059,14 +6032,6 @@ const buildDspChainSafe = async (
                 : <FiberManualRecordIcon fontSize="small" />}
             </ListItemIcon>
             <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
-          </MenuItem>
-        )}
-
-        {/* A narrow desktop window gets the phone bar but can still capture its screen. */}
-        {canShareDisplay && (
-          <MenuItem onClick={() => { setMoreAnchor(null); if (isSharingScreen) confirmStopScreenShare(); else setShowAudioPrompt(true); }}>
-            <ListItemIcon>{isSharingScreen ? <StopScreenShareIcon fontSize="small" /> : <ScreenShareIcon fontSize="small" />}</ListItemIcon>
-            <ListItemText>{isSharingScreen ? "Stop sharing" : "Share your screen"}</ListItemText>
           </MenuItem>
         )}
 
