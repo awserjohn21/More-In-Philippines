@@ -18,6 +18,10 @@ describe("call layout", () => {
     expect(phoneBar).toMatch(/isSharing=\{isSharingScreen\}/);
   });
 
+  it("moves pop-up messages to the top for as long as the call is on screen", () => {
+    expect(vc).toMatch(/setAlertAnchor\("top"\);\s*return \(\) => setAlertAnchor\("bottom"\)/);
+  });
+
   it("no longer hides Share under Other", () => {
     expect(vc).not.toMatch(/"Share your screen"/);
   });

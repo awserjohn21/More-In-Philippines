@@ -138,7 +138,7 @@ import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
 import { patchRecordingDuration } from "../Utils/recordingDuration";
-import { showAlert, showConfirm } from "../Utils/AlertContext";
+import { setAlertAnchor, showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
@@ -761,6 +761,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
+  useEffect(() => {
+    setAlertAnchor("top");
+    return () => setAlertAnchor("bottom");
+  }, []);
+
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Gallery/speaker layout (design brief §3). Deliberately independent of
