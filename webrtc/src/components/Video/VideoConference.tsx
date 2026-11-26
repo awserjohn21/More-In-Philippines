@@ -5208,6 +5208,12 @@ const buildDspChainSafe = async (
     controlsContainer ?? null,
   );
   const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
+  const [stageRef, stageSpace] = useAvailableTileSpace([spotlightPeerId, isPhone], controlsContainer ?? null);
+  // The capture's own pixel size: a shared screen grows to fill the stage but never past it,
+  // since stretching a fixed-resolution capture is what made shares read as soft and blurry.
+  const [shareSize, setShareSize] = useState<{ w: number; h: number } | null>(null);
+  const readShareSize = (e: React.SyntheticEvent<HTMLVideoElement>) =>
+    setShareSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
   const galleryFit =
     isPhone || !galleryMeasured
       ? null
@@ -5499,7 +5505,7 @@ const buildDspChainSafe = async (
                 gridTemplateColumns: `repeat(${phoneGrid.columns}, 1fr)`, gridAutoRows: "1fr",
               }
           : effectiveMode === "spotlight-strip"
-            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }
+            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5, flexShrink: 0 }
             : effectiveMode === "speaker"
               ? {
                   display: "grid",
@@ -5517,6 +5523,9 @@ const buildDspChainSafe = async (
                   alignContent: isPhone ? "flex-start" : "center",
                   px: `${galleryRowPadX}px`,
                   flex: 1, minHeight: 0,
+                  // The row's height is otherwise its content's, which leaves centring nothing to
+                  // centre in: two 16:9 tiles sat at the top over a band of empty stage.
+                  ...(galleryMeasured && { height: gallerySpace.height }),
                   // Rarely engages now that both layouts fit their tiles to the measured space
                   // — but tiles bottom out at a legibility floor, and scrolling beats clipping
                   // a participant. Phones had no overflow here at all, so the excess escaped
@@ -5620,26 +5629,23 @@ const buildDspChainSafe = async (
         };
 
         return (
-          <Box sx={{
+          <Box ref={stageRef} sx={{
             display: "flex", flexDirection: "column", gap: isPhone ? 0 : 1,
             ...(isPhone
               ? { flex: 1, minHeight: 0, position: "relative", bgcolor: "#000", pb: phoneDocked ? `${PHONE_BAR_DOCKED_H}px` : 0 }
               : effectiveMode === "spotlight-strip"
-              // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the video
-              // column at whatever width it happens to have. The column used to share the
-              // stage with the editor column (max ~75% of it while sharing), which incidentally
-              // kept this reasonably sized; on a wide stage this tile would otherwise stretch a
-              // screen-share capture — fixed source resolution — well past it, reading as
-              // oversized and soft/blurry.
-              ? { width: "100%", maxWidth: 1000, mx: "auto" }
+              // SPOTLIGHT MODE — the shared screen takes the stage's full height above the row of
+              // tiles. The <video> itself stops at the capture's pixel size (shareSize), which keeps
+              // a fixed-resolution capture from being stretched soft on a wide stage.
+              ? { width: "100%", height: stageSpace.height > 0 ? stageSpace.height : undefined }
               : { flex: 1, minHeight: 0 }),
           }}>
             {spotlightPeerId && (
               <Box ref={spotlightContainerRef} sx={{
-                position: "relative", width: "100%", aspectRatio: "16/9",
+                position: "relative", width: "100%", flex: 1, minHeight: 0, display: "flex",
                 bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
                 transition: "all 240ms ease",
-                ...(isPhone && { flex: 1, minHeight: 0, aspectRatio: "auto", borderRadius: 0, bgcolor: "#000" }),
+                ...(isPhone && { borderRadius: 0, bgcolor: "#000" }),
               }}>
                 <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
                   <IconButton
@@ -5660,7 +5666,8 @@ const buildDspChainSafe = async (
                     <video
                       ref={localVideoRef}
                       autoPlay playsInline muted
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
 
                     <NameBar>
@@ -5683,7 +5690,8 @@ const buildDspChainSafe = async (
                     <video
                       ref={spotlightVideoRef}
                       autoPlay playsInline muted={remoteAudioMuted}
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
                     <NameBar>
                       <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
