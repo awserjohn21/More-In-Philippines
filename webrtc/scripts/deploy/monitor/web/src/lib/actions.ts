@@ -1,6 +1,7 @@
 // Signed button presses. The monitor acts only on a request signed by a maintainer's key;
 // a wrong URL, method or body hash makes it answer "The signature is for a different request".
 import { sha256hex } from './sha256'
+import type { Kind } from './kinds'
 
 export type Template = { kind: number; created_at: number; content: string; tags: string[][]; pubkey?: string }
 export type Signed = Template & { id: string; pubkey: string; sig: string }
@@ -12,6 +13,16 @@ export const NO_EXTENSION = "No Nostr extension found. Install one, such as nos2
 export const extensionSigner: Signer = async (t) => {
   if (!window.nostr) throw new Error(NO_EXTENSION)
   return window.nostr.signEvent(t)
+}
+
+// What the sign-in chip says about a key, from the maintainer lists the monitor read off the relays.
+export function signerRole(pubkey: string, maintainers: Record<string, string[] | null> | undefined): [Kind, string] {
+  const lists = Object.entries(maintainers || {})
+  const mine = lists.filter(([, l]) => l && l.includes(pubkey)).map(([label]) => label)
+  if (mine.length && mine.length === lists.length) return ['success', 'Maintainer']
+  if (mine.length) return ['success', 'Maintainer of ' + mine.join(', ')]
+  if (!lists.length || lists.some(([, l]) => l === null)) return ['neutral', 'Checking…']
+  return ['warning', 'Not a maintainer']
 }
 
 // The monitor checks the signature against the URL it was reached at, so sign exactly that.

@@ -251,7 +251,8 @@ class Monitor:
                 "connection": conn, "ci_board": self.board_state, "ci_stream": self.stream.status(),
                 "docker": self.docker_state, "host": self.host_state,
                 "actions": {"enabled": self.actions.enabled(), "cancelled": self.actions.cancelled(),
-                            "cancel_waiting": self.actions.waiting(self.act_logs.started)}}
+                            "cancel_waiting": self.actions.waiting(self.act_logs.started),
+                            "maintainers": self.actions.world.by_label(self.labels)}}
 
     def job_steps(self, run_id, job):
         if not (run_id and job):
@@ -542,6 +543,10 @@ class ActionWorld:
         if owner is None:
             return frozenset()
         return self.m.maintainers.get((owner, repo))
+
+    def by_label(self, labels):
+        """For the page's sign-in chip: None while a repository's announcement is unread."""
+        return {label: None if (found := self.maintainers(repo)) is None else sorted(found) for repo, label in labels.items()}
 
     def run(self, run_id):
         return self.m.board.find(run_id, datetime.now().timestamp())

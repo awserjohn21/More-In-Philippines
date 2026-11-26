@@ -9,6 +9,7 @@ import { DONE, PIPE, PIPE_SHORT, RUN_WORD, runKind, serverKind, type Any, type K
 import { clock, dur, mbps } from '../lib/format'
 import { NavIcon, St, tone } from '../ui/icons'
 import { Dialog } from '../ui/Dialog'
+import { SignIn } from '../ui/SignIn'
 import { allWarnings, AlertList, dockerSummary, Overview, runHref } from '../views/Overview'
 import { Docker } from '../views/Docker'
 import { Host, servicesSummary } from '../views/Host'
@@ -185,6 +186,7 @@ export function App() {
           <span className="crumb"><span>dev-1 /</span> <b>{title}</b></span>
           <span className="synced"><i className={live ? '' : 'off'} />{live ? 'Synced' : 'Reconnecting…'}</span>
           <span className="grow" />
+          <SignIn />
           <button className="icon-btn" type="button" aria-label="About this page" title="About this page" onClick={() => setAbout(true)}><NavIcon name="info" /></button>
           <div ref={bellRef} style={{ position: 'relative' }}>
             <button className={'bell' + (bell ? ' on' : '')} type="button" aria-expanded={bell} onClick={() => setBell((o) => !o)}>

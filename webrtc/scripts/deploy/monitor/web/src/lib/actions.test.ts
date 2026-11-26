@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { authHeader, nip98 } from './actions'
+import { authHeader, nip98, signerRole } from './actions'
+
+describe('signerRole', () => {
+  const m = { Online: ['me', 'you'], Offline: ['you'] }
+  it('names what the key may act on', () => {
+    expect(signerRole('you', m)).toEqual(['success', 'Maintainer'])
+    expect(signerRole('me', m)).toEqual(['success', 'Maintainer of Online'])
+    expect(signerRole('them', m)).toEqual(['warning', 'Not a maintainer'])
+  })
+  it('waits while a list has not been read, unless the key is already on another', () => {
+    expect(signerRole('them', { Online: null, Offline: ['you'] })).toEqual(['neutral', 'Checking…'])
+    expect(signerRole('you', { Online: null, Offline: ['you'] })).toEqual(['success', 'Maintainer of Offline'])
+    expect(signerRole('you', undefined)).toEqual(['neutral', 'Checking…'])
+  })
+})
 
 describe('nip98', () => {
   it('signs the exact URL, the method and the body hash', () => {

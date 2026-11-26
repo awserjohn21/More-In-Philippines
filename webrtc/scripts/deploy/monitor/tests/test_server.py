@@ -55,6 +55,13 @@ class ActionWorldTest(unittest.TestCase):
         m.maintainers = {}
         self.assertIsNone(world.maintainers("MoreInLaw-Online"))
 
+    def test_the_page_gets_each_repositorys_maintainers_by_label_or_none_before_they_are_read(self):
+        m = type("M", (), {})()
+        m.repo_owners = {"MoreInLaw-Online": "own", "MoreInLaw-Offline": "own"}
+        m.maintainers = {("own", "MoreInLaw-Online"): {"b", "a"}}
+        got = ActionWorld(m).by_label({"MoreInLaw-Online": "Online", "MoreInLaw-Offline": "Offline"})
+        self.assertEqual(got, {"Online": ["a", "b"], "Offline": None})
+
 
 class FakeActions:
     def __init__(self):

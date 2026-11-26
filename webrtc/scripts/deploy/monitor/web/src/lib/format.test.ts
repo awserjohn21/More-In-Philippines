@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, dur, mbps, msText, shortNpub } from './format'
+import { ago, dur, mbps, msText, npub, shortNpub } from './format'
 
 describe('dur', () => {
   it('reads as hours, minutes and seconds', () => {
@@ -36,6 +36,10 @@ describe('connection numbers', () => {
 })
 
 describe('shortNpub', () => {
+  it('writes a hex public key as the npub people recognise', () => {
+    expect(npub('e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827')).toBe('npub1uc90ukwph2hzquzfh6kzjwyu73lykr8ypnusjq6h05c86mnj9qnskfwnwu')
+  })
+
   it('shortens a bare npub and leaves names alone', () => {
     const n = 'npub1uc90ukwph2hzquzfh6kzjwyu73lykr8ypnusjq6h05c86mnj9qnskfwnwu'
     expect(shortNpub(n)).toBe('npub1uc90u…wnwu')

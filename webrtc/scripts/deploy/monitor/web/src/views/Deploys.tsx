@@ -48,20 +48,20 @@ export function Deploys({ hash }: { hash: string }) {
       <div className="lane"><span className="tile-l">main</span><b><code>{m.short || '—'}</code></b>
         {m.subject && <span className="muted">{m.subject}</span>}
         {m.author && <span className="muted">by <People who={m.author} />{m.date && <>, <Ago iso={m.date} /></>}</span>}
-        <span className={'pill ' + tone(ci[0])} style={{ justifySelf: 'start' }}>{ci[1]}</span></div>
+        <span className={'pill ' + tone(ci[0])}>{ci[1]}</span>
+        {canAct && FULL_SHA.test(m.sha || '') && <div className="lane-act"><button className="btn" type="button" onClick={() => acts.deployTest(m.sha)}><NavIcon name="key" /> Deploy to test…</button></div>}</div>
       <div className="arrow" aria-hidden="true">→</div>
       <div className="lane"><span className="tile-l">{t.url ? <a href={t.url} target="_blank" rel="noopener">Test server</a> : 'Test server'}</span>
         <b><St kind={serverKind(t)} />{serverWord(t)}</b>
         <span className="muted"><code>{t.version || '—'}</code> {t.subject}</span>
         <Deployed s={t} />
         {t.behind_main > 0 && <span className="muted">{commits(t.behind_main)} behind main</span>}
-        {canAct && FULL_SHA.test(m.sha || '') && <button className="btn" type="button" onClick={() => acts.deployTest(m.sha)}><NavIcon name="key" /> Deploy to test…</button>}</div>
+        <div className="lane-act"><button className="btn danger" type="button" onClick={() => acts.prod(FULL_SHA.test(t.sha || '') ? t.sha : '')}><NavIcon name="key" /> Deploy to production…</button></div></div>
       <div className="arrow" aria-hidden="true">→</div>
       <div className="lane"><span className="tile-l">{p.url ? <a href={p.url} target="_blank" rel="noopener">Production · {p.url.replace(/^https?:\/\/|\/$/g, '')}</a> : 'Production'}</span>
         <b><St kind={serverKind(p)} />{serverWord(p)}</b>
         <span className="muted"><code>{p.version || '—'}</code>{p.same_as_test ? ', same commit as test' : p.behind_test ? ', ' + commits(p.behind_test) + ' behind test' : ' ' + (p.subject || '')}</span>
-        <Deployed s={p} />
-        <button className="btn danger" type="button" onClick={() => acts.prod(FULL_SHA.test(t.sha || '') ? t.sha : '')}><NavIcon name="key" /> Deploy to production…</button></div>
+        <Deployed s={p} /></div>
     </div>
 
     {deploying ? <Phases title={<>Deploying <code>{(pipe.sha || '').slice(0, 8)}</code> to test{pipe.step_text ? ': ' + pipe.step_text : ''}</>}

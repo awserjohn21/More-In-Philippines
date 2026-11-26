@@ -40,5 +40,23 @@ export const bytes = (n: number | null | undefined): string => {
   return (v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)) + ' ' + u[i]
 }
 
+const B32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+function polymod(v: number[]): number {
+  const g = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3]
+  let c = 1
+  for (const x of v) { const top = c >>> 25; c = ((c & 0x1ffffff) << 5) ^ x; for (let i = 0; i < 5; i++) if ((top >>> i) & 1) c ^= g[i] }
+  return c
+}
+// An extension hands over a hex public key; people know their key by its npub.
+export function npub(hex: string): string {
+  const data: number[] = []
+  let acc = 0, bits = 0
+  for (const b of hex.match(/../g) || []) { acc = (acc << 8) | parseInt(b, 16); bits += 8; while (bits >= 5) { bits -= 5; data.push((acc >>> bits) & 31) } }
+  if (bits) data.push((acc << (5 - bits)) & 31)
+  const hrp = [3, 3, 3, 3, 0, 14, 16, 21, 2] // "npub" expanded for the checksum
+  const pm = polymod([...hrp, ...data, 0, 0, 0, 0, 0, 0]) ^ 1
+  return 'npub1' + [...data, ...[0, 1, 2, 3, 4, 5].map((i) => (pm >>> (5 * (5 - i))) & 31)].map((d) => B32[d]).join('')
+}
+
 // Authors are often a bare npub, 63 characters that push every column apart.
 export const shortNpub = (s: string): string => s.replace(/npub1[a-z0-9]{58}/g, (n) => n.slice(0, 10) + '…' + n.slice(-4))
