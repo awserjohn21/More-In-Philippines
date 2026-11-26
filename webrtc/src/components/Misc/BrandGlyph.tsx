@@ -61,17 +61,18 @@ export function BrandGlyphView({
     // As uploaded, never recoloured: the Host made it to carry its own background or wordmark.
     return <BrandLogoImage src={branding.org_icon_data_url} height={size} maxWidth={maxWidth} surface={surface} />;
   }
+  // The Host's per-mode icon colour is what makes "recolour" mean something in the app too. A
+  // plain transparent logo uses it as well, wherever it would vanish as uploaded.
+  const mode = surface ?? theme.palette.mode;
+  const ground = surface ? (surface === 'dark' ? '#111827' : '#ffffff') : theme.palette.background.default;
+  const ink = resolveIconInk(mode === 'dark' ? branding.icon_ink_dark : branding.icon_ink_light, ground, theme);
   if (branding.logo_data_url && branding.logo_kind === 'icon') {
-    // The Host's per-mode icon colour is what makes "recolour" mean something in the app too.
-    const mode = surface ?? theme.palette.mode;
-    const ground = surface ? (surface === 'dark' ? '#111827' : '#ffffff') : theme.palette.background.default;
-    const token = mode === 'dark' ? branding.icon_ink_dark : branding.icon_ink_light;
-    return <BrandIconMask src={branding.logo_data_url} size={size} color={resolveIconInk(token, ground, theme)} testId="brand-glyph-icon" />;
+    return <BrandIconMask src={branding.logo_data_url} size={size} color={ink} testId="brand-glyph-icon" />;
   }
   if (branding.logo_data_url) {
     // Height-bound, not cropped: a wide wordmark stays legible beside the text. The cap on
     // width stops an extreme aspect ratio from pushing the rest of the bar off-screen.
-    return <BrandLogoImage src={branding.logo_data_url} height={size} maxWidth={maxWidth} surface={surface} />;
+    return <BrandLogoImage src={branding.logo_data_url} height={size} maxWidth={maxWidth} surface={surface} ink={ink} />;
   }
   return <Icon sx={{ fontSize: size, color, flexShrink: 0 }} />;
 }

@@ -44,15 +44,39 @@ async function uploadWhiteLogo() {
 const recolour = async () => fireEvent.click(await screen.findByLabelText('Recolour as an icon'));
 
 describe('Branding preview plate behind the logo', () => {
-  it('keeps the plate behind a white image logo on light', async () => {
-    const cards = await uploadWhiteLogo();
+  it('with Recolour off, draws a white transparent logo as its shape in the light ink, with no plate', async () => {
+    await uploadWhiteLogo();
+    await screen.findByTestId('icon-previews');
+    await recolour();
+    const cards = screen.getByRole('region', { name: 'Logo on light and dark' });
+    const [onLight, onDark] = await within(cards).findAllByTestId('logo-shape');
+    expect(onLight).toHaveStyle({ backgroundColor: '#000000' });
+    expect(onDark).toBeUndefined();
+    expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
+  });
+
+  it('keeps the plate behind an opaque logo', async () => {
+    (pngHasTransparentBackground as jest.Mock).mockResolvedValue(false);
+    render(<BrandingPanel />);
+    fireEvent.change(await screen.findByTestId('logo-file'), {
+      target: { files: [new File([new Uint8Array([255, 216, 255])], 'photo.jpg', { type: 'image/jpeg' })] },
+    });
+    const cards = await screen.findByRole('region', { name: 'Logo on light and dark' });
     await waitFor(() => expect(within(cards).getByTestId('logo-plate')).toBeInTheDocument());
-    expect(within(cards).queryByTestId('logo-surface-icon')).not.toBeInTheDocument();
+  });
+
+  it('labels Recolour as covering the app and outside it, and the organization icon apart', async () => {
+    await uploadWhiteLogo();
+    const colours = await screen.findByRole('region', { name: 'Logo colours' });
+    expect(within(colours).getByLabelText('Recolour as an icon')).toBeInTheDocument();
+    expect(within(colours).getByText('In the app')).toBeInTheDocument();
+    expect(within(colours).getByText('Outside the app')).toBeInTheDocument();
+    const org = screen.getByRole('region', { name: 'Organization icon' });
+    expect(within(org).getByRole('button', { name: 'Upload separate logo instead' })).toBeInTheDocument();
   });
 
   it('draws a recoloured icon in each surface ink with no plate', async () => {
     await uploadWhiteLogo();
-    await recolour();
     await screen.findByTestId('icon-previews');
     const cards = screen.getByRole('region', { name: 'Logo on light and dark' });
     const [onLight, onDark] = within(cards).getAllByTestId('logo-surface-icon');
@@ -64,7 +88,6 @@ describe('Branding preview plate behind the logo', () => {
 
   it('draws the recoloured icon, not a plated image, in the upload tile and the previews', async () => {
     await uploadWhiteLogo();
-    await recolour();
     await screen.findByTestId('icon-previews');
     const tile = screen.getByRole('button', { name: 'Replace your logo' });
     expect(within(tile).getByTestId('logo-surface-icon')).toBeInTheDocument();

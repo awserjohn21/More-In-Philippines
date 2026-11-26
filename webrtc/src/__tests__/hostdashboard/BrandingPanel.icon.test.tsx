@@ -52,9 +52,10 @@ async function uploadLogo(file: File) {
 
 const recolourSwitch = () => screen.findByLabelText('Recolour as an icon');
 
+/** A transparent upload turns Recolour on by itself. */
 async function uploadIcon(file: File) {
   await uploadLogo(file);
-  fireEvent.click(await recolourSwitch());
+  await waitFor(async () => expect(await recolourSwitch()).toBeChecked());
 }
 
 beforeEach(() => {
@@ -67,15 +68,21 @@ beforeEach(() => {
 });
 
 describe('BrandingPanel icon upload', () => {
-  it('takes the usual image types and SVG as a logo, with no colour choices until recolouring is on', async () => {
+  it('takes the usual image types and SVG, and turns Recolour on by itself for a transparent SVG', async () => {
     renderPanel();
     const input = await screen.findByTestId('logo-file');
     expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/svg+xml');
     expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
     await uploadLogo(svgFile());
-    expect(await recolourSwitch()).not.toBeChecked();
-    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
-    expect(mockedSvg).not.toHaveBeenCalled();
+    await waitFor(async () => expect(await recolourSwitch()).toBeChecked());
+    expect(await screen.findByTestId('icon-previews')).toBeInTheDocument();
+    expect(showAlert).not.toHaveBeenCalled();
+  });
+
+  it('turns Recolour on by itself for a transparent PNG', async () => {
+    renderPanel();
+    await uploadIcon(pngFile());
+    expect(await screen.findByTestId('icon-previews')).toBeInTheDocument();
   });
 
   it('encourages a white icon on a transparent background', async () => {
@@ -144,18 +151,33 @@ describe('BrandingPanel icon upload', () => {
     expect(screen.queryByText(BAD_CONTRAST_WARNING)).not.toBeInTheDocument();
   });
 
-  it('refuses a PNG with no transparent background and keeps nothing', async () => {
+  it('keeps an opaque PNG as an image with Recolour off and no warning', async () => {
     mockedTransparent.mockResolvedValue(false);
     renderPanel();
-    await uploadIcon(pngFile());
+    await uploadLogo(pngFile());
+    await waitFor(() => expect(mockedTransparent).toHaveBeenCalled());
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(showAlert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+  });
+
+  it('refuses an opaque PNG when Recolour is turned on by hand', async () => {
+    mockedTransparent.mockResolvedValue(false);
+    renderPanel();
+    await uploadLogo(pngFile());
+    await waitFor(() => expect(mockedTransparent).toHaveBeenCalled());
+    fireEvent.click(await recolourSwitch());
     await waitFor(() => expect(showAlert).toHaveBeenCalledWith(ICON_NOT_TRANSPARENT, 'warning'));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
   });
 
-  it('shows the reason when an SVG cannot be read', async () => {
+  it('shows the reason when an SVG cannot be read, once Recolour is turned on by hand', async () => {
     mockedSvg.mockRejectedValue(new Error("We couldn't read this SVG."));
     renderPanel();
-    await uploadIcon(svgFile());
+    await uploadLogo(svgFile());
+    await waitFor(() => expect(mockedSvg).toHaveBeenCalled());
+    expect(showAlert).not.toHaveBeenCalled();
+    fireEvent.click(await recolourSwitch());
     await waitFor(() => expect(showAlert).toHaveBeenCalledWith("We couldn't read this SVG.", 'warning'));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
   });

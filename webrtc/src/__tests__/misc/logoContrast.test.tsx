@@ -2,6 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 import { logoLuminance, plateFor } from '../../components/Misc/logoContrast';
+
+const { logoHasClearBackground } = jest.requireActual('../../components/Misc/logoContrast');
 import BrandLogoImage from '../../components/Misc/BrandLogoImage';
 
 jest.mock('../../components/Misc/logoContrast', () => {
@@ -11,6 +13,7 @@ jest.mock('../../components/Misc/logoContrast', () => {
     measureLogo: jest.fn((src: string) =>
       Promise.resolve(src.includes('white') ? 1 : src.includes('black') ? 0.01 : 0.2),
     ),
+    logoHasClearBackground: jest.fn((src: string) => Promise.resolve(src.includes('clear'))),
   };
 });
 
@@ -86,5 +89,33 @@ describe('BrandLogoImage', () => {
     inMode('light', <BrandLogoImage src="data:white-logo" height={24} surface="dark" />);
     await waitFor(() => expect(document.querySelector('img')).toBeInTheDocument());
     expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
+  });
+
+  it('draws a clear white logo as its black shape in light mode, with no plate', async () => {
+    inMode('light', <BrandLogoImage src="data:clear-white-logo" height={24} />);
+    await waitFor(() => expect(screen.getByTestId('logo-shape')).toHaveStyle({ backgroundColor: '#000000' }));
+    expect(screen.queryByTestId('logo-plate')).not.toBeInTheDocument();
+  });
+
+  it('draws a clear black logo as its white shape in dark mode', async () => {
+    inMode('dark', <BrandLogoImage src="data:clear-black-logo" height={24} />);
+    await waitFor(() => expect(screen.getByTestId('logo-shape')).toHaveStyle({ backgroundColor: '#ffffff' }));
+  });
+
+  it('draws the shape in the ink it is given', async () => {
+    inMode('light', <BrandLogoImage src="data:clear-white-logo" height={24} ink="#123456" />);
+    await waitFor(() => expect(screen.getByTestId('logo-shape')).toHaveStyle({ backgroundColor: '#123456' }));
+  });
+
+  it('shows a clear white logo as is in dark mode', async () => {
+    inMode('dark', <BrandLogoImage src="data:clear-white-logo" height={24} />);
+    await waitFor(() => expect(document.querySelector('img')).toBeInTheDocument());
+    expect(screen.queryByTestId('logo-shape')).not.toBeInTheDocument();
+  });
+});
+
+describe('logoHasClearBackground', () => {
+  it('counts an SVG as clear', async () => {
+    await expect(logoHasClearBackground('data:image/svg+xml;base64,PHN2Zy8+')).resolves.toBe(true);
   });
 });

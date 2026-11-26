@@ -1,10 +1,10 @@
 // Branding: the Host sets this deployment's name, welcome line, colours and brand mark. When it
 // goes wrong the Host sees a preview that doesn't match the saved app, colours that didn't stick
 // after "Save for everyone", a logo refused as too large or the wrong type, or an uploaded icon
-// refused for not being transparent, or a "bad design" warning on an icon. A picked icon or an
-// uploaded logo is shown as is, unless "Recolour" is on: then it gets its colour on light and on
-// dark surfaces, and the one logo shown outside the app is previewed. "Upload separate logo
-// instead" sets an organization icon for the organization list, or the whole instance.
+// refused for not being transparent, or a "bad design" warning on an icon. Recolour, on by itself
+// for a transparent SVG or PNG, draws the mark in the Host's colours in the app and outside it
+// (relays, mobile app, stamped documents). "Upload separate logo instead" sets an organization
+// icon for the organization list, or the whole instance.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, Box, Button, Card, CircularProgress, Collapse, Stack, TextField, ToggleButton,
@@ -410,9 +410,12 @@ function BrandingPanel() {
 
   /** An icon is stored as a PNG: an SVG is drawn to one here, and a PNG must have a clear canvas,
    *  because the app recolours it through its transparency. */
-  const iconFromFile = async (file: File): Promise<string | null> => {
+  /** `quiet` is the automatic try on upload: a logo that cannot be recoloured simply stays an
+   *  image, so there is nothing to warn about. */
+  const iconFromFile = async (file: File, { quiet = false } = {}): Promise<string | null> => {
+    const warn = (message: string) => { if (!quiet) showAlert(message, "warning"); };
     if (file.type !== "image/svg+xml" && file.type !== "image/png") {
-      showAlert("Only an SVG, or a PNG with a transparent background, can be recoloured.", "warning");
+      warn("Only an SVG, or a PNG with a transparent background, can be recoloured.");
       return null;
     }
     try {
@@ -422,17 +425,17 @@ function BrandingPanel() {
       } else {
         dataUrl = await readAsDataUrl(file);
         if (!(await pngHasTransparentBackground(dataUrl))) {
-          showAlert(ICON_NOT_TRANSPARENT, "warning");
+          warn(ICON_NOT_TRANSPARENT);
           return null;
         }
       }
       if (dataUrlBytes(dataUrl) > MAX_LOGO_BYTES) {
-        showAlert(`The icon must be smaller than ${MAX_LOGO_BYTES / 1024} KB.`, "warning");
+        warn(`The icon must be smaller than ${MAX_LOGO_BYTES / 1024} KB.`);
         return null;
       }
       return dataUrl;
     } catch (err) {
-      showAlert(err instanceof Error && err.message !== "unreadable" ? err.message : "That file could not be read.", "warning");
+      warn(err instanceof Error && err.message !== "unreadable" ? err.message : "That file could not be read.");
       return null;
     }
   };
@@ -513,10 +516,17 @@ function BrandingPanel() {
       showAlert(`The logo must be smaller than ${MAX_LOGO_BYTES / 1024} KB.`, "warning");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setLogo(typeof reader.result === "string" ? reader.result : null);
-    reader.onerror = () => showAlert("That file could not be read.", "danger");
-    reader.readAsDataURL(file);
+    readAsDataUrl(file)
+      .then(async (raw) => {
+        setLogo(raw);
+        // Recolour is how the logo looks in the app too, so a logo that can take it starts with it.
+        const icon = await iconFromFile(file, { quiet: true });
+        if (!icon) return;
+        setLogoBeforeIcon(raw);
+        setLogo(icon);
+        setLogoAsIcon(true);
+      })
+      .catch(() => showAlert("That file could not be read.", "danger"));
   };
 
   const onPickBanner = (file: File) => {
@@ -857,7 +867,7 @@ function BrandingPanel() {
                 {uploadedLogo && logoAsIcon ? (
                   <BrandIconMask src={uploadedLogo} size={28} color={surfaceInk[previewMode]} testId="logo-surface-icon" />
                 ) : uploadedLogo ? (
-                  <BrandLogoImage src={uploadedLogo} height={28} maxWidth={72} />
+                  <BrandLogoImage src={uploadedLogo} height={28} maxWidth={72} ink={surfaceInk[previewMode]} />
                 ) : (
                   <UploadIcon aria-hidden sx={{ fontSize: 28 }} />
                 )}
@@ -885,7 +895,7 @@ function BrandingPanel() {
                         {logoAsIcon ? (
                           <BrandIconMask src={logo} size={36} color={surfaceInk[p.surface]} testId="logo-surface-icon" />
                         ) : (
-                          <BrandLogoImage src={logo} height={36} maxWidth={140} surface={p.surface} />
+                          <BrandLogoImage src={logo} height={36} maxWidth={140} surface={p.surface} ink={surfaceInk[p.surface]} />
                         )}
                       </Box>
                       <Typography variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", py: 0.25 }}>
@@ -903,37 +913,28 @@ function BrandingPanel() {
             )}
             <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
               Pick an icon, or upload or drop your logo: PNG, JPEG, WebP or SVG, up to {MAX_LOGO_BYTES / 1024} KB.
-              A white logo gets a dark backing in light mode, a black logo a light one in dark mode.
+              A transparent SVG or PNG is drawn in a colour that stands out on each surface; any other
+              logo gets a backing where it would not.
             </Typography>
 
             {(logo || iconKey) && (
-              <Box component="section" aria-label="Logo outside the app" sx={{ mt: 2 }}>
-                <Typography sx={{ ...sectionLabelSx, mb: 0.5 }}>Outside the app</Typography>
+              <Box component="section" aria-label="Logo colours" sx={{ mt: 2 }}>
+                <Typography sx={{ ...sectionLabelSx, mb: 0.5 }}>Logo colours</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
-                  How your mark looks on relays, the mobile app and stamped documents. A white icon on a
-                  transparent background (SVG or PNG) works best for Recolour.
+                  Recolour draws your logo in your theme colours, in the app and outside it. On by default
+                  for a transparent SVG or PNG; a white icon on a transparent background works best.
                 </Typography>
-                <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
-                  <Button
-                    role="switch"
-                    aria-checked={logoAsIcon}
-                    aria-label="Recolour as an icon"
-                    size="small"
-                    variant={logoAsIcon ? "contained" : "text"}
-                    onClick={() => void setRecolour(!logoAsIcon)}
-                    sx={{ textTransform: "none" }}
-                  >
-                    Recolour
-                  </Button>
-                  <Button
-                    size="small"
-                    variant={separateOpen ? "contained" : "text"}
-                    onClick={() => setSeparateOpen(true)}
-                    sx={{ textTransform: "none" }}
-                  >
-                    Upload separate logo instead
-                  </Button>
-                </Stack>
+                <Button
+                  role="switch"
+                  aria-checked={logoAsIcon}
+                  aria-label="Recolour as an icon"
+                  size="small"
+                  variant={logoAsIcon ? "contained" : "text"}
+                  onClick={() => void setRecolour(!logoAsIcon)}
+                  sx={{ textTransform: "none" }}
+                >
+                  Recolour
+                </Button>
 
                 {logoAsIcon && logo && (
                   <IconLogoColours
@@ -950,18 +951,33 @@ function BrandingPanel() {
                     setTileInk={setIconTileInk}
                   />
                 )}
-                {separateOpen && (
-                  <OrgIconPicker
-                    icon={orgIcon}
-                    everywhere={orgIconEverywhere}
-                    accept={ACCEPTED_LOGO_TYPES.join(",")}
-                    onPick={onPickOrgIcon}
-                    onClear={() => { setOrgIcon(null); setOrgIconEverywhere(false); }}
-                    onEverywhere={setOrgIconEverywhere}
-                  />
-                )}
               </Box>
             )}
+
+            <Box component="section" aria-label="Organization icon" sx={{ mt: 2 }}>
+              <Typography sx={{ ...sectionLabelSx, mb: 0.5 }}>Organization icon</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                A different picture for the organization list and relays, shown as uploaded.
+              </Typography>
+              <Button
+                size="small"
+                variant={separateOpen || orgIcon ? "contained" : "text"}
+                onClick={() => setSeparateOpen(true)}
+                sx={{ textTransform: "none" }}
+              >
+                Upload separate logo instead
+              </Button>
+              {(separateOpen || orgIcon) && (
+                <OrgIconPicker
+                  icon={orgIcon}
+                  everywhere={orgIconEverywhere}
+                  accept={ACCEPTED_LOGO_TYPES.join(",")}
+                  onPick={onPickOrgIcon}
+                  onClear={() => { setOrgIcon(null); setOrgIconEverywhere(false); }}
+                  onEverywhere={setOrgIconEverywhere}
+                />
+              )}
+            </Box>
           </Card>
 
           <Card sx={{ p: 2.25 }}>
