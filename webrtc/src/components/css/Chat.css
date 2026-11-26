@@ -14,7 +14,6 @@
 
 .session-shell {
 	transition: padding-right 240ms ease;
-	min-height: 100vh;
 }
 
 /* The room never scrolls as a page: the shell is fixed and each band owns its own scrolling.
