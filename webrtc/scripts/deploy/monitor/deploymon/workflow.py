@@ -74,10 +74,21 @@ def workflow_key(run):
     return None
 
 
+def not_started(jobs, run):
+    """The workflow's jobs the run has not reported: ngit-ci lists a job only once it starts."""
+    seen = {j["name"] for j in run["jobs"]}
+    by_id = any(n in jobs for n in seen)
+    state = "pending" if run.get("state") in ("queued", "running") else "not-run"
+    return [{"name": jid if by_id else (j["name"] or jid), "legs_done": 0, "legs_total": None, "state": state}
+            for jid, j in jobs.items() if jid not in seen and (j["name"] or jid) not in seen]
+
+
 def add_needs(state, workflows):
     """A run whose workflow is not loaded yet keeps no needs, so its jobs share one box until it is."""
     for r in run_list(state):
         jobs = workflows.get(workflow_key(r))
         if jobs:
+            r["jobs"] = r["jobs"] + not_started(jobs, r)
+            r["jobs_total"] = len(r["jobs"])
             r["needs"] = needs_for(jobs, [j["name"] for j in r["jobs"]])
     return state

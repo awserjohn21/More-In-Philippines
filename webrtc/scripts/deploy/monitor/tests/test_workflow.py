@@ -69,6 +69,26 @@ class AddNeeds(unittest.TestCase):
         self.assertEqual(state["runners"][0]["run"]["needs"], {"a": [], "b": ["a"]})
         self.assertNotIn("needs", state["recent"][0])
 
+    def test_jobs_not_started_yet_are_drawn_waiting_then_skipped_once_the_run_ends(self):
+        chain = {"a": {"name": None, "needs": []}, "b": {"name": None, "needs": ["a"]}, "c": {"name": None, "needs": ["b"]}}
+        key = ("r", "c1", "ci.yml")
+        running = {"repo": "r", "commit": "c1", "workflow": "ci.yml", "state": "running",
+                   "jobs": [{"name": "a", "state": "running"}], "jobs_total": 1}
+        ended = {**running, "state": "failure", "jobs": [{"name": "a", "state": "failure"}]}
+        add_needs({"runners": [{"run": running}], "recent": [ended]}, {key: chain})
+        self.assertEqual([(j["name"], j["state"]) for j in running["jobs"]], [("a", "running"), ("b", "pending"), ("c", "pending")])
+        self.assertEqual(running["jobs_total"], 3)
+        self.assertEqual(running["needs"], {"a": [], "b": ["a"], "c": ["b"]})
+        self.assertEqual([j["state"] for j in ended["jobs"]], ["failure", "not-run", "not-run"])
+
+    def test_waiting_jobs_take_the_runs_naming(self):
+        jobs = {"budgets": {"name": "Balance budgets", "needs": []}, "verify": {"name": "Verify", "needs": ["budgets"]}}
+        by_name = {"repo": "r", "commit": "c", "workflow": "w", "state": "running", "jobs": [{"name": "Balance budgets"}]}
+        by_id = {**by_name, "jobs": [{"name": "budgets"}]}
+        add_needs({"queue": [by_name, by_id]}, {("r", "c", "w"): jobs})
+        self.assertEqual(by_name["needs"], {"Balance budgets": [], "Verify": ["Balance budgets"]})
+        self.assertEqual(by_id["needs"], {"budgets": [], "verify": ["budgets"]})
+
     def test_runs_without_jobs_or_commit_want_no_workflow(self):
         self.assertIsNone(workflow_key({"repo": "r", "commit": "c", "workflow": "w", "jobs": []}))
         self.assertIsNone(workflow_key({"repo": "r", "workflow": "w", "jobs": [{"name": "a"}]}))
