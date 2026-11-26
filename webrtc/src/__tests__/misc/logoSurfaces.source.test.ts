@@ -21,6 +21,6 @@ describe('the logo is told its real background where it is dark', () => {
   });
 
   it('the badge card band', () => {
-    expect(read('ProfileSettings/components/BadgeIdCard.tsx')).toMatch(/<BrandLogoImage[^>]*surface="dark"/);
+    expect(read('ProfileSettings/components/BadgeIdCard.tsx')).toMatch(/<BrandGlyph[^>]*surface="dark"/);
   });
 });

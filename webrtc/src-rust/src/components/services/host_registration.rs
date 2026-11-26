@@ -177,7 +177,7 @@ pub fn build_registration_event_at(
     let picture = match &input.picture {
         Some(p) => p.clone(),
         None => format!(
-            "{}/api/host_branding/logo",
+            "{}/api/host_branding/org_icon",
             effective_api_base(&input.portal_url, input.api_url.as_deref())
         ),
     };
@@ -359,12 +359,12 @@ mod tests {
     }
 
     #[test]
-    fn picture_defaults_to_branding_logo_and_roundtrips() {
+    fn picture_defaults_to_branding_org_icon_and_roundtrips() {
         let keys = Keys::generate();
         let reg = parse_registration(&built(&keys, &input())).unwrap();
         assert_eq!(
             reg.picture.as_deref(),
-            Some("https://main-org.example/backend/api/host_branding/logo")
+            Some("https://main-org.example/backend/api/host_branding/org_icon")
         );
         let mut i = input();
         i.picture = Some("https://cdn.example/logo.png".into());

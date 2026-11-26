@@ -4,7 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import api from '../../components/Utils/apiClient';
 import BrandingPanel from '../../components/SuperAdmin/Branding/BrandingPanel';
 import { showAlert } from '../../components/Utils/AlertContext';
-import { BAD_CONTRAST_WARNING, ICON_NOT_TRANSPARENT, pngHasTransparentBackground, svgFileToPngDataUrl } from '../../components/Utils/brandIcon';
+import { BAD_CONTRAST_WARNING, ICON_NOT_TRANSPARENT, builtInIconToPngDataUrl, pngHasTransparentBackground, svgFileToPngDataUrl } from '../../components/Utils/brandIcon';
 import { lightTheme } from '../../theme';
 
 jest.mock('../../components/Utils/apiClient', () => ({
@@ -21,12 +21,14 @@ jest.mock('../../components/SuperAdmin/hostChrome', () => ({
 jest.mock('../../components/Utils/brandIcon', () => ({
   ...jest.requireActual('../../components/Utils/brandIcon'),
   svgFileToPngDataUrl: jest.fn(),
+  builtInIconToPngDataUrl: jest.fn(),
   pngHasTransparentBackground: jest.fn(),
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 const mockedSvg = svgFileToPngDataUrl as jest.Mock;
 const mockedTransparent = pngHasTransparentBackground as jest.Mock;
+const mockedBuiltIn = builtInIconToPngDataUrl as jest.Mock;
 
 const PNG_URL = 'data:image/png;base64,AAAA';
 
@@ -35,6 +37,7 @@ const branding = {
   icon_key: null, logo_data_url: null, banner_headline: null, banner_image_data_url: null,
   privacy_org_name: null, privacy_org_address: null, privacy_contact_name: null, privacy_contact_email: null,
   logo_kind: 'image', icon_tile_bg: null, icon_tile_ink: null, icon_ink_light: null, icon_ink_dark: null,
+  org_icon_data_url: null, org_icon_everywhere: false,
 };
 
 const renderPanel = () => render(<ThemeProvider theme={lightTheme}><BrandingPanel /></ThemeProvider>);
@@ -59,6 +62,7 @@ beforeEach(() => {
   mockedApi.get.mockResolvedValue({ data: branding });
   mockedApi.put.mockResolvedValue({ data: branding });
   mockedSvg.mockResolvedValue(PNG_URL);
+  mockedBuiltIn.mockResolvedValue(PNG_URL);
   mockedTransparent.mockResolvedValue(true);
 });
 
@@ -273,6 +277,54 @@ describe('BrandingPanel icon upload', () => {
     await screen.findByTestId('icon-previews');
     fireEvent.click(screen.getByRole('radio', { name: 'Gavel' }));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    expect(await recolourSwitch()).not.toBeChecked();
+  });
+});
+
+describe('BrandingPanel recolour for a bundled icon', () => {
+  it('offers Recolour beside Upload separate logo instead once an icon is picked', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
     expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
+    fireEvent.click(radio('Gavel'));
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Upload separate logo instead' })).toBeInTheDocument();
+  });
+
+  it('saves a recoloured bundled icon as an icon-kind PNG and keeps it the chosen icon', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    expect(radio('Gavel')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: 'Replace your logo' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ icon_key: 'gavel', logo_data_url: PNG_URL, logo_kind: 'icon' });
+  });
+
+  it('draws the new shape when another bundled icon is picked while recolouring', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    fireEvent.click(radio('Shield'));
+    await waitFor(() => expect(mockedBuiltIn).toHaveBeenCalledTimes(2));
+    expect(radio('Shield')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('turning Recolour off returns to the plain icon with no logo saved', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    fireEvent.click(await recolourSwitch());
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ icon_key: 'gavel', logo_data_url: '', logo_kind: 'image' });
   });
 });

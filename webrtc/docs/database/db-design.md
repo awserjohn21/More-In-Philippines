@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-25, after `db/migrations/140_lawyer_xbtpay_accounts.sql`.
+2026-11-26, after `db/migrations/141_host_branding_org_icon.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -498,6 +498,8 @@ icon/logo), editable by the Host from the dashboard.
 | icon_ink_dark | text | | |
 | icon_tile_bg | text | | |
 | icon_tile_ink | text | | |
+| org_icon_data_url | text | | |
+| org_icon_everywhere | boolean | NOT NULL | false |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -538,6 +540,11 @@ icon/logo), editable by the Host from the dashboard.
 > follows later palette edits; NULL means `accent`. `icon_ink_light` and `icon_ink_dark` pick the
 > icon's own colour the same way; NULL or `auto` means white or black, whichever contrasts better with
 > the tile. All four are ignored while `logo_kind` is `image`.
+>
+> `org_icon_data_url` is an optional separate organization icon, served as uploaded (no tile or
+> recolouring) so it can carry its own background or the brand name. It is the picture the
+> organization list and relays show. With `org_icon_everywhere` true it also replaces the logo across
+> the instance; NULL means the normal logo or icon is used.
 >
 > `icon_tile_bg` and `icon_tile_ink` define the one logo shown outside the app (relay picture, mobile
 > app, stamped documents): the icon on a palette-colour tile, drawn in the light-surface or dark-surface

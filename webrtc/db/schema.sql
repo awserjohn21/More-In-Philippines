@@ -5483,6 +5483,11 @@ EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
 
+-- Mirror of db/migrations/141_host_branding_org_icon.sql. A separate organization icon, shown in
+-- the organization list and, with org_icon_everywhere on, across the instance.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS org_icon_data_url TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS org_icon_everywhere BOOLEAN NOT NULL DEFAULT false;
+
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/131_rejection_parts.sql. The parts a reviewer asks a rejected
 -- lawyer to change, so the phone app resumes the resubmission there.

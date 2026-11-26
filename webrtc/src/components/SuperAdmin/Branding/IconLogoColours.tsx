@@ -6,7 +6,7 @@
 
 import { Alert, Box, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
-import BrandIconTile from "../../Misc/BrandIconTile";
+import BrandIconTile, { BrandIconMask } from "../../Misc/BrandIconTile";
 import {
   BAD_CONTRAST_WARNING, ICON_INK_LABELS, ICON_INK_TOKENS, TILE_BG_LABELS, TILE_BG_TOKENS,
   isHardToSee, resolveIconBg, resolveIconInk, resolveTileBg, resolveTileInk,
@@ -55,22 +55,6 @@ function Choice({ label, title, selected, onSelect, children }: {
   );
 }
 
-/** Just the icon's shape in one colour, for the small "on this surface" previews. */
-function MaskedIcon({ src, size, color }: { src: string; size: number; color: string }) {
-  const mask = `url("${src}")`;
-  return (
-    <Box
-      sx={{
-        width: size, height: size, flexShrink: 0, bgcolor: color,
-        WebkitMaskImage: mask, maskImage: mask,
-        WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat",
-        WebkitMaskPosition: "center", maskPosition: "center",
-        WebkitMaskSize: "contain", maskSize: "contain",
-      }}
-    />
-  );
-}
-
 /** The ink swatch: split for Automatic, because it is white or black depending on the ground. */
 const inkSwatchSx = (token: IconInkToken, theme: Theme) =>
   token === "auto"
@@ -116,7 +100,7 @@ export default function IconLogoColours({
               <Box key={key}>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>{heading}</Typography>
                 <Box sx={{ p: 1.5, borderRadius: 1, border: "1px solid", borderColor: "divider", bgcolor: surface, display: "flex", justifyContent: "center" }}>
-                  <MaskedIcon src={logo} size={32} color={resolveIconInk(selected, surface, theme)} />
+                  <BrandIconMask src={logo} size={32} color={resolveIconInk(selected, surface, theme)} />
                 </Box>
                 <Stack role="radiogroup" aria-label={`${key === "light" ? "Light" : "Dark"} surface icon colour`} direction="row" sx={{ mt: 1, gap: 0.75, flexWrap: "wrap" }}>
                   {ICON_INK_TOKENS.map((token) => (

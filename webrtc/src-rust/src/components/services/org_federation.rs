@@ -293,7 +293,7 @@ fn operator_pubkey_quiet() -> Option<PublicKey> {
 pub fn own_summary_host() -> SummaryHost {
     let url = env_trim("HOST_ORG_URL");
     let picture = env_trim("HOST_ORG_PICTURE")
-        .or_else(|| own_api_base().map(|base| format!("{base}/api/host_branding/logo")));
+        .or_else(|| own_api_base().map(|base| format!("{base}/api/host_branding/org_icon")));
     let coord = match (operator_pubkey_quiet(), env_trim("HOST_ORG_SLUG")) {
         (Some(pk), Some(slug)) => Some(coord(&pk.to_hex(), &slug)),
         _ => None,
@@ -490,7 +490,7 @@ async fn upsert_self(pool: &PgPool, pubkey_hex: &str) -> Result<(), String> {
     let input = input_from_lookup(|k| std::env::var(k).ok())?;
     let picture = input.picture.clone().or_else(|| {
         Some(format!(
-            "{}/api/host_branding/logo",
+            "{}/api/host_branding/org_icon",
             effective_api_base(&input.portal_url, input.api_url.as_deref())
         ))
     });

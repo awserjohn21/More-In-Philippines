@@ -14,7 +14,7 @@ import WorkOutlineIcon from '@mui/icons-material/WorkOutlineOutlined';
 import { ANDROID_ROBOT_CC_NOTICE, ANDROID_TRADEMARK_NOTICE } from '../../config/androidApp';
 import PublicPageShell from '../Landing/PublicPageShell';
 import { useBrandingState, useProductName } from '../States/BrandingState';
-import BrandLogoImage from '../Misc/BrandLogoImage';
+import BrandGlyph from '../Misc/BrandGlyph';
 
 const SOFTWARE = 'MoreInLaw';
 
@@ -99,7 +99,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 /** Public `/about`: what the site is and who it is for, a way in, and the Host's contact. */
 export default function AboutPage() {
   const productName = useProductName();
-  const logo = useBrandingState((s) => s.branding.logo_data_url);
+  const hasLogo = useBrandingState((s) => !!s.branding.logo_data_url || (s.branding.org_icon_everywhere && !!s.branding.org_icon_data_url));
   const welcome = useBrandingState((s) => s.branding.welcome_line);
   // The only contact a Host sets (Host Dashboard → Branding); no section rather than an invented address.
   const contactEmail = useBrandingState((s) => s.branding.privacy_contact_email);
@@ -111,7 +111,7 @@ export default function AboutPage() {
           About this site
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
-          {logo && <BrandLogoImage src={logo} height={48} maxWidth={160} />}
+          {hasLogo && <BrandGlyph size={48} maxWidth={160} />}
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
             {productName}
           </Typography>
