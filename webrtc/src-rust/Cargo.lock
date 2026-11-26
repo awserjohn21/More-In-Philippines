@@ -3511,6 +3511,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moreinlaw-kernel"
+version = "0.1.0"
+source = "git+https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Kernel.git?tag=v0.1.0#565b7d0d6b620db9719d58477faef6102b86069b"
+dependencies = [
+ "base64 0.21.7",
+ "nostr 0.33.0",
+ "url",
+]
+
+[[package]]
 name = "nalgebra"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5753,6 +5763,7 @@ dependencies = [
  "imageproc",
  "jsonwebtoken 9.3.1",
  "lopdf",
+ "moreinlaw-kernel",
  "nostr 0.33.0",
  "nostr-sdk 0.33.0",
  "openssl",
