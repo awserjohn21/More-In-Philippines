@@ -18,6 +18,25 @@ describe("call layout", () => {
     expect(phoneBar).toMatch(/isSharing=\{isSharingScreen\}/);
   });
 
+  it("keeps you in the row of tiles while you share, showing your camera", () => {
+    expect(vc).toMatch(/sid !== spotlightPeerId \|\| sid === localPeerId/);
+    expect(vc).toMatch(/isSharingScreen \? attachShareCamera : attachLocalVideo/);
+  });
+
+  it("drops the camera bubble and its hide button", () => {
+    expect(vc).not.toMatch(/showSharePreview/);
+    expect(vc).not.toMatch(/"Hide camera preview"/);
+  });
+
+  it("shows the other person in the phone's small picture while you share", () => {
+    expect(vc).toMatch(/pickSharePip\(remoteActiveSpeakerId, remotePeerIds\)/);
+  });
+
+  it("lets you drag your picture to a corner, starting top-right", () => {
+    expect(vc).toMatch(/useState<PipCorner>\("tr"\)/);
+    expect(vc).toMatch(/pipDragHandlers\(setPipCorner\)/);
+  });
+
   it("moves pop-up messages to the top for as long as the call is on screen", () => {
     expect(vc).toMatch(/setAlertAnchor\("top"\);\s*return \(\) => setAlertAnchor\("bottom"\)/);
   });

@@ -1,4 +1,4 @@
-import { phoneTiles } from "../../components/Video/phoneLayout";
+import { nearestCorner, phoneTiles, pickSharePip } from "../../components/Video/phoneLayout";
 
 describe("phoneTiles", () => {
   it("shows a lone participant as one full tile", () => {
@@ -23,5 +23,36 @@ describe("phoneTiles", () => {
 
   it("treats an empty room as a single tile", () => {
     expect(phoneTiles(0)).toEqual({ columns: 1, wide: [], pip: false });
+  });
+});
+
+describe("nearestCorner", () => {
+  it("picks the quadrant the picture was dropped in", () => {
+    expect(nearestCorner(10, 10, 400, 800)).toBe("tl");
+    expect(nearestCorner(390, 10, 400, 800)).toBe("tr");
+    expect(nearestCorner(10, 790, 400, 800)).toBe("bl");
+    expect(nearestCorner(390, 790, 400, 800)).toBe("br");
+  });
+
+  it("sends a drop on the centre lines right and down", () => {
+    expect(nearestCorner(200, 400, 400, 800)).toBe("br");
+  });
+});
+
+describe("pickSharePip", () => {
+  it("shows whoever is speaking", () => {
+    expect(pickSharePip("b", ["a", "b"])).toBe("b");
+  });
+
+  it("falls back to the first person who joined", () => {
+    expect(pickSharePip(null, ["a", "b"])).toBe("a");
+  });
+
+  it("ignores a speaker who has already left", () => {
+    expect(pickSharePip("gone", ["a"])).toBe("a");
+  });
+
+  it("returns nobody when you are alone", () => {
+    expect(pickSharePip(null, [])).toBeNull();
   });
 });
