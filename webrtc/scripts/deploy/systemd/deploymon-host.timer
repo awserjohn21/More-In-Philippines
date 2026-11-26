@@ -1,0 +1,12 @@
+# Runs deploymon-host.service every 10 s; the Host tab marks a snapshot older
+# than a minute as stale. See webrtc/scripts/deploy/monitor/README.md, "Host".
+[Unit]
+Description=Refresh dev-1's health for the deploy monitor every 10 s
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

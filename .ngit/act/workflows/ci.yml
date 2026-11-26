@@ -172,10 +172,19 @@ jobs:
       # Unlike GitHub's test merge, a branch behind main then fails check 1 (a migration main
       # gained since looks deleted) until it is rebased.
       - name: Make main the base of the checked-out files
+        timeout-minutes: 15
         run: |
           base="$RUNNER_TEMP/base"
           git init -q -b ci "$base"
-          git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
+          # relay.ngit.dev can stall mid-pack with no error (2026-11-25 hung CI for the full 60 min),
+          # so drop a transfer under 1 KB/s for 30 s, cap each try, and fall back to the mirror.
+          ok=
+          for url in "$BASE_REPO_URL" "${BASE_REPO_URL/relay.ngit.dev/gitnostr.com}" "$BASE_REPO_URL"; do
+            timeout 180 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 -C "$base" \
+              fetch -q --depth=1 "$url" main:refs/remotes/origin/main && { ok=1; break; }
+            echo "::warning::fetching main from $url failed or stalled, trying next"
+          done
+          [ -n "$ok" ] || { echo "::error::could not fetch main"; exit 1; }
           git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
           echo "GIT_DIR=$base/.git" >> "$GITHUB_ENV"
           echo "GIT_WORK_TREE=$PWD" >> "$GITHUB_ENV"
@@ -415,7 +424,13 @@ jobs:
 
       - name: Install Node dependencies
         working-directory: webrtc
-        run: npm ci
+        # npm ci drops an optional package whose download fails without failing itself. rolldown's
+        # native binding is one, and vite build then stops with "Cannot find native binding"
+        # (run f8a5cf3e added 1010 packages instead of 1011). Reinstall once, then fail here.
+        run: |
+          npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu || npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu
 
       - name: Build (same command as the deploy)
         working-directory: webrtc

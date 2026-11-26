@@ -1,8 +1,8 @@
-import { loadRnnoise, RnnoiseWorkletNode, NoiseGateWorkletNode } from "@sapphi-red/web-noise-suppressor";
+import { loadRnnoise, RnnoiseWorkletNode } from "@sapphi-red/web-noise-suppressor";
 import rnnoiseWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import rnnoiseSimdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
 import rnnoiseWorkletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
-import noiseGateWorkletUrl from "@sapphi-red/web-noise-suppressor/noiseGateWorklet.js?url";
+import fadeGateWorkletUrl from "./noiseGate.worklet.ts?worker&url";
 import { DspResult, dspLog } from "./AudioDspTypes";
 
 /**
@@ -17,9 +17,17 @@ import { DspResult, dspLog } from "./AudioDspTypes";
  * call run with no suppression at all while the UI reported it enabled.
  */
 
-const GATE_OPEN_DB = -45;
-const GATE_CLOSE_DB = -55;
-const GATE_HOLD_MS = 150;
+export interface GateSettings {
+  openDb: number;
+  closeDb: number;
+  holdMs: number;
+  attackMs: number;
+  releaseMs: number;
+}
+
+// Measured 2026-11-25 on a real voice (docs/video/audio-health-logs.md): the old -45 dB hard gate
+// cut 66% of quiet speech; this one cuts about 20%, against about 10% for RNNoise with no gate.
+const PRODUCTION_GATE: GateSettings = { openDb: -60, closeDb: -70, holdMs: 300, attackMs: 5, releaseMs: 80 };
 
 /**
  * Tri-state WASM cache. Previously a plain `ArrayBuffer | null`, which meant a failed
@@ -58,6 +66,7 @@ const passthrough = (
 export const applyRnnoiseToStream = async (
   inputStream: MediaStream,
   sharedContext?: AudioContext,
+  gateSettings: GateSettings | "none" = PRODUCTION_GATE,
 ): Promise<DspResult> => {
   if (typeof AudioWorkletNode === "undefined" || typeof WebAssembly === "undefined") {
     const reason = "AudioWorklet or WebAssembly unavailable in this browser";
@@ -88,7 +97,7 @@ export const applyRnnoiseToStream = async (
   // attached to that context for the rest of the call — each mic re-acquisition added
   // another orphan set, since only an owned context's `.close()` cleans up its nodes.
   let source: MediaStreamAudioSourceNode | undefined;
-  let gate: NoiseGateWorkletNode | undefined;
+  let gate: AudioNode | undefined;
   let rnnoiseNode: RnnoiseWorkletNode | undefined;
   let dest: MediaStreamAudioDestinationNode | undefined;
 
@@ -126,19 +135,16 @@ export const applyRnnoiseToStream = async (
       }
     }
 
-    await ctx.audioWorklet.addModule(noiseGateWorkletUrl);
+    if (gateSettings !== "none") await ctx.audioWorklet.addModule(fadeGateWorkletUrl);
     await ctx.audioWorklet.addModule(rnnoiseWorkletUrl);
-    dspLog.info("rnnoise: worklets registered — rnnoise, noise-gate");
+    dspLog.info(`rnnoise: worklets registered — rnnoise, gate=${gateSettings === "none" ? "none" : "fade"}`);
 
     const audioOnlyStream = new MediaStream(audioTracks);
     source = ctx.createMediaStreamSource(audioOnlyStream);
 
-    gate = new NoiseGateWorkletNode(ctx, {
-      openThreshold: GATE_OPEN_DB,
-      closeThreshold: GATE_CLOSE_DB,
-      holdMs: GATE_HOLD_MS,
-      maxChannels: 2,
-    });
+    if (gateSettings !== "none") {
+      gate = new AudioWorkletNode(ctx, "mil-noise-gate", { processorOptions: gateSettings });
+    }
 
     rnnoiseNode = new RnnoiseWorkletNode(ctx, {
       wasmBinary: (wasmCache as { state: "loaded"; binary: ArrayBuffer }).binary,
@@ -147,8 +153,12 @@ export const applyRnnoiseToStream = async (
     dest = ctx.createMediaStreamDestination();
 
     source.connect(rnnoiseNode);
-    rnnoiseNode.connect(gate);
-    gate.connect(dest);
+    if (gate) {
+      rnnoiseNode.connect(gate);
+      gate.connect(dest);
+    } else {
+      rnnoiseNode.connect(dest);
+    }
 
     // New stream: original video tracks + processed audio.
     const processedStream = new MediaStream([
@@ -157,7 +167,10 @@ export const applyRnnoiseToStream = async (
     ]);
 
     dspLog.info(
-      `rnnoise: active — gate open=${GATE_OPEN_DB}dB close=${GATE_CLOSE_DB}dB hold=${GATE_HOLD_MS}ms`,
+      gateSettings === "none"
+        ? "rnnoise: active — no gate"
+        : `rnnoise: active — gate open=${gateSettings.openDb}dB close=${gateSettings.closeDb}dB hold=${gateSettings.holdMs}ms` +
+            ` attack=${gateSettings.attackMs}ms release=${gateSettings.releaseMs}ms`,
     );
     return { stream: processedStream, cleanup: teardownBuilt, status: "active" };
   } catch (err) {
