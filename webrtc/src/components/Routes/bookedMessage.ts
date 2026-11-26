@@ -17,13 +17,14 @@ export function cancelBy(start: Date | null, now = Date.now()): string | undefin
 }
 
 /** What the done screen shows for a booking: after a Bitcoin payment, who, when and what was
- * paid as rows; otherwise the one sentence. Both say until when it can be cancelled. */
+ * paid as rows, and whether that payment is still confirming; otherwise the one sentence. Both
+ * say until when it can be cancelled. */
 export function bookedState(
   date: Date | null,
   slot: string,
   lawyerName: string,
   start: Date | null,
-  paid?: { amountSats: number | null; paidVia: "onchain" | "lightning" | null },
+  paid?: { amountSats: number | null; paidVia: "onchain" | "lightning" | null; confirming?: boolean },
 ) {
   const notice = "You're booked.";
   const deadline = cancelBy(start);
@@ -31,10 +32,12 @@ export function bookedState(
     return { title: "You're booked", message: date ? bookedMessage(date, slot, lawyerName) : undefined, cancelBy: deadline, notice };
   }
   const day = date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  const how = paid.paidVia === "lightning" ? "Lightning" : "On-chain";
+  const how = paid.paidVia === "lightning" ? "Lightning" : paid.confirming ? "On-chain, confirming" : "On-chain";
   return {
     title: "You're booked",
-    message: "A receipt has been sent and your consultation is on the calendar.",
+    message: paid.confirming
+      ? "Your consultation is on the calendar. Your payment is still confirming."
+      : "A receipt has been sent and your consultation is on the calendar.",
     cancelBy: deadline,
     notice,
     rows: [
