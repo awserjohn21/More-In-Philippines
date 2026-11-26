@@ -5795,6 +5795,8 @@ const buildDspChainSafe = async (
                   onToggleHand={toggleRaiseHand}
                   onOpenChat={() => onOpenPanel?.("chat")}
                   onPresent={onPresentDocumentRequest}
+                  onShare={canShareDisplay ? () => (isSharingScreen ? confirmStopScreenShare() : setShowAudioPrompt(true)) : undefined}
+                  isSharing={isSharingScreen}
                   onOther={setMoreAnchor}
                   onLeave={async () => {
                     const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
@@ -6059,14 +6061,6 @@ const buildDspChainSafe = async (
                 : <FiberManualRecordIcon fontSize="small" />}
             </ListItemIcon>
             <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
-          </MenuItem>
-        )}
-
-        {/* A narrow desktop window gets the phone bar but can still capture its screen. */}
-        {canShareDisplay && (
-          <MenuItem onClick={() => { setMoreAnchor(null); if (isSharingScreen) confirmStopScreenShare(); else setShowAudioPrompt(true); }}>
-            <ListItemIcon>{isSharingScreen ? <StopScreenShareIcon fontSize="small" /> : <ScreenShareIcon fontSize="small" />}</ListItemIcon>
-            <ListItemText>{isSharingScreen ? "Stop sharing" : "Share your screen"}</ListItemText>
           </MenuItem>
         )}
 

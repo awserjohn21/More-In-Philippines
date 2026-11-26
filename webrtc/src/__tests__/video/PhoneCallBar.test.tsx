@@ -72,6 +72,29 @@ describe("PhoneCallBar", () => {
     expect(screen.queryByRole("button", { name: "Present a document" })).not.toBeInTheDocument();
   });
 
+  it("offers Share in the More tray when the browser can share a screen", async () => {
+    const onShare = jest.fn();
+    setup({ onShare });
+    await userEvent.click(screen.getByRole("button", { name: "More controls" }));
+    await userEvent.click(screen.getByRole("button", { name: "Share your screen" }));
+    expect(onShare).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Leave call" })).toBeInTheDocument();
+  });
+
+  it("leaves Share out when the browser can't share a screen", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "More controls" }));
+    expect(screen.queryByRole("button", { name: "Share your screen" })).not.toBeInTheDocument();
+  });
+
+  it("turns Share into Stop while sharing", async () => {
+    const onShare = jest.fn();
+    setup({ onShare, isSharing: true });
+    await userEvent.click(screen.getByRole("button", { name: "More controls" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+    expect(onShare).toHaveBeenCalledTimes(1);
+  });
+
   it("toggles the mic and camera from the pill's tray", async () => {
     const p = setup({ isCameraOff: true });
     const pill = () => userEvent.click(screen.getByRole("button", { name: /^Microphone and camera/ }));

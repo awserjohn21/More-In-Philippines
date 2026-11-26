@@ -1,5 +1,5 @@
 // The buttons along the bottom of a call on a phone: More on the left, End in the middle, mic and
-// camera on the right. More opens Chat, Present, Raise hand and Other; the right pill opens Mic and
+// camera on the right. More opens Chat, Present, Share, Raise hand and Other; the right pill opens Mic and
 // Camera. This runs for the whole call on a phone. Goes wrong as: "I can't find the mute button",
 // "the buttons cover the chat", "I can't hang up".
 import { useState } from "react";
@@ -13,6 +13,8 @@ import MicOffRoundedIcon from "@mui/icons-material/MicOffRounded";
 import MicRoundedIcon from "@mui/icons-material/MicRounded";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import PanToolRoundedIcon from "@mui/icons-material/PanToolRounded";
+import ScreenShareRoundedIcon from "@mui/icons-material/ScreenShareRounded";
+import StopScreenShareRoundedIcon from "@mui/icons-material/StopScreenShareRounded";
 import VideocamOffRoundedIcon from "@mui/icons-material/VideocamOffRounded";
 import VideocamRoundedIcon from "@mui/icons-material/VideocamRounded";
 
@@ -44,6 +46,9 @@ interface PhoneCallBarProps {
   onToggleHand(): void;
   onOpenChat(): void;
   onPresent?(): void;
+  /** Set only where the browser can share a screen; phone browsers cannot. */
+  onShare?(): void;
+  isSharing?: boolean;
   onOther(el: HTMLElement): void;
   onLeave(): void;
 }
@@ -117,6 +122,14 @@ export default function PhoneCallBar(p: PhoneCallBarProps) {
             <Item label="Chat" caption="Chat" glass={glass} badge={p.chatUnread} onClick={run(p.onOpenChat)}><ChatBubbleRoundedIcon sx={{ fontSize: 22 }} /></Item>
             {p.onPresent && (
               <Item label="Present a document" caption="Present" glass={glass} onClick={run(p.onPresent)}><DescriptionRoundedIcon /></Item>
+            )}
+            {p.onShare && (
+              <Item
+                label={p.isSharing ? "Stop sharing" : "Share your screen"} caption={p.isSharing ? "Stop" : "Share"} glass={glass}
+                pressed={p.isSharing} {...(p.isSharing && { bg: C.gold, fg: C.ink })} onClick={run(p.onShare)}
+              >
+                {p.isSharing ? <StopScreenShareRoundedIcon sx={{ fontSize: 22 }} /> : <ScreenShareRoundedIcon sx={{ fontSize: 22 }} />}
+              </Item>
             )}
             <Item
               label={p.handRaised ? "Lower hand" : "Raise hand"} caption="Hand" glass={glass} pressed={p.handRaised}
