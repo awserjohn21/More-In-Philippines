@@ -45,7 +45,7 @@ where
     };
     let required = |key: &str| optional(key).ok_or_else(|| format!("{key} is not set"));
 
-    let input = RegistrationInput {
+    let mut input = RegistrationInput {
         slug: required("HOST_ORG_SLUG")?,
         name: required("HOST_ORG_NAME")?,
         portal_url: required("HOST_ORG_URL")?,
@@ -59,6 +59,12 @@ where
         picture: optional("HOST_ORG_PICTURE"),
     };
     validate_input(&input)?;
+    // The kernel's default picture is the full logo; other instances show this as the
+    // organization's icon, so this app points them at its square icon instead.
+    if input.picture.is_none() {
+        let base = effective_api_base(&input.portal_url, input.api_url.as_deref());
+        input.picture = Some(format!("{base}/api/host_branding/org_icon"));
+    }
     Ok(input)
 }
 
@@ -89,7 +95,24 @@ mod tests {
             _ => None,
         };
         let got = input_from_lookup(env).unwrap();
-        assert_eq!(got, input());
+        let mut want = input();
+        want.picture = Some("https://main-org.example/backend/api/host_branding/org_icon".into());
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn input_from_lookup_keeps_a_configured_picture() {
+        let env = |k: &str| match k {
+            "HOST_ORG_SLUG" => Some("main-org".to_string()),
+            "HOST_ORG_NAME" => Some("main-org".to_string()),
+            "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
+            "HOST_BADGE_RELAYS" => Some("wss://nos.lol".to_string()),
+            "HOST_API_URL" => Some("https://api.main-org.example".to_string()),
+            "HOST_ORG_PICTURE" => Some("https://cdn.example/icon.png".to_string()),
+            _ => None,
+        };
+        let got = input_from_lookup(env).unwrap();
+        assert_eq!(got.picture.as_deref(), Some("https://cdn.example/icon.png"));
     }
 
     #[test]
