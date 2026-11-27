@@ -7243,3 +7243,12 @@ UPDATE public.refund_requests
        settled_at = COALESCE(settled_at, marked_paid_at, now()),
        updated_at = now()
  WHERE status IN ('marked_paid', 'confirming');
+
+-- Mirror of db/migrations/140_lawyer_xbtpay_accounts.sql. One XBTPay login per lawyer, made from
+-- the Wallet tab by the paywall; no password or set-password link is stored.
+CREATE TABLE IF NOT EXISTS public.lawyer_xbtpay_accounts (
+    lawyer_id integer PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+    email text NOT NULL,
+    xbtpay_user_id text NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);

@@ -107,7 +107,9 @@ describe("Wallet tab · XBTPay", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This key can do more than it should: canmodifystoresettings.",
     );
-    const probeBody = JSON.parse((mockPaywallFetch.mock.calls[0][1] as { body: string }).body);
+    const probeBody = JSON.parse(
+      (mockPaywallFetch.mock.calls.find(([path]) => path === "/probe-btcpay")![1] as { body: string }).body,
+    );
     expect(probeBody.btcpay_url).toBeUndefined();
   });
 

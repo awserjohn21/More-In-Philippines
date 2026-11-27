@@ -12,8 +12,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine;
+use moreinlaw_kernel::params::routes;
 use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{info, warn};
@@ -29,14 +28,19 @@ use crate::components::errors::ApiError;
 use crate::components::structs::host_identity::HostIdentityResponse;
 use crate::components::structs::org_federation::*;
 
-pub const LIST_KIND: u64 = 30003;
-pub const NIP98_KIND: u64 = 27235;
-pub const ORGS_SET_D: &str = "moreinlaw-organizations";
-pub const VERIFIED_SET_D: &str = "moreinlaw-verified-orgs";
-pub const VERIFICATIONS_PATH: &str = "/api/federation/verifications";
+// The wire format of coordinates, lists and peer auth is shared by every instance and lives in
+// the kernel crate; re-exported so callers of this module are unchanged.
+pub use moreinlaw_kernel::lists::{
+    build_org_set, build_verified_list, coord, parse_coord, parse_list, LIST_KIND, ORGS_SET_D,
+    VERIFIED_SET_D,
+};
+pub use moreinlaw_kernel::nip98::{nip98_header, verify_nip98};
+pub use moreinlaw_kernel::proof::{
+    accept_registration, api_on_own_site, registration_for, NO_REGISTRATION_ERROR,
+};
 
-const MAX_LIST_COORDS: usize = 2000;
-const NIP98_WINDOW_SECS: u64 = 60;
+pub const VERIFICATIONS_PATH: &str = routes::FEDERATION_VERIFICATIONS;
+
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_MAX_BODY: usize = 512 * 1024;
@@ -50,174 +54,6 @@ const FIRST_SYNC_DELAY: Duration = Duration::from_secs(30);
 const COLS: &str = "id, operator_pubkey, slug, name, portal_url, api_url, picture, relays, \
     registration_event, registration_created_at, source, proof_status, proved_at, proof_error, \
     peer_status, created_at, updated_at";
-
-// ---------------------------------------------------------------------------------------------
-// Coordinates, lists
-// ---------------------------------------------------------------------------------------------
-
-pub fn coord(operator_hex: &str, slug: &str) -> String {
-    format!("{REGISTRATION_KIND}:{operator_hex}:{slug}")
-}
-
-/// `30779:<64 lowercase hex>:<slug>` split into (operator hex, slug); anything else is None.
-pub fn parse_coord(raw: &str) -> Option<(String, String)> {
-    let mut parts = raw.splitn(3, ':');
-    let (kind, key, slug) = (parts.next()?, parts.next()?, parts.next()?);
-    let hex_ok = key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if kind != REGISTRATION_KIND.to_string() || !hex_ok || !valid_slug(slug) {
-        return None;
-    }
-    Some((key.to_string(), slug.to_string()))
-}
-
-fn build_list(
-    keys: &Keys,
-    d: &str,
-    title: &str,
-    coords: &[String],
-    created_at: Timestamp,
-) -> Result<Event, String> {
-    let tag = |parts: &[&str]| Tag::parse(parts).map_err(|e| format!("could not build tag: {e}"));
-    let sorted: BTreeSet<&String> = coords
-        .iter()
-        .filter(|c| parse_coord(c).is_some())
-        .take(MAX_LIST_COORDS)
-        .collect();
-    let mut tags = vec![Tag::identifier(d), tag(&["title", title])?];
-    for c in sorted {
-        tags.push(tag(&["a", c])?);
-    }
-    tags.push(tag(&["t", DISCOVERY_TAG])?);
-    EventBuilder::new(Kind::from(LIST_KIND as u16), "", tags)
-        .custom_created_at(created_at)
-        .to_event(keys)
-        .map_err(|e| format!("could not sign the list: {e}"))
-}
-
-/// The public set of every organization this instance knows. Published to relays.
-pub fn build_org_set(keys: &Keys, coords: &[String]) -> Result<Event, String> {
-    build_list(
-        keys,
-        ORGS_SET_D,
-        "MoreInLaw organizations",
-        coords,
-        Timestamp::now(),
-    )
-}
-
-/// The private list of organizations this Host verified. Never published to a relay.
-pub fn build_verified_list(
-    keys: &Keys,
-    coords: &[String],
-    host_name: &str,
-) -> Result<Event, String> {
-    build_list(
-        keys,
-        VERIFIED_SET_D,
-        &format!("Organizations verified by {host_name}"),
-        coords,
-        Timestamp::now(),
-    )
-}
-
-/// Checks a kind-30003 list and returns its valid coordinates (sorted, deduped, capped).
-pub fn parse_list(
-    event: &Event,
-    expected_d: &str,
-    expected_pubkey: &PublicKey,
-) -> Result<Vec<String>, String> {
-    if event.kind.as_u64() != LIST_KIND {
-        return Err("not a list event".to_string());
-    }
-    event
-        .verify()
-        .map_err(|_| "the list's signature does not verify".to_string())?;
-    if &event.pubkey != expected_pubkey {
-        return Err("the list was signed by a different key".to_string());
-    }
-    let mut d = None;
-    let mut coords = BTreeSet::new();
-    for tag in event.tags() {
-        let parts = tag.as_vec();
-        match (
-            parts.first().map(String::as_str),
-            parts.get(1).map(String::as_str),
-        ) {
-            (Some("d"), Some(v)) if d.is_none() => d = Some(v.to_string()),
-            (Some("a"), Some(v)) if parse_coord(v).is_some() => {
-                coords.insert(v.to_string());
-            }
-            _ => {}
-        }
-    }
-    if d.as_deref() != Some(expected_d) {
-        return Err("the list has an unexpected 'd' tag".to_string());
-    }
-    Ok(coords.into_iter().take(MAX_LIST_COORDS).collect())
-}
-
-// ---------------------------------------------------------------------------------------------
-// NIP-98
-// ---------------------------------------------------------------------------------------------
-
-/// `Nostr <base64 event>` proving the caller holds `keys`, for one URL and method.
-pub fn nip98_header(keys: &Keys, url: &str, method: &str) -> Result<String, String> {
-    let tag = |parts: &[&str]| Tag::parse(parts).map_err(|e| format!("could not build tag: {e}"));
-    let event = EventBuilder::new(
-        Kind::from(NIP98_KIND as u16),
-        "",
-        vec![tag(&["u", url])?, tag(&["method", method])?],
-    )
-    .to_event(keys)
-    .map_err(|e| format!("could not sign the request: {e}"))?;
-    Ok(format!("Nostr {}", B64.encode(event.as_json())))
-}
-
-/// The signer's key, only if the header is a fresh, valid NIP-98 event for exactly this URL and
-/// method. `expected_url` comes from this instance's configuration, never from request headers.
-pub fn verify_nip98(header: &str, expected_url: &str, method: &str) -> Result<PublicKey, String> {
-    verify_nip98_at(header, expected_url, method, Timestamp::now().as_u64())
-}
-
-fn verify_nip98_at(
-    header: &str,
-    expected_url: &str,
-    method: &str,
-    now: u64,
-) -> Result<PublicKey, String> {
-    let encoded = header
-        .strip_prefix("Nostr ")
-        .ok_or("the Authorization header is not a Nostr one")?;
-    let json = B64
-        .decode(encoded.trim())
-        .map_err(|_| "the Authorization header is not valid base64")?;
-    let json = String::from_utf8(json).map_err(|_| "the Authorization event is not UTF-8")?;
-    let event = Event::from_json(json).map_err(|_| "the Authorization event is malformed")?;
-    event
-        .verify()
-        .map_err(|_| "the Authorization signature does not verify")?;
-    if event.kind.as_u64() != NIP98_KIND {
-        return Err("the Authorization event has the wrong kind".to_string());
-    }
-    let first = |key: &str| {
-        event.tags().iter().find_map(|t| {
-            let v = t.as_vec();
-            (v.first().map(String::as_str) == Some(key))
-                .then(|| v.get(1).cloned())
-                .flatten()
-        })
-    };
-    if first("u").as_deref() != Some(expected_url) {
-        return Err("the Authorization event is for a different URL".to_string());
-    }
-    if !first("method").is_some_and(|m| m.eq_ignore_ascii_case(method)) {
-        return Err("the Authorization event is for a different method".to_string());
-    }
-    if event.created_at.as_u64().abs_diff(now) > NIP98_WINDOW_SECS {
-        return Err("the Authorization event is too old or too far ahead".to_string());
-    }
-    Ok(event.pubkey)
-}
 
 // ---------------------------------------------------------------------------------------------
 // Counting
@@ -593,59 +429,7 @@ fn npub_of(hex: &str) -> Result<String, String> {
         .map_err(|e| format!("could not encode the operator key: {e}"))
 }
 
-const OWN_SITE_ERROR: &str = "API address must be on the organization's own site";
-const NO_REGISTRATION_ERROR: &str = "No signed registration found for this key";
 const WAITING_ERROR: &str = "Waiting for this organization's signed registration on the relays";
-
-/// The API the proof calls must live on the organization's own site: same host, or a subdomain
-/// of it, over https. Otherwise a registration could name a victim's URL and an attacker's API.
-pub fn api_on_own_site(portal_url: &str, api_url: Option<&str>) -> Result<(), String> {
-    let Some(api) = api_url else {
-        return Ok(());
-    };
-    let (portal, api) = match (::url::Url::parse(portal_url), ::url::Url::parse(api)) {
-        (Ok(p), Ok(a)) => (p, a),
-        _ => return Err(OWN_SITE_ERROR.to_string()),
-    };
-    let (Some(ph), Some(ah)) = (portal.host_str(), api.host_str()) else {
-        return Err(OWN_SITE_ERROR.to_string());
-    };
-    let same = ah == ph;
-    let subdomain = ah.ends_with(&format!(".{ph}"));
-    let port_ok = same && api.port_or_known_default() == portal.port_or_known_default();
-    if api.scheme() == "https" && ((same && port_ok) || subdomain) {
-        Ok(())
-    } else {
-        Err(OWN_SITE_ERROR.to_string())
-    }
-}
-
-/// A signed registration is acceptable for (key, slug) if it parses and is from that key.
-pub fn registration_for(
-    event: &Event,
-    pubkey: &PublicKey,
-    slug: &str,
-) -> Result<HostRegistration, String> {
-    let reg = parse_registration(event)?;
-    if &event.pubkey != pubkey || reg.slug != slug {
-        return Err(NO_REGISTRATION_ERROR.to_string());
-    }
-    Ok(reg)
-}
-
-/// ...and for an address too when it also names exactly that portal URL.
-pub fn accept_registration(
-    event: &Event,
-    pubkey: &PublicKey,
-    slug: &str,
-    portal_url: &str,
-) -> Result<HostRegistration, String> {
-    let reg = registration_for(event, pubkey, slug)?;
-    if reg.portal_url != portal_url {
-        return Err(NO_REGISTRATION_ERROR.to_string());
-    }
-    Ok(reg)
-}
 
 /// The row's stored signed registration must come from its operator key and match its address.
 fn signed_registration_matches(org: &FederationOrg) -> Result<(), String> {
@@ -1018,174 +802,8 @@ pub fn start_federation_worker(pool: PgPool) {
 mod tests {
     use super::*;
 
-    const URL: &str = "https://api.firm.example/api/federation/verifications";
-
     fn hex(c: char) -> String {
         c.to_string().repeat(64)
-    }
-
-    fn coords() -> Vec<String> {
-        vec![
-            coord(&hex('b'), "beta-law"),
-            coord(&hex('a'), "alpha-law"),
-            coord(&hex('a'), "alpha-law"),
-            "garbage".to_string(),
-            format!("30779:{}:Bad_Slug", hex('c')),
-        ]
-    }
-
-    fn d_of(ev: &Event) -> Option<String> {
-        ev.tags().iter().find_map(|t| {
-            let v = t.as_vec();
-            (v[0] == "d").then(|| v[1].clone())
-        })
-    }
-
-    #[test]
-    fn org_set_is_sorted_deduped_tagged_and_roundtrips() {
-        let keys = Keys::generate();
-        let ev = build_org_set(&keys, &coords()).unwrap();
-        assert_eq!(ev.kind.as_u64(), 30003);
-        assert_eq!(d_of(&ev).as_deref(), Some(ORGS_SET_D));
-        let a_tags: Vec<String> = ev
-            .tags()
-            .iter()
-            .filter(|t| t.as_vec()[0] == "a")
-            .map(|t| t.as_vec()[1].clone())
-            .collect();
-        assert_eq!(
-            a_tags,
-            vec![coord(&hex('a'), "alpha-law"), coord(&hex('b'), "beta-law")]
-        );
-        assert!(ev
-            .tags()
-            .iter()
-            .any(|t| t.as_vec() == vec!["t".to_string(), "moreinlaw".to_string()]));
-        assert!(ev.tags().iter().any(
-            |t| t.as_vec() == vec!["title".to_string(), "MoreInLaw organizations".to_string()]
-        ));
-        assert_eq!(
-            parse_list(&ev, ORGS_SET_D, &keys.public_key()).unwrap(),
-            a_tags
-        );
-    }
-
-    #[test]
-    fn verified_list_uses_its_own_d_and_title() {
-        let keys = Keys::generate();
-        let ev = build_verified_list(&keys, &coords(), "main-dev Law").unwrap();
-        assert_eq!(d_of(&ev).as_deref(), Some(VERIFIED_SET_D));
-        assert!(ev.tags().iter().any(|t| t.as_vec()
-            == vec![
-                "title".to_string(),
-                "Organizations verified by main-dev Law".to_string()
-            ]));
-        assert!(parse_list(&ev, ORGS_SET_D, &keys.public_key()).is_err());
-    }
-
-    #[test]
-    fn parse_list_rejects_wrong_author_kind_and_tampering() {
-        let keys = Keys::generate();
-        let ev = build_org_set(&keys, &coords()).unwrap();
-        assert!(parse_list(&ev, ORGS_SET_D, &Keys::generate().public_key()).is_err());
-
-        let other_kind =
-            EventBuilder::new(Kind::Custom(30004), "", vec![Tag::identifier(ORGS_SET_D)])
-                .to_event(&keys)
-                .unwrap();
-        assert!(parse_list(&other_kind, ORGS_SET_D, &keys.public_key()).is_err());
-
-        let json = ev.as_json().replace("alpha-law", "alpha-lax");
-        if let Ok(t) = Event::from_json(&json) {
-            assert!(parse_list(&t, ORGS_SET_D, &keys.public_key()).is_err());
-        }
-    }
-
-    #[test]
-    fn parse_list_caps_the_number_of_coordinates() {
-        let keys = Keys::generate();
-        let tags: Vec<Tag> = std::iter::once(Tag::identifier(ORGS_SET_D))
-            .chain((0..2100).map(|n| {
-                Tag::parse(&["a".to_string(), coord(&hex('a'), &format!("org-{n:04}"))]).unwrap()
-            }))
-            .collect();
-        let ev = EventBuilder::new(Kind::from(LIST_KIND as u16), "", tags)
-            .to_event(&keys)
-            .unwrap();
-        assert_eq!(
-            parse_list(&ev, ORGS_SET_D, &keys.public_key())
-                .unwrap()
-                .len(),
-            MAX_LIST_COORDS
-        );
-    }
-
-    #[test]
-    fn coords_parse_only_in_the_exact_shape() {
-        assert_eq!(
-            parse_coord(&coord(&hex('a'), "alpha-law")),
-            Some((hex('a'), "alpha-law".to_string()))
-        );
-        for bad in [
-            "30778:".to_string() + &hex('a') + ":alpha-law",
-            coord(&hex('A'), "alpha-law"),
-            coord("abc", "alpha-law"),
-            coord(&hex('a'), "x"),
-            coord(&hex('a'), "has space"),
-        ] {
-            assert!(parse_coord(&bad).is_none(), "{bad}");
-        }
-    }
-
-    fn header_at(keys: &Keys, url: &str, method: &str, created_at: u64, kind: u64) -> String {
-        let tag = |p: &[&str]| Tag::parse(p).unwrap();
-        let ev = EventBuilder::new(
-            Kind::from(kind as u16),
-            "",
-            vec![tag(&["u", url]), tag(&["method", method])],
-        )
-        .custom_created_at(Timestamp::from(created_at))
-        .to_event(keys)
-        .unwrap();
-        format!("Nostr {}", B64.encode(ev.as_json()))
-    }
-
-    #[test]
-    fn nip98_accepts_a_fresh_matching_header() {
-        let keys = Keys::generate();
-        let h = nip98_header(&keys, URL, "GET").unwrap();
-        assert_eq!(verify_nip98(&h, URL, "GET").unwrap(), keys.public_key());
-    }
-
-    #[test]
-    fn nip98_rejects_each_mismatch() {
-        let keys = Keys::generate();
-        let now = 1_700_000_000u64;
-        let ok = header_at(&keys, URL, "GET", now, NIP98_KIND);
-        assert!(verify_nip98_at(&ok, URL, "GET", now + 59).is_ok());
-        assert!(
-            verify_nip98_at(&ok, URL, "GET", now + 61).is_err(),
-            "too old"
-        );
-        assert!(
-            verify_nip98_at(&ok, URL, "GET", now - 61).is_err(),
-            "too new"
-        );
-        assert!(verify_nip98_at(&ok, "https://evil.example/x", "GET", now).is_err());
-        assert!(verify_nip98_at(&ok, URL, "POST", now).is_err());
-        let wrong_kind = header_at(&keys, URL, "GET", now, 1);
-        assert!(verify_nip98_at(&wrong_kind, URL, "GET", now).is_err());
-        assert!(verify_nip98_at("Bearer abc", URL, "GET", now).is_err());
-        assert!(verify_nip98_at("Nostr !!!", URL, "GET", now).is_err());
-        let tampered = format!(
-            "Nostr {}",
-            B64.encode(
-                String::from_utf8(B64.decode(ok.trim_start_matches("Nostr ")).unwrap())
-                    .unwrap()
-                    .replace("GET", "PUT")
-            )
-        );
-        assert!(verify_nip98_at(&tampered, URL, "PUT", now).is_err());
     }
 
     fn peer(org_id: i64, proof: &str, status: &str, coords: &[&str]) -> PeerListRow {
@@ -1255,30 +873,6 @@ mod tests {
         assert!(!listable(&mk(PROOF_UNCHECKED, PEER_ACTIVE)));
     }
 
-    #[test]
-    fn api_must_live_on_the_organizations_own_site() {
-        let portal = "https://morein.ph";
-        let ok = |api: &str| api_on_own_site(portal, Some(api)).is_ok();
-        assert!(api_on_own_site(portal, None).is_ok());
-        assert!(ok("https://morein.ph/backend"), "same host");
-        assert!(ok("https://api.morein.ph"), "subdomain");
-        assert!(
-            ok("https://api.morein.ph:8443/backend"),
-            "subdomain, other port"
-        );
-        assert!(!ok("https://api.attacker.com/backend"), "other site");
-        assert!(!ok("https://evilmorein.ph"), "suffix trick");
-        assert!(
-            !ok("https://morein.ph:8443/backend"),
-            "same host, other port"
-        );
-        assert!(!ok("http://morein.ph/backend"), "not https");
-        assert!(!ok("https://morein.ph.attacker.com"), "prefix trick");
-        assert!(
-            api_on_own_site("https://morein.ph:8443", Some("https://morein.ph:8443/b")).is_ok()
-        );
-    }
-
     fn reg_input(url: &str) -> crate::components::services::host_registration::RegistrationInput {
         crate::components::services::host_registration::RegistrationInput {
             slug: "alpha-law".into(),
@@ -1289,19 +883,6 @@ mod tests {
             geohash: None,
             picture: None,
         }
-    }
-
-    #[test]
-    fn a_registration_counts_only_for_its_own_key_slug_and_url() {
-        use crate::components::services::host_registration::build_registration_event;
-        let keys = Keys::generate();
-        let ev = build_registration_event(&keys, &reg_input("https://alpha.example")).unwrap();
-        let pk = keys.public_key();
-        assert!(accept_registration(&ev, &pk, "alpha-law", "https://alpha.example").is_ok());
-        assert!(accept_registration(&ev, &pk, "alpha-law", "https://victim.ph").is_err());
-        assert!(accept_registration(&ev, &pk, "other-law", "https://alpha.example").is_err());
-        let stranger = Keys::generate().public_key();
-        assert!(accept_registration(&ev, &stranger, "alpha-law", "https://alpha.example").is_err());
     }
 
     fn row_with(event: Option<&Event>, url: &str, api: Option<&str>) -> FederationOrg {

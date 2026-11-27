@@ -415,7 +415,13 @@ jobs:
 
       - name: Install Node dependencies
         working-directory: webrtc
-        run: npm ci
+        # npm ci drops an optional package whose download fails without failing itself. rolldown's
+        # native binding is one, and vite build then stops with "Cannot find native binding"
+        # (run f8a5cf3e added 1010 packages instead of 1011). Reinstall once, then fail here.
+        run: |
+          npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu || npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu
 
       - name: Build (same command as the deploy)
         working-directory: webrtc

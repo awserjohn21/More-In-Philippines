@@ -7,15 +7,14 @@
 jest.mock("@sapphi-red/web-noise-suppressor", () => ({
   loadRnnoise: jest.fn(),
   RnnoiseWorkletNode: jest.fn(),
-  NoiseGateWorkletNode: jest.fn(),
 }));
 
-import { loadRnnoise, RnnoiseWorkletNode, NoiseGateWorkletNode } from "@sapphi-red/web-noise-suppressor";
+import { loadRnnoise, RnnoiseWorkletNode } from "@sapphi-red/web-noise-suppressor";
 import { applyRnnoiseToStream, __resetRnnoiseWasmCache } from "../../components/Utils/NoiseSuppression";
 
 const mockedLoadRnnoise = loadRnnoise as jest.Mock;
 const mockedRnnoiseNode = RnnoiseWorkletNode as jest.Mock;
-const mockedGateNode = NoiseGateWorkletNode as jest.Mock;
+const mockedGateNode = jest.fn();
 
 const fakeTrack = () => ({ kind: "audio" }) as unknown as MediaStreamTrack;
 const streamWithAudio = () =>
@@ -57,7 +56,7 @@ beforeEach(() => {
   mockedLoadRnnoise.mockResolvedValue(new ArrayBuffer(0));
   mockedRnnoiseNode.mockImplementation(() => nodeStub());
   mockedGateNode.mockImplementation(() => nodeStub());
-  (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = function () {};
+  (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = mockedGateNode;
 });
 
 afterAll(() => {
@@ -134,5 +133,39 @@ describe("applyRnnoiseToStream", () => {
     expect(gateStub.disconnect).toHaveBeenCalled();
     // A shared context must still outlive this failed attempt.
     expect(ctx.close).not.toHaveBeenCalled();
+  });
+  it("uses the fading gate with the production settings when no gate argument is given", async () => {
+    await applyRnnoiseToStream(streamWithAudio(), fakeAudioContext());
+    expect(mockedGateNode).toHaveBeenCalledWith(
+      expect.anything(),
+      "mil-noise-gate",
+      expect.objectContaining({ processorOptions: { openDb: -60, closeDb: -70, holdMs: 300, attackMs: 5, releaseMs: 80 } }),
+    );
+  });
+
+  it('gate "none" connects rnnoise straight to the output', async () => {
+    const rnnoiseStub = nodeStub();
+    mockedRnnoiseNode.mockImplementation(() => rnnoiseStub);
+    const dest = { stream: { getTracks: () => [], getAudioTracks: () => [] } };
+    const ctx = fakeAudioContext({ createMediaStreamDestination: jest.fn().mockReturnValue(dest) } as unknown as Partial<AudioContext>);
+
+    const result = await applyRnnoiseToStream(streamWithAudio(), ctx, "none");
+
+    expect(result.status).toBe("active");
+    expect(mockedGateNode).not.toHaveBeenCalled();
+    expect(rnnoiseStub.connect).toHaveBeenCalledWith(dest);
+  });
+
+  it("a gate argument builds the mil-noise-gate worklet with those settings", async () => {
+    const gate = { openDb: -50, closeDb: -60, holdMs: 300, attackMs: 5, releaseMs: 80 };
+
+    const result = await applyRnnoiseToStream(streamWithAudio(), fakeAudioContext(), gate);
+
+    expect(result.status).toBe("active");
+    expect(mockedGateNode).toHaveBeenCalledWith(
+      expect.anything(),
+      "mil-noise-gate",
+      expect.objectContaining({ processorOptions: gate }),
+    );
   });
 });

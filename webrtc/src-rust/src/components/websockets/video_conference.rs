@@ -790,6 +790,17 @@ fn owns_room(user_id: i32, room_id: &str) -> bool {
     room_id.parse::<i32>().is_ok_and(|id| id == user_id)
 }
 
+/// The peer a `force-mute` names, if its sender may mute anyone at all.
+fn force_mute_target(sender_owns_room: bool, text: &str) -> Option<String> {
+    if !sender_owns_room {
+        return None;
+    }
+    let to = serde_json::from_str::<serde_json::Value>(text).ok()?["to"]
+        .as_str()?
+        .to_string();
+    (!to.is_empty()).then_some(to)
+}
+
 /// The presence messages a socket may send before its `join` is accepted: the lobby itself.
 /// Everything else — room broadcasts, screen share, recording, end-session, raw signalling —
 /// requires having joined. `admit`/`deny` are open here; who may send those is its own check.
@@ -1037,6 +1048,19 @@ pub struct RecordingBroadcast {
 }
 
 /// Broadcasts a raw JSON payload to every peer in a room except the sender, with
+/// Actix message: the room's lawyer turns one participant's microphone off.
+///
+/// Delivered only to a peer seated in the sender's own room, so a lawyer cannot reach into
+/// another lawyer's call. The client mutes itself and broadcasts the usual "mute"; nothing
+/// here can turn a microphone back on.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct ForceMute {
+    pub room_id: String,
+    pub from_peer_id: String,
+    pub to_peer_id: String,
+}
+
 /// no side-effect state — unlike ScreenShareBroadcast, which also tracks
 /// late-joiner replay state keyed on the payload's content. Used for raise-hand
 /// / lower-hand, where there is nothing to replay to a peer who joins afterward.
@@ -2307,6 +2331,40 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
     }
 }
 
+impl Handler<ForceMute> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: ForceMute, _: &mut Self::Context) {
+        let seated = self
+            .rooms
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&msg.room_id)
+            .is_some_and(|room| room.contains_key(&msg.to_peer_id));
+        if !seated {
+            warn!(
+                room_id = msg.room_id,
+                to = msg.to_peer_id,
+                "[ws] force-mute target is not in this room, dropped"
+            );
+            return;
+        }
+        if let Some(addr) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&msg.to_peer_id)
+        {
+            let _ = addr.try_send(WebRTCMessage {
+                from: msg.from_peer_id.clone(),
+                to: Some(msg.to_peer_id.clone()),
+                room_id: msg.room_id.clone(),
+                content: json!({ "type": "force-mute", "from": msg.from_peer_id }).to_string(),
+            });
+        }
+    }
+}
+
 impl Handler<RoomBroadcast> for WebSocketManager {
     type Result = ();
 
@@ -2393,15 +2451,6 @@ impl Handler<RoomBroadcast> for WebSocketManager {
 }
 
 // Client message types
-#[derive(Deserialize)]
-struct ClientSignal {
-    r#type: String,
-    from: String,
-    to: Option<String>,
-    room_id: String,
-    content: String,
-}
-
 #[derive(Deserialize)]
 struct JoinMessage {
     r#type: String,
@@ -2747,15 +2796,34 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             content: text.to_string(),
                         });
                     }
+                    "force-mute" => {
+                        let from_peer_id = self.id.clone().unwrap_or_default();
+                        let Some(to_peer_id) = force_mute_target(self.is_owning_lawyer(), &text)
+                        else {
+                            warn!(
+                                peer_id = from_peer_id,
+                                room_id = self.room_id,
+                                user_id = self.user_id,
+                                "[ws] ignoring force-mute from a peer that is not the room's lawyer, or with no target"
+                            );
+                            return;
+                        };
+                        self.manager.do_send(ForceMute {
+                            room_id: self.room_id.clone(),
+                            from_peer_id,
+                            to_peer_id,
+                        });
+                    }
+                    // Anything else is dropped. A raw relay used to forward any client-written
+                    // payload to any peer id, in any room, which let a participant fake
+                    // "session-ended", "admitted" or a host's mute. Nothing sends it any more:
+                    // call signalling goes over PeerJS.
                     _ => {
-                        if let Ok(parsed) = serde_json::from_str::<ClientSignal>(&text) {
-                            self.manager.do_send(WebRTCMessage {
-                                from: parsed.from,
-                                to: parsed.to,
-                                room_id: parsed.room_id,
-                                content: parsed.content,
-                            });
-                        }
+                        warn!(
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] unknown message type, dropped"
+                        );
                     }
                 }
             }
@@ -3445,6 +3513,40 @@ mod tests {
         }
     }
 
+    /// Only the room's own lawyer may mute someone, and only by naming them. The owner check
+    /// comes from the JWT (see `owns_room`), never from the payload.
+    mod force_mute_gate {
+        use super::*;
+
+        #[test]
+        fn the_owner_names_a_target() {
+            assert_eq!(
+                force_mute_target(true, r#"{"type":"force-mute","to":"peer-b"}"#),
+                Some("peer-b".to_string())
+            );
+        }
+
+        #[test]
+        fn a_client_cannot_mute_anyone() {
+            assert_eq!(
+                force_mute_target(false, r#"{"type":"force-mute","to":"peer-b"}"#),
+                None
+            );
+        }
+
+        #[test]
+        fn a_mute_with_no_target_goes_nowhere() {
+            for text in [
+                r#"{"type":"force-mute"}"#,
+                r#"{"type":"force-mute","to":""}"#,
+                r#"{"type":"force-mute","to":7}"#,
+                "not json",
+            ] {
+                assert_eq!(force_mute_target(true, text), None, "{text:?}");
+            }
+        }
+    }
+
     /// The admit reaches the knocking *socket actor*, not just the client's browser: the socket
     /// has to mark itself admitted before the client hears "admitted", or the `join` that
     /// follows would be refused. A plain "admitted" text was what the old path sent.
@@ -3570,6 +3672,45 @@ mod tests {
             assert!(seen.admitted.is_empty());
             assert_eq!(seen.texts.len(), 1);
             assert!(seen.texts[0].contains("\"denied\""));
+        }
+
+        fn force_mute(mgr: &mut WebSocketManager, room_id: &str, to: &str) {
+            Handler::handle(
+                mgr,
+                ForceMute {
+                    room_id: room_id.to_string(),
+                    from_peer_id: "host".to_string(),
+                    to_peer_id: to.to_string(),
+                },
+                &mut Context::new(),
+            );
+        }
+
+        #[actix::test]
+        async fn a_force_mute_from_the_owner_reaches_only_its_target() {
+            let target = Probe(Seen::default()).start();
+            let bystander = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            seat(&mgr, "42", "peer-b", &target);
+            seat(&mgr, "42", "peer-c", &bystander);
+
+            force_mute(&mut mgr, "42", "peer-b");
+
+            let seen = target.send(Drain).await.unwrap();
+            assert_eq!(seen.texts.len(), 1);
+            assert!(seen.texts[0].contains("\"force-mute\""));
+            assert!(bystander.send(Drain).await.unwrap().texts.is_empty());
+        }
+
+        #[actix::test]
+        async fn a_force_mute_to_a_peer_in_another_room_is_dropped() {
+            let elsewhere = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            seat(&mgr, "43", "peer-x", &elsewhere);
+
+            force_mute(&mut mgr, "42", "peer-x");
+
+            assert!(elsewhere.send(Drain).await.unwrap().texts.is_empty());
         }
 
         fn empty_manager() -> WebSocketManager {

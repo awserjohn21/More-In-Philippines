@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-20, after `db/migrations/139_refund_settle_on_mark_paid.sql`.
+2026-11-25, after `db/migrations/140_lawyer_xbtpay_accounts.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -103,6 +103,21 @@ CI check of the same structure.
 
 > Note: the row is lazy: it exists only once the lawyer configures something, so readers
 > `LEFT JOIN` it.
+
+## **`lawyer_xbtpay_accounts`** - the XBTPay login a lawyer made from the Wallet tab
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| email | text | NOT NULL | |
+| xbtpay_user_id | text | NOT NULL | |
+| created_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id);
+- FOREIGN KEY (lawyer_id) → users(id) ON DELETE CASCADE
+
+> Note: written by the paywall's `POST /xbtpay-account` ("Create my XBTPay account"), one row per
+> lawyer, so the button is offered once. XBTPay creates the user without a password; the lawyer
+> sets it through XBTPay's invitation link, which is never stored here.
 
 ## **`lawyer_profiles`** - lawyer-specific profile data
 | Column | Type | Nullable | Default |

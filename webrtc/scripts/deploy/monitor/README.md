@@ -113,6 +113,22 @@ group. It has a read-only root filesystem, no capabilities and no Docker
 socket. It shows only the `==>` step lines, never the raw deploy logs. Its one
 writable way out is the buttons' request folder, below.
 
+## Host
+
+The Docker and Host tabs only read. Nothing on them can start, stop or remove anything.
+
+- **Docker.** The monitor never mounts the Docker socket. Instead it asks a
+  `docker-socket-proxy` sidecar on an internal network. The sidecar answers only
+  `GET` on containers (`CONTAINERS=1`, `POST=0`) and refuses images, exec and every
+  write. A stopped `ci-*` or buildx container older than an hour is listed as a
+  leftover the nightly prune missed. The tab only lists it.
+- **Host.** A container can't see the host's units or sensors. So
+  `deploymon-host.timer` runs `host-snapshot.sh` as `autodeploy` every 10 s. The script writes
+  `/var/lib/deploymon/host/host.json`: load, memory, disks, temperatures and the
+  watched units' state. The folder is mounted read-only into the monitor. A snapshot
+  older than 60 s shows as stale. Install it once, as root:
+  `sudo bash webrtc/scripts/deploy/install-deploymon-host.sh`.
+
 ## Buttons
 
 - **Cancel**, on a running run (in the list and on its page), and **Cancel

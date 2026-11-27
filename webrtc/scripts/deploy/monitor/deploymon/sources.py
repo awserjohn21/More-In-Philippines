@@ -82,6 +82,28 @@ def read_server(base_url):
     return out
 
 
+class Shallow:
+    """Files at single commits, fetched one commit deep without the other files' contents. A run's
+    workflow then takes seconds; a full clone of Offline took many minutes over this link."""
+
+    def __init__(self, path, https_url):
+        self.path = Path(path)
+        self.https_url = https_url
+
+    def git(self, *args, timeout=60):
+        return _run(["git", "-C", str(self.path), *args], timeout=timeout)
+
+    def show(self, sha, file):
+        if not (self.path / ".git").is_dir():
+            self.path.mkdir(parents=True, exist_ok=True)
+            self.git("init", "-q")
+            self.git("remote", "add", "origin", self.https_url)
+        # Always fetch: in a partial clone, asking for a missing commit makes git fetch it on demand, and
+        # that hung here. The caller keeps what it read, so each commit is fetched once per start.
+        self.git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha, timeout=120)
+        return self.git("show", f"{sha}:{file}", timeout=120)
+
+
 class Repo:
     """A no-checkout clone of gitworkshop's main, for commit details and for
     `ngit ci status`, which finds the repository through origin's nostr URL."""
