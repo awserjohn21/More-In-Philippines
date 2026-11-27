@@ -7,7 +7,7 @@ import { render, screen, fireEvent, waitFor, act, cleanup } from "@testing-libra
 import { ThemeProvider } from "@mui/material";
 
 import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentView";
-import { PaymentPaidView, PaymentDetectedView } from "../../components/Client/Calendar/PaymentOutcomeViews";
+import { PaymentPaidView } from "../../components/Client/Calendar/PaymentOutcomeViews";
 import type { XbtpayInvoice } from "../../components/Client/Calendar/pendingPayment";
 import { lightTheme } from "../../theme";
 import { json, renderModal, XBTPAY_INVOICE, clickContinue } from "../../test/xbtpayTestKit";
@@ -368,19 +368,5 @@ describe("PaymentPaidView for a static-address payment", () => {
     );
     expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
     expect(screen.queryByText("The XBT transaction ID.")).not.toBeInTheDocument();
-  });
-});
-
-describe("PaymentDetectedView for a static-address payment", () => {
-  it("still says the payment is being confirmed, since that booking waits for the block", () => {
-    render(
-      <ThemeProvider theme={lightTheme}>
-        <PaymentDetectedView amountSats={50000} txid="abc123" forwardError={null} onClose={() => {}} />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText("Your booking is confirmed.")).toBeInTheDocument();
-    expect(screen.getByText(/We saw your payment of 50,000 sats\. The network still has to confirm it\./)).toBeInTheDocument();
-    expect(screen.queryByText("You're booked.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });

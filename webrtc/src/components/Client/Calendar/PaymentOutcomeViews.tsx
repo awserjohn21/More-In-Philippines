@@ -1,12 +1,12 @@
-// Tells a client their Bitcoin payment was seen and the consultation is booked. An XBTPay
-// payment reads "You're booked" with a "Payment confirming" note while the network confirms
-// it, then the same screen without the note once it is paid. When it fails the client pays but
+// Tells a client their Bitcoin payment was seen and the consultation is booked. An on-chain
+// payment (XBTPay or the lawyer's own address) reads "You're booked" with a "Payment confirming"
+// note while the network confirms it, then the same screen without the note once it is paid. When it fails the client pays but
 // sees no confirmation. This runs when the user's payment is detected and again when it settles.
 import type { ReactNode } from "react";
 import { Box, Typography, Button, Alert } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
 import CheckIcon from "@mui/icons-material/Check";
-import { fieldLabelSx, monoSx, Notice } from "./paymentScreenParts";
+import { monoSx, Notice } from "./paymentScreenParts";
 
 const paidPulse = (colour: string) => keyframes`
   0% { box-shadow: 0 0 0 0 ${colour}; }
@@ -21,34 +21,6 @@ const forwardDelayed = (
   </Alert>
 );
 
-/** A static-address payment the watcher has seen but the network hasn't confirmed. XBTPay's
- * confirming state uses `PaymentPaidView` instead: its booking is confirmed on sight. */
-export function PaymentDetectedView({ amountSats, txid, forwardError, onClose }: {
-  amountSats: number | null; txid: string | null; forwardError: string | null; onClose: () => void;
-}) {
-  return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 3, textAlign: "left" }}>
-      <Box role="status" sx={{ display: "flex", flexDirection: "column", gap: 1, maxWidth: 600 }}>
-        <Typography variant="h3" sx={{ m: 0, fontSize: 32, lineHeight: 1.15 }}>Your booking is confirmed.</Typography>
-        <Typography sx={{ fontSize: 15, lineHeight: 1.6 }}>
-          We saw your payment{amountSats != null ? ` of ${amountSats.toLocaleString()} sats` : ""}. The network still has to
-          confirm it. You can safely close this window: the lawyer has your
-          booking either way.
-        </Typography>
-      </Box>
-      {txid && (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-          <Typography component="span" sx={fieldLabelSx}>Transaction</Typography>
-          {/* Plain text: a public explorer link may point at the wrong chain or network. */}
-          <Typography variant="body2" sx={{ ...monoSx, wordBreak: "break-all" }}>{txid}</Typography>
-        </Box>
-      )}
-      {forwardError && forwardDelayed}
-      <Button variant="outlined" onClick={onClose} sx={{ minHeight: 48 }}>Close</Button>
-    </Box>
-  );
-}
-
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 3 }}>
@@ -61,7 +33,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 const rowSx = { py: 1.75, borderBottom: 1, borderColor: "divider" } as const;
 
 /** The settled payment. `paidVia` is only sent for XBTPay; anything else was paid on-chain.
- * `confirming`: an XBTPay payment sent but not yet in a block. The booking already stands
+ * `confirming`: an on-chain payment sent but not yet in a block. The booking already stands
  * (the server confirms it on sight), so it reads as booked; the note says what is still pending,
  * without a block count, since each lawyer's store sets that. */
 export function PaymentPaidView({ when, amountSats, paidVia, reference, forwardError, onDone, confirming = false }: {
