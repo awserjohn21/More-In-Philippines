@@ -7,6 +7,8 @@ import * as path from "path";
 const root = path.join(__dirname, "../../..");
 const vc = fs.readFileSync(path.join(root, "src/components/Video/VideoConference.tsx"), "utf-8");
 const phoneBar = vc.slice(vc.indexOf("<PhoneCallBar"), vc.indexOf("/>", vc.indexOf("<PhoneCallBar")));
+const css = fs.readFileSync(path.join(root, "src/components/css/Chat.css"), "utf-8");
+const shell = css.slice(css.indexOf(".session-shell {"), css.indexOf("}", css.indexOf(".session-shell {")));
 
 describe("call layout", () => {
   it("found the code it checks", () => {
@@ -43,5 +45,10 @@ describe("call layout", () => {
 
   it("no longer hides Share under Other", () => {
     expect(vc).not.toMatch(/"Share your screen"/);
+  });
+
+  it("keeps the phone call bar above the browser's own toolbar", () => {
+    expect(shell.length).toBeGreaterThan(10);
+    expect(shell).not.toMatch(/\d+vh/);
   });
 });
