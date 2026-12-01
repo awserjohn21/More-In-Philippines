@@ -1,12 +1,12 @@
-// The colour choices for an uploaded icon on the Branding page: the icon's colour on light and on
-// dark surfaces, and the one logo the organization shows outside the app (relay picture, mobile
-// app, stamped documents), which is the icon on a tile. When a Host says the icon is hard to see
+// The Recolour choices on the Branding page: the logo's colour in the app, on light and on dark
+// surfaces, and the one logo the organization shows outside the app (relay picture, mobile app,
+// stamped documents), which is the icon on a tile. When a Host says the icon is hard to see
 // or the logo on a relay looks wrong, the choices they made are here. The page shows this only
-// while an uploaded icon is open, and a pair that is hard to see is called bad design but saved.
+// while Recolour is on, and a pair that is hard to see is called bad design but saved.
 
 import { Alert, Box, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
-import BrandIconTile from "../../Misc/BrandIconTile";
+import BrandIconTile, { BrandIconMask } from "../../Misc/BrandIconTile";
 import {
   BAD_CONTRAST_WARNING, ICON_INK_LABELS, ICON_INK_TOKENS, TILE_BG_LABELS, TILE_BG_TOKENS,
   isHardToSee, resolveIconBg, resolveIconInk, resolveTileBg, resolveTileInk,
@@ -55,22 +55,6 @@ function Choice({ label, title, selected, onSelect, children }: {
   );
 }
 
-/** Just the icon's shape in one colour, for the small "on this surface" previews. */
-function MaskedIcon({ src, size, color }: { src: string; size: number; color: string }) {
-  const mask = `url("${src}")`;
-  return (
-    <Box
-      sx={{
-        width: size, height: size, flexShrink: 0, bgcolor: color,
-        WebkitMaskImage: mask, maskImage: mask,
-        WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat",
-        WebkitMaskPosition: "center", maskPosition: "center",
-        WebkitMaskSize: "contain", maskSize: "contain",
-      }}
-    />
-  );
-}
-
 /** The ink swatch: split for Automatic, because it is white or black depending on the ground. */
 const inkSwatchSx = (token: IconInkToken, theme: Theme) =>
   token === "auto"
@@ -107,7 +91,7 @@ export default function IconLogoColours({
   return (
     <Box data-testid="icon-previews" sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 2.5 }}>
       <Box>
-        <Typography sx={{ ...labelSx, mb: 0.75 }}>Icon colour in the app</Typography>
+        <Typography sx={{ ...labelSx, mb: 0.75 }}>In the app</Typography>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
           {surfaces.map(({ key, heading, theme, value, set }) => {
             const surface = theme.palette.background.default;
@@ -116,7 +100,7 @@ export default function IconLogoColours({
               <Box key={key}>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>{heading}</Typography>
                 <Box sx={{ p: 1.5, borderRadius: 1, border: "1px solid", borderColor: "divider", bgcolor: surface, display: "flex", justifyContent: "center" }}>
-                  <MaskedIcon src={logo} size={32} color={resolveIconInk(selected, surface, theme)} />
+                  <BrandIconMask src={logo} size={32} color={resolveIconInk(selected, surface, theme)} />
                 </Box>
                 <Stack role="radiogroup" aria-label={`${key === "light" ? "Light" : "Dark"} surface icon colour`} direction="row" sx={{ mt: 1, gap: 0.75, flexWrap: "wrap" }}>
                   {ICON_INK_TOKENS.map((token) => (
@@ -138,7 +122,7 @@ export default function IconLogoColours({
       </Box>
 
       <Box>
-        <Typography sx={{ ...labelSx, mb: 0.5 }}>Logo outside the app</Typography>
+        <Typography sx={{ ...labelSx, mb: 0.5 }}>Outside the app</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
           Shown on relays, moreinlaw.net, the mobile app and stamped documents.
         </Typography>

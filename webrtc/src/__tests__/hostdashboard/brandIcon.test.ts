@@ -1,3 +1,4 @@
+import BalanceIcon from "@mui/icons-material/Balance";
 import { lightTheme, darkTheme, applyBranding } from "../../theme";
 import {
   iconInk,
@@ -10,6 +11,7 @@ import {
   TILE_BG_TOKENS,
   TILE_INK_CHOICES,
   ICON_INK_TOKENS,
+  builtInIconSvg,
 } from "../../components/Utils/brandIcon";
 
 const rgba = (pixels: Array<[number, number, number, number]>) =>
@@ -170,5 +172,15 @@ describe("isMostlyTransparent", () => {
 
   it("refuses an empty image", () => {
     expect(isMostlyTransparent(new Uint8ClampedArray(0))).toBe(false);
+  });
+});
+
+describe("builtInIconSvg", () => {
+  it("is a standalone white SVG of the icon's shape, which an <img> can load", async () => {
+    const svg = await builtInIconSvg(BalanceIcon);
+    expect(svg).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="0 0 24 24" fill="#ffffff">/);
+    expect(svg).toContain("<path");
+    expect(svg).not.toContain("currentColor");
+    expect(svg.match(/<svg/g)).toHaveLength(1);
   });
 });

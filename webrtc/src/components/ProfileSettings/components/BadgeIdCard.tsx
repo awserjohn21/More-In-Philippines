@@ -12,7 +12,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { useBrandingState, useProductName } from "../../States/BrandingState";
 import { StatusPill } from "../../SuperAdmin/hostChrome";
-import BrandLogoImage from "../../Misc/BrandLogoImage";
+import BrandGlyph from "../../Misc/BrandGlyph";
 
 const ROLE_LINE: Record<string, string> = {
     host: "Host of this deployment",
@@ -31,7 +31,7 @@ export default function BadgeIdCard({
     badgeType, label, issuedAt, version, npub,
 }: { badgeType: string; label: string; issuedAt: string; version: number; npub: string | null }) {
     const productName = useProductName();
-    const logo = useBrandingState((s) => s.branding.logo_data_url);
+    const hasLogo = useBrandingState((s) => !!s.branding.logo_data_url || (s.branding.org_icon_everywhere && !!s.branding.org_icon_data_url));
     const [name, setName] = useState<string | null>(null);
     const [picture, setPicture] = useState<string | null>(null);
 
@@ -65,8 +65,8 @@ export default function BadgeIdCard({
                         `linear-gradient(120deg, ${t.palette.brand?.sidebar ?? t.palette.primary.dark}, ${t.palette.primary.main})`,
                 }}
             >
-                {logo ? (
-                    <BrandLogoImage src={logo} height={32} maxWidth={96} surface="dark" />
+                {hasLogo ? (
+                    <BrandGlyph size={32} maxWidth={96} surface="dark" />
                 ) : (
                     <MilitaryTechIcon aria-hidden />
                 )}

@@ -40,7 +40,9 @@ describe('Branding preview backs a dark logo where it sits on dark', () => {
   it('in the dashboard sidebar header', async () => {
     await withDarkLogo();
     const header = await screen.findByTestId('header-preview');
-    await waitFor(() => expect(within(header).getByTestId('logo-plate')).toHaveAttribute('data-plate', 'light'));
+    // A transparent logo is drawn as its shape in the dark-surface colour, not put on a plate.
+    await waitFor(() => expect(within(header).getByTestId('logo-shape')).toHaveStyle({ backgroundColor: '#ffffff' }));
+    expect(within(header).queryByTestId('logo-plate')).not.toBeInTheDocument();
   });
 
   it('not in the public top bar without a banner, which is light', async () => {
