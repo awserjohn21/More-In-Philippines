@@ -7,7 +7,7 @@
 // a refund invoice that never appears, or a status that only changes after a reload.
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { usePageTitle } from "../../Chat/unreadTitle";
 import {
@@ -67,6 +67,7 @@ interface Outcome {
  */
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useAppNavigate();
   const embedded = useIsEmbedded();
 
@@ -211,6 +212,16 @@ export default function BookingDetailPage() {
   const hasPayment = !!booking && (!!booking.payment_tier || hasProofDetail);
   const drawerOpen = proofOpen;
   const canMove = !!booking && booking.status === "booked" && new Date(booking.start_time) > new Date() && lawyerId !== null;
+  // A Reschedule button elsewhere (the dashboard card, the calendar) opens this page with
+  // `openReschedule`; the dialog opens once the booking has loaded, only where the row below would
+  // offer it, so a client's waiting request is still answered first.
+  const wantsReschedule = !!(location.state as { openReschedule?: boolean } | null)?.openReschedule;
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (!wantsReschedule || autoOpened.current || loading || !canMove) return;
+    autoOpened.current = true;
+    if (!request) setRescheduleOpen(true);
+  }, [wantsReschedule, loading, canMove, request]);
   const fileHref = !embedded && booking?.matter_id != null ? `/admin/clients?matter=${booking.matter_id}` : undefined;
 
   return (
