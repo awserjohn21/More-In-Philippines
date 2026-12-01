@@ -266,6 +266,32 @@ class ManualDeploys(Base):
         self.assertEqual((d["sha"], d["result"], d["by"]), (OLD, "deployed", "by hand, for dev3"))
         self.assertEqual(d["duration_secs"], 600)
 
+    def test_redeploying_the_same_commit_by_hand_moves_the_deployed_time(self):
+        manual = parse_runs(manual_run(HEAD, "2026-10-30T10:30:00+08:00"), unit="autodeploy-manual.service")
+        snap = self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00") + idle_run("2026-10-30T09:46:00+08:00"),
+                         ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925", manual_runs=manual)
+        test = self.state(snap)["servers"]["test"]
+        self.assertEqual(test["deployed_at"], "2026-10-30T10:40:00+08:00")
+        self.assertTrue(test["deployed_at_exact"])
+        self.assertEqual(test["deployed_by"], "by hand, for dev3")
+
+    def test_redeploying_by_hand_beats_when_the_version_was_first_seen(self):
+        self.history.observe_server("test", "v0.9.0-651-g4f6dc925", at("2026-10-30T09:00:00+08:00"))
+        manual = parse_runs(manual_run(HEAD, "2026-10-30T10:30:00+08:00"), unit="autodeploy-manual.service")
+        snap = self.snap(idle_run("2026-10-30T09:46:00+08:00"), ci("ci-success.json"),
+                         test_version="v0.9.0-651-g4f6dc925", manual_runs=manual)
+        test = self.state(snap)["servers"]["test"]
+        self.assertEqual(test["deployed_at"], "2026-10-30T10:40:00+08:00")
+        self.assertEqual(test["deployed_by"], "by hand, for dev3")
+
+    def test_an_auto_deploy_after_a_deploy_by_hand_keeps_the_card(self):
+        manual = parse_runs(manual_run(HEAD, "2026-10-30T09:00:00+08:00"), unit="autodeploy-manual.service")
+        snap = self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00") + idle_run("2026-10-30T09:46:00+08:00"),
+                         ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925", manual_runs=manual)
+        test = self.state(snap)["servers"]["test"]
+        self.assertEqual(test["deployed_at"], "2026-10-30T09:40:00+08:00")
+        self.assertIn("auto deploy", test["deployed_by"])
+
     def test_going_back_by_hand_is_not_called_stuck(self):
         # The timer has handled HEAD and idles; the test server runs OLD because someone chose it.
         manual = parse_runs(manual_run(OLD, "2026-10-30T09:40:00+08:00"), unit="autodeploy-manual.service")
