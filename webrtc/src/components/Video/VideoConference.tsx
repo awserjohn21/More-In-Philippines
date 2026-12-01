@@ -159,6 +159,7 @@ import {
   CAPTURE_FRAME_RATE,
 } from "../Utils/buildVideoConstraint";
 import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
+import { formatSignalCheck, measurePeak } from "../Utils/dspSignalCheck";
 import {
   dropNativeNoiseSuppression,
   enableNativeNoiseSuppressionFallback,
@@ -1630,10 +1631,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Shared "DSP graph is dead, get real audio back to peers" recovery. Used by both the
-   * AudioContext watchdog below (context state genuinely lost) and the signal check
-   * further down (context still reports "running" but the graph inside is silently
-   * producing nothing -- something the watchdog structurally cannot detect on its own).
+   * "DSP graph is dead, get real audio back to peers" recovery, used by the AudioContext
+   * watchdog below when the context state is genuinely lost.
    */
   const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
     dspLog.error(`${reason} — falling back to unprocessed audio`);
@@ -1716,96 +1715,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Samples input vs output peak once, a few seconds in. This is the only signal that
-   * proves audio is *flowing* rather than merely wired up — a silent chain and a
-   * healthy one are indistinguishable in every other log line.
+   * Logs input vs output peak once, a few seconds in: the one line that shows audio is
+   * *flowing* rather than merely wired up.
    *
-   * Deliberately uses its own throwaway AudioContext per stream rather than tapping
-   * `dspContextRef.current` — the same pattern `attachSpeakerAnalyser` already uses
-   * for the speaking indicator below. A first version reused the live DSP context to
-   * add a second `MediaStreamAudioSourceNode` onto a track already wired into that
-   * context's graph, which read as permanent silence — Chromium does not reliably fan
-   * a track out to a source node created after the fact in the same context. A fresh,
-   * dedicated context per tap sidesteps that entirely and matches the codebase's own
-   * proven approach instead of inventing a second, less reliable one.
+   * Log only, never a fallback. The noise gate outputs exact silence whenever the person is
+   * quiet, so silent output here does not prove a crash; when 3286eeb7 acted on it, it switched
+   * noise cancellation off in most sessions of the 2026-11 calls. A really dead chain shows in
+   * the per-minute [audio-health] line as mic_cut close to mic_speech.
    */
-  const scheduleSignalCheck = (
-    rawStream: MediaStream,
-    processedStream: MediaStream,
-    ctx: AudioContext | null,
-  ) => {
+  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
     signalCheckTimerRef.current = window.setTimeout(async () => {
       signalCheckTimerRef.current = null;
-
-      // An AnalyserNode reads all-zero if sampled the instant it's connected — its
-      // internal buffer needs at least one real processing block of audio to have
-      // flowed through it first. Sampling repeatedly over a short window and taking
-      // the max avoids reporting a false "-inf" on a perfectly healthy, just-quiet
-      // moment of speech.
-      // Reports *why* a side reads silent, not just that it does — a muted track, a
-      // dead track, and genuine silence on a live track all look identical as a bare
-      // number, and told apart it's the difference between "as expected" and "a bug."
-      const peakOf = async (
-        stream: MediaStream,
-      ): Promise<{ peak: number; state: string }> => {
-        const track = stream.getAudioTracks()[0];
-        if (!track) return { peak: 0, state: "no-track" };
-        if (!track.enabled) return { peak: 0, state: "disabled(muted)" };
-        if (track.readyState !== "live") return { peak: 0, state: track.readyState };
-
-        const tapCtx = new AudioContext();
-        try {
-          if (tapCtx.state === "suspended") await tapCtx.resume();
-          const node = tapCtx.createMediaStreamSource(stream);
-          const analyser = tapCtx.createAnalyser();
-          analyser.fftSize = 512;
-          node.connect(analyser);
-          const buf = new Uint8Array(analyser.fftSize);
-
-          // Time-domain, not frequency-domain: this mirrors `attachSpeakerAnalyser`'s
-          // speaking-detector below (the one proven analyser tap in this file) exactly.
-          // getByteFrequencyData depends on the analyser's minDecibels/maxDecibels
-          // range and heavier default smoothing; two independent attempts using it
-          // here both read permanent silence on a genuinely live, speaking mic.
-          // getByteTimeDomainData is a direct waveform read, immune to both.
-          let peak = 0;
-          for (let sample = 0; sample < 4; sample++) {
-            await new Promise((r) => window.setTimeout(r, 50));
-            analyser.getByteTimeDomainData(buf);
-            for (const v of buf) {
-              const amplitude = Math.abs(v - 128) / 128;
-              if (amplitude > peak) peak = amplitude;
-            }
-          }
-          return { peak, state: "live" };
-        } finally {
-          tapCtx.close().catch(() => {});
-        }
-      };
-
-      // `peak` is already a 0..1 amplitude ratio (time-domain), not a 0..255 byte
-      // magnitude — no /255 normalization needed here, unlike a frequency-domain read.
-      const toDb = (peak: number) => (peak === 0 ? "-inf" : `${Math.round(20 * Math.log10(peak))}`);
-      const [input, output] = await Promise.all([peakOf(rawStream), peakOf(processedStream)]);
-      dspLog.info(
-        `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
-          `output ${toDb(output.peak)}dB [${output.state}]`,
-      );
-
-      // A dead graph outputs literal digital silence -- peak exactly 0 across the whole
-      // multi-sample window -- which real speech/ambient noise essentially never does.
-      // Live input with dead output is a strong, low-false-positive signature that the
-      // RNNoise/EQ graph disconnected or crashed while the AudioContext itself stayed
-      // "running", which attachDspContextWatchdog structurally cannot detect on its own.
-      const inputHasSignal = input.state === "live" && input.peak > 0;
-      const outputIsDead = output.state === "live" && output.peak === 0;
-      if (ctx && inputHasSignal && outputIsDead) {
-        await fallBackToRawAudio(
-          ctx,
-          rawStream,
-          "signal check: live input but the DSP graph is producing silence",
-        );
-      }
+      const [input, output] = await Promise.all([measurePeak(rawStream), measurePeak(processedStream)]);
+      dspLog.info(formatSignalCheck(input, output));
     }, 5000);
   };
 
@@ -1987,7 +1909,7 @@ const buildDspChainSafe = async (
       built.sampleRate,
       built.channelCount,
     );
-    scheduleSignalCheck(rawStream, built.stream, built.ctx);
+    scheduleSignalCheck(rawStream, built.stream);
 
     watchMicTrack(rawStream.getAudioTracks()[0] ?? null);
     audioReporterRef.current?.setContext({

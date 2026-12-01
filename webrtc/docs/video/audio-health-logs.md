@@ -76,7 +76,7 @@ One line per participant per minute, per other participant they hear:
 | `concealed` | Share of played sound the browser had to invent to cover gaps |
 | `glitch` | Sound invented on the listener's side, not because of the network (Chrome only) |
 | `path` | `direct` or `relay` (through the TURN server) |
-| `mic_cut` | Speech muted by noise cancellation before it was sent: total ms / number of cuts |
+| `mic_cut` | Speech muted by noise cancellation before it was sent: total ms / number of cuts. Close to `mic_speech` for a whole minute while the person talks means noise cancellation has stopped sending sound altogether; nothing recovers that automatically, so they should turn noise cancellation off and on |
 | `mic_quiet_p10` | How quiet this speaker gets (10th percentile of speech level). Below about -50 dB, noise cancellation starts cutting words |
 | `trigger` | `periodic`, `dropout`, `event` or `leave` |
 
@@ -108,7 +108,7 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `remote-track-muted` / `-unmuted` | muted | The other person's sound stopped arriving |
 | `devices-changed` | | Audio devices changed (`audio_in`, `audio_out` counts) |
 | `mic-switched` | | The call moved microphones on its own: `reason=pinned` at start (the browser's "default" was swapped for the same mic by its own id, so plugging another one in cannot move the call), `reason=unplugged` after the mic in use went away |
-| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means it was switched off for the rest of the call |
+| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means the browser suspended its audio, it could not be resumed, and noise cancellation was switched off for the rest of the call |
 | `playback-failed` / `playback-stalled` | yes | The listener's browser could not play the other person |
 | `ice-state` | disconnected, failed | Connection state changed |
 | `path-changed` | | Switched between `direct` and `relay` |
