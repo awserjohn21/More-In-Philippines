@@ -332,8 +332,9 @@ jobs:
           # containers/networks/volumes would share the same default project name and
           # collide with each other instead of staying isolated.
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
-          # The paywall service (pro bono issue/redeem) is only needed by this collection.
-          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
+          # The paywall service (pro bono issue/redeem): pro_bono.json tests it, and the two booking
+          # collections get a pro bono code from it, since a booking needs a payment or a valid code.
+          COMPOSE_PROFILES: ${{ (matrix.collection == 'pro_bono.json' || matrix.collection == 'booking.json' || matrix.collection == 'booking_payments.json') && 'paywall' || '' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
@@ -352,7 +353,7 @@ jobs:
           # Must match the up step: `down` skips services whose profile is off, so the paywall
           # container outlived its network and a "Re-run failed jobs" (same project name) reused
           # it -- "failed to set up container networking: network ... not found".
-          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
+          COMPOSE_PROFILES: ${{ (matrix.collection == 'pro_bono.json' || matrix.collection == 'booking.json' || matrix.collection == 'booking_payments.json') && 'paywall' || '' }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
   # Gives every new db/migrations file the strict run deploy-migrate.sh will give it on the

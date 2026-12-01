@@ -99,7 +99,8 @@ services:
 
   # Paywall service (pro bono code issue/validate/redeem, same image as the backend). Behind a
   # profile so only the legs that need it start it: a crash here aborts `compose up`, and the
-  # other collections never call it. CI sets COMPOSE_PROFILES=paywall for pro_bono.json;
+  # other collections never call it. CI sets COMPOSE_PROFILES=paywall for pro_bono.json and the
+  # two booking collections, which get a pro bono code from it;
   # postman/run-all.sh names the service explicitly.
   paywall:
     profiles: ["paywall"]
