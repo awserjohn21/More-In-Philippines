@@ -24,6 +24,10 @@
     "preview": "vite preview",
     "test": "jest",
     "e2e": "playwright test",
+    "netlab:up": "bash e2e/netlab/up.sh",
+    "netlab:down": "bash e2e/netlab/down.sh",
+    "netlab": "playwright test -c playwright.netlab.config.ts",
+    "netlab:run": "bash e2e/netlab/run.sh",
     "yjs": "HOST=0.0.0.0 PORT=1234 node yjs-server.cjs",
     "peerjs": "node peerjs-server.cjs"
   },
