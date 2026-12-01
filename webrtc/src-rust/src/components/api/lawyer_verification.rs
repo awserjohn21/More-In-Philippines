@@ -7,14 +7,12 @@
 //! manifest may also carry the phone's own screening result, which the Host list shows; only
 //! its shape is checked here, not whether it is true.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use actix_web::{web, HttpResponse};
 use aws_sdk_s3::presigning::PresigningConfig;
-use nostr::{Event, PublicKey};
+use nostr::PublicKey;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 use zeroize::Zeroizing;
@@ -33,21 +31,14 @@ use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integra
 use crate::components::services::storage;
 use crate::components::services::watermark;
 use crate::components::structs::auth::Claims;
+use moreinlaw_kernel::manifest::{
+    reviewed_hash, sha256_hex, verify_manifest, ManifestObject, ManifestRejection, KINDS,
+};
 
 use actix_web::middleware::from_fn;
 
-pub const MANIFEST_KIND: u64 = 4777;
 const DEFAULT_MANIFEST_MAX_AGE_SECS: i64 = 900;
-/// Clock skew tolerated for a manifest dated slightly ahead of the server.
-const FUTURE_SKEW_SECS: i64 = 60;
 const UPLOAD_TTL_SECS: i64 = 15 * 60;
-const KINDS: [&str; 3] = ["affidavit", "id_card", "selfie"];
-
-const MAX_NAME_LEN: usize = 200;
-const MAX_COUNTRY_LEN: usize = 100;
-const MAX_ADDRESS_LEN: usize = 500;
-const MAX_CONTENT_LEN: usize = 16 * 1024;
-const MAX_WRAPPED_KEY_LEN: usize = 4096;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -82,208 +73,16 @@ pub struct SubmissionBody {
     pub wrapped_file_key: String,
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "snake_case")]
-enum ObjectKind {
-    Affidavit,
-    IdCard,
-    Selfie,
-}
-
-#[derive(Deserialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct ManifestObject {
-    kind: ObjectKind,
-    pub key: String,
-    pub sha256_ciphertext: String,
-    pub sha256_plaintext: String,
-    pub mime: String,
-}
-
-/// The phone's own screening of the affidavit. Signed with the manifest but never re-run
-/// here, so it is shown to the Host as reported and not relied on for any decision.
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct ClientScreening {
-    label: String,
-    confidence: Option<f64>,
-}
-
-/// Must match the labels the phone sends: a label outside this list refuses the whole
-/// submission, so a phone that renames one fails every application until AD is updated.
-const SCREENING_LABELS: [&str; 4] = [
-    "affidavit_compliant",
-    "affidavit_non_compliant",
-    "affidavit_unreadable",
-    "stamp_recognised",
-];
-
-impl ClientScreening {
-    fn is_valid(&self) -> bool {
-        SCREENING_LABELS.contains(&self.label.as_str())
-            && self.confidence.is_none_or(|c| (0.0..=1.0).contains(&c))
-    }
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct ManifestContent {
-    version: i64,
-    full_name: String,
-    country: String,
-    address: String,
-    objects: Vec<ManifestObject>,
-    cipher: String,
-    wrapped_file_key_sha256: String,
-    wrap_pubkey: String,
-    service_key_version: i64,
-    /// Absent from older phones, which must keep submitting.
-    #[serde(default)]
-    client_screening: Option<ClientScreening>,
-}
-
-/// Why a manifest was refused; the slug becomes `details.reason`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ManifestRejection(pub &'static str);
-
+// The manifest's format and every check that needs no storage are the kernel's, since every Host
+// takes submissions from the same phone app.
 impl From<ManifestRejection> for ApiError {
     fn from(r: ManifestRejection) -> Self {
         ApiError::manifest_invalid(r.0)
     }
 }
 
-/// A manifest whose signature, signer, age and content have all been checked.
-#[derive(Debug)]
-pub struct VerifiedManifest {
-    pub event: Event,
-    pub full_name: String,
-    pub country: String,
-    pub address: String,
-    /// In `KINDS` order: affidavit, id_card, selfie.
-    pub objects: [ManifestObject; 3],
-    pub wrap_pubkey: String,
-    pub service_key_version: i64,
-}
-
-fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-fn text_ok(s: &str, max: usize) -> bool {
-    !s.trim().is_empty() && s.len() <= max
-}
-
 fn key_prefix(user_id: i32) -> String {
     format!("identity-uploads/{user_id}/verification/")
-}
-
-/// Checks everything about a submission that needs no database or storage.
-pub fn verify_manifest(
-    event_json: &serde_json::Value,
-    wrapped_file_key: &str,
-    caller_user_id: i32,
-    caller_pubkey: &PublicKey,
-    now_unix: i64,
-    max_age_secs: i64,
-) -> Result<VerifiedManifest, ManifestRejection> {
-    let bad = ManifestRejection;
-    if wrapped_file_key.len() > MAX_WRAPPED_KEY_LEN {
-        return Err(bad("too_large"));
-    }
-    let event = Event::from_value(event_json.clone()).map_err(|_| bad("bad_event"))?;
-    if event.verify().is_err() {
-        return Err(bad("bad_signature"));
-    }
-    if event.kind.as_u64() != MANIFEST_KIND {
-        return Err(bad("wrong_kind"));
-    }
-    if &event.pubkey != caller_pubkey {
-        return Err(bad("wrong_signer"));
-    }
-    let created = event.created_at.as_u64() as i64;
-    if created < now_unix - max_age_secs || created > now_unix + FUTURE_SKEW_SECS {
-        return Err(bad("stale"));
-    }
-    if event.content.len() > MAX_CONTENT_LEN {
-        return Err(bad("too_large"));
-    }
-    let c: ManifestContent =
-        serde_json::from_str(&event.content).map_err(|_| bad("bad_content"))?;
-    if c.version != 1 {
-        return Err(bad("bad_version"));
-    }
-    if c.cipher != "AES-256-GCM" {
-        return Err(bad("bad_cipher"));
-    }
-    if !text_ok(&c.full_name, MAX_NAME_LEN)
-        || !text_ok(&c.country, MAX_COUNTRY_LEN)
-        || !text_ok(&c.address, MAX_ADDRESS_LEN)
-        || !is_lower_hex64(&c.wrapped_file_key_sha256)
-        || !is_lower_hex64(&c.wrap_pubkey)
-        || PublicKey::from_hex(&c.wrap_pubkey).is_err()
-        || c.client_screening.as_ref().is_some_and(|s| !s.is_valid())
-    {
-        return Err(bad("bad_content"));
-    }
-    if c.objects.len() != 3 {
-        return Err(bad("bad_objects"));
-    }
-    let wanted = [
-        ObjectKind::Affidavit,
-        ObjectKind::IdCard,
-        ObjectKind::Selfie,
-    ];
-    let mut slots: [Option<ManifestObject>; 3] = [None, None, None];
-    for o in c.objects {
-        if !is_lower_hex64(&o.sha256_ciphertext) || !is_lower_hex64(&o.sha256_plaintext) {
-            return Err(bad("bad_content"));
-        }
-        let i = wanted
-            .iter()
-            .position(|k| *k == o.kind)
-            .ok_or(bad("bad_objects"))?;
-        if slots[i].replace(o).is_some() {
-            return Err(bad("bad_objects"));
-        }
-    }
-    let [Some(a), Some(i), Some(s)] = slots else {
-        return Err(bad("bad_objects"));
-    };
-    let objects = [a, i, s];
-
-    if sha256_hex(wrapped_file_key.as_bytes()) != c.wrapped_file_key_sha256 {
-        return Err(bad("wrapped_key_mismatch"));
-    }
-    let prefix = key_prefix(caller_user_id);
-    let mut seen = HashSet::new();
-    for o in &objects {
-        let ok = o.key.strip_prefix(&prefix).is_some_and(|rest| {
-            !rest.is_empty()
-                && rest.len() <= 128
-                && rest
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-                && !rest.starts_with('.')
-        });
-        if !ok || !seen.insert(o.key.as_str()) {
-            return Err(bad("bad_object_key"));
-        }
-    }
-    Ok(VerifiedManifest {
-        event,
-        full_name: c.full_name.trim().to_string(),
-        country: c.country.trim().to_string(),
-        address: c.address.trim().to_string(),
-        objects,
-        wrap_pubkey: c.wrap_pubkey,
-        service_key_version: c.service_key_version,
-    })
 }
 
 /// Checks one downloaded ciphertext against its manifest entry, decrypting under the file key.
@@ -316,15 +115,6 @@ fn verify_object_plain(
         Some(t) if t == obj.mime => Ok(plaintext),
         _ => Err(ManifestRejection("type_mismatch")),
     }
-}
-
-/// SHA-256 over the three plaintext hashes, concatenated as lowercase hex in kind order.
-pub fn reviewed_hash(objects: &[ManifestObject; 3]) -> String {
-    let joined: String = objects
-        .iter()
-        .map(|o| o.sha256_plaintext.as_str())
-        .collect();
-    sha256_hex(joined.as_bytes())
 }
 
 // ---------- handlers ----------
@@ -854,8 +644,8 @@ pub async fn post_submission(
     let manifest = verify_manifest(
         &body.event,
         &body.wrapped_file_key,
-        caller.user_id,
         &caller.pubkey,
+        &key_prefix(caller.user_id),
         now,
         manifest_max_age_secs(),
     )?;
@@ -1053,7 +843,7 @@ mod tests {
     use super::*;
     use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
     use aes_gcm::{Aes256Gcm, Key};
-    use nostr::{EventBuilder, Keys, Kind, Timestamp};
+    use nostr::Keys;
     use serde_json::{json, Value};
 
     #[test]
@@ -1064,8 +854,6 @@ mod tests {
         assert_eq!(watermarked_copy_state(false, true), "preparing");
     }
 
-    const NOW: i64 = 1_800_000_000;
-    const WRAPPED: &str = "wrapped-key-payload";
     const UID: i32 = 42;
 
     fn obj(kind: &str, uid: i32, n: u8) -> Value {
@@ -1078,286 +866,12 @@ mod tests {
         })
     }
 
-    fn content(objects: Vec<Value>) -> Value {
-        json!({
-            "version": 1,
-            "full_name": "Ana Reyes",
-            "country": "PH",
-            "address": "1 Rizal St",
-            "objects": objects,
-            "cipher": "AES-256-GCM",
-            "wrapped_file_key_sha256": sha256_hex(WRAPPED.as_bytes()),
-            "wrap_pubkey": Keys::generate().public_key().to_hex(),
-            "service_key_version": 1,
-        })
-    }
-
-    fn default_objects() -> Vec<Value> {
-        vec![
-            obj("affidavit", UID, 1),
-            obj("id_card", UID, 2),
-            obj("selfie", UID, 3),
-        ]
-    }
-
-    fn sign(keys: &Keys, kind: u16, at: i64, content: &Value) -> Value {
-        let ev = EventBuilder::new(Kind::Custom(kind), content.to_string(), [])
-            .custom_created_at(Timestamp::from(at as u64))
-            .to_event(keys)
-            .unwrap();
-        serde_json::to_value(&ev).unwrap()
-    }
-
-    fn check(ev: &Value, keys: &Keys) -> Result<VerifiedManifest, ManifestRejection> {
-        verify_manifest(ev, WRAPPED, UID, &keys.public_key(), NOW, 900)
-    }
-
-    fn reason(r: Result<VerifiedManifest, ManifestRejection>) -> &'static str {
-        r.unwrap_err().0
-    }
-
-    #[test]
-    fn valid_manifest_passes() {
-        let k = Keys::generate();
-        let ev = sign(&k, 4777, NOW, &content(default_objects()));
-        let m = check(&ev, &k).unwrap();
-        assert_eq!(
-            m.objects[1].key,
-            format!("identity-uploads/{UID}/verification/obj2.bin")
-        );
-        assert_eq!(m.country, "PH");
-    }
-
-    #[test]
-    fn objects_are_reordered_into_kind_order() {
-        let k = Keys::generate();
-        let objs = vec![
-            obj("selfie", UID, 3),
-            obj("affidavit", UID, 1),
-            obj("id_card", UID, 2),
-        ];
-        let m = check(&sign(&k, 4777, NOW, &content(objs)), &k).unwrap();
-        assert!(m.objects[0].key.ends_with("obj1.bin"));
-        assert!(m.objects[2].key.ends_with("obj3.bin"));
-    }
-
-    #[test]
-    fn tampered_event_fails_signature() {
-        let k = Keys::generate();
-        let mut ev = sign(&k, 4777, NOW, &content(default_objects()));
-        let tampered = ev["content"].as_str().unwrap().replace("Ana", "Eve");
-        ev["content"] = Value::String(tampered);
-        assert_eq!(reason(check(&ev, &k)), "bad_signature");
-    }
-
-    #[test]
-    fn unparseable_event() {
-        let k = Keys::generate();
-        assert_eq!(reason(check(&json!({"nope": 1}), &k)), "bad_event");
-    }
-
-    #[test]
-    fn wrong_kind() {
-        let k = Keys::generate();
-        let ev = sign(&k, 1, NOW, &content(default_objects()));
-        assert_eq!(reason(check(&ev, &k)), "wrong_kind");
-    }
-
-    #[test]
-    fn wrong_signer() {
-        let k = Keys::generate();
-        let other = Keys::generate();
-        let ev = sign(&other, 4777, NOW, &content(default_objects()));
-        assert_eq!(reason(check(&ev, &k)), "wrong_signer");
-    }
-
-    #[test]
-    fn stale_and_future() {
-        let k = Keys::generate();
-        let c = content(default_objects());
-        assert_eq!(reason(check(&sign(&k, 4777, NOW - 901, &c), &k)), "stale");
-        assert!(check(&sign(&k, 4777, NOW - 900, &c), &k).is_ok());
-        assert_eq!(reason(check(&sign(&k, 4777, NOW + 61, &c), &k)), "stale");
-        assert!(check(&sign(&k, 4777, NOW + 60, &c), &k).is_ok());
-    }
-
-    #[test]
-    fn unknown_field_and_bad_schema() {
-        let k = Keys::generate();
-        let mut c = content(default_objects());
-        c["extra"] = json!(1);
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_content");
-        let mut c = content(default_objects());
-        c["objects"][0]["extra"] = json!(1);
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_content");
-        let mut c = content(default_objects());
-        c["full_name"] = json!("   ");
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_content");
-        let mut c = content(default_objects());
-        c["objects"][0]["sha256_plaintext"] = json!("B".repeat(64));
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_content");
-    }
-
-    #[test]
-    fn version_and_cipher() {
-        let k = Keys::generate();
-        let mut c = content(default_objects());
-        c["version"] = json!(2);
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_version");
-        let mut c = content(default_objects());
-        c["cipher"] = json!("AES-128-CBC");
-        assert_eq!(reason(check(&sign(&k, 4777, NOW, &c), &k)), "bad_cipher");
-    }
-
-    fn with_screening(screening: Value) -> Value {
-        let mut c = content(default_objects());
-        c["client_screening"] = screening;
-        c
-    }
-
-    fn sign_str(keys: &Keys, at: i64, content: &str) -> Value {
-        let ev = EventBuilder::new(Kind::Custom(4777), content, [])
-            .custom_created_at(Timestamp::from(at as u64))
-            .to_event(keys)
-            .unwrap();
-        serde_json::to_value(&ev).unwrap()
-    }
-
-    #[test]
-    fn client_screening_with_a_known_label_is_accepted() {
-        let k = Keys::generate();
-        for s in [
-            json!({"label": "affidavit_compliant", "confidence": 0.92}),
-            json!({"label": "affidavit_non_compliant", "confidence": 0}),
-            json!({"label": "affidavit_unreadable", "confidence": 1}),
-            json!({"label": "stamp_recognised"}),
-        ] {
-            let ev = sign(&k, 4777, NOW, &with_screening(s.clone()));
-            assert!(check(&ev, &k).is_ok(), "should accept {s}");
-        }
-    }
-
-    #[test]
-    fn client_screening_outside_the_allow_list_is_refused() {
-        let k = Keys::generate();
-        for s in [
-            json!({"label": "approved", "confidence": 0.5}),
-            json!({"label": "", "confidence": 0.5}),
-            json!({"confidence": 0.5}),
-        ] {
-            let ev = sign(&k, 4777, NOW, &with_screening(s.clone()));
-            assert_eq!(reason(check(&ev, &k)), "bad_content", "should refuse {s}");
-        }
-    }
-
-    #[test]
-    fn client_screening_confidence_out_of_range_is_refused() {
-        let k = Keys::generate();
-        for conf in [json!(1.5), json!(-0.1), json!("0.9")] {
-            let s = json!({"label": "affidavit_compliant", "confidence": conf});
-            let ev = sign(&k, 4777, NOW, &with_screening(s));
-            assert_eq!(
-                reason(check(&ev, &k)),
-                "bad_content",
-                "should refuse {conf}"
-            );
-        }
-        // serde_json cannot build a NaN Value, so the raw text is spliced in; the phone's
-        // JSON encoder could emit it and the parser must still turn it away.
-        let raw = with_screening(json!({"label": "affidavit_compliant", "confidence": "NAN"}))
-            .to_string()
-            .replace("\"NAN\"", "NaN");
-        assert_eq!(reason(check(&sign_str(&k, NOW, &raw), &k)), "bad_content");
-    }
-
-    #[test]
-    fn client_screening_unknown_field_is_refused() {
-        let k = Keys::generate();
-        let s = json!({"label": "affidavit_compliant", "confidence": 0.9, "model": "x"});
-        let ev = sign(&k, 4777, NOW, &with_screening(s));
-        assert_eq!(reason(check(&ev, &k)), "bad_content");
-    }
-
-    #[test]
-    fn missing_or_duplicate_kind() {
-        let k = Keys::generate();
-        let missing = vec![obj("affidavit", UID, 1), obj("id_card", UID, 2)];
-        assert_eq!(
-            reason(check(&sign(&k, 4777, NOW, &content(missing)), &k)),
-            "bad_objects"
-        );
-        let dup = vec![
-            obj("affidavit", UID, 1),
-            obj("affidavit", UID, 2),
-            obj("selfie", UID, 3),
-        ];
-        assert_eq!(
-            reason(check(&sign(&k, 4777, NOW, &content(dup)), &k)),
-            "bad_objects"
-        );
-    }
-
-    #[test]
-    fn wrapped_key_hash_mismatch() {
-        let k = Keys::generate();
-        let ev = sign(&k, 4777, NOW, &content(default_objects()));
-        let r = verify_manifest(&ev, "another-payload", UID, &k.public_key(), NOW, 900);
-        assert_eq!(reason(r), "wrapped_key_mismatch");
-    }
-
-    #[test]
-    fn object_keys_must_sit_under_the_callers_prefix() {
-        let k = Keys::generate();
-        let other = vec![
-            obj("affidavit", 7, 1),
-            obj("id_card", UID, 2),
-            obj("selfie", UID, 3),
-        ];
-        assert_eq!(
-            reason(check(&sign(&k, 4777, NOW, &content(other)), &k)),
-            "bad_object_key"
-        );
-        let mut objs = default_objects();
-        objs[0]["key"] = json!(format!("identity-uploads/{UID}/verification/../x.bin"));
-        assert_eq!(
-            reason(check(&sign(&k, 4777, NOW, &content(objs)), &k)),
-            "bad_object_key"
-        );
-        let mut objs = default_objects();
-        objs[1]["key"] = objs[0]["key"].clone();
-        assert_eq!(
-            reason(check(&sign(&k, 4777, NOW, &content(objs)), &k)),
-            "bad_object_key"
-        );
-    }
-
     #[test]
     fn max_age_parsing() {
         assert_eq!(parse_max_age(None), 900);
         assert_eq!(parse_max_age(Some("")), 900);
         assert_eq!(parse_max_age(Some("0")), 900);
         assert_eq!(parse_max_age(Some(" 60 ")), 60);
-    }
-
-    #[test]
-    fn reviewed_hash_is_sha256_of_concatenated_hex() {
-        let mut objs = [
-            serde_json::from_value::<ManifestObject>(obj("affidavit", UID, 1)).unwrap(),
-            serde_json::from_value::<ManifestObject>(obj("id_card", UID, 2)).unwrap(),
-            serde_json::from_value::<ManifestObject>(obj("selfie", UID, 3)).unwrap(),
-        ];
-        objs[0].sha256_plaintext = "1".repeat(64);
-        objs[1].sha256_plaintext = "2".repeat(64);
-        objs[2].sha256_plaintext = "3".repeat(64);
-        let expected = hex::encode(Sha256::digest(
-            format!("{}{}{}", "1".repeat(64), "2".repeat(64), "3".repeat(64)).as_bytes(),
-        ));
-        assert_eq!(reviewed_hash(&objs), expected);
-        // Known vector: sha256("abc") pins the helper itself.
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
     }
 
     fn seal(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Vec<u8> {
