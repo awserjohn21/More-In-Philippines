@@ -43,6 +43,6 @@ describe('shortNpub', () => {
   it('shortens a bare npub and leaves names alone', () => {
     const n = 'npub1uc90ukwph2hzquzfh6kzjwyu73lykr8ypnusjq6h05c86mnj9qnskfwnwu'
     expect(shortNpub(n)).toBe('npub1uc90u…wnwu')
-    expect(shortNpub('Mink')).toBe('Mink')
+    expect(shortNpub('teammate-a')).toBe('teammate-a')
   })
 })
