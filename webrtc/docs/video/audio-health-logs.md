@@ -186,6 +186,14 @@ The `[conn]` lines go through the same script as `[audio-health]`, and every mod
 Locally (`npm run dev`), pipe the backend's output through
 `webrtc/scripts/audio-health-logs.sh format --room <id>` instead.
 
+### Watching a call live
+
+To see these lines as a picture instead (who is in the call, how each pair connected, which pair
+failed and why), pipe the same stream, with `--raw`, into the local call monitor:
+`webrtc/scripts/audio-health-logs.sh live --raw --server prod | npm run conn-monitor`, then open
+<http://127.0.0.1:4646>. `--raw` keeps display names, so keep it off shared screens. Details and
+how to remove it: [scripts/conn-monitor/README.md](../../scripts/conn-monitor/README.md).
+
 ### Two people in the room who never connect
 
 As on the first join of the second call on 2026-11-24: both people sat in the room for 6 minutes

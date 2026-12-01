@@ -9,6 +9,10 @@
 #   audio-health-logs.sh call   ROOM_ID [--since 3h] [--server prod|test] [--from-vm]   after a call
 #   audio-health-logs.sh format [--room ID]                               filter stdin (local backend)
 #
+# Add --raw to any of them to get the server's own lines, names included, unformatted. That form
+# is for the local call monitor (scripts/conn-monitor), which needs names to label people; keep it
+# off shared screens.
+#
 # Each server line becomes one short row in local time, with joins and leaves; see the doc for a sample.
 # The room ID is the `room` value in the call's address bar. `live` reads the backend
 # container directly over IAP, so it works even when the VM's Ops Agent is not shipping logs;
@@ -23,6 +27,8 @@ die() { echo "audio-health-logs: $*" >&2; exit 2; }
 
 # Session-clock lines share the log with the reports, so the 26-minute warning lines up.
 PATTERN='\[audio-health\]|\[conn\]|approaching time limit|time limit reached|\[presence\] (session registered|session unregistered|registration rejected|join refused|reaped stale peer)'
+# The request line is the only one that carries a joiner's display name.
+RAW_PATTERN="$PATTERN|\\[presence\\] register session request"
 
 # One short line per report, in local time; display names and full session ids are removed
 # from every line first, including lines it does not recognise and passes through.
@@ -134,14 +140,15 @@ BEGIN {
 TUNNEL_NOISE='^[[:space:]]*$|^WARNING:[[:space:]]*$|NumPy|increasing_the_tcp_upload_bandwidth|Pseudo-terminal will not be allocated|Permanently added .* to the list of known hosts'
 
 format() {
-  local room="${1:-}" tty=0 awk=(awk)
+  local room="${1:-}" raw="${2:-0}" tty=0 awk=(awk) pattern="$PATTERN"
+  [[ "$raw" == 1 ]] && pattern="$RAW_PATTERN"
   [[ -t 1 ]] && tty=1
   # mawk buffers a pipe in large blocks, so live lines would arrive in bursts without this.
   awk -W version </dev/null 2>/dev/null | grep -q mawk && awk=(awk -W interactive)
-  grep --line-buffered -E "$PATTERN" | {
+  grep --line-buffered -E "$pattern" | {
     # room=22 (our lines), room_id="22" (compact format), "room_id":"22" (LOG_FORMAT=json).
     if [[ -n "$room" ]]; then grep --line-buffered -E "room(_id)?\"?[=:] ?\"?${room}([^0-9A-Za-z_-]|$)"; else cat; fi
-  } | "${awk[@]}" -v tty="$tty" -v tz="$(date +%z)" "$FORMAT_AWK"
+  } | if [[ "$raw" == 1 ]]; then cat; else "${awk[@]}" -v tty="$tty" -v tz="$(date +%z)" "$FORMAT_AWK"; fi
 }
 
 target() {
@@ -167,7 +174,7 @@ cmd="${1:-}"
 [[ -n "$cmd" ]] || die "usage: $0 live|call|format (see the header of this script)"
 shift
 
-ROOM=""; SERVER="prod"; SINCE="3h"; FROM_VM=0
+ROOM=""; SERVER="prod"; SINCE="3h"; FROM_VM=0; RAW=0
 if [[ "$cmd" == "call" ]]; then
   [[ $# -gt 0 && "$1" != --* ]] || die "call needs a room id: $0 call ROOM_ID"
   ROOM="$1"; shift
@@ -178,6 +185,7 @@ while [[ $# -gt 0 ]]; do
     --server) SERVER="${2:?--server needs prod or test}"; shift 2 ;;
     --since) SINCE="${2:?--since needs a duration like 3h}"; shift 2 ;;
     --from-vm) FROM_VM=1; shift ;;
+    --raw) RAW=1; shift ;;
     *) die "unknown option '$1'" ;;
   esac
 done
@@ -186,17 +194,17 @@ done
 
 case "$cmd" in
   format)
-    format "$ROOM"
+    format "$ROOM" "$RAW"
     ;;
   live)
     target "$SERVER"
     echo "audio-health-logs: following $CONTAINER on $VM${ROOM:+ for room $ROOM} (Ctrl-C to stop)" >&2
-    remote_logs "-f --since 2m" | format "$ROOM"
+    remote_logs "-f --since 2m" | format "$ROOM" "$RAW"
     ;;
   call)
     target "$SERVER"
     if [[ "$FROM_VM" == 1 ]]; then
-      remote_logs "--since $SINCE" | format "$ROOM"
+      remote_logs "--since $SINCE" | format "$ROOM" "$RAW"
       exit 0
     fi
     # Room is filtered locally by format: the session-clock and presence lines spell it room_id.
@@ -208,7 +216,7 @@ case "$cmd" in
       echo "  Is the Ops Agent shipping $VM's logs? Try: $0 call $ROOM --from-vm --since $SINCE" >&2
       exit 1
     fi
-    printf '%s\n' "$out" | format "$ROOM"
+    printf '%s\n' "$out" | format "$ROOM" "$RAW"
     ;;
   *)
     die "unknown command '$cmd': use live, call or format"

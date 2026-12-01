@@ -1,0 +1,121 @@
+// Checks that the call monitor reads every server log line shape it relies on, and ignores the rest.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseLine } from '../parse.mjs';
+import * as F from './fixtures.mjs';
+
+test('parses_compact_conn_line', () => {
+  const e = parseLine(F.CONN_B_CONNECTED);
+  assert.equal(e.kind, 'conn');
+  assert.equal(e.at, '2026-11-25T03:07:20.000000Z');
+  assert.equal(e.room, '22');
+  assert.equal(e.peer, '9c1e77ab');
+  assert.equal(e.side, 'client');
+  assert.equal(e.browser, 'chrome/131');
+  assert.equal(e.other, '22-17-b0');
+  assert.equal(e.fields.state, 'connected');
+  assert.equal(e.fields.verdict, 'connected-lan');
+  assert.equal(e.fields.pair, 'host/host/udp');
+  assert.equal(e.head.signaling, 'open');
+  assert.equal(e.head.turn, 'yes');
+  assert.equal(e.text, F.CONN_B_CONNECTED.slice(F.CONN_B_CONNECTED.indexOf('[conn]')));
+  assert.equal(e.warn, false);
+});
+
+test('parses_conn_line_with_no_other_and_unseen', () => {
+  assert.equal(parseLine(F.CONN_ALONE).other, null);
+  const u = parseLine(F.CONN_A_UNSEEN);
+  assert.equal(u.other, '7b1d8004');
+  assert.equal(u.fields.state, 'unseen');
+  assert.equal(u.warn, true);
+});
+
+test('parses_json_conn_line', () => {
+  const e = parseLine(F.CONN_JSON);
+  assert.equal(e.kind, 'conn');
+  assert.equal(e.at, '2026-11-25T03:07:20.000000Z');
+  assert.equal(e.level, 'INFO');
+  assert.equal(e.other, '22-17-b0');
+  assert.equal(e.fields.verdict, 'connected-lan');
+});
+
+test('parses_bare_gcloud_message', () => {
+  const bare = F.CONN_B_CONNECTING.slice(F.CONN_B_CONNECTING.indexOf('[conn]'));
+  const e = parseLine(bare);
+  assert.equal(e.kind, 'conn');
+  assert.equal(e.at, null);
+  assert.equal(e.level, null);
+  // No level in the line: the server's own warning rule decides.
+  assert.equal(e.warn, true);
+});
+
+test('parses_register_request_name_compact_and_json', () => {
+  for (const line of [F.REGISTER_B, F.REGISTER_B_JSON]) {
+    const e = parseLine(line);
+    assert.equal(e.kind, 'join');
+    assert.equal(e.room, '22');
+    assert.equal(e.peer, '9c1e77ab');
+    assert.equal(e.name, 'Juan Cruz');
+  }
+});
+
+test('parses_registered_is_admin', () => {
+  const e = parseLine(F.REGISTERED_A);
+  assert.equal(e.kind, 'registered');
+  assert.equal(e.peer, '22-17-b0');
+  assert.equal(e.isAdmin, true);
+});
+
+test('parses_unregistered', () => {
+  const e = parseLine(F.LEAVE_B);
+  assert.equal(e.kind, 'leave');
+  assert.equal(e.room, '22');
+  assert.equal(e.peer, '9c1e77ab');
+  assert.equal(e.at, '2026-11-25T03:10:20.000000Z');
+});
+
+test('parses_audio_health_other_line_rtt_loss_share', () => {
+  const e = parseLine(F.AUDIO_A);
+  assert.equal(e.kind, 'audio');
+  assert.equal(e.peer, '22-17-b0');
+  assert.equal(e.other, '9c1e77ab');
+  assert.equal(e.rttMs, 40);
+  assert.equal(e.lossPct, 0.2);
+  assert.equal(e.share, true);
+  assert.equal(e.side, 'lawyer');
+  const empty = parseLine(F.AUDIO_EMPTY);
+  assert.equal(empty.other, null);
+  assert.equal(empty.rttMs, null);
+  assert.equal(empty.share, false);
+});
+
+test('parses_time_limit_line', () => {
+  const e = parseLine(F.TIME_WARN);
+  assert.equal(e.kind, 'clock');
+  assert.equal(e.room, '22');
+  assert.equal(e.state, 'approaching');
+});
+
+test('takes_level_from_tracing_prefix', () => {
+  assert.equal(parseLine(F.CONN_B_CONNECTING).level, 'WARN');
+  assert.equal(parseLine(F.CONN_B_CONNECTED).level, 'INFO');
+});
+
+test('strips_terminal_colour_codes', () => {
+  const coloured = F.REGISTER_B
+    .replace('2026-11-25T03:07:01.000000Z', '\x1b[2m2026-11-25T03:07:01.000000Z\x1b[0m')
+    .replace(' INFO ', ' \x1b[32m INFO\x1b[0m ')
+    .replace('display_name=', '\x1b[3mdisplay_name\x1b[0m\x1b[2m=\x1b[0m');
+  const e = parseLine(coloured);
+  assert.equal(e.kind, 'join');
+  assert.equal(e.at, '2026-11-25T03:07:01.000000Z');
+  assert.equal(e.level, 'INFO');
+  assert.equal(e.name, 'Juan Cruz');
+});
+
+test('ignores_unrelated_lines', () => {
+  for (const line of [F.UNRELATED, F.AUDIO_EVENT, '', '   ', '{not json', '[conn] t=0m01s', 'random text']) {
+    assert.equal(parseLine(line), null, line);
+  }
+});

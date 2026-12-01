@@ -28,6 +28,9 @@
     "netlab:down": "bash e2e/netlab/down.sh",
     "netlab": "playwright test -c playwright.netlab.config.ts",
     "netlab:run": "bash e2e/netlab/run.sh",
+    "conn-monitor": "node scripts/conn-monitor/conn-monitor.mjs",
+    "conn-monitor:local": "bash scripts/conn-monitor/run-local.sh",
+    "conn-monitor:test":"node --test 'scripts/conn-monitor/test/*.test.mjs'",
     "yjs": "HOST=0.0.0.0 PORT=1234 node yjs-server.cjs",
     "peerjs": "node peerjs-server.cjs"
   },
