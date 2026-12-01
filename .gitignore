@@ -121,6 +121,7 @@ webrtc/gitworkshop-history-authors.txt
 # Ignore the local Claude Code configuration, but share the project's skills
 .claude/*
 !.claude/skills/
+!.claude/agents/
 .claude/skills/graphify/
 
 # Ignore all generated knowledge graph outputs
@@ -139,4 +140,4 @@ claude.md
 # FUSE atomic-rename artifacts (NFS/FUSE-mounted dev directories)
 .fuse_hidden*
 
-AGENTS.md
+# AGENTS.md is tracked for the SI Software Factory (Antigravity, Claude Code, Codex)

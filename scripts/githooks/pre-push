@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SI Software Factory: shared pre-push hook (0-token safety gate).
+# Enable once per clone:
+#   git config core.hooksPath scripts/githooks
+# Dry-run test:
+#   ./scripts/githooks/pre-push --dry-run-message "some commit message"
+
+set -euo pipefail
+
+check_message() {
+  local msg="$1"
+  if printf '%s\n' "$msg" | grep -qiE '(^Co-Authored-By:|Generated with Claude|Generated with Gemini|Generated with Codex)'; then
+    echo "BLOCKED (pre-push): AI attribution trailer found in commit message." >&2
+    return 1
+  fi
+  if printf '%s\n' "$msg" | grep -q $'\xe2\x80\x94'; then
+    echo "BLOCKED (pre-push): Em dash found in commit message." >&2
+    return 1
+  fi
+  if printf '%s\n' "$msg" | grep -qE 'nsec1[0-9a-z]{50,}'; then
+    echo "BLOCKED (pre-push): Possible nsec secret found in commit message." >&2
+    return 1
+  fi
+  return 0
+}
+
+if [[ "${1:-}" == "--dry-run-message" ]]; then
+  check_message "${2:-}"
+  echo "OK: Commit message passed pre-push checks."
+  exit 0
+fi
+
+ZERO="0000000000000000000000000000000000000000"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$local_sha" == "$ZERO" ]]; then
+    continue
+  fi
+
+  if [[ "$remote_sha" == "$ZERO" ]]; then
+    range="$local_sha --not --remotes"
+  else
+    range="${remote_sha}..${local_sha}"
+  fi
+
+  # shellcheck disable=SC2086
+  while IFS= read -r sha; do
+    [[ -z "$sha" ]] && continue
+    msg="$(git log -1 --format=%B "$sha")"
+    if ! check_message "$msg"; then
+      echo "Offending commit: $sha" >&2
+      exit 1
+    fi
+  done < <(git rev-list $range)
+
+  # shellcheck disable=SC2086
+  if git log --name-only --pretty=format: $range | grep -qE '(^HANDOFF\.md$|^\.claude/worktrees/)'; then
+    echo "BLOCKED (pre-push): Commit includes HANDOFF.md or .claude/worktrees/." >&2
+    exit 1
+  fi
+done
+
+exit 0

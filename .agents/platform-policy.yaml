@@ -1,0 +1,42 @@
+# SI Software Factory: Platform Version Policy & Intentional Pins
+# Read by auditors before suggesting any upgrade, refactor, or dependency cleanup.
+
+project: MoreInLaw-Online
+repo_type: web-react-actix-mls-wasm
+
+runtime:
+  node: "22.22.0"
+  package_manager: "npm"
+  react: "18.3.1"
+  vite: "8.x"
+  postgres: "16"
+  rust_backend: "actix-web 4"
+
+browsers:
+  support_policy: "last 2 major versions of Chrome, Safari, Firefox, Edge (WebRTC + WASM + IndexedDB required)"
+
+intentional_pins:
+  - name: "mdk-core"
+    version: "0.8"
+    reason: "MLS wire contract shared with MoreInLaw-Offline mobile app."
+  - name: "nostr (mls-wasm)"
+    version: "0.44"
+    reason: "Shared Nostr wire format across mls-wasm and mobile app."
+  - name: "nostr / nostr-sdk (src-rust)"
+    version: "0.33.0"
+    reason: "Pinned backend Nostr crates in webrtc/src-rust/Cargo.toml."
+  - name: "rustls (src-rust)"
+    version: "0.23"
+    reason: "Matches backend TLS stack."
+  - name: "npm"
+    version: "lockfile-v3"
+    reason: "Team has not migrated MoreInLaw-Online to pnpm yet; keep npm until teammates migrate."
+
+known_debt:
+  - "webrtc/package.json pins react@18.3.1 with @types/react@^19.0.8; track for aligned cleanup PR."
+
+invariants:
+  - "Never put real client matters, private keys (nsec), real teammate names, or AI trailers in commits."
+  - "Never write VisionDrafter, AutoDrafter, Offline, or Online in user-facing text; product name is MoreInLaw."
+  - "Never write Cloudflare in commits/code/docs; say R2."
+  - "Always verify frontend with tsc -b (not tsc --noEmit alone)."
