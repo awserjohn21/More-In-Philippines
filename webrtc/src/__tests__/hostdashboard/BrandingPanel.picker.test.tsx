@@ -22,6 +22,7 @@ jest.mock('../../components/Misc/logoContrast', () => ({
   logoLuminance: () => null,
   plateFor: () => null,
   measureLogo: () => Promise.resolve(null),
+  logoHasClearBackground: () => Promise.resolve(false),
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };

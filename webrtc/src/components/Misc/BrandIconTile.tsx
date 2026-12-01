@@ -7,6 +7,37 @@ import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
 import { resolveIconInk, type IconInkToken } from '../Utils/brandIcon';
 
+/** Just the icon's shape in one colour. A mask, not an <img>: only the shape is used, so the
+ *  file's own colours cannot show. */
+export function BrandIconMask({ src, size, color, testId }: {
+  src: string;
+  size: number | string;
+  color: string;
+  testId?: string;
+}) {
+  const mask = `url("${src}")`;
+  return (
+    <Box
+      aria-hidden
+      data-testid={testId}
+      sx={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        bgcolor: color,
+        WebkitMaskImage: mask,
+        maskImage: mask,
+        WebkitMaskRepeat: 'no-repeat',
+        maskRepeat: 'no-repeat',
+        WebkitMaskPosition: 'center',
+        maskPosition: 'center',
+        WebkitMaskSize: 'contain',
+        maskSize: 'contain',
+      }}
+    />
+  );
+}
+
 interface Props {
   src: string;
   size: number;
@@ -21,7 +52,6 @@ interface Props {
 export default function BrandIconTile({ src, size, bg, inkToken, theme }: Props) {
   const current = useTheme();
   const resolved = theme ?? current;
-  const mask = `url("${src}")`;
   return (
     <Box
       data-testid="brand-icon-tile"
@@ -36,23 +66,7 @@ export default function BrandIconTile({ src, size, bg, inkToken, theme }: Props)
         flexShrink: 0,
       }}
     >
-      {/* A mask, not an <img>: only the icon's shape is used, so its own colours cannot show. */}
-      <Box
-        data-testid="brand-icon-ink"
-        sx={{
-          width: '64%',
-          height: '64%',
-          bgcolor: resolveIconInk(inkToken, bg, resolved),
-          WebkitMaskImage: mask,
-          maskImage: mask,
-          WebkitMaskRepeat: 'no-repeat',
-          maskRepeat: 'no-repeat',
-          WebkitMaskPosition: 'center',
-          maskPosition: 'center',
-          WebkitMaskSize: 'contain',
-          maskSize: 'contain',
-        }}
-      />
+      <BrandIconMask src={src} size="64%" color={resolveIconInk(inkToken, bg, resolved)} testId="brand-icon-ink" />
     </Box>
   );
 }

@@ -91,6 +91,8 @@ pub struct HostBrandingResponse {
     /// Worked out from the three colours above, never stored: `load` fills it in.
     #[sqlx(skip)]
     pub palettes: OrgPalettes,
+    pub org_icon_data_url: Option<String>,
+    pub org_icon_everywhere: bool,
 }
 
 /// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
@@ -124,6 +126,8 @@ pub struct UpdateHostBrandingRequest {
     pub icon_tile_ink: Option<String>,
     pub icon_ink_light: Option<String>,
     pub icon_ink_dark: Option<String>,
+    pub org_icon_data_url: Option<String>,
+    pub org_icon_everywhere: Option<bool>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.

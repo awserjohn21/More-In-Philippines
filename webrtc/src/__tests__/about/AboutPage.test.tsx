@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { lightTheme } from "../../theme";
@@ -32,6 +32,26 @@ describe("About page", () => {
     expect(screen.getAllByText("MoreInLaw").length).toBeGreaterThan(0);
     expect(screen.getByText("Welcome to main-dev Law.")).toBeInTheDocument();
     expect(screen.getByText("This site runs MoreInLaw software.")).toBeInTheDocument();
+  });
+
+  it("draws a recoloured icon logo as its shape in the icon colour, with no plate", () => {
+    useBrandingState.setState({
+      branding: { ...EMPTY_BRANDING, logo_data_url: "data:image/png;base64,AAAA", logo_kind: "icon", icon_ink_light: "black" },
+    });
+    renderPage();
+    const site = screen.getByRole("region", { name: "About this site" });
+    expect(within(site).getByTestId("brand-glyph-icon")).toHaveStyle({ backgroundColor: "#000000" });
+    expect(within(site).queryByRole("img")).toBeNull();
+  });
+
+  it("still draws an image logo as the uploaded image", () => {
+    useBrandingState.setState({
+      branding: { ...EMPTY_BRANDING, logo_data_url: "data:image/png;base64,AAAA", logo_kind: "image" },
+    });
+    renderPage();
+    const site = screen.getByRole("region", { name: "About this site" });
+    expect(within(site).queryByTestId("brand-glyph-icon")).toBeNull();
+    expect(site.querySelector('img[src="data:image/png;base64,AAAA"]')).not.toBeNull();
   });
 
   it("describes the site and who it is for", () => {
