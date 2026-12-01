@@ -3,6 +3,7 @@
 // people in the same call never seeing or hearing each other, or one person's picture missing
 // for the others. Sends link states and the browser name only, never names or addresses.
 import type { Flow, VideoCodec, VideoDecode } from "../Utils/mediaFlow";
+import type { CandTally, FailureVerdict } from "./sessionDiagnostics";
 
 export type LinkState = "parked" | "none" | "awaiting-answer" | RTCPeerConnectionState;
 
@@ -17,10 +18,17 @@ export interface LinkReport {
   vdec: VideoDecode;
   dials: number;
   offer: "ours" | "theirs";
+  verdict: FailureVerdict | "-";
+  /** `local/remote/protocol` of the selected candidate pair; null before one is selected. */
+  pair: string | null;
+  cand: { l: CandTally; r: CandTally } | null;
 }
+
+export type TurnState = "yes" | "no" | "unknown";
 
 export interface ConnSnapshot {
   signaling: "open" | "connecting" | "down";
+  turn?: TurnState;
   links: LinkReport[];
 }
 
@@ -28,6 +36,7 @@ export type ConnTrigger = "change" | "periodic" | "leave";
 
 export interface ConnReport extends ConnSnapshot {
   type: "conn-report";
+  turn: TurnState;
   v: 1;
   trigger: ConnTrigger;
   browser: { name: string; major: number | null };
@@ -75,13 +84,20 @@ export function detectBrowserVersion(
 const signature = (s: ConnSnapshot) =>
   [
     s.signaling,
-    ...s.links.map((l) => [l.p, l.state, l.ice, l.path, l.audio, l.video, l.vcodec, l.vdec].join("|")),
+    ...s.links.map((l) =>
+      [l.p, l.state, l.ice, l.path, l.audio, l.video, l.vcodec, l.vdec, l.verdict, l.pair].join("|"),
+    ),
   ].join(";");
+
+const cleanTally = (t: CandTally): CandTally => ({ h: t.h, s: t.s, p: t.p, r: t.r, m: t.m });
+const cleanCand = (c: LinkReport["cand"]): LinkReport["cand"] =>
+  c ? { l: cleanTally(c.l), r: cleanTally(c.r) } : null;
 
 /** Picks fields by name, so whatever else a snapshot carries never reaches the wire. */
 const cleanLink = (l: LinkReport): LinkReport => ({
   p: l.p, state: l.state, ice: l.ice, path: l.path, audio: l.audio, video: l.video,
   vcodec: l.vcodec, vdec: l.vdec, dials: l.dials, offer: l.offer,
+  verdict: l.verdict, pair: l.pair, cand: cleanCand(l.cand),
 });
 
 /**
@@ -112,6 +128,7 @@ export function createConnectionReporter(
   // switch; only a stuck that holds two ticks is reported, so every stuck in the log is real.
   const settle = (s: ConnSnapshot): ConnSnapshot => ({
     signaling: s.signaling,
+    turn: s.turn,
     links: s.links.map((l) =>
       l.vdec === "stuck" && (stuckTicks.get(l.p) ?? 0) < 2 ? { ...l, vdec: reportedVdec.get(l.p) ?? "-" } : l,
     ),
@@ -134,6 +151,7 @@ export function createConnectionReporter(
         v: 1,
         trigger,
         signaling: snap.signaling,
+        turn: snap.turn ?? "unknown",
         browser,
         links: snap.links.map(cleanLink),
       };

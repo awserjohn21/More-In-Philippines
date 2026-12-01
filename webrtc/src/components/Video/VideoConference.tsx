@@ -123,6 +123,7 @@ import {
   downloadDiagnosticsFile,
   getPeerSummaries,
   classifyVerdict,
+  linkDiagnosis,
   type FailureVerdict,
   STUCK_PEER_USER_COPY,
   stuckPeerRoomToastText,
@@ -5042,7 +5043,9 @@ const buildDspChainSafe = async (
       for (const id of Object.keys(peer?.connections ?? {})) {
         if (connectionsTo(id).length > 0) ids.add(id);
       }
-      const dials = new Map(getPeerSummaries().map((s) => [s.peerId, s.dialAttempts]));
+      const summaries = new Map(getPeerSummaries().map((s) => [s.peerId, s]));
+      const turnKnown = isTurnKnownProvisioned();
+      const now = Date.now();
       const links = [...ids]
         .filter((id) => id !== myId && !ownPeerIdsRef.current.has(id))
         .sort()
@@ -5054,6 +5057,7 @@ const buildDspChainSafe = async (
           const pc = best?.peerConnection;
           const flow = mediaFlowRef.current.get(id);
           const path = audioPathRef.current.get(id);
+          const diag = linkDiagnosis(summaries.get(id), now, turnKnown);
           return {
             p: id,
             state: !best ? (pendingPeerIdsRef.current.has(id) ? "parked" : "none") : pc ? pc.connectionState : "awaiting-answer",
@@ -5063,11 +5067,15 @@ const buildDspChainSafe = async (
             video: pc ? flow?.video ?? "unknown" : "none",
             vcodec: pc ? flow?.vcodec ?? "-" : "-",
             vdec: pc ? flow?.vdec ?? "-" : "-",
-            dials: dials.get(id) ?? 0,
+            dials: summaries.get(id)?.dialAttempts ?? 0,
             offer: weOwnTheOffer(myId, id) ? "ours" : "theirs",
+            verdict: diag.verdict,
+            pair: diag.pair ? `${diag.pair.local}/${diag.pair.remote}/${diag.pair.protocol}` : null,
+            cand: diag.cand,
           };
         });
-      return { signaling, links };
+      const turn = turnKnown === undefined ? "unknown" : turnKnown ? "yes" : "no";
+      return { signaling, turn, links };
     };
     const reporter = createConnectionReporter(send, snapshot);
     return () => reporter.stop();

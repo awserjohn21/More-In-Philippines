@@ -124,7 +124,7 @@ link changes (after it has held for about 6 s), every 5 minutes, and when the pe
 line per other person:
 
 ```
-[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open trigger=change | other=22-15-57 state=connected ice=connected path=direct audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
+[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open turn=yes trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=connected-stun pair=srflx/srflx/udp cand=h1s1p0r1m1/h1s1p0r1m0 audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
 ```
 
 The browser reports what it can see. The server adds what only it knows: everyone else in the
@@ -139,7 +139,11 @@ Code: `src/components/Video/connectionReporter.ts`, `src/components/Utils/mediaF
 | `signaling` | This person's connection to our PeerJS signaling server: `open`, `connecting` or `down`. Not `open` means they cannot be introduced to anyone. |
 | `state` | `connected` means the link works. `new`, `connecting`, `disconnected`, `failed` and `closed` are the browser's link states. For the other values, see the next table. |
 | `ice` | The network half of the link, for comparing with `state` |
+| `turn` | In the header: whether this call was given a relay (TURN) server. `yes`, `no`, or `unknown` before the call's network settings arrived. |
 | `path` | `direct` or `relay` (through our TURN server). Loss on 2026-11-24 was on relay links only. |
+| `verdict` | How this link connected, or why it did not. The same answer as the on-screen diagnostics panel; see the table under "Two people in the room who never connect". It describes the latest attempt, so a `none` link can still show why the last one ended. `-` when this browser never tried. |
+| `pair` | The address types the link uses, this side then theirs, then `udp` or `tcp`: `host/host/udp` is the same network, `srflx` is a public address found through STUN, `relay` is our TURN server. `-` until a pair is chosen. |
+| `cand` | How many addresses each side found, this side then theirs: `h` local network, `s` public (STUN), `p` public found during the handshake, `r` relay, `m` local addresses hidden by the browser (counted inside `h`). Counts only, never the addresses. |
 | `audio`, `video` | Packets actually moving to and from that person: `send+recv`, `send`, `recv`, `none` (`unknown` on the first reading) |
 | `vcodec` | Video format arriving from that person: `vp8`, `vp9`, `h264` or `av1`. `-` when no video arrives, or when the browser does not say (some Firefox versions). |
 | `vdec` | `ok`: this browser is turning their video into pictures. `stuck`: video arrives but nothing is played, for two readings in a row. `-`: no video arriving, for example a camera that is off. |
@@ -189,6 +193,24 @@ with `[audio-health] other=-`. Their `[conn]` lines show which side stopped. `si
 than `open`, or `state=parked`, means the browser never reached the PeerJS signaling server.
 `state=unseen` means the room list never told it about the other person. `state=none` with
 `offer=ours` and `dials=0` means it should have called and did not.
+
+When both sides did try, `verdict` names the cause. Read both lines of the pair; they should
+agree.
+
+| `verdict` | Means | Look at |
+|---|---|---|
+| `connected-lan` | Direct on the local network | Nothing, the best case |
+| `connected-stun` | Direct across networks via STUN | Nothing, the normal case for two places |
+| `connected-hairpinned` | Same network, but routed out and back | Latency; the router or Wi-Fi hides local addresses |
+| `connected-relay` | Relayed through our TURN server | Expected on mobile data and strict networks; check `[audio-health]` loss |
+| `connecting` | Still negotiating | Wait for the next line |
+| `no-remote-candidates` | The other side sent no addresses at all | Signaling, not the network: their `signaling`, `dials` and `offer` |
+| `mdns-blocked` | Only hidden local addresses, which the network will not resolve | Same-Wi-Fi pair on a network that isolates devices; TURN rescues it |
+| `no-stun-reflexive` | Neither side got a public address | UDP blocked on a network, or the STUN servers unreachable |
+| `symmetric-nat-or-hairpin` | Both had public addresses and still could not pair, with no relay | A strict network on one side; only a relay fixes it, so check `turn` |
+| `relay-never-allocated` | Relay offered, but no relay address ever came | Our coturn: reachability, shared secret, firewall |
+| `relay-allocated-still-failed` | The relay worked and the link still failed | The other person's network blocks calls outright |
+| `unknown` | The counts match no known pattern | `cand` on both lines, and the panel's export |
 
 ### Can hear but can't see
 

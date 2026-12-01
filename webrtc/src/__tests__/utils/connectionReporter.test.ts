@@ -7,7 +7,9 @@ import {
 
 const link = (o: Partial<LinkReport> = {}): LinkReport => ({
   p: "22-15-57aa-1111", state: "connected", ice: "connected", path: "direct",
-  audio: "send+recv", video: "send+recv", vcodec: "vp8", vdec: "ok", dials: 1, offer: "ours", ...o,
+  audio: "send+recv", video: "send+recv", vcodec: "vp8", vdec: "ok", dials: 1, offer: "ours",
+  verdict: "connected-lan", pair: "host/host/udp",
+  cand: { l: { h: 1, s: 0, p: 0, r: 0, m: 1 }, r: { h: 1, s: 0, p: 0, r: 0, m: 0 } }, ...o,
 });
 
 describe("connectionReporter", () => {
@@ -142,6 +144,49 @@ describe("connectionReporter", () => {
     const { sent, r } = setup({ signaling: "open", links: [named] });
     r.stop();
     expect(JSON.stringify(sent)).not.toContain("Juan");
+  });
+
+  it("sends verdict, pair, cand and turn", () => {
+    const { sent, r } = setup({ signaling: "open", turn: "yes", links: [link()] });
+    r.stop();
+    expect(sent[0]).toMatchObject({
+      turn: "yes",
+      links: [{
+        verdict: "connected-lan",
+        pair: "host/host/udp",
+        cand: { l: { h: 1, s: 0, p: 0, r: 0, m: 1 }, r: { h: 1, s: 0, p: 0, r: 0, m: 0 } },
+      }],
+    });
+  });
+
+  it("drops unknown fields such as addresses", () => {
+    const withAddr = { ...link(), addresses: ["192.168.1.20"], srflxAddresses: ["203.0.113.7"] } as LinkReport;
+    const { sent, r } = setup({ signaling: "open", links: [withAddr] });
+    r.stop();
+    const json = JSON.stringify(sent);
+    expect(json).not.toContain("192.168");
+    expect(json).not.toContain("203.0.113");
+  });
+
+  it("a verdict change triggers a change report", () => {
+    const { sent, r, set } = setup({ signaling: "open", links: [link({ state: "connecting", verdict: "connecting", pair: null })] });
+    jest.advanceTimersByTime(6_000);
+    expect(sent).toHaveLength(1);
+    set({ signaling: "open", links: [link({ state: "connecting", verdict: "no-stun-reflexive", pair: null })] });
+    jest.advanceTimersByTime(12_000);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ trigger: "change", links: [{ verdict: "no-stun-reflexive" }] });
+    r.stop();
+  });
+
+  it("candidate-count changes alone do not", () => {
+    const { sent, r, set } = setup({ signaling: "open", links: [link()] });
+    jest.advanceTimersByTime(6_000);
+    expect(sent).toHaveLength(1);
+    set({ signaling: "open", links: [link({ cand: { l: { h: 3, s: 2, p: 0, r: 0, m: 1 }, r: { h: 2, s: 1, p: 0, r: 0, m: 0 } } })] });
+    jest.advanceTimersByTime(30_000);
+    expect(sent).toHaveLength(1);
+    r.stop();
   });
 });
 

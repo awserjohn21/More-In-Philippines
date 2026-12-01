@@ -16,6 +16,7 @@ import {
   toEscalationDigest,
   clearDiagnostics,
   classifyVerdict,
+  linkDiagnosis,
   recordTurnProvisioning,
   isTurnKnownProvisioned,
   stuckPeerRoomToastText,
@@ -731,6 +732,42 @@ describe("classifyVerdict", () => {
       startDiagSession("room-turn", "peer-self");
       recordTurnProvisioning(false);
       expect(exportDiagnostics().session.turnProvisioned).toBe(false);
+    });
+  });
+
+  describe("linkDiagnosis", () => {
+    it('returns "-" with no summary', () => {
+      expect(linkDiagnosis(undefined)).toEqual({ verdict: "-", pair: null, cand: null });
+    });
+
+    it("gives connected-lan and host/host/udp for a host pair", () => {
+      const s = summary({
+        tier: "lan",
+        selectedPair: { local: "host", remote: "host", protocol: "udp" },
+        local: tally({ host: 2, mdns: 1 }),
+        remote: tally({ host: 1 }),
+      });
+      expect(linkDiagnosis(s)).toEqual({
+        verdict: "connected-lan",
+        pair: { local: "host", remote: "host", protocol: "udp" },
+        cand: { l: { h: 2, s: 0, p: 0, r: 0, m: 1 }, r: { h: 1, s: 0, p: 0, r: 0, m: 0 } },
+      });
+    });
+
+    it("gives symmetric-nat-or-hairpin for a failed srflx/srflx pair without TURN", () => {
+      const s = summary({ tier: "failed", local: tally({ host: 1, srflx: 1 }), remote: tally({ host: 1, srflx: 1 }) });
+      expect(linkDiagnosis(s, Date.now(), false).verdict).toBe("symmetric-nat-or-hairpin");
+    });
+
+    it("never carries addresses", () => {
+      const s = summary({
+        tier: "stun",
+        local: tally({ host: 1, srflx: 1, mdns: 1, addresses: ["abcd-1234.local", "203.0.113.7"], srflxAddresses: ["203.0.113.7"] }),
+        remote: tally({ srflx: 1, addresses: ["198.51.100.4"], srflxAddresses: ["198.51.100.4"] }),
+      });
+      const json = JSON.stringify(linkDiagnosis(s));
+      expect(json).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+      expect(json).not.toContain(".local");
     });
   });
 

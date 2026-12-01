@@ -19,6 +19,8 @@ pub const MAX_LINKS: usize = 8;
 pub struct ConnReport {
     pub trigger: String,
     pub signaling: String,
+    #[serde(default)]
+    pub turn: Option<String>,
     pub browser: BrowserReport,
     #[serde(default)]
     pub links: Vec<LinkReport>,
@@ -46,6 +48,32 @@ pub struct LinkReport {
     #[serde(default)]
     pub dials: u32,
     pub offer: String,
+    #[serde(default)]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub pair: Option<String>,
+    #[serde(default)]
+    pub cand: Option<CandReport>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CandReport {
+    pub l: CandCounts,
+    pub r: CandCounts,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CandCounts {
+    #[serde(default)]
+    pub h: u32,
+    #[serde(default)]
+    pub s: u32,
+    #[serde(default)]
+    pub p: u32,
+    #[serde(default)]
+    pub r: u32,
+    #[serde(default)]
+    pub m: u32,
 }
 
 fn dash() -> String {
@@ -93,6 +121,65 @@ fn vdec(s: &str) -> &'static str {
     }
 }
 
+/// The browser's `classifyVerdict` names. A fixed set rather than `token()`, whose 24-character
+/// cap would turn `relay-allocated-still-failed` into `?`.
+fn verdict(s: Option<&str>) -> &'static str {
+    match s {
+        None | Some("-") => "-",
+        Some("connected-lan") => "connected-lan",
+        Some("connected-stun") => "connected-stun",
+        Some("connected-hairpinned") => "connected-hairpinned",
+        Some("connected-relay") => "connected-relay",
+        Some("relay-allocated-still-failed") => "relay-allocated-still-failed",
+        Some("relay-never-allocated") => "relay-never-allocated",
+        Some("connecting") => "connecting",
+        Some("no-remote-candidates") => "no-remote-candidates",
+        Some("mdns-blocked") => "mdns-blocked",
+        Some("no-stun-reflexive") => "no-stun-reflexive",
+        Some("symmetric-nat-or-hairpin") => "symmetric-nat-or-hairpin",
+        Some("unknown") => "unknown",
+        Some(_) => "?",
+    }
+}
+
+fn turn(s: Option<&str>) -> &'static str {
+    match s {
+        None | Some("unknown") => "unknown",
+        Some("yes") => "yes",
+        Some("no") => "no",
+        Some(_) => "?",
+    }
+}
+
+/// `local/remote/protocol`, each part from its fixed set, so no address can ride along.
+fn pair(s: Option<&str>) -> String {
+    let Some(s) = s else {
+        return "-".to_string();
+    };
+    let ty = |t: &str| matches!(t, "host" | "srflx" | "prflx" | "relay");
+    match s.split('/').collect::<Vec<_>>()[..] {
+        [l, r, proto] if ty(l) && ty(r) && matches!(proto, "udp" | "tcp") => s.to_string(),
+        _ => "?".to_string(),
+    }
+}
+
+fn cand(c: Option<&CandReport>) -> String {
+    let Some(c) = c else {
+        return "-".to_string();
+    };
+    let side = |t: &CandCounts| {
+        format!(
+            "h{}s{}p{}r{}m{}",
+            t.h.min(99),
+            t.s.min(99),
+            t.p.min(99),
+            t.r.min(99),
+            t.m.min(99)
+        )
+    };
+    format!("{}/{}", side(&c.l), side(&c.r))
+}
+
 /// One line per link the browser reported, then one `state=unseen` line per room member it
 /// did not mention. `members` are the other peers in the room by the server's own roster.
 pub fn format_conn_lines(
@@ -103,7 +190,7 @@ pub fn format_conn_lines(
 ) -> Vec<Line> {
     let signaling = token(&r.signaling);
     let head = format!(
-        "[conn] t={} room={} side={} peer={} browser={}/{} signaling={} trigger={}",
+        "[conn] t={} room={} side={} peer={} browser={}/{} signaling={} turn={} trigger={}",
         fmt_call_time(t_ms),
         ctx.room,
         ctx.side,
@@ -111,6 +198,7 @@ pub fn format_conn_lines(
         token(&r.browser.name),
         r.browser.major.map_or("-".to_string(), |m| m.to_string()),
         signaling,
+        turn(r.turn.as_deref()),
         token(&r.trigger),
     );
     let signaling_bad = signaling != "open";
@@ -126,10 +214,13 @@ pub fn format_conn_lines(
             Line {
                 warn: signaling_bad || state != "connected" || absent || decode == "stuck",
                 text: format!(
-                    "{head} | other={} state={state} ice={} path={} audio={} video={} vcodec={} vdec={decode} dials={} offer={}{}",
+                    "{head} | other={} state={state} ice={} path={} verdict={} pair={} cand={} audio={} video={} vcodec={} vdec={decode} dials={} offer={}{}",
                     short_id(&l.p),
                     token(&l.ice),
                     token(&l.path),
+                    verdict(l.verdict.as_deref()),
+                    pair(l.pair.as_deref()),
+                    cand(l.cand.as_ref()),
                     flow(&l.audio),
                     flow(&l.video),
                     vcodec(&l.vcodec),
@@ -213,12 +304,12 @@ mod tests {
             lines[0],
             Line {
                 warn: false,
-                text: "[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open trigger=change | other=22-15-57 state=connected ice=connected path=direct audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours".to_string(),
+                text: "[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open turn=unknown trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=- pair=- cand=- audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours".to_string(),
             }
         );
         assert!(lines[1]
             .text
-            .ends_with("| other=22-15-c9 state=connected ice=connected path=relay audio=recv video=none vcodec=- vdec=- dials=0 offer=theirs"));
+            .ends_with("| other=22-15-c9 state=connected ice=connected path=relay verdict=- pair=- cand=- audio=recv video=none vcodec=- vdec=- dials=0 offer=theirs"));
     }
 
     #[test]
@@ -229,7 +320,7 @@ mod tests {
         assert!(lines[0].warn);
         assert_eq!(
             lines[0].text,
-            "[conn] t=6m00s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=connecting trigger=change | other=22-15-57 state=unseen"
+            "[conn] t=6m00s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=connecting turn=unknown trigger=change | other=22-15-57 state=unseen"
         );
     }
 
@@ -271,7 +362,7 @@ mod tests {
         let r = report_with(&[link], "open");
         let lines = format_conn_lines(&r, &CTX, 0, &members(&["22-15-ba11-3333"]));
         assert!(lines[0].warn);
-        assert!(lines[0].text.ends_with("| other=22-15-ba state=connected ice=connected path=relay audio=send+recv video=send+recv vcodec=vp8 vdec=stuck dials=1 offer=ours"));
+        assert!(lines[0].text.ends_with("| other=22-15-ba state=connected ice=connected path=relay verdict=- pair=- cand=- audio=send+recv video=send+recv vcodec=vp8 vdec=stuck dials=1 offer=ours"));
     }
 
     #[test]
@@ -315,5 +406,110 @@ mod tests {
             assert!(!line.text.contains("192.168"), "{}", line.text);
             assert!(!line.text.contains("Juan"), "{}", line.text);
         }
+    }
+
+    const LINK_DIAG: &str = r#"{"p":"22-15-57aa-1111","state":"failed","ice":"failed","path":"unknown","audio":"none","video":"none","dials":2,"offer":"theirs","verdict":"symmetric-nat-or-hairpin","pair":null,"cand":{"l":{"h":1,"s":1,"p":0,"r":0,"m":1},"r":{"h":1,"s":1,"p":0,"r":0,"m":0}}}"#;
+
+    fn diag_report(links: &[&str], turn: &str) -> ConnReport {
+        let json = format!(
+            r#"{{"type":"conn-report","v":1,"trigger":"change","signaling":"open","turn":"{turn}","browser":{{"name":"chrome","major":131}},"links":[{}]}}"#,
+            links.join(",")
+        );
+        parse_conn_report(&json).expect("valid report")
+    }
+
+    #[test]
+    fn formats_verdict_pair_cand_and_turn() {
+        let r = diag_report(&[LINK_DIAG], "no");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(line.warn);
+        assert!(
+            line.text.contains("signaling=open turn=no trigger=change"),
+            "{}",
+            line.text
+        );
+        assert!(
+            line.text.contains("path=unknown verdict=symmetric-nat-or-hairpin pair=- cand=h1s1p0r0m1/h1s1p0r0m0 audio=none"),
+            "{}",
+            line.text
+        );
+
+        let lan = LINK_57.replace(
+            r#""offer":"ours"}"#,
+            r#""offer":"ours","verdict":"connected-lan","pair":"host/host/udp","cand":{"l":{"h":2,"s":0,"p":0,"r":0,"m":2},"r":{"h":1,"s":0,"p":0,"r":0,"m":0}}}"#,
+        );
+        let r = diag_report(&[lan.as_str()], "yes");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(!line.warn);
+        assert!(line.text.contains("turn=yes"));
+        assert!(
+            line.text
+                .contains("verdict=connected-lan pair=host/host/udp cand=h2s0p0r0m2/h1s0p0r0m0"),
+            "{}",
+            line.text
+        );
+    }
+
+    #[test]
+    fn keeps_long_verdict() {
+        let link = LINK_DIAG.replace("symmetric-nat-or-hairpin", "relay-allocated-still-failed");
+        let r = diag_report(&[link.as_str()], "yes");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(
+            line.text.contains("verdict=relay-allocated-still-failed"),
+            "{}",
+            line.text
+        );
+    }
+
+    #[test]
+    fn unknown_verdict_and_pair_become_question_mark() {
+        let link = LINK_DIAG
+            .replace("symmetric-nat-or-hairpin", "Juan Dela Cruz")
+            .replace(r#""pair":null"#, r#""pair":"host/192.168.1.5/udp""#);
+        let r = diag_report(&[link.as_str()], "maybe");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(line.text.contains("turn=? "), "{}", line.text);
+        assert!(line.text.contains("verdict=? pair=? "), "{}", line.text);
+        assert!(!line.text.contains("Juan") && !line.text.contains("192.168"));
+    }
+
+    #[test]
+    fn old_report_without_new_fields_still_parses() {
+        let r = report_with(&[LINK_57], "open");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(line
+            .text
+            .contains("signaling=open turn=unknown trigger=change"));
+        assert!(line
+            .text
+            .contains("path=direct verdict=- pair=- cand=- audio="));
+    }
+
+    #[test]
+    fn cand_counts_capped_at_99() {
+        let link = LINK_DIAG.replace(r#""l":{"h":1,"#, r#""l":{"h":4000,"#);
+        let r = diag_report(&[link.as_str()], "no");
+        let line = &format_conn_lines(&r, &CTX, 0, &members(&["22-15-57aa-1111"]))[0];
+        assert!(line.text.contains("cand=h99s1p0r0m1/"), "{}", line.text);
+    }
+
+    #[test]
+    fn full_8_link_report_with_real_length_ids_fits_max_bytes() {
+        // Real ids are `<room>-<epoch ms>-<uuid v4>`.
+        let id = "12345-1733050000000-0f8fad5b-d9cb-469f-a165-70867728950e";
+        let link = format!(
+            r#"{{"p":"{id}","state":"awaiting-answer","ice":"disconnected","path":"unknown","audio":"send+recv","video":"send+recv","vcodec":"h264","vdec":"stuck","dials":12,"offer":"theirs","verdict":"relay-allocated-still-failed","pair":"prflx/relay/tcp","cand":{{"l":{{"h":12,"s":12,"p":12,"r":12,"m":12}},"r":{{"h":12,"s":12,"p":12,"r":12,"m":12}}}}}}"#
+        );
+        let links = vec![link.as_str(); MAX_LINKS];
+        let json = format!(
+            r#"{{"type":"conn-report","v":1,"trigger":"periodic","signaling":"connecting","turn":"unknown","browser":{{"name":"firefox-ios","major":133}},"links":[{}]}}"#,
+            links.join(",")
+        );
+        assert!(json.len() <= MAX_REPORT_BYTES, "{} bytes", json.len());
+        assert_eq!(
+            parse_conn_report(&json).expect("parses").links.len(),
+            MAX_LINKS
+        );
     }
 }
