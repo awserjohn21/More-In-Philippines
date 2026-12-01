@@ -34,6 +34,7 @@ pub use moreinlaw_kernel::lists::{
     build_org_set, build_verified_list, coord, parse_coord, parse_list, LIST_KIND, ORGS_SET_D,
     VERIFIED_SET_D,
 };
+pub use moreinlaw_kernel::count::{verified_by_count, PeerList};
 pub use moreinlaw_kernel::nip98::{nip98_header, verify_nip98};
 pub use moreinlaw_kernel::proof::{
     accept_registration, api_on_own_site, registration_for, NO_REGISTRATION_ERROR,
@@ -59,33 +60,11 @@ const COLS: &str = "id, operator_pubkey, slug, name, portal_url, api_url, pictur
 // Counting
 // ---------------------------------------------------------------------------------------------
 
-/// How many distinct firms verified `org_coord`: each proved, active peer (other than the org
-/// itself) whose list contains it, plus this instance when it verified the org and it is not self.
-pub fn verified_by_count(
-    org_id: i64,
-    org_coord: &str,
-    is_self: bool,
-    verified_by_us: bool,
-    peers: &[PeerListRow],
-) -> i64 {
-    let by_peers: HashSet<i64> = peers
-        .iter()
-        .filter(|p| {
-            p.org_id != org_id
-                && p.proof_status == PROOF_PROVED
-                && p.peer_status == PEER_ACTIVE
-                && p.coords.iter().any(|c| c == org_coord)
-        })
-        .map(|p| p.org_id)
-        .collect();
-    by_peers.len() as i64 + i64::from(verified_by_us && !is_self)
-}
-
 pub fn org_coord(org: &FederationOrg) -> String {
     coord(&org.operator_pubkey, &org.slug)
 }
 
-pub fn summary_org(org: &FederationOrg, verified_by_us: bool, peers: &[PeerListRow]) -> SummaryOrg {
+pub fn summary_org(org: &FederationOrg, verified_by_us: bool, peers: &[PeerList]) -> SummaryOrg {
     let c = org_coord(org);
     let is_self = org.source == SOURCE_SELF;
     SummaryOrg {
@@ -172,13 +151,22 @@ pub async fn verified_notes(
     Ok(rows.into_iter().collect())
 }
 
-pub async fn peer_lists(pool: &PgPool) -> Result<Vec<PeerListRow>, ApiError> {
-    Ok(sqlx::query_as::<_, PeerListRow>(
+pub async fn peer_lists(pool: &PgPool) -> Result<Vec<PeerList>, ApiError> {
+    let rows = sqlx::query_as::<_, PeerListRow>(
         "SELECT l.org_id, o.proof_status, o.peer_status, l.coords
          FROM peer_verification_lists l JOIN federation_orgs o ON o.id = l.org_id",
     )
     .fetch_all(pool)
-    .await?)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| PeerList {
+            org_id: r.org_id,
+            proved: r.proof_status == PROOF_PROVED,
+            active: r.peer_status == PEER_ACTIVE,
+            coords: r.coords,
+        })
+        .collect())
 }
 
 pub async fn state(pool: &PgPool) -> Result<FederationState, ApiError> {
@@ -213,7 +201,7 @@ pub async fn public_summary(pool: &PgPool) -> Result<SummaryResponse, ApiError> 
 pub fn admin_org(
     org: &FederationOrg,
     notes: &std::collections::HashMap<i64, Option<String>>,
-    peers: &[PeerListRow],
+    peers: &[PeerList],
 ) -> AdminOrg {
     let verified = notes.contains_key(&org.id);
     let summary = summary_org(org, verified, peers);
@@ -804,45 +792,6 @@ mod tests {
 
     fn hex(c: char) -> String {
         c.to_string().repeat(64)
-    }
-
-    fn peer(org_id: i64, proof: &str, status: &str, coords: &[&str]) -> PeerListRow {
-        PeerListRow {
-            org_id,
-            proof_status: proof.to_string(),
-            peer_status: status.to_string(),
-            coords: coords.iter().map(|c| c.to_string()).collect(),
-        }
-    }
-
-    #[test]
-    fn counting_follows_the_rule() {
-        let target = coord(&hex('a'), "alpha-law");
-        let t = target.as_str();
-        let peers = vec![
-            peer(2, PROOF_PROVED, PEER_ACTIVE, &[t]),
-            peer(3, PROOF_PROVED, PEER_ACTIVE, &[t]),
-            peer(4, PROOF_FAILED, PEER_ACTIVE, &[t]),
-            peer(5, PROOF_PROVED, PEER_PENDING, &[t]),
-            peer(6, PROOF_PROVED, PEER_BLOCKED, &[t]),
-            peer(7, PROOF_PROVED, PEER_ACTIVE, &["30779:other"]),
-            // the org's own list never counts for itself
-            peer(1, PROOF_PROVED, PEER_ACTIVE, &[t]),
-        ];
-        assert_eq!(verified_by_count(1, t, false, false, &peers), 2);
-        assert_eq!(verified_by_count(1, t, false, true, &peers), 3);
-        assert_eq!(
-            verified_by_count(1, t, true, true, &peers),
-            2,
-            "self never verifies itself"
-        );
-        assert_eq!(verified_by_count(9, t, false, false, &[]), 0);
-        // a peer listed twice still counts once
-        let dup = vec![
-            peer(2, PROOF_PROVED, PEER_ACTIVE, &[t]),
-            peer(2, PROOF_PROVED, PEER_ACTIVE, &[t]),
-        ];
-        assert_eq!(verified_by_count(1, t, false, false, &dup), 1);
     }
 
     #[test]

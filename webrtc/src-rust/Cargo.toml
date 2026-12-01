@@ -61,7 +61,7 @@ strsim = "0.11"
 urlencoding = "2.1"
 
 # The federation protocol every instance shares (the MoreInLaw-Kernel repo).
-moreinlaw-kernel = { git = "https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Kernel.git", tag = "v0.2.0" }
+moreinlaw-kernel = { version = "0.3", features = ["directory"] }
 nostr = "0.33.0"
 # Relay client for server-side badge publishing (Host-authored kind-10777 events).
 nostr-sdk = "0.33.0"

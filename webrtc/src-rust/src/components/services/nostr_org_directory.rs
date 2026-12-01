@@ -12,28 +12,24 @@
 //! Only the maintainer instance signs these. Other Hosts do not hold the maintainer key; they
 //! apply with a kind-30779 registration (`host_registration.rs`).
 
+//! The entry's wire format lives in the kernel (`moreinlaw_kernel::directory`); this adapts a
+//! registry row to it.
+
+use moreinlaw_kernel::directory::{self, DirectoryOrg};
 use nostr_sdk::prelude::*;
 
-use super::host_registration::{effective_api_base, SCHEMA_VERSION};
-use super::org_relays::ORG_DIRECTORY_KIND;
+pub use moreinlaw_kernel::directory::EntryStatus;
+
 use crate::components::structs::host_organizations::HostOrganization;
 
-/// What a directory entry says about the organization. The phone app lists only `Listed`
-/// entries: a status tag is how suspension and removal reach relays that ignore deletion.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum EntryStatus {
-    Listed,
-    Suspended,
-    Removed,
-}
-
-impl EntryStatus {
-    fn tag_value(self) -> Option<&'static str> {
-        match self {
-            EntryStatus::Listed => None,
-            EntryStatus::Suspended => Some("suspended"),
-            EntryStatus::Removed => Some("removed"),
-        }
+fn entry(org: &HostOrganization) -> DirectoryOrg<'_> {
+    DirectoryOrg {
+        slug: &org.slug,
+        name: &org.name,
+        portal_url: &org.portal_url,
+        api_url: org.api_url.as_deref(),
+        operator_npub: &org.operator_npub,
+        geohash: org.geohash.as_deref(),
     }
 }
 
@@ -43,82 +39,16 @@ pub fn build_directory_event(
     org: &HostOrganization,
     status: EntryStatus,
 ) -> Result<Event, String> {
-    build_directory_event_at(maintainer, org, status, Timestamp::now())
+    directory::build_directory_event(maintainer, &entry(org), status)
 }
 
-fn build_directory_event_at(
-    maintainer: &Keys,
-    org: &HostOrganization,
-    status: EntryStatus,
-    created_at: Timestamp,
-) -> Result<Event, String> {
-    let operator = PublicKey::from_bech32(&org.operator_npub)
-        .map_err(|e| format!("operator key of {} is not a valid npub: {e}", org.slug))?;
-    let tag = |parts: &[&str]| Tag::parse(parts).map_err(|e| format!("could not build tag: {e}"));
-
-    let mut tags = vec![
-        Tag::identifier(org.slug.clone()),
-        Tag::public_key(operator),
-        tag(&["name", &org.name])?,
-        tag(&["url", &org.portal_url])?,
-        tag(&[
-            "api",
-            &effective_api_base(&org.portal_url, org.api_url.as_deref()),
-        ])?,
-    ];
-    if let Some(g) = &org.geohash {
-        tags.push(tag(&["g", g])?);
-    }
-    tags.push(tag(&["v", SCHEMA_VERSION])?);
-    if let Some(value) = status.tag_value() {
-        tags.push(tag(&["status", value])?);
-    }
-
-    let content = serde_json::json!({ "name": org.name, "url": org.portal_url }).to_string();
-    EventBuilder::new(Kind::Custom(ORG_DIRECTORY_KIND), content, tags)
-        .custom_created_at(created_at)
-        .to_event(maintainer)
-        .map_err(|e| format!("could not sign the directory entry: {e}"))
-}
-
-/// Asks relays to drop the organization's directory entry (NIP-09, addressed by its slot).
-fn build_removal_event_at(
-    maintainer: &Keys,
-    org: &HostOrganization,
-    created_at: Timestamp,
-) -> Result<Event, String> {
-    let coordinate = format!(
-        "{ORG_DIRECTORY_KIND}:{}:{}",
-        maintainer.public_key().to_hex(),
-        org.slug
-    );
-    let tags =
-        vec![Tag::parse(&["a", &coordinate]).map_err(|e| format!("could not build tag: {e}"))?];
-    EventBuilder::new(
-        Kind::EventDeletion,
-        "organization is no longer listed",
-        tags,
-    )
-    .custom_created_at(created_at)
-    .to_event(maintainer)
-    .map_err(|e| format!("could not sign the removal: {e}"))
-}
-
-/// The two events that take an organization off the list: a deletion of its entry, then a
-/// status-tagged entry one second later. Not every relay honours deletion, but every relay
-/// replaces an addressable event with a newer one, so the second is what reliably hides it.
+/// The deletion and the newer status-tagged entry that take an organization off the list.
 pub fn build_withdrawal(
     maintainer: &Keys,
     org: &HostOrganization,
     status: EntryStatus,
 ) -> Result<(Event, Event), String> {
-    if status == EntryStatus::Listed {
-        return Err("a withdrawal needs a suspended or removed status".to_string());
-    }
-    let now = Timestamp::now();
-    let deletion = build_removal_event_at(maintainer, org, now)?;
-    let entry = build_directory_event_at(maintainer, org, status, now + 1)?;
-    Ok((deletion, entry))
+    directory::build_withdrawal(maintainer, &entry(org), status)
 }
 
 #[cfg(test)]
@@ -126,27 +56,16 @@ mod tests {
     use super::*;
     use chrono::Utc;
 
-    fn tag_values(event: &Event, key: &str) -> Vec<String> {
-        event
-            .tags()
-            .iter()
-            .filter_map(|t| {
-                let parts = t.as_vec();
-                (parts.first().map(String::as_str) == Some(key))
-                    .then(|| parts.get(1).cloned())
-                    .flatten()
-            })
-            .collect()
-    }
-
-    fn org(operator: &Keys) -> HostOrganization {
+    #[test]
+    fn a_registry_row_maps_onto_every_entry_field() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
         let now = Utc::now();
-        HostOrganization {
+        let org = HostOrganization {
             id: 1,
             slug: "main-org".into(),
-            name: "main-org".into(),
+            name: "Main Org".into(),
             portal_url: "https://main-org.example".into(),
-            api_url: None,
+            api_url: Some("https://api.main-org.example".into()),
             operator_npub: operator.public_key().to_bech32().unwrap(),
             relays: vec!["wss://nos.lol".into()],
             geohash: Some("wdw4f".into()),
@@ -157,104 +76,19 @@ mod tests {
             directory_published_at: None,
             created_at: now,
             updated_at: now,
+        };
+        let ev = build_directory_event(&maintainer, &org, EntryStatus::Listed).unwrap();
+        let tags: Vec<Vec<String>> = ev.tags().iter().map(|t| t.as_vec().to_vec()).collect();
+        for want in [
+            vec!["d", "main-org"],
+            vec!["name", "Main Org"],
+            vec!["url", "https://main-org.example"],
+            vec!["api", "https://api.main-org.example"],
+            vec!["g", "wdw4f"],
+        ] {
+            assert!(tags.iter().any(|t| *t == want), "missing {want:?}");
         }
-    }
-
-    #[test]
-    fn directory_event_includes_api_and_version_tags() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Listed).unwrap();
-
-        assert_eq!(ev.kind, Kind::Custom(ORG_DIRECTORY_KIND));
-        assert_eq!(ev.pubkey, maintainer.public_key());
-        assert!(ev.verify().is_ok());
-        assert_eq!(tag_values(&ev, "d"), vec!["main-org"]);
-        assert_eq!(tag_values(&ev, "p"), vec![operator.public_key().to_hex()]);
-        assert_eq!(tag_values(&ev, "name"), vec!["main-org"]);
-        assert_eq!(tag_values(&ev, "url"), vec!["https://main-org.example"]);
-        assert_eq!(
-            tag_values(&ev, "api"),
-            vec!["https://main-org.example/backend"]
-        );
-        assert_eq!(tag_values(&ev, "g"), vec!["wdw4f"]);
-        assert_eq!(tag_values(&ev, "v"), vec![SCHEMA_VERSION]);
-        assert!(tag_values(&ev, "status").is_empty());
-    }
-
-    #[test]
-    fn directory_event_uses_an_explicit_api_address() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let mut o = org(&operator);
-        o.api_url = Some("https://api.main-org.example".into());
-        let ev = build_directory_event(&maintainer, &o, EntryStatus::Listed).unwrap();
-        assert_eq!(tag_values(&ev, "api"), vec!["https://api.main-org.example"]);
-    }
-
-    #[test]
-    fn directory_event_omits_geohash_when_unset() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let mut o = org(&operator);
-        o.geohash = None;
-        let ev = build_directory_event(&maintainer, &o, EntryStatus::Listed).unwrap();
-        assert!(tag_values(&ev, "g").is_empty());
-    }
-
-    #[test]
-    fn directory_event_keeps_name_and_url_content_for_older_readers() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Listed).unwrap();
-        let content: serde_json::Value = serde_json::from_str(&ev.content).unwrap();
-        assert_eq!(content["name"], "main-org");
-        assert_eq!(content["url"], "https://main-org.example");
-    }
-
-    #[test]
-    fn directory_event_marks_a_suspended_organization() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let ev =
-            build_directory_event(&maintainer, &org(&operator), EntryStatus::Suspended).unwrap();
-        assert_eq!(tag_values(&ev, "status"), vec!["suspended"]);
-        assert_eq!(tag_values(&ev, "d"), vec!["main-org"]);
-    }
-
-    #[test]
-    fn directory_event_marks_a_removed_organization() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Removed).unwrap();
-        assert_eq!(tag_values(&ev, "status"), vec!["removed"]);
-    }
-
-    #[test]
-    fn withdrawal_entry_is_newer_than_the_deletion_it_follows() {
-        // A deletion covers events up to its own time, so an entry stamped the same second
-        // would be deleted along with the listing it is meant to replace.
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let (deletion, entry) =
-            build_withdrawal(&maintainer, &org(&operator), EntryStatus::Suspended).unwrap();
-        assert_eq!(deletion.kind, Kind::EventDeletion);
-        assert_eq!(entry.kind, Kind::Custom(ORG_DIRECTORY_KIND));
-        assert!(entry.created_at > deletion.created_at);
-        assert_eq!(tag_values(&entry, "status"), vec!["suspended"]);
-    }
-
-    #[test]
-    fn withdrawal_for_a_listed_organization_is_refused() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        assert!(build_withdrawal(&maintainer, &org(&operator), EntryStatus::Listed).is_err());
-    }
-
-    #[test]
-    fn removal_event_targets_the_directory_slot_of_the_maintainer() {
-        let (maintainer, operator) = (Keys::generate(), Keys::generate());
-        let ev = build_removal_event_at(&maintainer, &org(&operator), Timestamp::now()).unwrap();
-        assert_eq!(ev.kind, Kind::EventDeletion);
-        assert_eq!(ev.pubkey, maintainer.public_key());
-        assert_eq!(
-            tag_values(&ev, "a"),
-            vec![format!(
-                "{ORG_DIRECTORY_KIND}:{}:main-org",
-                maintainer.public_key().to_hex()
-            )]
-        );
+        assert!(tags.iter().any(|t| *t == vec!["p".to_string(), operator.public_key().to_hex()]));
+        assert!(build_withdrawal(&maintainer, &org, EntryStatus::Removed).is_ok());
     }
 }
