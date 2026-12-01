@@ -3512,9 +3512,9 @@ dependencies = [
 
 [[package]]
 name = "moreinlaw-kernel"
-version = "0.3.0"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa7d3cd94ff3d7d97750b20b1169af397196172ffb09b756fbb327c3d9132ab2"
+checksum = "04338bcc74fdee7e5a476bdc6ab3382adc5984f0e26b30ab15b2359b7996bee6"
 dependencies = [
  "base64 0.21.7",
  "nostr 0.33.0",
@@ -4188,6 +4188,7 @@ dependencies = [
  "hmac 0.12.1",
  "jsonwebtoken 11.0.0",
  "lightning-invoice",
+ "moreinlaw-kernel",
  "nostr-sdk 0.30.0",
  "nwc 0.35.0",
  "openssl",

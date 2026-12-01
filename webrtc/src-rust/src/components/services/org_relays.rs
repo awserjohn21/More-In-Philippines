@@ -1,7 +1,6 @@
 //! Where organizations meet on Nostr: the relays every server reads registrations and directory
-//! entries from, and publishing signed events to them. With no relay configured an organization
-//! cannot apply to the directory or be found by others, and the action says
-//! "REGISTRY_RELAYS or HOST_BADGE_RELAYS is not configured — nowhere to publish."
+//! entries from, and publishing signed events to them. With no relay configured it uses the
+//! kernel's default relays.
 //!
 //! This runs when the user applies to the directory, when federation publishes this
 //! organization's lists, and when the directory page loads. Users would report an organization
@@ -14,7 +13,7 @@ use nostr_sdk::prelude::*;
 pub use moreinlaw_kernel::params::ORG_DIRECTORY_KIND;
 
 /// Relays the maintainer reads registrations from and publishes entries to: `REGISTRY_RELAYS`,
-/// or the Host badge relays when that is not set.
+/// else the Host badge relays, else the kernel's default relays.
 pub fn registry_relays_from<F>(get: F) -> Vec<String>
 where
     F: Fn(&str) -> Option<String>,
@@ -27,12 +26,15 @@ where
             .filter(|r| !r.is_empty())
             .collect()
     };
-    let registry = list("REGISTRY_RELAYS");
-    if registry.is_empty() {
-        list("HOST_BADGE_RELAYS")
-    } else {
-        registry
-    }
+    [list("REGISTRY_RELAYS"), list("HOST_BADGE_RELAYS")]
+        .into_iter()
+        .find(|relays| !relays.is_empty())
+        .unwrap_or_else(|| {
+            moreinlaw_kernel::params::DEFAULT_RELAYS
+                .iter()
+                .map(|r| r.to_string())
+                .collect()
+        })
 }
 
 pub fn registry_relays() -> Vec<String> {
@@ -102,6 +104,9 @@ mod tests {
             registry_relays_from(blank_registry),
             vec!["wss://badge.example"]
         );
-        assert!(registry_relays_from(|_| None).is_empty());
+        assert_eq!(
+            registry_relays_from(|_| None),
+            moreinlaw_kernel::params::DEFAULT_RELAYS
+        );
     }
 }
