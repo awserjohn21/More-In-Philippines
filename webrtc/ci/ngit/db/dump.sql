@@ -7254,3 +7254,12 @@ WHERE NOT EXISTS (
      WHERE npub = 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9'
        AND badge_type = 'lawyer' AND revoked_at IS NULL
 );
+
+-- Mirror of db/migrations/140_lawyer_xbtpay_accounts.sql. One XBTPay login per lawyer, made from
+-- the Wallet tab by the paywall; no password or set-password link is stored.
+CREATE TABLE IF NOT EXISTS public.lawyer_xbtpay_accounts (
+    lawyer_id integer PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+    email text NOT NULL,
+    xbtpay_user_id text NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);

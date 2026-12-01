@@ -1,0 +1,20 @@
+# Writes /var/lib/deploymon/host/host.json for the deploy monitor's Host tab
+# (started every 10 s by deploymon-host.timer). Reading unit states, /proc and
+# lm-sensors needs no privileges, so it runs as autodeploy and may write only
+# that one folder.
+[Unit]
+Description=Write dev-1's health for the deploy monitor
+
+[Service]
+Type=oneshot
+User=autodeploy
+Group=autodeploy
+ExecStart=/home/autodeploy/deploy/host-snapshot.sh
+TimeoutStartSec=30s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/deploymon/host
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

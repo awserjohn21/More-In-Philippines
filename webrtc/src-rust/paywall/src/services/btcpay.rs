@@ -1855,6 +1855,129 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
 
 // ==================== Tests ====================
 
+/// A user XBTPay just made for "Create my XBTPay account". `invitation_url` is the lawyer's
+/// set-password link: whoever holds it can take the account, so Debug never prints it.
+pub struct CreatedXbtpayUser {
+    pub id: String,
+    pub invitation_url: Option<String>,
+}
+
+impl std::fmt::Debug for CreatedXbtpayUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedXbtpayUser")
+            .field("id", &self.id)
+            .field(
+                "invitation_url",
+                &self.invitation_url.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+/// Why XBTPay made no user, as the HTTP status and error code the paywall answers with.
+#[derive(Debug)]
+pub struct CreateUserError {
+    pub status: u16,
+    pub code: &'static str,
+    pub message: String,
+}
+
+pub const XBTPAY_EMAIL_TAKEN_MESSAGE: &str = "XBTPay already has an account with this email. Sign in to XBTPay with it and fill in Store ID and API key below, or use another email.";
+
+fn create_user_error(status: u16, code: &'static str, message: &str) -> CreateUserError {
+    CreateUserError {
+        status,
+        code,
+        message: message.to_string(),
+    }
+}
+
+fn unreachable_error() -> CreateUserError {
+    create_user_error(
+        502,
+        "XBTPAY_UNREACHABLE",
+        "Couldn't reach XBTPay, so no account was made. Try again in a few minutes.",
+    )
+}
+
+/// XBTPay reports a taken email as a 422 validation error whose message says "already taken",
+/// under the Email field or under none (DuplicateEmail vs DuplicateUserName), so the message is
+/// what tells it apart from an invalid address.
+pub fn parse_create_user_reply(
+    status: u16,
+    body: &serde_json::Value,
+) -> Result<CreatedXbtpayUser, CreateUserError> {
+    match status {
+        200..=299 => {
+            let id = body["id"].as_str().filter(|id| !id.is_empty());
+            match id {
+                Some(id) => Ok(CreatedXbtpayUser {
+                    id: id.to_string(),
+                    invitation_url: body["invitationUrl"]
+                        .as_str()
+                        .filter(|u| !u.is_empty())
+                        .map(str::to_string),
+                }),
+                None => Err(unreachable_error()),
+            }
+        }
+        422 | 400 => {
+            let messages: Vec<&str> = body
+                .as_array()
+                .map(|list| list.iter().filter_map(|e| e["message"].as_str()).collect())
+                .unwrap_or_default();
+            if messages.iter().any(|m| m.contains("already taken")) {
+                Err(create_user_error(
+                    409,
+                    "XBTPAY_EMAIL_TAKEN",
+                    XBTPAY_EMAIL_TAKEN_MESSAGE,
+                ))
+            } else {
+                Err(create_user_error(
+                    400,
+                    "INVALID_EMAIL",
+                    "XBTPay didn't accept this email address. Check it and try again.",
+                ))
+            }
+        }
+        429 => Err(create_user_error(
+            429,
+            "XBTPAY_BUSY",
+            "XBTPay is busy. Try again in a minute.",
+        )),
+        _ => Err(unreachable_error()),
+    }
+}
+
+/// Makes an XBTPay user with no password. `send_email` asks XBTPay to email the set-password
+/// link itself; the reply carries the link either way.
+pub async fn create_xbtpay_user(
+    http: &reqwest::Client,
+    base_url: &str,
+    key: &str,
+    email: &str,
+    send_email: bool,
+) -> Result<CreatedXbtpayUser, CreateUserError> {
+    let response = http
+        .post(format!("{base_url}/api/v1/users"))
+        .header("Authorization", format!("token {key}"))
+        .json(&serde_json::json!({ "email": email, "sendInvitationEmail": send_email }))
+        .send()
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "XBTPay create-user request failed");
+            unreachable_error()
+        })?;
+    let status = response.status().as_u16();
+    let body: serde_json::Value = response.json().await.unwrap_or(serde_json::Value::Null);
+    let result = parse_create_user_reply(status, &body);
+    if let Err(e) = &result {
+        // Status and code only: the reply body can echo the email.
+        tracing::warn!(status, code = e.code, "XBTPay refused to create a user");
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1892,6 +2015,63 @@ mod tests {
 #[cfg(test)]
 mod xbtpay_tests {
     use super::*;
+
+    fn taken(path: &str, message: &str) -> serde_json::Value {
+        serde_json::json!([{ "path": path, "message": message }])
+    }
+
+    #[test]
+    fn create_user_reply_201_gives_id_and_link() {
+        let user = parse_create_user_reply(
+            201,
+            &serde_json::json!({ "id": "u1", "invitationUrl": "http://x/inv" }),
+        )
+        .unwrap();
+        assert_eq!(user.id, "u1");
+        assert_eq!(user.invitation_url.as_deref(), Some("http://x/inv"));
+    }
+
+    #[test]
+    fn create_user_reply_taken_email() {
+        for body in [
+            taken("Email", "Username 'a@b.c' is already taken."),
+            taken("", "Email 'a@b.c' is already taken."),
+        ] {
+            let err = parse_create_user_reply(422, &body).unwrap_err();
+            assert_eq!(err.status, 409);
+            assert_eq!(err.code, "XBTPAY_EMAIL_TAKEN");
+        }
+    }
+
+    #[test]
+    fn create_user_reply_invalid_email() {
+        let err = parse_create_user_reply(422, &taken("Email", "Invalid email")).unwrap_err();
+        assert_eq!(err.status, 400);
+        assert_eq!(err.code, "INVALID_EMAIL");
+    }
+
+    #[test]
+    fn create_user_reply_throttled() {
+        let err = parse_create_user_reply(429, &serde_json::json!({})).unwrap_err();
+        assert_eq!(err.status, 429);
+        assert_eq!(err.code, "XBTPAY_BUSY");
+    }
+
+    #[test]
+    fn create_user_reply_server_error() {
+        let err = parse_create_user_reply(500, &serde_json::json!({})).unwrap_err();
+        assert_eq!(err.status, 502);
+        assert_eq!(err.code, "XBTPAY_UNREACHABLE");
+    }
+
+    #[test]
+    fn created_user_debug_hides_link() {
+        let user = CreatedXbtpayUser {
+            id: "u1".into(),
+            invitation_url: Some("http://x/inv?code=SECRET".into()),
+        };
+        assert!(!format!("{user:?}").contains("SECRET"));
+    }
 
     fn perms(list: &[&str]) -> Vec<String> {
         list.iter().map(|p| p.to_string()).collect()

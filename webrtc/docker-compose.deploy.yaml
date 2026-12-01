@@ -255,6 +255,10 @@ services:
       # On-chain and XBTPay (paywall/src/config.rs). Empty = unset for every one of them.
       ONCHAIN_PAYMENT_MODE: ${ONCHAIN_PAYMENT_MODE:-}
       XBTPAY_URL: ${XBTPAY_URL:-}
+      # "Create my XBTPay account" in Profile → Wallet: a key with only "Create new users", and
+      # how the set-password link reaches the lawyer (email | screen). Unset key = box hidden.
+      XBTPAY_CREATE_USER_KEY: ${XBTPAY_CREATE_USER_KEY:-}
+      XBTPAY_INVITE_DELIVERY: ${XBTPAY_INVITE_DELIVERY:-}
       # Test only: lets XBTPAY_URL use plain http to these hosts (services/btcpay.rs).
       BTCPAY_SSRF_ALLOW_HOSTS: ${BTCPAY_SSRF_ALLOW_HOSTS:-}
       ELECTRUM_URL: ${ELECTRUM_URL:-}

@@ -27,7 +27,24 @@ cargo run 2>&1 | webrtc/scripts/audio-health-logs.sh format
 ```
 
 The room ID is the `room` value in the call's address bar. `--server test` points at the test VM.
-Warnings show in red and summaries in bold. If `call` finds nothing, the VM's Ops Agent may not
+The script shortens each server line to one row in your local time, adds who joined and left,
+and hides gcloud's tunnel notices:
+
+```
+10:54:32          ▶ lawyer 22-17-b0  joined
+11:04:31  t 9m59  · lawyer 22-17-b0  mic ok  firefox
+11:16:25          ▶ client 22-17-a8  joined
+11:19:22  t 2m57  ✖ client 22-17-a8  mic CUT 0.4s/3  quiet -46dB  hears 22-17-b0 network-loss  loss 2.6% rtt 263ms relay
+11:19:31  t24m59  ! lawyer 22-17-b0  ice-state  other 22-17-a8  state disconnected
+11:20:33          ■ client 22-17-a8  SUMMARY call 4m07  25/26 bad  cut 9.5s/48  network loss 25  worst t0m(mic)
+11:20:33          ◀ client 22-17-a8  left
+```
+
+`t` is time since that person joined. A row leaves out empty fields, the normal `direct` path and
+settings at their default, and shows the browser only the first time. `✖` and red mark a problem,
+`!` an event, `⏱` the session time limit. Names and full session IDs are never printed. A line
+the script does not recognise is shown as the server wrote it; the field tables below describe
+that raw form, which is also what Logs Explorer holds. Summaries show in bold. If `call` finds nothing, the VM's Ops Agent may not
 be shipping logs: `call 22 --from-vm` reads the container instead. Both commands are read-only.
 
 ## Read the SUMMARY first
@@ -90,6 +107,7 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `mic-track-muted` / `-unmuted` / `-ended` | muted, ended | The system took the microphone, a headset switched or was unplugged |
 | `remote-track-muted` / `-unmuted` | muted | The other person's sound stopped arriving |
 | `devices-changed` | | Audio devices changed (`audio_in`, `audio_out` counts) |
+| `mic-switched` | | The call moved microphones on its own: `reason=pinned` at start (the browser's "default" was swapped for the same mic by its own id, so plugging another one in cannot move the call), `reason=unplugged` after the mic in use went away |
 | `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means it was switched off for the rest of the call |
 | `playback-failed` / `playback-stalled` | yes | The listener's browser could not play the other person |
 | `ice-state` | disconnected, failed | Connection state changed |
@@ -205,8 +223,30 @@ The server's own `[session] approaching time limit` line is in the same log, so 
 `e2e/audio-dsp-dropout.spec.ts` plays a speech clip through the real noise-cancellation chain at
 normal, quiet and distant volume and reports how much speech it mutes. Make the clip with
 `bash e2e/support/make-speech-fixture.sh` (or pass your own with `E2E_SPEECH_WAV`), start
-`npm run dev`, then `npx playwright test e2e/audio-dsp-dropout.spec.ts`. On 2026-11-23, with a
-synthetic voice, the current chain muted 2-3% of speech at normal volume, 9-10% when quiet.
+`npm run dev`, then `npx playwright test e2e/audio-dsp-dropout.spec.ts`. What counts as speech
+comes from the clip itself: anything 10 dB above its own background.
+
+To compare gate settings, list them in `E2E_GATE_CANDIDATES`, for example
+`E2E_GATE_CANDIDATES=current,none,o55h300f`. `current` is what ships, `none` is RNNoise with no
+gate, and `o<open>h<hold>f` opens at -open dB, closes 10 dB lower, holds for hold ms, and fades
+in over 5 ms and out over 80 ms.
+
+On 2026-11-25, with 30 s of a real voice on a laptop mic, the share of speech cut was:
+
+| Setting | Normal | Quiet (-10 dB) | Distant (-20 dB) |
+|---|---|---|---|
+| old gate (-45 dB, hard switch, 150 ms hold) | 22.8% | 65.6% | 72.9% |
+| no gate | 3-14% | 10% | 12-16% |
+| `o50h300f` | 18% | 22.6% | 72.3% |
+| `o55h300f` | 14.9% | 11.9% | 62.3% |
+| **`o60h300f` (shipped)** | 6-7% | 18-21% | 26-29% |
+| `o60h500f` | 11.8% | 14.8% | 25.9% |
+
+Ranges are two runs. RNNoise alone cuts 3-14%, so no gate can do better than that. The aim is for
+the gate to add no more than about 3 points on top of it; at quiet volume the shipped gate still adds
+8-11, so one clip is not enough to tune further. Noise in the pauses stayed within 2 dB of the old gate for every
+setting. The gate is kept rather than removed because one clip from a quiet room can't show its real
+job: muting leftover noise between words in a noisy room.
 
 ## Related
 

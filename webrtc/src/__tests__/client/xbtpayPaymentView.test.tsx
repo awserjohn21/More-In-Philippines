@@ -223,17 +223,35 @@ describe("XBTPay payment through the modal", () => {
     open.mockRestore();
   });
 
-  it("shows a detected on-chain payment as booked and still confirming", async () => {
+  it("shows a detected on-chain payment as booked, with the payment still confirming", async () => {
     await startPayment();
     status = { ...status, status: "confirming", txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
     await poll();
-    expect(await screen.findByText("Your booking is confirmed.")).toBeInTheDocument();
-    expect(screen.getByText(/We saw your payment of 50,000 sats\..*which takes one block/)).toBeInTheDocument();
-    noSteps();
-    expect(screen.getByText("Transaction")).toBeInTheDocument();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(screen.getByText("Payment sent")).toBeInTheDocument();
+    expect(screen.getByText("Payment confirming.")).toBeInTheDocument();
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+    expect(screen.getByText("50,000 sats")).toBeInTheDocument();
+    expect(screen.getByText("On-chain, confirming")).toBeInTheDocument();
     expect(screen.getByText("abc123")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /abc123/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.queryByText("Payment detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your booking is confirmed.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Payment received")).not.toBeInTheDocument();
+    noSteps();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+
+  it("drops the confirming note once the payment settles", async () => {
+    await startPayment();
+    status = { ...status, status: "confirming", txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
+    await poll();
+    expect(await screen.findByText("Payment confirming.")).toBeInTheDocument();
+    status = { ...status, status: "paid", paid: true };
+    await poll();
+    expect(await screen.findByText("Payment received")).toBeInTheDocument();
+    expect(screen.queryByText("Payment confirming.")).not.toBeInTheDocument();
+    expect(screen.getByText("On-chain, confirmed in 1 block")).toBeInTheDocument();
   });
 
   it("books the slot and shows a settled on-chain payment as booked", async () => {
@@ -262,6 +280,23 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.getByText("hash999")).toBeInTheDocument();
     expect(screen.getByText("The Lightning payment hash. Lightning has no blockchain transaction.")).toBeInTheDocument();
     expect(screen.queryByText("The XBT transaction ID.")).not.toBeInTheDocument();
+  });
+
+  it("titles a confirming XBTPay payment Payment sent", async () => {
+    renderModal({ embedded: false });
+    fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await clickContinue();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
+    await screen.findByText("You pay");
+    status = { ...status, status: "confirming", txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
+    await poll();
+    // The dialog header and the view's own label; "You're booked." is the view's heading only.
+    expect(await screen.findAllByText("Payment sent")).toHaveLength(2);
+    expect(screen.queryByText("You're booked")).not.toBeInTheDocument();
+    expect(screen.getByText("You're booked.")).toBeInTheDocument();
+    expect(screen.queryByText("Payment detected")).not.toBeInTheDocument();
   });
 
   it("titles a Lightning-only store's screen Pay with Lightning", async () => {
@@ -295,6 +330,25 @@ describe("XBTPay payment through the modal", () => {
     await waitFor(() => expect(onPaymentSuccess).toHaveBeenCalledTimes(1));
     expect(onPaymentSuccess).toHaveBeenCalledWith({ amountSats: 50000, paidVia: "lightning" });
     expect(screen.queryByText("You're booked.")).not.toBeInTheDocument();
+  });
+
+  it("on a phone, shows a confirming payment as booked and hands it on as confirming", async () => {
+    const onPaymentSuccess = jest.fn().mockResolvedValue(undefined);
+    renderModal({ phoneChoice: true, onPaymentSuccess });
+    fireEvent.click(await screen.findByRole("radio", { name: /Pay for this consult/ }));
+    await clickContinue();
+    await clickContinue();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
+    await screen.findByText("You pay");
+    status = { ...status, status: "confirming", txid: "abc123", paid_via: "onchain", amount_received_sats: 50000 };
+    await poll();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(screen.getByText("Payment confirming.")).toBeInTheDocument();
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onPaymentSuccess).toHaveBeenCalledTimes(1));
+    expect(onPaymentSuccess).toHaveBeenCalledWith({ amountSats: 50000, paidVia: "onchain", confirming: true });
   });
 
   it("shows the expired state when the invoice lapses unpaid", async () => {

@@ -884,7 +884,8 @@ export default function SessionDocuments({
       {/* Full screen on a phone: the editor asks for 400px of height inside a dialog that MUI
           margins down to roughly 296px wide, which is not a surface anyone can draft in. */}
       <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth fullScreen={isNarrow}>
-        <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
+        {/* Full screen, the parchment and the writing area have to stretch, or the bottom half stays dark. */}
+        <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, ...(isNarrow && { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }) }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
             <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
               {productName.toUpperCase()} · PRIVILEGED &amp; CONFIDENTIAL
@@ -893,7 +894,7 @@ export default function SessionDocuments({
               <CloseIcon fontSize="small" />
             </IconButton>
           </Box>
-          <DialogContent>
+          <DialogContent sx={isNarrow ? { flex: 1, display: "flex", flexDirection: "column" } : undefined}>
             <TextField
               variant="standard"
               placeholder="Document title"
@@ -904,7 +905,7 @@ export default function SessionDocuments({
               slotProps={{ htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem" } } }}
               sx={{ mb: 2, ...parchmentFieldSx }}
             />
-            <Box ref={setEditorHost} sx={{ minHeight: "400px" }} />
+            <Box ref={setEditorHost} sx={{ minHeight: "400px", ...(isNarrow && { flex: 1, display: "flex", flexDirection: "column", "& .ql-container": { flex: 1 } }) }} />
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>

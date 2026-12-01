@@ -33,7 +33,7 @@ import PaymentReturnView from "./PaymentReturnView";
 import PhoneMethodChoice from "./PhoneMethodChoice";
 import XbtpayPaymentView from "./XbtpayPaymentView";
 import StaticPaymentView, { type OnchainStaticInfo } from "./StaticPaymentView";
-import { PaymentDetectedView, PaymentPaidView } from "./PaymentOutcomeViews";
+import { PaymentPaidView } from "./PaymentOutcomeViews";
 import { THICK_BAR } from "./paymentQrStyle";
 import { Notice, PinnedFooter } from "./paymentScreenParts";
 import { useEmbedSheetTitle } from "../../Routes/embedSheetTitle";
@@ -88,7 +88,8 @@ interface PaymentModalProps {
 	onProBonoCodeRefused?: () => void;
 }
 
-export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null };
+/** `confirming`: an on-chain payment seen but not yet in a block; the booking already stands. */
+export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null; confirming?: boolean };
 
 interface GenerateResponse {
 	id: number;
@@ -316,6 +317,11 @@ export default function PaymentModal({
     const ctxTimeSlot = resume?.timeSlotDisplay ?? timeSlotDisplay;
     const ctxStartISO = resume?.slotStartISO ?? (slotStartTime ? slotStartTime.toISOString() : null);
     const ctxEndISO   = resume?.slotEndISO   ?? (slotEndTime   ? slotEndTime.toISOString()   : null);
+    // The calendar finds the time among the free slots, which a just-booked slot leaves, so keep
+    // the last time we were given for the summary and the "You're booked" screen.
+    const [lastTimeSlot, setLastTimeSlot] = useState(ctxTimeSlot);
+    if (ctxTimeSlot && ctxTimeSlot !== lastTimeSlot) setLastTimeSlot(ctxTimeSlot);
+    const bookingTime = ctxTimeSlot || lastTimeSlot;
 
     const releaseHold = () => {
         if (confirmedRef.current) return;        // paid — the hold is now a real booking
@@ -848,7 +854,7 @@ export default function PaymentModal({
         : step === "btcpay-method" ? "Choose how to pay"
         : awaitingPayment && xbtpayInvoice ? (xbtpayInvoice.address ? "Pay with XBTPay" : "Pay with Lightning")
         : awaitingPayment && onchainStatic ? "Send from your wallet"
-        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment detected"
+        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment sent"
         : step === "slot-unavailable" ? "Time slot unavailable"
         : step === "terms" ? "Consultation agreement"
         : isProBono ? "Pro bono booking"
@@ -895,7 +901,8 @@ export default function PaymentModal({
     const finishOnchain = async () => {
         stopOnchainPoll();
         if (onPaymentSuccess) {
-            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia }); } catch (e) { console.error(e); }
+            const confirming = onchainStatus === "confirming";
+            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia, ...(confirming && { confirming }) }); } catch (e) { console.error(e); }
         }
         handleClose();
     };
@@ -905,7 +912,7 @@ export default function PaymentModal({
             {/* Booking summary — same quiet strip the booking page uses. */}
             <Box sx={{ p: 2, bgcolor: "action.hover", borderRadius: 1, mb: 3, ...(phoneChoice && { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }) }}>
             <Typography variant="body2">
-                {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                {[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
             </Typography>
             {phoneChoice && (step === "payment-choice" || step === "btcpay-method") && (
                 <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0, textTransform: "none" }}>Change</Button>
@@ -1222,14 +1229,16 @@ export default function PaymentModal({
                 )}
 
                 {onchainStatus === "confirming" && (
-                <PaymentDetectedView
-                    amountSats={onchainAmountSats} txid={onchainTxid} oneBlock={Boolean(xbtpayInvoice)}
-                    forwardError={onchainForwardError} onClose={finishOnchain}
+                <PaymentPaidView
+                    confirming
+                    when={[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
+                    amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
+                    forwardError={onchainForwardError} onDone={finishOnchain}
                 />
                 )}
                 {onchainStatus === "settled" && (
                 <PaymentPaidView
-                    when={[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                    when={[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
                     amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
                     forwardError={onchainForwardError} onDone={finishOnchain}
                 />
