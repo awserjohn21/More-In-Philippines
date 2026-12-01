@@ -35,6 +35,9 @@ pub use moreinlaw_kernel::lists::{
     VERIFIED_SET_D,
 };
 pub use moreinlaw_kernel::nip98::{nip98_header, verify_nip98};
+pub use moreinlaw_kernel::proof::{
+    accept_registration, api_on_own_site, registration_for, NO_REGISTRATION_ERROR,
+};
 
 pub const VERIFICATIONS_PATH: &str = routes::FEDERATION_VERIFICATIONS;
 
@@ -426,59 +429,7 @@ fn npub_of(hex: &str) -> Result<String, String> {
         .map_err(|e| format!("could not encode the operator key: {e}"))
 }
 
-const OWN_SITE_ERROR: &str = "API address must be on the organization's own site";
-const NO_REGISTRATION_ERROR: &str = "No signed registration found for this key";
 const WAITING_ERROR: &str = "Waiting for this organization's signed registration on the relays";
-
-/// The API the proof calls must live on the organization's own site: same host, or a subdomain
-/// of it, over https. Otherwise a registration could name a victim's URL and an attacker's API.
-pub fn api_on_own_site(portal_url: &str, api_url: Option<&str>) -> Result<(), String> {
-    let Some(api) = api_url else {
-        return Ok(());
-    };
-    let (portal, api) = match (::url::Url::parse(portal_url), ::url::Url::parse(api)) {
-        (Ok(p), Ok(a)) => (p, a),
-        _ => return Err(OWN_SITE_ERROR.to_string()),
-    };
-    let (Some(ph), Some(ah)) = (portal.host_str(), api.host_str()) else {
-        return Err(OWN_SITE_ERROR.to_string());
-    };
-    let same = ah == ph;
-    let subdomain = ah.ends_with(&format!(".{ph}"));
-    let port_ok = same && api.port_or_known_default() == portal.port_or_known_default();
-    if api.scheme() == "https" && ((same && port_ok) || subdomain) {
-        Ok(())
-    } else {
-        Err(OWN_SITE_ERROR.to_string())
-    }
-}
-
-/// A signed registration is acceptable for (key, slug) if it parses and is from that key.
-pub fn registration_for(
-    event: &Event,
-    pubkey: &PublicKey,
-    slug: &str,
-) -> Result<HostRegistration, String> {
-    let reg = parse_registration(event)?;
-    if &event.pubkey != pubkey || reg.slug != slug {
-        return Err(NO_REGISTRATION_ERROR.to_string());
-    }
-    Ok(reg)
-}
-
-/// ...and for an address too when it also names exactly that portal URL.
-pub fn accept_registration(
-    event: &Event,
-    pubkey: &PublicKey,
-    slug: &str,
-    portal_url: &str,
-) -> Result<HostRegistration, String> {
-    let reg = registration_for(event, pubkey, slug)?;
-    if reg.portal_url != portal_url {
-        return Err(NO_REGISTRATION_ERROR.to_string());
-    }
-    Ok(reg)
-}
 
 /// The row's stored signed registration must come from its operator key and match its address.
 fn signed_registration_matches(org: &FederationOrg) -> Result<(), String> {
@@ -922,30 +873,6 @@ mod tests {
         assert!(!listable(&mk(PROOF_UNCHECKED, PEER_ACTIVE)));
     }
 
-    #[test]
-    fn api_must_live_on_the_organizations_own_site() {
-        let portal = "https://morein.ph";
-        let ok = |api: &str| api_on_own_site(portal, Some(api)).is_ok();
-        assert!(api_on_own_site(portal, None).is_ok());
-        assert!(ok("https://morein.ph/backend"), "same host");
-        assert!(ok("https://api.morein.ph"), "subdomain");
-        assert!(
-            ok("https://api.morein.ph:8443/backend"),
-            "subdomain, other port"
-        );
-        assert!(!ok("https://api.attacker.com/backend"), "other site");
-        assert!(!ok("https://evilmorein.ph"), "suffix trick");
-        assert!(
-            !ok("https://morein.ph:8443/backend"),
-            "same host, other port"
-        );
-        assert!(!ok("http://morein.ph/backend"), "not https");
-        assert!(!ok("https://morein.ph.attacker.com"), "prefix trick");
-        assert!(
-            api_on_own_site("https://morein.ph:8443", Some("https://morein.ph:8443/b")).is_ok()
-        );
-    }
-
     fn reg_input(url: &str) -> crate::components::services::host_registration::RegistrationInput {
         crate::components::services::host_registration::RegistrationInput {
             slug: "alpha-law".into(),
@@ -956,19 +883,6 @@ mod tests {
             geohash: None,
             picture: None,
         }
-    }
-
-    #[test]
-    fn a_registration_counts_only_for_its_own_key_slug_and_url() {
-        use crate::components::services::host_registration::build_registration_event;
-        let keys = Keys::generate();
-        let ev = build_registration_event(&keys, &reg_input("https://alpha.example")).unwrap();
-        let pk = keys.public_key();
-        assert!(accept_registration(&ev, &pk, "alpha-law", "https://alpha.example").is_ok());
-        assert!(accept_registration(&ev, &pk, "alpha-law", "https://victim.ph").is_err());
-        assert!(accept_registration(&ev, &pk, "other-law", "https://alpha.example").is_err());
-        let stranger = Keys::generate().public_key();
-        assert!(accept_registration(&ev, &stranger, "alpha-law", "https://alpha.example").is_err());
     }
 
     fn row_with(event: Option<&Event>, url: &str, api: Option<&str>) -> FederationOrg {
