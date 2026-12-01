@@ -4,7 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import api from '../../components/Utils/apiClient';
 import BrandingPanel from '../../components/SuperAdmin/Branding/BrandingPanel';
 import { showAlert } from '../../components/Utils/AlertContext';
-import { BAD_CONTRAST_WARNING, ICON_NOT_TRANSPARENT, pngHasTransparentBackground, svgFileToPngDataUrl } from '../../components/Utils/brandIcon';
+import { BAD_CONTRAST_WARNING, ICON_NOT_TRANSPARENT, builtInIconToPngDataUrl, pngHasTransparentBackground, svgFileToPngDataUrl } from '../../components/Utils/brandIcon';
 import { lightTheme } from '../../theme';
 
 jest.mock('../../components/Utils/apiClient', () => ({
@@ -21,12 +21,14 @@ jest.mock('../../components/SuperAdmin/hostChrome', () => ({
 jest.mock('../../components/Utils/brandIcon', () => ({
   ...jest.requireActual('../../components/Utils/brandIcon'),
   svgFileToPngDataUrl: jest.fn(),
+  builtInIconToPngDataUrl: jest.fn(),
   pngHasTransparentBackground: jest.fn(),
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 const mockedSvg = svgFileToPngDataUrl as jest.Mock;
 const mockedTransparent = pngHasTransparentBackground as jest.Mock;
+const mockedBuiltIn = builtInIconToPngDataUrl as jest.Mock;
 
 const PNG_URL = 'data:image/png;base64,AAAA';
 
@@ -35,6 +37,7 @@ const branding = {
   icon_key: null, logo_data_url: null, banner_headline: null, banner_image_data_url: null,
   privacy_org_name: null, privacy_org_address: null, privacy_contact_name: null, privacy_contact_email: null,
   logo_kind: 'image', icon_tile_bg: null, icon_tile_ink: null, icon_ink_light: null, icon_ink_dark: null,
+  org_icon_data_url: null, org_icon_everywhere: false,
 };
 
 const renderPanel = () => render(<ThemeProvider theme={lightTheme}><BrandingPanel /></ThemeProvider>);
@@ -49,9 +52,10 @@ async function uploadLogo(file: File) {
 
 const recolourSwitch = () => screen.findByLabelText('Recolour as an icon');
 
+/** A transparent upload turns Recolour on by itself. */
 async function uploadIcon(file: File) {
   await uploadLogo(file);
-  fireEvent.click(await recolourSwitch());
+  await waitFor(async () => expect(await recolourSwitch()).toBeChecked());
 }
 
 beforeEach(() => {
@@ -59,19 +63,26 @@ beforeEach(() => {
   mockedApi.get.mockResolvedValue({ data: branding });
   mockedApi.put.mockResolvedValue({ data: branding });
   mockedSvg.mockResolvedValue(PNG_URL);
+  mockedBuiltIn.mockResolvedValue(PNG_URL);
   mockedTransparent.mockResolvedValue(true);
 });
 
 describe('BrandingPanel icon upload', () => {
-  it('takes the usual image types and SVG as a logo, with no colour choices until recolouring is on', async () => {
+  it('takes the usual image types and SVG, and turns Recolour on by itself for a transparent SVG', async () => {
     renderPanel();
     const input = await screen.findByTestId('logo-file');
     expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/svg+xml');
     expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
     await uploadLogo(svgFile());
-    expect(await recolourSwitch()).not.toBeChecked();
-    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
-    expect(mockedSvg).not.toHaveBeenCalled();
+    await waitFor(async () => expect(await recolourSwitch()).toBeChecked());
+    expect(await screen.findByTestId('icon-previews')).toBeInTheDocument();
+    expect(showAlert).not.toHaveBeenCalled();
+  });
+
+  it('turns Recolour on by itself for a transparent PNG', async () => {
+    renderPanel();
+    await uploadIcon(pngFile());
+    expect(await screen.findByTestId('icon-previews')).toBeInTheDocument();
   });
 
   it('encourages a white icon on a transparent background', async () => {
@@ -140,18 +151,33 @@ describe('BrandingPanel icon upload', () => {
     expect(screen.queryByText(BAD_CONTRAST_WARNING)).not.toBeInTheDocument();
   });
 
-  it('refuses a PNG with no transparent background and keeps nothing', async () => {
+  it('keeps an opaque PNG as an image with Recolour off and no warning', async () => {
     mockedTransparent.mockResolvedValue(false);
     renderPanel();
-    await uploadIcon(pngFile());
+    await uploadLogo(pngFile());
+    await waitFor(() => expect(mockedTransparent).toHaveBeenCalled());
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(showAlert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+  });
+
+  it('refuses an opaque PNG when Recolour is turned on by hand', async () => {
+    mockedTransparent.mockResolvedValue(false);
+    renderPanel();
+    await uploadLogo(pngFile());
+    await waitFor(() => expect(mockedTransparent).toHaveBeenCalled());
+    fireEvent.click(await recolourSwitch());
     await waitFor(() => expect(showAlert).toHaveBeenCalledWith(ICON_NOT_TRANSPARENT, 'warning'));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
   });
 
-  it('shows the reason when an SVG cannot be read', async () => {
+  it('shows the reason when an SVG cannot be read, once Recolour is turned on by hand', async () => {
     mockedSvg.mockRejectedValue(new Error("We couldn't read this SVG."));
     renderPanel();
-    await uploadIcon(svgFile());
+    await uploadLogo(svgFile());
+    await waitFor(() => expect(mockedSvg).toHaveBeenCalled());
+    expect(showAlert).not.toHaveBeenCalled();
+    fireEvent.click(await recolourSwitch());
     await waitFor(() => expect(showAlert).toHaveBeenCalledWith("We couldn't read this SVG.", 'warning'));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
   });
@@ -273,6 +299,54 @@ describe('BrandingPanel icon upload', () => {
     await screen.findByTestId('icon-previews');
     fireEvent.click(screen.getByRole('radio', { name: 'Gavel' }));
     expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    expect(await recolourSwitch()).not.toBeChecked();
+  });
+});
+
+describe('BrandingPanel recolour for a bundled icon', () => {
+  it('offers Recolour beside Upload separate logo instead once an icon is picked', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
     expect(screen.queryByLabelText('Recolour as an icon')).not.toBeInTheDocument();
+    fireEvent.click(radio('Gavel'));
+    expect(await recolourSwitch()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Upload separate logo instead' })).toBeInTheDocument();
+  });
+
+  it('saves a recoloured bundled icon as an icon-kind PNG and keeps it the chosen icon', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    expect(radio('Gavel')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: 'Replace your logo' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ icon_key: 'gavel', logo_data_url: PNG_URL, logo_kind: 'icon' });
+  });
+
+  it('draws the new shape when another bundled icon is picked while recolouring', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    fireEvent.click(radio('Shield'));
+    await waitFor(() => expect(mockedBuiltIn).toHaveBeenCalledTimes(2));
+    expect(radio('Shield')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('turning Recolour off returns to the plain icon with no logo saved', async () => {
+    renderPanel();
+    await screen.findByRole('radio', { name: 'Gavel' });
+    fireEvent.click(radio('Gavel'));
+    fireEvent.click(await recolourSwitch());
+    await screen.findByTestId('icon-previews');
+    fireEvent.click(await recolourSwitch());
+    expect(screen.queryByTestId('icon-previews')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ icon_key: 'gavel', logo_data_url: '', logo_kind: 'image' });
   });
 });

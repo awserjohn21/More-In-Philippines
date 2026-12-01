@@ -115,15 +115,8 @@ use tracing::{error, info, warn};
 
 use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
-
-/// Proprietary MoreInLaw attestation kind (not part of any NIP). Parameterized
-/// replaceable (30000-39999) — see the module doc for why this replaced 10777.
-const BADGE_KIND: u16 = 30777;
-
-/// `d` tag on the Host's NIP-58 kind-30009 Badge Definition — constant, shared
-/// by every lawyer on this Host (the definition describes the badge *type*,
-/// not an individual award).
-const NIP58_DEFINITION_SLUG: &str = "certified-moreinlawyer";
+use moreinlaw_kernel::badge::build_badge;
+use moreinlaw_kernel::params::NIP58_DEFINITION_SLUG;
 
 /// Build (but do not send) the Host's NIP-58 kind-30009 Badge Definition.
 /// Reads artwork/copy from `HOST_BADGE_NAME` / `HOST_BADGE_DESCRIPTION` /
@@ -254,24 +247,7 @@ pub async fn try_publish_badge(
     let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
         .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
 
-    // Build the Host-authored attestation tags. The event is signed by the Host
-    // operator key below (that signature is the attestation — no separate
-    // `verified_by` tag needed). `d` is the lawyer's raw hex pubkey: it is
-    // already public (served unauthenticated at GET /db_api/lawyers), so there
-    // is nothing gained by blinding it, and keeping it raw preserves standard
-    // `#d`/`#p` relay-filter lookups. This is the tag that makes the event
-    // addressable — see the module doc for why that matters.
-    let lawyer_hex = lawyer_pubkey.to_hex();
-    let role_tag = Tag::parse(&["attr", "role", "lawyer"])
-        .map_err(|e| BadgeError::Permanent(format!("failed to build role tag: {e}")))?;
-    let status_tag = Tag::parse(&["status", status])
-        .map_err(|e| BadgeError::Permanent(format!("failed to build status tag: {e}")))?;
-    let mut tags = vec![
-        Tag::identifier(lawyer_hex.clone()), // ["d", <lawyer hex>] — per-(Host,lawyer) slot
-        Tag::public_key(lawyer_pubkey),      // ["p", <lawyer hex>] — subject, standard lookup
-        role_tag,
-        status_tag,
-    ];
+    // The badge's wire format (tags, `d` = the lawyer's hex key, status values) is the kernel's.
     // ["x", <watermark hash, else reviewed hash>] of the latest approved submission, on `revoked`
     // too: lets anyone holding the stamped copy (or the original files) confirm they are what was
     // approved. Absent for lawyers approved before encrypted submissions. A read error retries: publishing without the tag
@@ -284,14 +260,10 @@ pub async fn try_publish_badge(
             .await
             .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?,
     };
-    if let Some(hash) = reviewed {
-        let x_tag = Tag::parse(&["x", &hash])
-            .map_err(|e| BadgeError::Permanent(format!("failed to build x tag: {e}")))?;
-        tags.push(x_tag);
-    }
 
     // NIP-40 expiration on active badges: renewal window from the last signed-challenge login,
     // so a lawyer who stops logging in drops off relays' view of the badge on their own.
+    let mut expires_at = None;
     if status == "active" {
         let renewed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
             "SELECT lar.last_renewed_at FROM lawyer_approval_requests lar
@@ -303,15 +275,11 @@ pub async fn try_publish_badge(
         .map_err(|e| BadgeError::Retryable(format!("failed to read last_renewed_at: {e}")))?
         .flatten();
         let base = renewed.unwrap_or_else(chrono::Utc::now).timestamp();
-        let expires = badge_expiration_unix(base, renewal_window_secs());
-        let exp_tag = Tag::parse(&["expiration", &expires.to_string()])
-            .map_err(|e| BadgeError::Permanent(format!("failed to build expiration tag: {e}")))?;
-        tags.push(exp_tag);
+        expires_at = Some(badge_expiration_unix(base, renewal_window_secs()).max(0) as u64);
     }
 
-    let event = EventBuilder::new(Kind::Custom(BADGE_KIND), "", tags)
-        .to_event(&keys)
-        .map_err(|e| BadgeError::Permanent(format!("failed to build/sign badge event: {e}")))?;
+    let event = build_badge(&keys, &lawyer_pubkey, status, reviewed.as_deref(), expires_at)
+        .map_err(BadgeError::Permanent)?;
     let event_id_hex = event.id.to_hex();
 
     // Publish to the configured relays.

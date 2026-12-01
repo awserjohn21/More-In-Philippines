@@ -1,6 +1,8 @@
 {
   "name": "MoreInLaw",
   "short_name": "MoreInLaw",
+  "description": "MoreInLaw Philippines (MoreInPhilippines) lets you book a lawyer, meet by private video consultations, secure chat and shared documents with your lawyer.",
+  "start_url": "/",
   "icons": [
     { "src": "/icons/android-chrome-192x192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png" }

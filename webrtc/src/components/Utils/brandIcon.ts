@@ -3,6 +3,7 @@
 // transparent", an SVG that cannot be read, or an icon unreadable on its tile starts here.
 // This runs when a Host picks an icon on the Branding page and whenever the app draws the logo.
 
+import { createElement, type ElementType } from "react";
 import { getContrastRatio, type Theme } from "@mui/material/styles";
 
 /** The palette colours an icon can be drawn in. The outside logo's tile adds dark-mode shades:
@@ -173,4 +174,20 @@ export async function pngHasTransparentBackground(dataUrl: string): Promise<bool
   if (!ctx) return false;
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return isMostlyTransparent(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+}
+
+/** A built-in icon as a standalone SVG. MUI draws icons with `currentColor` and no `xmlns`, which
+ *  an `<img>` cannot load, and the server only keeps the icon's shape, so it is drawn white. */
+export async function builtInIconSvg(Icon: ElementType): Promise<string> {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const markup = renderToStaticMarkup(createElement(Icon));
+  const inner = /<svg[^>]*>([\s\S]*)<\/svg>/.exec(markup)?.[1];
+  if (!inner) throw new Error(SVG_UNREADABLE);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff">${inner}</svg>`;
+}
+
+/** Recolouring a built-in icon stores it like an uploaded icon: a transparent PNG of its shape. */
+export async function builtInIconToPngDataUrl(Icon: ElementType): Promise<string> {
+  const svg = await builtInIconSvg(Icon);
+  return svgFileToPngDataUrl(new File([svg], "icon.svg", { type: "image/svg+xml" }));
 }
