@@ -3,7 +3,7 @@
 // anyone in the call exporting anything. This runs during every video call. Numbers only:
 // no names, addresses or audio.
 import type { AudioDropoutKind, AudioSample } from "../Utils/audioStats";
-import { isAudioDropout } from "../Utils/audioStats";
+import { audioDropouts } from "../Utils/audioStats";
 import type { DspCutSummary } from "../Utils/dspCutMonitor";
 import { isWarnEvent, type AudioEvent, type AudioEventTracker } from "./audioEventTracker";
 
@@ -13,10 +13,13 @@ export interface PeerAudioReport {
   p: string;
   dropouts: Partial<Record<AudioDropoutKind, number>>;
   worstConcealedPct: number;
+  worstAudibleConcealedPct: number;
   inLossPct: number;
   remoteLossPct: number;
   rttMs: number;
   playoutSynthMs: number;
+  jitterMs: number;
+  latePct: number;
   path: AudioSample["path"];
 }
 
@@ -124,20 +127,23 @@ export function createAudioHealthReporter(
       try {
         const p = s.peerId.slice(0, 8);
         const cur = peers.get(p) ?? {
-          p, dropouts: {}, worstConcealedPct: 0, inLossPct: 0, remoteLossPct: 0, rttMs: 0, playoutSynthMs: 0, path: s.path,
+          p, dropouts: {}, worstConcealedPct: 0, worstAudibleConcealedPct: 0, inLossPct: 0, remoteLossPct: 0,
+          rttMs: 0, playoutSynthMs: 0, jitterMs: 0, latePct: 0, path: s.path,
         };
         cur.worstConcealedPct = Math.max(cur.worstConcealedPct, s.concealedPct);
+        cur.worstAudibleConcealedPct = Math.max(cur.worstAudibleConcealedPct, s.audibleConcealedPct);
+        cur.jitterMs = Math.max(cur.jitterMs, s.jitterMs);
+        cur.latePct = Math.max(cur.latePct, s.latePct);
         cur.inLossPct = Math.max(cur.inLossPct, s.inLossPct);
         cur.remoteLossPct = Math.max(cur.remoteLossPct, s.remoteLossPct);
         cur.rttMs = Math.max(cur.rttMs, s.rttMs);
         cur.playoutSynthMs += s.playoutSynthMs;
         cur.path = s.path;
         // Muted means nothing is sent on purpose; that is not a dropout.
-        const kind = isAudioDropout(s);
-        const counts = kind && !(kind === "no-outbound-packets" && ctx.selfMuted);
-        if (counts) cur.dropouts[kind] = (cur.dropouts[kind] ?? 0) + 1;
+        const kinds = audioDropouts(s).filter((k) => !(k === "no-outbound-packets" && ctx.selfMuted));
+        for (const k of kinds) cur.dropouts[k] = (cur.dropouts[k] ?? 0) + 1;
         peers.set(p, cur);
-        if (counts) flush("dropout");
+        if (kinds.length > 0) flush("dropout");
       } catch {
         /* never break the call */
       }

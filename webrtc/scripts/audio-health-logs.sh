@@ -60,6 +60,8 @@ function out(state, mark, who, text,   line) {
   print line; fflush()
 }
 function person(role, peer) { return sprintf("%-6s %-8s", role, peer) }
+# side is only "owns the room or not"; a second lawyer or a guest shows as client/lawyer, client/guest.
+function who() { return (!has("role") || F["role"] == F["side"]) ? F["side"] : F["side"] "/" F["role"] }
 function room() { return sprintf("%-15s", "room " (has("room") ? F["room"] : F["room_id"])) }
 BEGIN {
   C["red"] = "\033[31m"; C["yellow"] = "\033[33m"; C["bold"] = "\033[1m"; C["dim"] = "\033[2m"
@@ -76,33 +78,40 @@ BEGIN {
     k = $i; sub(/=.*/, "", k); v = $i; sub(/^[^=]*=/, "", v); gsub(/"/, "", v); F[k] = v
   }
   warn = ($0 ~ / WARN /)
-  if (has("peer") && has("side")) side[F["peer"]] = F["side"]
+  if (has("peer") && has("side")) side[F["peer"]] = who()
 
   if ($0 ~ /\[audio-health\] SUMMARY/) {
     c = F["call"]; sub(/s$/, "", c); text = "SUMMARY call " c
     if (has("reports")) text = text "  " F["bad_reports"] "/" F["reports"] " bad"
     if (has("mic_cut_total") && F["mic_cut_total"] !~ /^0(\.0)?s/) text = text "  cut " F["mic_cut_total"]
     if (has("network_loss") && F["network_loss"] != "0") text = text "  network loss " F["network_loss"]
+    if (has("late_packets") && F["late_packets"] != "0") text = text "  late " F["late_packets"]
     if (has("glitch_no_loss") && F["glitch_no_loss"] != "0") text = text "  glitch " F["glitch_no_loss"]
+    if (has("send_loss") && F["send_loss"] != "0") text = text "  send loss " F["send_loss"]
     if (has("worst")) text = text "  worst " F["worst"]
     if (has("nc") && F["nc"] == "off") text = text "  nc off"
-    out("bold", "■", person(F["side"], F["peer"]), text); next
+    out("bold", "■", person(who(), F["peer"]), text); next
   }
   if ($0 ~ /\[audio-health\] EVENT/ && has("event")) {
     text = F["event"]
-    for (k in F) if (k !~ /^(t|room|side|peer|event)$/) text = text "  " (k == "gap_ms" ? "gap " secs1(F[k]) : k " " F[k])
-    out(warn ? "red" : "", "!", person(F["side"], F["peer"]), text); next
+    for (k in F) if (k !~ /^(t|room|side|role|peer|event)$/) text = text "  " (k == "gap_ms" ? "gap " secs1(F[k]) : k " " F[k])
+    out(warn ? "red" : "", "!", person(who(), F["peer"]), text); next
   }
   if ($0 ~ /\[audio-health\] / && has("mic")) {
-    bad = warn || F["mic"] != "ok" || (has("hearing") && F["hearing"] != "ok")
+    bad = warn || F["mic"] != "ok" || (has("hearing") && F["hearing"] != "ok") || (has("sending") && F["sending"] != "ok")
     text = "mic " (F["mic"] == "cut" ? "CUT" : F["mic"])
     if (has("mic_cut") && F["mic_cut"] !~ /^0(ms)?\//) { split(F["mic_cut"], mc, "/"); text = text " " secs1(mc[1]) "/" mc[2] }
     if (F["mic"] == "cut" && has("mic_quiet_p10")) text = text "  quiet " F["mic_quiet_p10"]
     if (has("other")) text = text "  hears " F["other"] " " F["hearing"]
+    if (has("sending") && F["sending"] != "ok") text = text "  sends " F["sending"]
     net = ""
     if (has("loss") && nonzero(F["loss"])) net = net " loss " F["loss"]
     if (has("uplink_loss") && nonzero(F["uplink_loss"])) net = net " uplink " F["uplink_loss"]
     if (has("concealed") && nonzero(F["concealed"])) net = net " concealed " F["concealed"]
+    if (has("concealed_audible") && nonzero(F["concealed_audible"])) net = net " audible " F["concealed_audible"]
+    if (has("late") && nonzero(F["late"])) net = net " late " F["late"]
+    # Jitter is never quite zero; it only earns the width when it is the reason.
+    if (has("jitter") && F["hearing"] == "late-packets") net = net " jitter " F["jitter"]
     if (has("glitch") && nonzero(F["glitch"])) net = net " glitch " F["glitch"]
     if (has("rtt")) net = net " rtt " F["rtt"]
     # direct is the normal path; only a relayed call is worth the width.
@@ -117,7 +126,7 @@ BEGIN {
     if (has("trigger") && F["trigger"] != "periodic") text = text "  (" F["trigger"] ")"
     if (has("browser") && browser[F["peer"]] != F["browser"]) { browser[F["peer"]] = F["browser"]; text = text "  " F["browser"] }
     yellow = F["path"] == "relay" || (has("loss") && nonzero(F["loss"]))
-    out(bad ? "red" : (yellow ? "yellow" : "dim"), bad ? "✖" : "·", person(F["side"], F["peer"]), text); next
+    out(bad ? "red" : (yellow ? "yellow" : "dim"), bad ? "✖" : "·", person(who(), F["peer"]), text); next
   }
   if ($0 ~ /\[presence\] session registered/) {
     p = F["peer_id"]; role = (p in side) ? side[p] : (F["is_admin"] == "true" ? "lawyer" : "client")

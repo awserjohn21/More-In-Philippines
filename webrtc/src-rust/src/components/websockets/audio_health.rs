@@ -51,11 +51,19 @@ pub struct PeerReport {
     #[serde(default)]
     pub dropouts: BTreeMap<String, u32>,
     pub worst_concealed_pct: f64,
+    /// Optional, like the two after `playout_synth_ms`: a tab loaded before they existed
+    /// leaves them out, and its line says `-` rather than a zero it never measured.
+    #[serde(default)]
+    pub worst_audible_concealed_pct: Option<f64>,
     pub in_loss_pct: f64,
     pub remote_loss_pct: f64,
     pub rtt_ms: f64,
     #[serde(default)]
     pub playout_synth_ms: f64,
+    #[serde(default)]
+    pub jitter_ms: Option<f64>,
+    #[serde(default)]
+    pub late_pct: Option<f64>,
     pub path: String,
 }
 
@@ -77,10 +85,13 @@ pub struct EventReport {
     pub d: Option<BTreeMap<String, Value>>,
 }
 
-/// Who wrote the line. `side` and `peer` come from the server's own session, never the report.
+/// Who wrote the line. Everything here comes from the server's own session, never the report.
+/// `side` is only whether this account owns the room; `role` is the account's own, so a
+/// second lawyer or a guest no longer reads as a plain `client`.
 pub struct LineCtx<'a> {
     pub room: &'a str,
     pub side: &'a str,
+    pub role: &'a str,
     pub peer: &'a str,
 }
 
@@ -152,8 +163,12 @@ fn on_off(b: bool) -> &'static str {
     }
 }
 
+/// A track that ended comes first: the cut meter reads it as silence, not as cuts, so without
+/// this a dead microphone reads `mic=ok`.
 fn mic_verdict(r: &AudioHealth) -> &'static str {
-    if r.mic.as_ref().is_some_and(|m| m.cuts > 0) {
+    if r.events.iter().any(|ev| ev.e == "mic-track-ended") {
+        "track-ended"
+    } else if r.mic.as_ref().is_some_and(|m| m.cuts > 0) {
         "cut"
     } else if !r.self_muted
         && r.peers
@@ -169,11 +184,27 @@ fn mic_verdict(r: &AudioHealth) -> &'static str {
 fn hearing_verdict(p: &PeerReport) -> &'static str {
     if p.dropouts.contains_key("network-loss") {
         "network-loss"
+    } else if p.dropouts.contains_key("late-packets") {
+        "late-packets"
     } else if p.dropouts.contains_key("concealment-no-loss") {
         "glitch-no-loss"
     } else {
         "ok"
     }
+}
+
+/// Loss on what this person sent, as the other end reported it. Its own verdict, not part of
+/// `hearing`: folded in, a line would say this person heard badly when the other one did.
+fn sending_verdict(p: &PeerReport) -> &'static str {
+    if p.dropouts.contains_key("send-loss") {
+        "network-loss"
+    } else {
+        "ok"
+    }
+}
+
+fn pct_or_dash(v: Option<f64>) -> String {
+    v.map_or("-".to_string(), |v| format!("{v:.1}%"))
 }
 
 /// One line per other participant (one line with `other=-` when alone in the room).
@@ -202,16 +233,18 @@ pub fn format_report_lines(r: &AudioHealth, ctx: &LineCtx, t_ms: u64) -> Vec<Lin
         token(&r.trigger),
         r.period_sec,
     );
-    let head = |other: &str, hearing: &str| {
+    let head = |other: &str, hearing: &str, sending: &str| {
         format!(
-            "[audio-health] t={} room={} side={} peer={} other={} mic={} hearing={}",
+            "[audio-health] t={} room={} side={} role={} peer={} other={} mic={} hearing={} sending={}",
             fmt_call_time(t_ms),
             ctx.room,
             ctx.side,
+            ctx.role,
             ctx.peer,
             other,
             mic,
-            hearing
+            hearing,
+            sending
         )
     };
     let mic_part = format!("mic_cut={mic_cut} mic_quiet_p10={mic_quiet}");
@@ -219,21 +252,26 @@ pub fn format_report_lines(r: &AudioHealth, ctx: &LineCtx, t_ms: u64) -> Vec<Lin
     if r.peers.is_empty() {
         return vec![Line {
             warn: mic != "ok",
-            text: format!("{} | - | {mic_part} | {tail}", head("-", "-")),
+            text: format!("{} | - | {mic_part} | {tail}", head("-", "-", "-")),
         }];
     }
     r.peers
         .iter()
         .map(|p| {
             let hearing = hearing_verdict(p);
+            let sending = sending_verdict(p);
             Line {
-                warn: mic != "ok" || hearing != "ok",
+                warn: mic != "ok" || hearing != "ok" || sending != "ok",
                 text: format!(
-                    "{} | loss={:.1}% uplink_loss={:.1}% concealed={:.1}% rtt={}ms glitch={}ms path={} | {mic_part} | {tail}",
-                    head(&short_id(&p.p), hearing),
+                    "{} | loss={:.1}% uplink_loss={:.1}% concealed={:.1}% concealed_audible={} jitter={} late={} rtt={}ms glitch={}ms path={} | {mic_part} | {tail}",
+                    head(&short_id(&p.p), hearing, sending),
                     p.in_loss_pct,
                     p.remote_loss_pct,
                     p.worst_concealed_pct,
+                    pct_or_dash(p.worst_audible_concealed_pct),
+                    p.jitter_ms
+                        .map_or("-".to_string(), |j| format!("{}ms", j.round() as i64)),
+                    pct_or_dash(p.late_pct),
                     p.rtt_ms.round() as i64,
                     p.playout_synth_ms.round() as i64,
                     token(&p.path),
@@ -289,10 +327,11 @@ pub fn format_event_lines(r: &AudioHealth, ctx: &LineCtx) -> Vec<Line> {
             Line {
                 warn: is_warn_event(&ev.e, ev.d.as_ref()),
                 text: format!(
-                    "[audio-health] EVENT t={} room={} side={} peer={} event={}{}{}",
+                    "[audio-health] EVENT t={} room={} side={} role={} peer={} event={}{}{}",
                     fmt_call_time(ev.t),
                     ctx.room,
                     ctx.side,
+                    ctx.role,
                     ctx.peer,
                     ev.e,
                     other,
@@ -305,8 +344,8 @@ pub fn format_event_lines(r: &AudioHealth, ctx: &LineCtx) -> Vec<Line> {
         lines.push(Line {
             warn: true,
             text: format!(
-                "[audio-health] EVENT room={} side={} peer={} event=dropped count={}",
-                ctx.room, ctx.side, ctx.peer, r.dropped_events
+                "[audio-health] EVENT room={} side={} role={} peer={} event=dropped count={}",
+                ctx.room, ctx.side, ctx.role, ctx.peer, r.dropped_events
             ),
         });
     }
@@ -321,7 +360,9 @@ pub struct AudioHealthTotals {
     mic_cuts: u32,
     mic_cut_ms: u64,
     network_loss: u32,
+    late_packets: u32,
     glitch_no_loss: u32,
+    send_loss: u32,
     warn_events: BTreeMap<String, u32>,
     dropped_events: u32,
     worst: Option<(u64, u64, &'static str)>,
@@ -336,19 +377,20 @@ impl AudioHealthTotals {
         let (cuts, cut_ms) = r.mic.as_ref().map_or((0, 0), |m| (m.cuts, m.cut_ms));
         self.mic_cuts += cuts;
         self.mic_cut_ms += cut_ms;
-        let net = r
+        let hearing = |v: &str| r.peers.iter().filter(|p| hearing_verdict(p) == v).count() as u32;
+        let net = hearing("network-loss");
+        let late = hearing("late-packets");
+        let glitch = hearing("glitch-no-loss");
+        let send = r
             .peers
             .iter()
-            .filter(|p| hearing_verdict(p) == "network-loss")
-            .count() as u32;
-        let glitch = r
-            .peers
-            .iter()
-            .filter(|p| hearing_verdict(p) == "glitch-no-loss")
+            .filter(|p| sending_verdict(p) != "ok")
             .count() as u32;
         self.network_loss += net;
+        self.late_packets += late;
         self.glitch_no_loss += glitch;
-        if mic != "ok" || net > 0 || glitch > 0 {
+        self.send_loss += send;
+        if mic != "ok" || net + late + glitch + send > 0 {
             self.bad_reports += 1;
         }
         for ev in &r.events {
@@ -359,14 +401,19 @@ impl AudioHealthTotals {
         self.dropped_events += r.dropped_events;
 
         // A second of muted speech weighs the same as one report of network loss: both are
-        // what a listener notices.
-        let score = cut_ms + 1000 * u64::from(net + glitch);
+        // what a listener notices. A track that ended has no cut time, so it weighs a second.
+        let ended = u64::from(mic == "track-ended") * 1000;
+        let score = cut_ms + ended + 1000 * u64::from(net + late + glitch + send);
         let reason = if mic != "ok" {
             "mic"
         } else if net > 0 {
             "network-loss"
-        } else {
+        } else if late > 0 {
+            "late-packets"
+        } else if glitch > 0 {
             "glitch-no-loss"
+        } else {
+            "send-loss"
         };
         if score > 0 && self.worst.is_none_or(|(_, s, _)| score > s) {
             self.worst = Some((t_ms, score, reason));
@@ -392,9 +439,10 @@ impl AudioHealthTotals {
         Some(Line {
             warn: self.bad_reports > 0 || !self.warn_events.is_empty(),
             text: format!(
-                "[audio-health] SUMMARY room={} side={} peer={} call={} | reports={} bad_reports={} | mic_cut_total={:.1}s/{} network_loss={} glitch_no_loss={} | warn_events={} dropped_events={} | worst={} | nc={}",
+                "[audio-health] SUMMARY room={} side={} role={} peer={} call={} | reports={} bad_reports={} | mic_cut_total={:.1}s/{} network_loss={} late_packets={} glitch_no_loss={} send_loss={} | warn_events={} dropped_events={} | worst={} | nc={}",
                 ctx.room,
                 ctx.side,
+                ctx.role,
                 ctx.peer,
                 fmt_call_time(call_ms),
                 self.reports,
@@ -402,7 +450,9 @@ impl AudioHealthTotals {
                 self.mic_cut_ms as f64 / 1000.0,
                 self.mic_cuts,
                 self.network_loss,
+                self.late_packets,
                 self.glitch_no_loss,
+                self.send_loss,
                 events,
                 self.dropped_events,
                 worst,
@@ -419,6 +469,7 @@ mod tests {
     const CTX: LineCtx = LineCtx {
         room: "22",
         side: "lawyer",
+        role: "lawyer",
         peer: "1a2b3c4d",
     };
 
@@ -428,8 +479,9 @@ mod tests {
 
     const HEALTHY: &str = r#"{"type":"audio-health","v":1,"trigger":"periodic","periodSec":60,
         "nc":true,"voiceEq":true,"sharingScreen":false,"selfMuted":false,"browser":"chrome",
-        "peers":[{"p":"9c1e77ab","dropouts":{},"worstConcealedPct":0.5,"inLossPct":0.2,
-        "remoteLossPct":0,"rttMs":42,"playoutSynthMs":0,"path":"direct"}],
+        "peers":[{"p":"9c1e77ab","dropouts":{},"worstConcealedPct":0.5,"worstAudibleConcealedPct":0.1,
+        "inLossPct":0.2,"remoteLossPct":0,"rttMs":42,"playoutSynthMs":0,"jitterMs":4,"latePct":0,
+        "path":"direct"}],
         "mic":{"cuts":0,"cutMs":0,"speechMs":30000,"rawP10Db":-41},"events":[],"droppedEvents":0}"#;
 
     #[test]
@@ -477,7 +529,7 @@ mod tests {
             lines,
             vec![Line {
                 warn: false,
-                text: "[audio-health] t=12m00s room=22 side=lawyer peer=1a2b3c4d other=9c1e77ab mic=ok hearing=ok | loss=0.2% uplink_loss=0.0% concealed=0.5% rtt=42ms glitch=0ms path=direct | mic_cut=0ms/0 mic_speech=30s mic_quiet_p10=-41dB | nc=on eq=on share=off muted=off browser=chrome trigger=periodic period=60s".to_string(),
+                text: "[audio-health] t=12m00s room=22 side=lawyer role=lawyer peer=1a2b3c4d other=9c1e77ab mic=ok hearing=ok sending=ok | loss=0.2% uplink_loss=0.0% concealed=0.5% concealed_audible=0.1% jitter=4ms late=0.0% rtt=42ms glitch=0ms path=direct | mic_cut=0ms/0 mic_speech=30s mic_quiet_p10=-41dB | nc=on eq=on share=off muted=off browser=chrome trigger=periodic period=60s".to_string(),
             }]
         );
     }
@@ -497,7 +549,59 @@ mod tests {
         let json = HEALTHY.replace(r#""dropouts":{}"#, r#""dropouts":{"network-loss":3}"#);
         let line = &format_report_lines(&report(&json), &CTX, 0)[0];
         assert!(line.warn);
-        assert!(line.text.contains("mic=ok hearing=network-loss"));
+        assert!(line.text.contains("mic=ok hearing=network-loss sending=ok"));
+    }
+
+    #[test]
+    fn format_line_late_packets_says_hearing_late_packets() {
+        let json = HEALTHY.replace(r#""dropouts":{}"#, r#""dropouts":{"late-packets":2}"#);
+        let line = &format_report_lines(&report(&json), &CTX, 0)[0];
+        assert!(line.warn);
+        assert!(line.text.contains("hearing=late-packets sending=ok"));
+    }
+
+    #[test]
+    fn format_line_send_loss_reads_sending_not_hearing() {
+        let json = HEALTHY.replace(r#""dropouts":{}"#, r#""dropouts":{"send-loss":1}"#);
+        let line = &format_report_lines(&report(&json), &CTX, 0)[0];
+        assert!(line.warn);
+        assert!(line.text.contains("mic=ok hearing=ok sending=network-loss"));
+    }
+
+    #[test]
+    fn mic_track_ended_reads_track_ended_even_with_cuts() {
+        let json = HEALTHY
+            .replace(r#""cuts":0,"cutMs":0"#, r#""cuts":2,"cutMs":400"#)
+            .replace(
+                r#""events":[]"#,
+                r#""events":[{"t":5,"e":"mic-track-ended"}]"#,
+            );
+        let line = &format_report_lines(&report(&json), &CTX, 0)[0];
+        assert!(line.warn);
+        assert!(line.text.contains("mic=track-ended hearing=ok"));
+    }
+
+    #[test]
+    fn report_from_a_tab_without_the_new_fields_still_parses_and_shows_dashes() {
+        let json = HEALTHY
+            .replace(r#""worstAudibleConcealedPct":0.1,"#, "")
+            .replace(r#","jitterMs":4,"latePct":0"#, "");
+        let line = &format_report_lines(&report(&json), &CTX, 0)[0];
+        assert!(line
+            .text
+            .contains("concealed=0.5% concealed_audible=- jitter=- late=- rtt=42ms"));
+    }
+
+    #[test]
+    fn alone_in_room_reads_dashes_for_hearing_and_sending() {
+        let json = HEALTHY.replace(
+            &HEALTHY[HEALTHY.find(r#""peers":["#).unwrap()..HEALTHY.find(r#""mic":"#).unwrap()],
+            r#""peers":[],"#,
+        );
+        let line = &format_report_lines(&report(&json), &CTX, 0)[0];
+        assert!(line
+            .text
+            .contains("other=- mic=ok hearing=- sending=- | - |"));
     }
 
     #[test]
@@ -508,7 +612,7 @@ mod tests {
         );
         let line = &format_report_lines(&report(&json), &CTX, 61_000)[0];
         assert!(line.text.contains("t=1m01s"));
-        assert!(line.text.contains("side=lawyer"));
+        assert!(line.text.contains("side=lawyer role=lawyer"));
         assert!(!line.text.contains("999999"));
     }
 
@@ -562,7 +666,7 @@ mod tests {
         assert!(lines[0].warn);
         assert_eq!(
             lines[0].text,
-            "[audio-health] EVENT t=26m04s room=22 side=lawyer peer=1a2b3c4d event=mic-track-muted"
+            "[audio-health] EVENT t=26m04s room=22 side=lawyer role=lawyer peer=1a2b3c4d event=mic-track-muted"
         );
         assert!(!lines[1].warn);
         assert!(lines[1]
@@ -612,8 +716,36 @@ mod tests {
         assert!(line.warn);
         assert_eq!(
             line.text,
-            "[audio-health] SUMMARY room=22 side=lawyer peer=1a2b3c4d call=48m12s | reports=2 bad_reports=2 | mic_cut_total=2.5s/15 network_loss=0 glitch_no_loss=0 | warn_events=- dropped_events=0 | worst=t26m(mic) | nc=on"
+            "[audio-health] SUMMARY room=22 side=lawyer role=lawyer peer=1a2b3c4d call=48m12s | reports=2 bad_reports=2 | mic_cut_total=2.5s/15 network_loss=0 late_packets=0 glitch_no_loss=0 send_loss=0 | warn_events=- dropped_events=0 | worst=t26m(mic) | nc=on"
         );
+    }
+
+    #[test]
+    fn summary_counts_late_packets_and_send_loss_apart() {
+        let mut totals = AudioHealthTotals::default();
+        let late = HEALTHY.replace(r#""dropouts":{}"#, r#""dropouts":{"late-packets":1}"#);
+        let send = HEALTHY.replace(r#""dropouts":{}"#, r#""dropouts":{"send-loss":1}"#);
+        totals.add(&report(&late), 60_000);
+        totals.add(&report(&send), 120_000);
+        let line = totals.summary_line(&CTX, 180_000).unwrap();
+        assert!(line.text.contains("reports=2 bad_reports=2"));
+        assert!(line
+            .text
+            .contains("network_loss=0 late_packets=1 glitch_no_loss=0 send_loss=1"));
+        assert!(line.text.contains("worst=t1m(late-packets)"));
+    }
+
+    #[test]
+    fn summary_worst_names_a_track_that_ended() {
+        let mut totals = AudioHealthTotals::default();
+        let ended = HEALTHY.replace(
+            r#""events":[]"#,
+            r#""events":[{"t":5,"e":"mic-track-ended"}]"#,
+        );
+        totals.add(&report(&ended), 300_000);
+        let line = totals.summary_line(&CTX, 360_000).unwrap();
+        assert!(line.text.contains("bad_reports=1"));
+        assert!(line.text.contains("worst=t5m(mic)"));
     }
 
     #[test]

@@ -1654,6 +1654,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
     applyMuteState(rawAudioTrack);
     pushMicAudioToPeers(rawAudioTrack);
+    // Otherwise the log still describes the dead chain for the rest of the call: nc=on and no
+    // speech time. Raw against raw can never read as a cut: nothing processes it now.
+    audioReporterRef.current?.setContext({ nc: false, voiceEq: false });
+    if (raw) micCutMonitorStopRef.current = startMicMeter(raw, raw);
     if (rawAudioTrack) {
       localStreamRef.current = new MediaStream([
         ...(localStreamRef.current?.getVideoTracks() ?? []),
@@ -1914,14 +1918,15 @@ const buildDspChainSafe = async (
       voiceEq: built.voiceEnhancement === "active",
     });
     micCutMonitorStopRef.current?.();
-    micCutMonitorStopRef.current = built.ctx
-      ? startDspCutMonitor(rawStream, built.stream, {
-          // Ten-second windows, so a cut reaches the log within seconds rather than a minute.
-          summaryEveryMs: 10_000,
-          onSummary: (summary) => audioReporterRef.current?.onMicCut(summary),
-        })
-      : null;
+    micCutMonitorStopRef.current = built.ctx ? startMicMeter(rawStream, built.stream) : null;
   };
+
+  const startMicMeter = (raw: MediaStream, processed: MediaStream) =>
+    startDspCutMonitor(raw, processed, {
+      // Ten-second windows, so a cut reaches the log within seconds rather than a minute.
+      summaryEveryMs: 10_000,
+      onSummary: (summary) => audioReporterRef.current?.onMicCut(summary),
+    });
 
   /** OS-level mute, a Bluetooth handover or an unplugged headset all surface here first. */
   const watchMicTrack = (track: MediaStreamTrack | null) => {
