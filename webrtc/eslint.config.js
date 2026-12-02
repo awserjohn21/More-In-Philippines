@@ -9,7 +9,7 @@ export default tseslint.config(
   // build:mls`, and not ours to style. Linting it reported errors that appeared and vanished
   // with rebuilds rather than with edits, which reads as the branch having broken something.
   // .remember holds a Claude plugin's temp files, not app code; one broke lint and blocked a push.
-  { ignores: ['dist', 'src/mls-wasm-pkg', '.remember'] },
+  { ignores: ['dist', 'dist-netlab', 'netlab-report', 'netlab-results', 'src/mls-wasm-pkg', '.remember'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

@@ -1286,8 +1286,9 @@ async fn main() -> std::io::Result<()> {
                                     ),
                             )
                             // Bookings — full route inventory (recorded per review request):
-                            //   add_booked_slot             any authenticated user — a client books
-                            //                                 a lawyer's open slot.
+                            //   add_booked_slot             a client, or an approved lawyer booking
+                            //                                 a colleague; checked in the handler,
+                            //                                 which also needs a payment or code.
                             //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
                             //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:

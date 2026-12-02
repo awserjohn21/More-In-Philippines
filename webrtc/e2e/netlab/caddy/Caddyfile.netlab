@@ -1,0 +1,10 @@
+# The lab's copy of the website front door: production's own routes (caddy/routes.caddy, mounted
+# unchanged) behind a lab certificate, so the bots load the app exactly as users do.
+{
+	auto_https off
+}
+
+app.lab.test:443 {
+	tls /certs/app.pem /certs/app-key.pem
+	import /etc/caddy/routes.caddy
+}

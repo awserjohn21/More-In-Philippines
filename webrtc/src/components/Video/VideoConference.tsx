@@ -10,8 +10,6 @@ import { v4 as uuidv4 } from "uuid";
 import {
   Box,
   Typography,
-  Avatar,
-  Chip,
   IconButton,
   Button,
   Tooltip,
@@ -43,7 +41,6 @@ import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import StopCircleIcon from "@mui/icons-material/StopCircle";
-import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
@@ -72,6 +69,7 @@ import CameraOffAvatar from "./CameraOffAvatar";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import { mergeKnock, type KnockRequest } from "./knockRequests";
+import KnockPanel from "./KnockPanel";
 import SessionEndingWarning from "./SessionEndingWarning";
 import PresenceLinkBanner from "./PresenceLinkBanner";
 import { stateAfterDrop, type PresenceLinkState } from "./presenceLink";
@@ -123,6 +121,7 @@ import {
   downloadDiagnosticsFile,
   getPeerSummaries,
   classifyVerdict,
+  linkDiagnosis,
   type FailureVerdict,
   STUCK_PEER_USER_COPY,
   stuckPeerRoomToastText,
@@ -133,6 +132,8 @@ import { sampleAudioFromReport, type AudioBaseline } from "../Utils/audioStats";
 import { startDspCutMonitor } from "../Utils/dspCutMonitor";
 import { createAudioEventTracker, type AudioEventKind, type AudioEventData } from "./audioEventTracker";
 import { createAudioHealthReporter, type AudioHealthReporter } from "./audioHealthReporter";
+import { createConnectionReporter, type ConnSnapshot, type LinkReport } from "./connectionReporter";
+import { mediaFlowFromReport, type FlowBaseline, type MediaFlow } from "../Utils/mediaFlow";
 import VideoDiagPanel from "./VideoDiagPanel";
 import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
@@ -156,6 +157,7 @@ import {
   CAPTURE_FRAME_RATE,
 } from "../Utils/buildVideoConstraint";
 import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
+import { formatSignalCheck, measurePeak } from "../Utils/dspSignalCheck";
 import {
   dropNativeNoiseSuppression,
   enableNativeNoiseSuppressionFallback,
@@ -165,7 +167,6 @@ import { trySetSinkId } from "../Utils/audioOutput";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
-import { getInitials } from "./participantVisuals";
 // Tile geometry lives in its own module so it can be asserted directly — it is pure
 // arithmetic whose mistakes look like a slightly odd layout rather than an error.
 import { STAGE_GUTTER_PX, TILE_GAP_PX, fitTileGrid } from "./tileGeometry";
@@ -948,6 +949,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const statsBaselinesRef = useRef<Map<string, StatsBaseline>>(new Map());
   const audioBaselinesRef = useRef<Map<string, AudioBaseline>>(new Map());
   const audioPathRef = useRef<Map<string, string>>(new Map());
+  const flowBaselinesRef = useRef<Map<string, FlowBaseline>>(new Map());
+  const mediaFlowRef = useRef<Map<string, MediaFlow>>(new Map());
   const audioIceStateRef = useRef<Map<string, string>>(new Map());
   const audioReporterRef = useRef<AudioHealthReporter | null>(null);
   const audioEventsRef = useRef<ReturnType<typeof createAudioEventTracker> | null>(null);
@@ -1280,6 +1283,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       for (const id of Array.from(audioBaselinesRef.current.keys())) {
         if (!liveIds.has(id)) audioBaselinesRef.current.delete(id);
       }
+      for (const id of Array.from(flowBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) {
+          flowBaselinesRef.current.delete(id);
+          mediaFlowRef.current.delete(id);
+        }
+      }
 
       if (pcs.length === 0) {
         setConnQuality("none");
@@ -1292,6 +1301,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const report = await pc.getStats();
           const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
           if (sample) samples.push(sample);
+          mediaFlowRef.current.set(peerId, mediaFlowFromReport(peerId, report, flowBaselinesRef.current));
           const audio = sampleAudioFromReport(peerId, report, audioBaselinesRef.current);
           if (audio) {
             audioReporterRef.current?.onAudioSample(audio);
@@ -1618,10 +1628,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Shared "DSP graph is dead, get real audio back to peers" recovery. Used by both the
-   * AudioContext watchdog below (context state genuinely lost) and the signal check
-   * further down (context still reports "running" but the graph inside is silently
-   * producing nothing -- something the watchdog structurally cannot detect on its own).
+   * "DSP graph is dead, get real audio back to peers" recovery, used by the AudioContext
+   * watchdog below when the context state is genuinely lost.
    */
   const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
     dspLog.error(`${reason} — falling back to unprocessed audio`);
@@ -1704,96 +1712,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Samples input vs output peak once, a few seconds in. This is the only signal that
-   * proves audio is *flowing* rather than merely wired up — a silent chain and a
-   * healthy one are indistinguishable in every other log line.
+   * Logs input vs output peak once, a few seconds in: the one line that shows audio is
+   * *flowing* rather than merely wired up.
    *
-   * Deliberately uses its own throwaway AudioContext per stream rather than tapping
-   * `dspContextRef.current` — the same pattern `attachSpeakerAnalyser` already uses
-   * for the speaking indicator below. A first version reused the live DSP context to
-   * add a second `MediaStreamAudioSourceNode` onto a track already wired into that
-   * context's graph, which read as permanent silence — Chromium does not reliably fan
-   * a track out to a source node created after the fact in the same context. A fresh,
-   * dedicated context per tap sidesteps that entirely and matches the codebase's own
-   * proven approach instead of inventing a second, less reliable one.
+   * Log only, never a fallback. The noise gate outputs exact silence whenever the person is
+   * quiet, so silent output here does not prove a crash; when 3286eeb7 acted on it, it switched
+   * noise cancellation off in most sessions of the 2026-11 calls. A really dead chain shows in
+   * the per-minute [audio-health] line as mic_cut close to mic_speech.
    */
-  const scheduleSignalCheck = (
-    rawStream: MediaStream,
-    processedStream: MediaStream,
-    ctx: AudioContext | null,
-  ) => {
+  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
     signalCheckTimerRef.current = window.setTimeout(async () => {
       signalCheckTimerRef.current = null;
-
-      // An AnalyserNode reads all-zero if sampled the instant it's connected — its
-      // internal buffer needs at least one real processing block of audio to have
-      // flowed through it first. Sampling repeatedly over a short window and taking
-      // the max avoids reporting a false "-inf" on a perfectly healthy, just-quiet
-      // moment of speech.
-      // Reports *why* a side reads silent, not just that it does — a muted track, a
-      // dead track, and genuine silence on a live track all look identical as a bare
-      // number, and told apart it's the difference between "as expected" and "a bug."
-      const peakOf = async (
-        stream: MediaStream,
-      ): Promise<{ peak: number; state: string }> => {
-        const track = stream.getAudioTracks()[0];
-        if (!track) return { peak: 0, state: "no-track" };
-        if (!track.enabled) return { peak: 0, state: "disabled(muted)" };
-        if (track.readyState !== "live") return { peak: 0, state: track.readyState };
-
-        const tapCtx = new AudioContext();
-        try {
-          if (tapCtx.state === "suspended") await tapCtx.resume();
-          const node = tapCtx.createMediaStreamSource(stream);
-          const analyser = tapCtx.createAnalyser();
-          analyser.fftSize = 512;
-          node.connect(analyser);
-          const buf = new Uint8Array(analyser.fftSize);
-
-          // Time-domain, not frequency-domain: this mirrors `attachSpeakerAnalyser`'s
-          // speaking-detector below (the one proven analyser tap in this file) exactly.
-          // getByteFrequencyData depends on the analyser's minDecibels/maxDecibels
-          // range and heavier default smoothing; two independent attempts using it
-          // here both read permanent silence on a genuinely live, speaking mic.
-          // getByteTimeDomainData is a direct waveform read, immune to both.
-          let peak = 0;
-          for (let sample = 0; sample < 4; sample++) {
-            await new Promise((r) => window.setTimeout(r, 50));
-            analyser.getByteTimeDomainData(buf);
-            for (const v of buf) {
-              const amplitude = Math.abs(v - 128) / 128;
-              if (amplitude > peak) peak = amplitude;
-            }
-          }
-          return { peak, state: "live" };
-        } finally {
-          tapCtx.close().catch(() => {});
-        }
-      };
-
-      // `peak` is already a 0..1 amplitude ratio (time-domain), not a 0..255 byte
-      // magnitude — no /255 normalization needed here, unlike a frequency-domain read.
-      const toDb = (peak: number) => (peak === 0 ? "-inf" : `${Math.round(20 * Math.log10(peak))}`);
-      const [input, output] = await Promise.all([peakOf(rawStream), peakOf(processedStream)]);
-      dspLog.info(
-        `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
-          `output ${toDb(output.peak)}dB [${output.state}]`,
-      );
-
-      // A dead graph outputs literal digital silence -- peak exactly 0 across the whole
-      // multi-sample window -- which real speech/ambient noise essentially never does.
-      // Live input with dead output is a strong, low-false-positive signature that the
-      // RNNoise/EQ graph disconnected or crashed while the AudioContext itself stayed
-      // "running", which attachDspContextWatchdog structurally cannot detect on its own.
-      const inputHasSignal = input.state === "live" && input.peak > 0;
-      const outputIsDead = output.state === "live" && output.peak === 0;
-      if (ctx && inputHasSignal && outputIsDead) {
-        await fallBackToRawAudio(
-          ctx,
-          rawStream,
-          "signal check: live input but the DSP graph is producing silence",
-        );
-      }
+      const [input, output] = await Promise.all([measurePeak(rawStream), measurePeak(processedStream)]);
+      dspLog.info(formatSignalCheck(input, output));
     }, 5000);
   };
 
@@ -1975,7 +1906,7 @@ const buildDspChainSafe = async (
       built.sampleRate,
       built.channelCount,
     );
-    scheduleSignalCheck(rawStream, built.stream, built.ctx);
+    scheduleSignalCheck(rawStream, built.stream);
 
     watchMicTrack(rawStream.getAudioTracks()[0] ?? null);
     audioReporterRef.current?.setContext({
@@ -5001,6 +4932,75 @@ const buildDspChainSafe = async (
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
   }, []);
 
+  // Connection report for the server log: who this browser is linked to and whether each link
+  // carries sound and picture. Read-only over refs and peer connections, so it cannot change
+  // the call; its own timer, because the stats loop stops when there is no connection at all,
+  // which is the case it most needs to report.
+  useEffect(() => {
+    const send = (json: string): boolean => {
+      const ws = socketRef.current;
+      if (!hasSentJoinRef.current || !ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(json);
+      return true;
+    };
+    // Ranked on raw pc states, not classifyCall: metaFor stamps an unseen call as new, and a
+    // diagnostic must not reset any connection's negotiation budget.
+    const rank = (call: MediaConnection): number => {
+      const pc = call.peerConnection;
+      if (!pc) return 1;
+      const ice = pc.iceConnectionState;
+      if (pc.connectionState === "connected" || ice === "connected" || ice === "completed") return 3;
+      if (pc.connectionState === "new" || pc.connectionState === "connecting") return 2;
+      return 0;
+    };
+    const snapshot = (): ConnSnapshot => {
+      const peer = peerRef.current;
+      const signaling: ConnSnapshot["signaling"] =
+        !peer || peer.destroyed || peer.disconnected ? "down" : peer.open ? "open" : "connecting";
+      const myId = openPeerIdRef.current;
+      const ids = new Set(Object.keys(participantsRef.current));
+      for (const id of Object.keys(peer?.connections ?? {})) {
+        if (connectionsTo(id).length > 0) ids.add(id);
+      }
+      const summaries = new Map(getPeerSummaries().map((s) => [s.peerId, s]));
+      const turnKnown = isTurnKnownProvisioned();
+      const now = Date.now();
+      const links = [...ids]
+        .filter((id) => id !== myId && !ownPeerIdsRef.current.has(id))
+        .sort()
+        .map((id): LinkReport => {
+          const best = connectionsTo(id).reduce<MediaConnection | null>(
+            (a, c) => (a === null || rank(c) > rank(a) ? c : a),
+            null,
+          );
+          const pc = best?.peerConnection;
+          const flow = mediaFlowRef.current.get(id);
+          const path = audioPathRef.current.get(id);
+          const diag = linkDiagnosis(summaries.get(id), now, turnKnown);
+          return {
+            p: id,
+            state: !best ? (pendingPeerIdsRef.current.has(id) ? "parked" : "none") : pc ? pc.connectionState : "awaiting-answer",
+            ice: pc?.iceConnectionState ?? "-",
+            path: path === "direct" || path === "relay" ? path : "unknown",
+            audio: pc ? flow?.audio ?? "unknown" : "none",
+            video: pc ? flow?.video ?? "unknown" : "none",
+            vcodec: pc ? flow?.vcodec ?? "-" : "-",
+            vdec: pc ? flow?.vdec ?? "-" : "-",
+            dials: summaries.get(id)?.dialAttempts ?? 0,
+            offer: weOwnTheOffer(myId, id) ? "ours" : "theirs",
+            verdict: diag.verdict,
+            pair: diag.pair ? `${diag.pair.local}/${diag.pair.remote}/${diag.pair.protocol}` : null,
+            cand: diag.cand,
+          };
+        });
+      const turn = turnKnown === undefined ? "unknown" : turnKnown ? "yes" : "no";
+      return { signaling, turn, links };
+    };
+    const reporter = createConnectionReporter(send, snapshot);
+    return () => reporter.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
+  }, []);
+
   useEffect(() => {
     audioReporterRef.current?.setContext({ sharingScreen: isSharingScreen, selfMuted: isMuted });
   }, [isSharingScreen, isMuted]);
@@ -6188,126 +6188,15 @@ const buildDspChainSafe = async (
 
       {/* ── Knock notifications (lawyer only) ──────────────────── */}
       {knockRequests.length > 0 && participantList.length < 5 && (
-        knockPanelHidden ? (isPhone ? null :
-        <Chip
-          className="knock-panel"
-          icon={<MeetingRoomIcon />}
-          label={`${knockRequests.length} waiting`}
-          color="warning"
-          onClick={() => setKnockPanelHidden(false)}
-          sx={{ position: "fixed", top: 20, right: 8, zIndex: 2100, fontWeight: 700 }}
+        <KnockPanel
+          requests={knockRequests}
+          hidden={knockPanelHidden}
+          isPhone={isPhone}
+          onAdmit={admitPeer}
+          onDeny={denyPeer}
+          onHide={() => setKnockPanelHidden(true)}
+          onShow={() => setKnockPanelHidden(false)}
         />
-        ) : (
-        <Box className="knock-panel" sx={{
-          position: "fixed", top: 20, zIndex: 2100,
-          // Phones: inset from both edges. A fixed 100% width plus a right offset used to push
-          // the panel off the left edge.
-          left: { xs: 8, sm: "auto" }, right: { xs: 8, sm: 20 },
-          width: { xs: "auto", sm: 360 },
-          display: "flex", flexDirection: "column", gap: 1.5,
-          animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",
-          "@keyframes knock-slide-in": {
-            from: { opacity: 0, transform: "translateX(110%)" },
-            to:   { opacity: 1, transform: "translateX(0)" },
-          },
-          "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-        }}>
-          {/* Section label — caption uppercase pattern per DESIGN.md */}
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5 }}>
-            <MeetingRoomIcon fontSize="small" sx={{ color: "warning.main" }} />
-            <Typography variant="caption" sx={{
-              fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1,
-            }}>
-              Waiting to join
-            </Typography>
-            <Typography variant="caption" sx={{
-              fontWeight: 700, color: "warning.main",
-            }}>
-              {knockRequests.length}
-            </Typography>
-            <IconButton size="small" aria-label="Hide waiting list" onClick={() => setKnockPanelHidden(true)}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </Box>
-
-          {knockRequests.map((req) => (
-            <Box key={req.peerId} sx={{
-              bgcolor: "background.paper",
-              borderRadius: 2,
-              p: 2,
-              // Left-border accent signals active/attention state — DESIGN.md pattern.
-              borderLeft: "4px solid",
-              borderLeftColor: "warning.main",
-              // Ambient lift + pulsing depth change signals live request (Von Restorff).
-              boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-              animation: "knock-pulse 1.8s ease-in-out infinite",
-              "@keyframes knock-pulse": {
-                "0%, 100%": { boxShadow: "0 2px 12px rgba(0,0,0,0.06)" },
-                "50%":       { boxShadow: "0 4px 24px rgba(0,0,0,0.14)" },
-              },
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-              display: "flex", flexDirection: "column", gap: 2,
-            }}>
-              {/* Person row */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                {/* Avatar with dual ripple rings — signals live/active state */}
-                <Box sx={{ position: "relative", flexShrink: 0, width: 44, height: 44 }}>
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.main",
-                    animation: "knock-ripple 2s ease-out infinite",
-                    "@keyframes knock-ripple": {
-                      "0%":   { transform: "scale(1)", opacity: 0.8 },
-                      "100%": { transform: "scale(2.1)", opacity: 0 },
-                    },
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.light",
-                    animation: "knock-ripple 2s ease-out 0.7s infinite",
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Avatar sx={{
-                    width: 44, height: 44, fontWeight: 700,
-                    bgcolor: "warning.main", color: "warning.contrastText",
-                  }}>
-                    {getInitials(req.displayName)}
-                  </Avatar>
-                </Box>
-
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>
-                    {req.displayName}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Requesting to join
-                  </Typography>
-                </Box>
-              </Box>
-
-              {/* Actions — Admit is primary (fullWidth + large per Fitts's Law),
-                  Deny is secondary (outlined), variant change signals priority per Hick's Law. */}
-              <Box sx={{ display: "flex", gap: 1 }}>
-                <Button
-                  variant="contained" color="success" fullWidth size="large"
-                  onClick={() => admitPeer(req.peerId)}
-                  sx={{ fontWeight: 700 }}
-                >
-                  Admit
-                </Button>
-                <Button
-                  variant="outlined" color="error" fullWidth size="large"
-                  onClick={() => denyPeer(req.peerId)}
-                  sx={{ fontWeight: 600 }}
-                >
-                  Deny
-                </Button>
-              </Box>
-            </Box>
-          ))}
-        </Box>
-        )
       )}
     </Box>
   );

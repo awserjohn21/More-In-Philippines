@@ -240,7 +240,7 @@ export function requestFreshLogin(registerIfNew: boolean): boolean {
   return true;
 }
 
-const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
+export const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
 
 export function isAppOrigin(origin: string): boolean {
   return APP_ORIGINS.has(origin);

@@ -1,9 +1,13 @@
+// Shows the file someone is presenting in a call to everyone else: a Word file, an image or a
+// PDF. This runs when the user presses Present on an uploaded file, or joins while one is shown;
+// problems look like "Loading…" that never ends, a warning instead of the file, or a blank stage.
 import { useEffect, useState } from "react";
 import { Alert, Box, CircularProgress, Typography } from "@mui/material";
 
 import api, { extractApiError } from "../Utils/apiClient";
 import { PARCHMENT } from "./SessionDocuments";
 import { resolvePresentLane } from "./presentableFile";
+import { renderDocxSafely } from "./safeDocxRender";
 
 /** Just enough edge to read as a sheet of paper once the page shares the panel's colour. */
 const PAGE_EDGE = "rgba(16, 45, 55, 0.14)";
@@ -104,11 +108,7 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
 
     (async () => {
       try {
-        // Loaded on demand: the renderer pulls in a ZIP reader and a stylesheet generator, and
-        // most sessions never present a `.docx` at all.
-        const { renderAsync } = await import("docx-preview");
-        if (cancelled) return;
-        await renderAsync(blob, docxHost, undefined, {
+        await renderDocxSafely(blob, docxHost, {
           className: "docx",
           inWrapper: true,
           // The parts that make it a legal document rather than prose. Read-only display can

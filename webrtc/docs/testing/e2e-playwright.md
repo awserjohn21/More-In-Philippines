@@ -53,3 +53,8 @@ group fail too. Look at the first failure.
 | `Upload to … failed (net::ERR_FAILED). Usually the bucket's CORS does not list <origin>` | The bucket's CORS lacks `E2E_BASE_URL`'s origin. Add it: read the config with `gcloud storage buckets describe gs://<bucket> --format="json(cors_config)"`, add the origin, apply with `gcloud storage buckets update gs://<bucket> --cors-file=<file>`. Do this for each upload bucket (`autodrafter-documents`, `-identity`, `-media`, and the messaging bucket). |
 | Alert `LAWYER_NOT_BADGED` or `PROBONO_CODES_DISABLED` on Approve | The lawyer has no badge, or `PROBONO_CODE_HMAC_KEY` is unset on the backend. |
 | `PROBONO_LIMIT_REACHED` | See the yearly cap above. |
+
+## Video-call network lab
+
+Calls between participants on different kinds of networks (home routers, strict NAT, UDP blocked,
+443-only, bad connections) have their own lab and config: see [netlab.md](netlab.md).

@@ -59,10 +59,24 @@ handle /assets/* {
 
 # The app shell is revalidated on every load. Sent with no Cache-Control, the MoreInLaw app's
 # WebView kept a stale copy, and after a redeploy the status page opened blank.
+#
+# The Content-Security-Policy sits here, on the page itself, because that is the response a
+# browser applies it from; set on /backend too it would overwrite the logo route's own policy
+# (host_branding.rs). It exists so that script slipped into the page never runs (audit H-03: a
+# Word file's embedded web page ran as MoreInLaw). One line, because a header cannot hold a
+# newline. Why each looser source is there:
+#   script-src 'wasm-unsafe-eval'  the chat engine (mls-wasm) and noise suppression are WASM
+#   style-src 'unsafe-inline'      MUI and the Word renderer inject <style> elements
+#   img-src https:                 profile pictures are any URL a user put in their profile
+#   connect-src https: wss:        relays and Blossom servers are user-chosen
+#   object-src blob:               a presented PDF is an <object> over a blob URL
+#   frame-ancestors tauri...       the MoreInLaw app frames this site; same list as
+#                                  APP_ORIGINS in milBridge.ts (cspPolicy.test.ts checks it)
 handle {
 	root * /usr/share/caddy
 	encode gzip
 	header Cache-Control "no-cache"
+	header Content-Security-Policy `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https: wss: blob: data:; worker-src 'self' blob:; object-src 'self' blob:; frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost; base-uri 'self'; form-action 'self'`
 	try_files {path} /index.html
 	file_server
 }

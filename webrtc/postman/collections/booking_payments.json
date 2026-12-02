@@ -545,7 +545,218 @@
       "response": []
     },
     {
-      "name": "200 - pro bono booking is accepted with no payment at all",
+      "name": "setup - lawyer 24 issues a pro bono code for the unpaid bookings",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// The month the code is valid for must be the current one, so it is issued at run time.",
+              "const now = new Date();",
+              "pm.variables.set('probonoMonth', now.getUTCMonth() + 1);",
+              "pm.variables.set('probonoYear', now.getUTCFullYear());",
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('paymentsProbonoCode', pm.response.json().code);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{paywallUrl}}/generate-monthly-probono-code",
+          "host": [
+            "{{paywallUrl}}"
+          ],
+          "path": [
+            "generate-monthly-probono-code"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"lawyer_id\": 24, \"description\": \"postman unpaid bookings\", \"valid_month\": {{probonoMonth}}, \"valid_year\": {{probonoYear}}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - a booking with no payment and no pro bono code is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"2027-03-03T15:00:00Z\",\n  \"end_time\": \"2027-03-03T15:50:00Z\"\n}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - another lawyer's pro bono code is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1bookingclient0027',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + encodedHeader + '.' + encodedPayload + '.' + base64url(signature) });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 139,\n  \"start_time\": \"2027-03-03T15:00:00Z\",\n  \"end_time\": \"2027-03-03T15:50:00Z\",\n  \"probono_code\": \"{{paymentsProbonoCode}}\"\n}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - pro bono booking is accepted with a pro bono code and no payment",
       "event": [
         {
           "listen": "prerequest",
@@ -610,7 +821,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-03T13:00:00Z\",\n    \"end_time\": \"2027-03-03T14:00:00Z\"\n}",
+          "raw": "{\n    \"lawyer_id\": 24,\n    \"start_time\": \"2027-03-03T13:00:00Z\",\n    \"end_time\": \"2027-03-03T14:00:00Z\", \"probono_code\": \"{{paymentsProbonoCode}}\"}",
           "options": {
             "raw": {
               "language": "json"

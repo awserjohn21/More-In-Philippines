@@ -234,6 +234,50 @@ t_rejects_a_room_id_with_shell_characters() {
   ! called "logging read" || fail "ran a query with it"
 }
 
+REGISTER_REQ="2026-11-25T03:07:01.000000Z  INFO [presence] register session request peer_id=\"$PEER_B\" room_id=\"22\" display_name=\"Atty Juan Cruz\""
+CONN_LINE='2026-11-25T03:08:40.000000Z  WARN [conn] t=1m38s room=22 side=client peer=9c1e77ab browser=chrome/131 signaling=open turn=yes trigger=change | other=22-17-b0 state=connecting ice=checking path=- verdict=connecting pair=- cand=h1s1p0r1m0/- audio=none video=none vcodec=- vdec=- dials=1 offer=ours'
+OTHER_ROOM_CONN='2026-11-25T03:08:41.000000Z  INFO [conn] t=0m05s room=220 side=client peer=x browser=chrome/131 signaling=open turn=yes trigger=change | other=-'
+
+t_raw_keeps_display_name_and_full_peer_id() {
+  local out; out="$(printf '%s\n' "$REGISTER_REQ" "$LEAVE_CLIENT" | bash "$SCRIPT" format --raw)"
+  [[ "$out" == "$(printf '%s\n' "$REGISTER_REQ" "$LEAVE_CLIENT")" ]] || fail "lines changed: $out"
+}
+
+t_raw_includes_register_request_and_conn_only_plain_drops_request() {
+  local raw plain
+  raw="$(printf '%s\n' "$REGISTER_REQ" "$CONN_LINE" "2026-11-25T03:08:42Z  INFO [ws] received text message" | bash "$SCRIPT" format --raw)"
+  [[ "$(wc -l <<<"$raw")" -eq 2 ]] || fail "expected the request and the conn line: $raw"
+  grep -q "register session request" <<<"$raw" || fail "dropped the request: $raw"
+  plain="$(printf '%s\n' "$REGISTER_REQ" | bash "$SCRIPT" format)"
+  [[ -z "$plain" ]] || fail "plain output now shows the request line: $plain"
+}
+
+t_raw_room_filter_keeps_only_that_room() {
+  local out; out="$(printf '%s\n' "$CONN_LINE" "$OTHER_ROOM_CONN" "$REGISTER_REQ" | bash "$SCRIPT" format --raw --room 22)"
+  ! grep -q "room=220" <<<"$out" || fail "room 220 leaked: $out"
+  [[ "$(wc -l <<<"$out")" -eq 2 ]] || fail "expected 2 lines: $out"
+}
+
+t_raw_live_passes_lines_through_unformatted() {
+  local out; out="$(FAKE_LINES="$(printf '%s\n' "$REGISTER_REQ" "$CONN_LINE")" bash "$SCRIPT" live --raw 2>/dev/null)"
+  grep -qF "$REGISTER_REQ" <<<"$out" || fail "request line changed or missing: $out"
+  grep -qF "$CONN_LINE" <<<"$out" || fail "conn line changed or missing: $out"
+}
+
+t_raw_call_passes_lines_through_unformatted() {
+  local out; out="$(FAKE_LINES="$(printf '%s\n' "$REGISTER_REQ" "$CONN_LINE" "$OTHER_ROOM_CONN")" bash "$SCRIPT" call 22 --raw 2>/dev/null)"
+  grep -qF "$REGISTER_REQ" <<<"$out" || fail "name or timestamp lost: $out"
+  grep -qF "$CONN_LINE" <<<"$out" || fail "conn line changed: $out"
+  ! grep -q "room=220" <<<"$out" || fail "other room shown: $out"
+  called "logging read .*\[presence\]" || fail "query changed: $(calls)"
+  called "--format=value(jsonPayload.message)" || fail "asked gcloud for another format: $(calls)"
+}
+
+t_default_output_still_strips_names() {
+  local out; out="$(fmt "$REGISTER_REQ" "$LEAVE_CLIENT")"
+  ! grep -q "Juan" <<<"$out" || fail "printed a name: $out"
+}
+
 for t in $(declare -F | awk '{print $3}' | grep '^t_' | grep -- "${1:-}"); do
   run
   if out="$($t 2>&1)" && [[ ! -e "$T/failed" ]]; then

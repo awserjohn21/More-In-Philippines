@@ -36,7 +36,8 @@ backend_changed() {
 # One collection on its own Compose project, as CI's matrix leg does.
 integration_leg() {
   local file="$1" name="${1%.json}" log="$LOGS/${1%.json}.log" profiles="" rc=0
-  [ "$file" = pro_bono.json ] && profiles=paywall
+  # The booking collections get a pro bono code from the paywall, so they need it as pro_bono.json does.
+  case "$file" in pro_bono.json | booking.json | booking_payments.json) profiles=paywall ;; esac
   export COMPOSE_PROJECT_NAME="check-$$-$name" COLLECTION_FILE="$file" NEWMAN_DELAY_MS=1 COMPOSE_PROFILES="$profiles"
   docker compose --env-file "$ENVF" up --no-build --abort-on-container-exit --exit-code-from newman >"$log" 2>&1 || rc=$?
   docker compose --env-file "$ENVF" down -v --remove-orphans >/dev/null 2>&1 || true
