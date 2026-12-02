@@ -1,3 +1,7 @@
+// The Account tab of Profile: photo, banner, name, bio, address, country and, for lawyers, practice
+// areas and year admitted, all saved by one Update Profile button. This runs when the user edits and
+// saves their profile. They would report "Error updating profile!", a country that will not stay
+// picked, or changes gone after reload.
 import { useState, useRef, useEffect, ChangeEvent, FormEvent } from "react";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -13,9 +17,8 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
-import CountryChooser from "../../Screening/CountryChooser";
-import { getAccountCountry } from "../../Utils/accountCountry";
-import { countryWithFlag } from "../../Utils/countryChoice";
+import { getAccountCountry, setAccountCountry } from "../../Utils/accountCountry";
+import { COUNTRIES, type CountryOption } from "../../Utils/countries";
 import axios from "axios";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -101,13 +104,17 @@ export default function AccountSettings({
   const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
   /* The account's country (users.country), which Pro Bono uses. The profile's own "country" above is
-     a separate name saved at sign-up, and showing it here once disagreed with what Pro Bono used. */
-  const [accountCountry, setAccountCountryState] = useState<string | null | undefined>(undefined);
-  const [changingCountry, setChangingCountry] = useState(false);
+     a separate name saved at sign-up, and showing it here once disagreed with what Pro Bono used.
+     It is saved by Update Profile: a separate Continue button for it was missed, and picks were lost. */
+  const [savedCountry, setSavedCountry] = useState<string | null | undefined>(undefined);
+  const [countryChoice, setCountryChoice] = useState<string | null>(null);
   useEffect(() => {
     getAccountCountry()
-      .then(setAccountCountryState)
-      .catch(() => setAccountCountryState(null));
+      .catch(() => null)
+      .then((loaded) => {
+        setSavedCountry(loaded);
+        setCountryChoice(loaded);
+      });
   }, []);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const yearError = isLawyer ? practicingSinceError(practicingSince, new Date().getFullYear()) : null;
@@ -180,6 +187,15 @@ export default function AccountSettings({
     if (yearError) {
       showAlert(yearError, "danger");
       return;
+    }
+    // Before the relay publish, the step that fails more often: a publish error then still keeps the country.
+    if (countryChoice && countryChoice !== savedCountry) {
+      try {
+        setSavedCountry(await setAccountCountry(countryChoice));
+      } catch (countryErr) {
+        showAlert(`Your country could not be saved: ${extractApiError(countryErr)}`, "danger");
+        return;
+      }
     }
     try {
       let uploadedUrl = picture;
@@ -374,32 +390,25 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
-        <TextField
-          label="Country"
-          value={accountCountry === undefined ? "Loading…" : countryWithFlag(accountCountry)}
-          fullWidth
-          size="small"
-          slotProps={{
-            input: {
-              readOnly: true,
-              endAdornment: (
-                <Button size="small" onClick={() => setChangingCountry((v) => !v)} sx={{ textTransform: "none" }}>
-                  {changingCountry ? "Close" : "Change"}
-                </Button>
-              ),
-            },
-          }}
-          helperText="Where you are based. It decides what a Pro Bono request asks for."
+        {/* Not clearable: the server cannot unset a country, so an emptied field would come back on reload. */}
+        <Autocomplete<CountryOption, false, boolean>
+          options={COUNTRIES}
+          value={COUNTRIES.find((c) => c.code === countryChoice) ?? null}
+          onChange={(_, option) => setCountryChoice(option?.code ?? null)}
+          getOptionLabel={(c) => `${c.flag} ${c.label}`}
+          isOptionEqualToValue={(a, b) => a.code === b.code}
+          disableClearable={Boolean(countryChoice)}
+          disabled={savedCountry === undefined}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              label="Country"
+              size="small"
+              placeholder={savedCountry === undefined ? "Loading…" : "Choose your country"}
+              helperText="Where you are based. It decides what a Pro Bono request asks for."
+            />
+          )}
         />
-        {changingCountry && (
-          <CountryChooser
-            initial={accountCountry ?? null}
-            onChosen={(chosen) => {
-              setAccountCountryState(chosen);
-              setChangingCountry(false);
-            }}
-          />
-        )}
         {isLawyer && (
           <Autocomplete
             multiple
