@@ -11,7 +11,7 @@ use nostr_sdk::prelude::*;
 
 /// The maintainer-signed "this is a genuine MoreInLaw organization" entry. Proprietary,
 /// addressable (30000-39999); see `webrtc/docs/nostr/nostr-nips-and-kinds.md`.
-pub const ORG_DIRECTORY_KIND: u16 = 30778;
+pub use moreinlaw_kernel::params::ORG_DIRECTORY_KIND;
 
 /// Relays the maintainer reads registrations from and publishes entries to: `REGISTRY_RELAYS`,
 /// or the Host badge relays when that is not set.

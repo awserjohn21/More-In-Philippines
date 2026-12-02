@@ -132,7 +132,7 @@ use crate::components::api::blossom::{
     upload_blob, verify_nominated_server,
 };
 use crate::components::api::host_branding::{
-    get_host_branding, get_host_branding_logo, update_host_branding,
+    get_host_branding, get_host_branding_logo, get_host_branding_org_icon, update_host_branding,
 };
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
@@ -951,6 +951,10 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::resource("/host_branding/logo")
                             .route(web::get().to(get_host_branding_logo)),
+                    )
+                    .service(
+                        web::resource("/host_branding/org_icon")
+                            .route(web::get().to(get_host_branding_org_icon)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")

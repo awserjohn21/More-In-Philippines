@@ -45,6 +45,10 @@ export interface HostBranding {
   icon_ink_dark: IconInkToken | null;
   /** `null` before the first read, or from a server that does not send them. */
   palettes: { light: OrgPalette; dark: OrgPalette } | null;
+  /** A separate icon for the organization list, drawn as uploaded; with `org_icon_everywhere` it
+   *  also replaces the logo across the instance. */
+  org_icon_data_url: string | null;
+  org_icon_everywhere: boolean;
 }
 
 export const EMPTY_BRANDING: HostBranding = {
@@ -67,6 +71,8 @@ export const EMPTY_BRANDING: HostBranding = {
   icon_ink_light: null,
   icon_ink_dark: null,
   palettes: null,
+  org_icon_data_url: null,
+  org_icon_everywhere: false,
 };
 
 /** The name shown wherever branding has not been set. */

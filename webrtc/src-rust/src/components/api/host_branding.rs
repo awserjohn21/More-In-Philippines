@@ -29,7 +29,7 @@ const SELECT_COLS: &str =
                            icon_key, logo_data_url, banner_headline, banner_image_data_url, \
                            privacy_org_name, privacy_org_address, privacy_contact_name, \
                            privacy_contact_email, logo_kind, icon_tile_bg, icon_tile_ink, \
-                           icon_ink_light, icon_ink_dark";
+                           icon_ink_light, icon_ink_dark, org_icon_data_url, org_icon_everywhere";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     let row: Option<HostBrandingResponse> = sqlx::query_as(&format!(
@@ -116,11 +116,34 @@ struct LogoRow {
     icon_tile_ink: Option<String>,
     icon_ink_light: Option<String>,
     icon_ink_dark: Option<String>,
+    org_icon_data_url: Option<String>,
+    org_icon_everywhere: bool,
 }
 
 /// What the logo URL returns: the stored image, or an icon already drawn on its tile. This one
 /// image is the organization's logo everywhere outside the app, so there is no per-theme version.
 fn served_logo(row: &LogoRow) -> Option<(String, Vec<u8>)> {
+    if row.org_icon_everywhere {
+        if let Some(icon) = uploaded_org_icon(row) {
+            return Some(icon);
+        }
+    }
+    served_tile_logo(row)
+}
+
+/// The Host's separate organization icon, exactly as uploaded: it carries its own background or
+/// brand name, so it is never put on a tile or recoloured.
+fn uploaded_org_icon(row: &LogoRow) -> Option<(String, Vec<u8>)> {
+    row.org_icon_data_url.as_deref().and_then(decode_data_url)
+}
+
+/// What the organization list and relays show: the organization icon, or the normal logo when the
+/// Host has not uploaded one.
+fn served_org_icon(row: &LogoRow) -> Option<(String, Vec<u8>)> {
+    uploaded_org_icon(row).or_else(|| served_tile_logo(row))
+}
+
+fn served_tile_logo(row: &LogoRow) -> Option<(String, Vec<u8>)> {
     let (mime, bytes) = row.logo_data_url.as_deref().and_then(decode_data_url)?;
     let colors = BrandColors {
         accent: row.accent_color.as_deref(),
@@ -143,24 +166,27 @@ fn served_logo(row: &LogoRow) -> Option<(String, Vec<u8>)> {
     ))
 }
 
-/// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`
-/// and the mobile app's logo. One image for every consumer.
-pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
-    let row: Option<LogoRow> = sqlx::query_as(
-        "SELECT logo_kind, logo_data_url, accent_color, sidebar_color, highlight_color, \
-                icon_tile_bg, icon_tile_ink, icon_ink_light, icon_ink_dark \
-         FROM host_branding WHERE id = 1",
-    )
-    .fetch_optional(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[HOST_BRANDING] failed to load logo");
-        ApiError::Db(e)
-    })?;
+const LOGO_ROW_SQL: &str = "SELECT logo_kind, logo_data_url, accent_color, sidebar_color, \
+        highlight_color, icon_tile_bg, icon_tile_ink, icon_ink_light, icon_ink_dark, \
+        org_icon_data_url, org_icon_everywhere \
+     FROM host_branding WHERE id = 1";
+
+async fn image_response(
+    pool: &PgPool,
+    pick: fn(&LogoRow) -> Option<(String, Vec<u8>)>,
+    not_found: &str,
+) -> Result<HttpResponse, ApiError> {
+    let row: Option<LogoRow> = sqlx::query_as(LOGO_ROW_SQL)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "[HOST_BRANDING] failed to load logo");
+            ApiError::Db(e)
+        })?;
     let (mime, bytes) = row
         .as_ref()
-        .and_then(served_logo)
-        .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
+        .and_then(pick)
+        .ok_or_else(|| ApiError::NotFound(not_found.into()))?;
     let mut resp = HttpResponse::Ok();
     if let Some(csp) = served_logo_csp(&mime) {
         resp.insert_header(("Content-Security-Policy", csp));
@@ -170,6 +196,23 @@ pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpRespo
         .insert_header(("Cache-Control", "public, max-age=300"))
         .insert_header(("X-Content-Type-Options", "nosniff"))
         .body(bytes))
+}
+
+/// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`
+/// and the mobile app's logo. One image for every consumer.
+pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    image_response(pool.get_ref(), served_logo, "No logo is set.").await
+}
+
+/// GET /api/host_branding/org_icon — public. The organization icon for the organization list,
+/// falling back to the logo when the Host has no separate icon.
+pub async fn get_host_branding_org_icon(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    image_response(
+        pool.get_ref(),
+        served_org_icon,
+        "No organization icon is set.",
+    )
+    .await
 }
 
 /// GET /api/host_branding — public.
@@ -208,6 +251,8 @@ pub async fn update_host_branding(
         .map_err(ApiError::BadRequest)?;
     let icon = validate_icon_key(body.icon_key.as_ref()).map_err(ApiError::BadRequest)?;
     let logo = validate_logo_data_url(body.logo_data_url.as_ref()).map_err(ApiError::BadRequest)?;
+    let org_icon = validate_logo_data_url(body.org_icon_data_url.as_ref())
+        .map_err(|m| bad_field("BRANDING_ORG_ICON_INVALID", m))?;
     let banner_headline = validate_banner_headline(body.banner_headline.as_ref())
         .map_err(|m| bad_field("INVALID_BANNER_HEADLINE", m))?;
     let banner_image = validate_banner_image(body.banner_image_data_url.as_ref())
@@ -257,6 +302,7 @@ pub async fn update_host_branding(
     let (tile_ink_set, tile_ink_val) = icon_tile_ink.to_bind();
     let (ink_light_set, ink_light_val) = icon_ink_light.to_bind();
     let (ink_dark_set, ink_dark_val) = icon_ink_dark.to_bind();
+    let (org_icon_set, org_icon_val) = org_icon.to_bind();
 
     // The row is seeded by the migration, but an ON CONFLICT upsert means a database that
     // somehow lost it still takes the write rather than silently updating nothing.
@@ -268,9 +314,10 @@ pub async fn update_host_branding(
                                     privacy_contact_name, privacy_contact_email,
                                     logo_kind, icon_tile_bg, icon_tile_ink,
                                     icon_ink_light, icon_ink_dark,
+                                    org_icon_data_url, org_icon_everywhere,
                                     updated_by_user_id, updated_at)
          VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19,
-                 $21, $23, $25, $27, COALESCE($29, 'image'), $31, $33, $35, $37, $13, now())
+                 $21, $23, $25, $27, COALESCE($29, 'image'), $31, $33, $35, $37, $39, COALESCE($41, false), $13, now())
          ON CONFLICT (id) DO UPDATE SET
              product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
              accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
@@ -294,6 +341,9 @@ pub async fn update_host_branding(
              icon_tile_ink = CASE WHEN $32 THEN $33 ELSE host_branding.icon_tile_ink END,
              icon_ink_light = CASE WHEN $34 THEN $35 ELSE host_branding.icon_ink_light END,
              icon_ink_dark  = CASE WHEN $36 THEN $37 ELSE host_branding.icon_ink_dark  END,
+             org_icon_data_url = CASE WHEN $38 THEN $39 ELSE host_branding.org_icon_data_url END,
+             org_icon_everywhere =
+                 CASE WHEN $40 THEN COALESCE($41, false) ELSE host_branding.org_icon_everywhere END,
              updated_by_user_id = $13,
              updated_at         = now()",
     )
@@ -334,6 +384,10 @@ pub async fn update_host_branding(
     .bind(ink_light_val)
     .bind(ink_dark_set)
     .bind(ink_dark_val)
+    .bind(org_icon_set)
+    .bind(org_icon_val)
+    .bind(body.org_icon_everywhere.is_some())
+    .bind(body.org_icon_everywhere)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -371,6 +425,8 @@ pub async fn update_host_branding(
                 "icon_tile_ink_changed": tile_ink_set,
                 "icon_ink_light_changed": ink_light_set,
                 "icon_ink_dark_changed": ink_dark_set,
+                "org_icon_changed": org_icon_set,
+                "org_icon_everywhere_changed": body.org_icon_everywhere.is_some(),
             })),
         },
     )
@@ -466,5 +522,40 @@ mod tests {
         let mut r = row("icon");
         r.logo_data_url = None;
         assert!(served_logo(&r).is_none());
+    }
+    fn org_icon_url() -> String {
+        let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png)
+        )
+    }
+
+    #[test]
+    fn the_org_icon_is_served_as_uploaded_and_falls_back_to_the_logo() {
+        let mut r = row("icon");
+        let (_, tile) = served_org_icon(&r).unwrap();
+        assert_eq!(corner(&tile), [0x1f, 0x6f, 0x78]);
+
+        r.org_icon_data_url = Some(org_icon_url());
+        let (_, expected) = decode_data_url(&org_icon_url()).unwrap();
+        assert_eq!(served_org_icon(&r).unwrap().1, expected);
+    }
+
+    #[test]
+    fn the_everywhere_flag_makes_the_org_icon_the_logo_too() {
+        let mut r = row("icon");
+        r.org_icon_data_url = Some(org_icon_url());
+        let (_, expected) = decode_data_url(&org_icon_url()).unwrap();
+        assert_ne!(served_logo(&r).unwrap().1, expected);
+
+        r.org_icon_everywhere = true;
+        assert_eq!(served_logo(&r).unwrap().1, expected);
+
+        r.org_icon_data_url = None;
+        assert_eq!(corner(&served_logo(&r).unwrap().1), [0x1f, 0x6f, 0x78]);
     }
 }

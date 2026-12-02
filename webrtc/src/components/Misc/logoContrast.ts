@@ -1,7 +1,9 @@
-// Decides whether a firm's uploaded logo stands out on the background it sits on, so it gets a
-// contrasting plate only where it would otherwise vanish: a white logo on light, a black or dark
-// brand-coloured logo on dark. If this misjudges, a logo is invisible or gets a needless box.
-// This runs whenever the app shows the firm's logo.
+// Decides whether a firm's uploaded logo stands out on the background it sits on. Where it would
+// vanish (a white logo on light, a black or dark brand-coloured one on dark), a transparent logo
+// is redrawn in a colour that stands out and any other logo gets a contrasting plate. If this
+// misjudges, a logo is invisible or gets a needless box. This runs whenever the app shows the logo.
+
+import { isMostlyTransparent } from "../Utils/brandIcon";
 
 export type Surface = "light" | "dark";
 
@@ -63,5 +65,36 @@ export function measureLogo(src: string): Promise<number | null> {
     img.src = src;
   });
   cache.set(src, result);
+  return result;
+}
+
+const clearCache = new Map<string, Promise<boolean>>();
+
+/** Whether the logo is a shape on a clear canvas, so it can be redrawn in one colour instead of
+ *  being put on a plate. An SVG always is; a raster needs the same clear share the server asks
+ *  of an icon. False whenever it cannot be read. */
+export function logoHasClearBackground(src: string): Promise<boolean> {
+  if (src.startsWith("data:image/svg+xml")) return Promise.resolve(true);
+  const hit = clearCache.get(src);
+  if (hit) return hit;
+  const result = new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 48;
+        canvas.height = 48;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(false);
+        ctx.drawImage(img, 0, 0, 48, 48);
+        resolve(isMostlyTransparent(ctx.getImageData(0, 0, 48, 48).data));
+      } catch {
+        resolve(false);
+      }
+    };
+    img.onerror = () => resolve(false);
+    img.src = src;
+  });
+  clearCache.set(src, result);
   return result;
 }
