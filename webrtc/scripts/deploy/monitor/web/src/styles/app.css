@@ -98,9 +98,34 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
 .runner h3{font-size:18px;font-variation-settings:'wght' 650;line-height:1.25}
 .runner:hover h3{text-decoration:underline;text-decoration-color:var(--accent)}
 .runner .rd{text-align:right;color:var(--text-muted);line-height:1.65;white-space:nowrap}
-.axis{grid-column:1/3;height:2px;background:var(--border);margin-top:12px}.axis i{display:block;height:2px;background:var(--accent)}
+.axis{grid-column:1/3;height:2px;background:var(--border);margin-top:12px}.axis i{display:block;width:100%;height:2px;background:var(--accent)}
 .axl{grid-column:1/3;display:flex;justify-content:space-between;gap:12px;color:var(--text-muted);font:12px var(--font-mono);font-variation-settings:'MONO' 1}
-@media (prefers-reduced-motion:no-preference){.fig,.gl{transition:font-variation-settings 90ms steps(2)}}
+/* Motion: the world snaps. Changes step through visible frames like a type specimen's slider, never glide. */
+.axis i{transform-origin:left;transform:scaleX(0)}
+@media (prefers-reduced-motion:no-preference){
+  .fig{transition:font-variation-settings 480ms steps(6,end)}
+  .axis i{transition:transform 480ms steps(6,end)}
+  .fig .set{display:inline-block;animation:set 240ms steps(4,end)}
+  .g.new .gl{animation:weigh 480ms steps(6,end)}
+  .g.new .c{animation:arrive 240ms steps(3,end)}
+  .banner.head.changed{animation:wipe 320ms steps(5,end)}
+  .live i.beat{animation:beat 700ms cubic-bezier(0.16,1,0.3,1)}
+  .toast{animation:toast 220ms cubic-bezier(0.16,1,0.3,1)}
+  dialog.dlg[open]{animation:lift 200ms cubic-bezier(0.16,1,0.3,1)}
+  dialog.dlg[open]::backdrop{animation:fade 200ms ease-out}
+  .pop,.menu{animation:drop 150ms cubic-bezier(0.16,1,0.3,1)}
+}
+@media (prefers-reduced-motion:reduce){.live i.beat{animation:blink 400ms steps(2,end)}}
+@keyframes set{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes weigh{from{font-variation-settings:'wght' 300}}
+@keyframes arrive{from{opacity:0}}
+@keyframes wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes beat{from{box-shadow:0 0 0 0 color-mix(in oklab,var(--success) 60%,transparent)}to{box-shadow:0 0 0 7px transparent}}
+@keyframes blink{50%{opacity:.3}}
+@keyframes toast{from{opacity:0;transform:translate(-50%,10px)}}
+@keyframes lift{from{opacity:0;transform:translateY(6px)}}
+@keyframes fade{from{opacity:0}}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}}
 
 .hd{font:12px var(--font-mono);font-variation-settings:'MONO' 1,'wght' 700;text-transform:uppercase;letter-spacing:.12em;color:var(--text-muted);display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding-bottom:8px;border-bottom:1px solid var(--border);margin-top:14px}
 .hd span{text-transform:none;letter-spacing:0;font-variation-settings:'MONO' 1,'wght' 400}

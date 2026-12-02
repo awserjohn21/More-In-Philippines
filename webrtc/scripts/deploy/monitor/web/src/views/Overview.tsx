@@ -1,7 +1,7 @@
 // The landing tab, "Now": what each CI runner is doing and how far along, what is queued, how far
 // main has reached, and the latest runs and deploys. A runner's big number is jobs done; its
 // weight grows with progress. If it reads "All good" while a server is down, the pipeline state is misread.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
 import { allRuns, deployIds, deployKind, deployText, DONE, PIPE, runAuthor, runKind, runTitle, sortWarnings, worstConn, type Any, type Kind } from '../lib/kinds'
 import { clock, dur, mbps, wght } from '../lib/format'
@@ -52,12 +52,12 @@ function Runner({ slot, r }: { slot: number; r: Any }) {
   const who = runAuthor(r)
   return <a className="runner" href={runHref(r)}>
     <div className="fig" style={{ fontVariationSettings: "'wght' " + wght(f) }} aria-label={total ? done + ' of ' + total + ' jobs done' : 'running'}>
-      {total ? <>{done}<small>/{total}</small></> : <>{Math.round(f * 100)}<small>%</small></>}</div>
+      {total ? <><span className="set" key={r.id + done}>{done}</span><small>/{total}</small></> : <>{Math.round(f * 100)}<small>%</small></>}</div>
     <h3>{r.label} · {runTitle(r)}</h3>
     <span className="rd m">runner {slot}<br />{(r.short || '').slice(0, 8)}{who ? <> · <People who={who} /></> : null}<br />
       {r.started_at ? <Elapsed since={r.started_at} /> : '—'}{r.expected_secs ? ' of ~' + dur(r.expected_secs) : ''}<br />
       {r.overdue ? 'overdue' : r.eta_finish ? 'ETA ' + clock(r.eta_finish) : ''}</span>
-    <span className="axis"><i style={{ width: Math.round(Math.min(1, f) * 100) + '%' }} /></span>
+    <span className="axis"><i style={{ transform: 'scaleX(' + Math.min(1, f).toFixed(3) + ')' }} /></span>
     <span className="axl"><span>{job ? job.name + (job.legs_total > 1 ? ' ' + job.legs_done + '/' + job.legs_total : '') : 'starting'}</span><span>wght {wght(f)}</span></span>
   </a>
 }
@@ -91,8 +91,24 @@ function Proof({ run, job }: { run: Any; job: string }) {
 }
 const ERR = /FAILED|panicked|error(\[|:)|❌|exitcode/i
 
+type Glyph = { at: string; g: string; kind: Kind; secs: number; text: string; href: string }
+// Glyphs that arrive while the page is open weigh in; the first draw does not, so a reload never replays history.
+const seenGlyphs = new Set<string>()
+function Glyphs({ items }: { items: Glyph[] }) {
+  const first = seenGlyphs.size === 0
+  useEffect(() => { items.forEach((x) => seenGlyphs.add(x.href + x.at)) })
+  return <div className="glyphs">{items.map((x) => <a key={x.href + x.at} className={'g' + (first || seenGlyphs.has(x.href + x.at) ? '' : ' new')} href={x.href} title={x.text}>
+    <div className={'gl' + (x.kind === 'failure' ? ' bad' : '')} style={{ fontVariationSettings: "'wght' " + wght((x.secs || 0) / 3600) }}>{x.g}</div>
+    <div className="c">{x.text}</div>
+    <div className="c m"><span>{x.kind === 'failure' ? 'failed' : x.kind === 'success' ? 'passed' : x.kind === 'warning' ? 'stopped' : 'seen'}</span> · <span>{dur(x.secs)}</span> · <span><Ago iso={x.at} /></span></div></a>)}</div>
+}
+
 export function Overview() {
   const { state } = useApp()
+  // The held bar wipes in only when the pipeline state changes, never on the first draw.
+  const prevPipe = useRef<string | null>(null)
+  useEffect(() => { prevPipe.current = state && state.pipeline ? state.pipeline.state : null })
+  const lastPipe = prevPipe.current
   if (!state || !state.pipeline) return <p className="note">Reading the monitor…</p>
   const p = state.pipeline, m = state.main, b = state.ci_board
   const [kind, text] = PIPE[p.state] || (['info', p.state] as [Kind, string])
@@ -109,7 +125,7 @@ export function Overview() {
   ].filter((x) => x.at).sort((a, c) => Date.parse(c.at) - Date.parse(a.at)).slice(0, 12)
 
   return <>
-    <div className={'banner head ' + tone(kind)}>
+    <div className={'banner head ' + tone(kind) + (lastPipe && lastPipe !== p.state ? ' changed' : '')} key={p.state}>
       <St kind={kind} />
       <time className="m clock">{clock(state.generated_at)}</time>
       <div>
@@ -126,11 +142,7 @@ export function Overview() {
     {b && b.runners && <div className="runners">{b.runners.map((s: Any) => <Runner key={s.slot} slot={s.slot} r={s.run} />)}</div>}
 
     <h3 className="hd">Latest runs and deploys <span>weight = how long it took · A Online · B Offline · D deploy</span></h3>
-    {items.length ? <div className="glyphs">{items.map((x, i) => <a key={i} className="g" href={x.href} title={x.text}>
-      <div className={'gl' + (x.kind === 'failure' ? ' bad' : '')} style={{ fontVariationSettings: "'wght' " + wght((x.secs || 0) / 3600) }}>{x.g}</div>
-      <div className="c">{x.text}</div>
-      <div className="c m"><span>{x.kind === 'failure' ? 'failed' : x.kind === 'success' ? 'passed' : x.kind === 'warning' ? 'stopped' : 'seen'}</span> · <span>{dur(x.secs)}</span> · <span><Ago iso={x.at} /></span></div></a>)}</div>
-      : <p className="note">Nothing yet.</p>}
+    {items.length ? <Glyphs items={items} /> : <p className="note">Nothing yet.</p>}
 
     {red && <Proof run={red.run} job={red.run.failed_jobs[0]} />}
 

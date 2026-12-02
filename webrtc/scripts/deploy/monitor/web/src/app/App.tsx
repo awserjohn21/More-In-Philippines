@@ -169,7 +169,7 @@ export function App() {
     <div className="app">
       <aside className="side">
         <div className="brand"><span className="logo"><NavIcon name="logo" /></span><div><b>MoreInLaw</b><span>Deploy monitor · dev-1</span></div></div>
-        <div className="live" title={updated}><i className={live ? '' : 'off'} />{updated}</div>
+        <div className="live" title={updated}><i key={state && state.generated_at} className={live ? 'beat' : 'off'} />{updated}</div>
         <nav className="navs" aria-label="Monitor sections">{TABS.map(([k, label]) => {
           const b = bs[k]
           return <a key={k} className="nav" href={'#' + k} aria-current={r.tab === k ? 'page' : undefined} title={label + (b ? ': ' + b[1] : '')}>
