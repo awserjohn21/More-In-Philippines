@@ -362,6 +362,10 @@ services:
       --realm=${DEPLOY_DOMAIN}
       --static-auth-secret=${TURN_SHARED_SECRET}
       --pidfile=/var/tmp/turnserver.pid
+      --no-tls
+    # --no-tls holds turnserver.conf's TLS-on-443 back: this VM has no relay certificate yet and
+    # 443 is published for Caddy. Remove it only with both in place (docs/testing/netlab.md shows
+    # what it fixes), or coturn fails to bind 443 and runs without TLS.
 
   web:
     image: ${AR_HOST}/web:${IMAGE_TAG:-latest}

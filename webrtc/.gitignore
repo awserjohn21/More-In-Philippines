@@ -132,3 +132,11 @@ scripts/deploy/deploy.env
 
 # Speech clip for the noise-gate test (e2e/support/make-speech-fixture.sh); generated, never committed.
 e2e/.audio/
+
+# Video-call network lab (e2e/netlab): lab-only certificates, TURN secret, build and reports
+e2e/netlab/.certs/
+e2e/netlab/.netlab.env
+e2e/netlab/.logs/
+dist-netlab/
+netlab-report/
+netlab-results/

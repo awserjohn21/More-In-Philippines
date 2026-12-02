@@ -15,11 +15,13 @@ use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
 };
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
+use crate::components::authentication::lawyer_auth::is_approved_lawyer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
+use crate::components::services::probono_code;
 use crate::components::structs::auth::{
     Claims, LawyerDirectoryPage, LawyerInfo, LawyerWithSpecialization,
 };
@@ -880,9 +882,10 @@ pub async fn add_unavailable_slot(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "id": result.id })))
 }
 
-/// Books a time slot with a lawyer for the authenticated client.
-///
-/// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
+/// Saves a consultation the client paid for or covered with a pro bono code, and tells the lawyer.
+/// This runs when the user picks a time and pays, uses a pro bono code, or books a colleague from
+/// Counsel. They would report "Pay for the consultation or use a pro bono code to book", "That time
+/// has already started", or a booking that never appears in their consultations.
 pub async fn add_booked_slot(
     req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
@@ -890,6 +893,24 @@ pub async fn add_booked_slot(
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let client_id = i64::from(claims.user_id);
+
+    // Lawyers book colleagues from the Counsel tab. Approval is read from the database, since a
+    // lawyer token is minted before approval and says nothing about it.
+    let may_book = match claims.role.as_str() {
+        "client" => true,
+        "lawyer" => is_approved_lawyer(pool.get_ref(), claims.user_id)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to check lawyer approval for booking");
+                ApiError::Db(e)
+            })?,
+        _ => false,
+    };
+    if !may_book {
+        return Err(ApiError::Forbidden(
+            "Only clients and approved lawyers can book a consultation.".into(),
+        ));
+    }
 
     // Verify the lawyer exists and is actually a lawyer. `npub` is selected alongside the
     // existence check purely so the notification body below can name them: the CLIENT is
@@ -1033,6 +1054,23 @@ pub async fn add_booked_slot(
     }
     let payment_tier = payment_tier.or(onchain_tier);
     let auto_confirmed = confirms_on_booking(payment);
+
+    let paid = payment != BookingPayment::None;
+    if let Some(problem) =
+        booking_time_problem(slot.start_time, slot.end_time, paid, chrono::Utc::now())
+    {
+        return Err(ApiError::BadRequest(problem.message().into()));
+    }
+    if !paid {
+        let code = slot.probono_code.as_deref().ok_or_else(|| {
+            ApiError::BadRequest("Pay for the consultation or use a pro bono code to book.".into())
+        })?;
+        if !probono_code_fits(pool.get_ref(), code, slot.lawyer_id, claims.user_id).await? {
+            return Err(ApiError::BadRequest(
+                "That pro bono code can't be used for this booking.".into(),
+            ));
+        }
+    }
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
@@ -1274,6 +1312,83 @@ fn confirms_on_booking(payment: BookingPayment) -> bool {
             | BookingPayment::XbtpayOnchainSeen
             | BookingPayment::StaticOnchainConfirmed
     )
+}
+
+/// The room's booked hour (`session_booked_duration` in `video_conference.rs`). Web and phone
+/// both hand out 50-minute slots; the paid Newman fixtures book whole hours.
+const MAX_BOOKING_MINUTES: i64 = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BookingTimeProblem {
+    EndsBeforeStart,
+    TooLong,
+    AlreadyStarted,
+}
+
+impl BookingTimeProblem {
+    fn message(self) -> &'static str {
+        match self {
+            BookingTimeProblem::EndsBeforeStart => "A booking must end after it starts.",
+            BookingTimeProblem::TooLong => "A booking can last at most an hour.",
+            BookingTimeProblem::AlreadyStarted => {
+                "That time has already started. Pick a later time."
+            }
+        }
+    }
+}
+
+/// A paid booking may already have started: `calendar.tsx` and `PaymentReturnView` finish a
+/// payment after a reload, and a BTCPay hold lasts 24 hours, so refusing it would keep the money
+/// and drop the booking.
+fn booking_time_problem(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    paid: bool,
+    now: DateTime<Utc>,
+) -> Option<BookingTimeProblem> {
+    if end <= start {
+        Some(BookingTimeProblem::EndsBeforeStart)
+    } else if end - start > chrono::Duration::minutes(MAX_BOOKING_MINUTES) {
+        Some(BookingTimeProblem::TooLong)
+    } else if !paid && start <= now {
+        Some(BookingTimeProblem::AlreadyStarted)
+    } else {
+        None
+    }
+}
+
+/// Whether `code` is one this client could spend on this lawyer this month: the same rules as the
+/// paywall's `validate-monthly-probono-code`, bar the badge, which the spend step still checks
+/// (and cancels the booking on). Looked up by hash, never id: ids are sequential and guessable.
+async fn probono_code_fits(
+    pool: &sqlx::PgPool,
+    code: &str,
+    lawyer_id: i32,
+    client_id: i32,
+) -> Result<bool, ApiError> {
+    let normalised = probono_code::normalise(code);
+    if !probono_code::is_redeemable_format(&normalised) {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM public.pro_bono_codes
+              WHERE code_hash = $1
+                AND lawyer_id = $2
+                AND NOT COALESCE(is_used, false)
+                AND (reserved_client_id IS NULL OR reserved_client_id = $3)
+                AND valid_month = EXTRACT(MONTH FROM now() AT TIME ZONE 'UTC')::int
+                AND valid_year  = EXTRACT(YEAR  FROM now() AT TIME ZONE 'UTC')::int)",
+    )
+    .bind(probono_code::hash_normalised(&normalised))
+    .bind(lawyer_id)
+    .bind(client_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to check pro bono code for booking");
+        ApiError::Db(e)
+    })
 }
 
 /// Whether XBTPay has seen a payment the paywall tracks without a watcher. The paywall writes
@@ -2508,6 +2623,70 @@ mod confirms_on_booking_tests {
     #[test]
     fn no_payment_does_not_confirm() {
         assert!(!confirms_on_booking(BookingPayment::None));
+    }
+}
+
+#[cfg(test)]
+mod booking_time_tests {
+    use super::{booking_time_problem, BookingTimeProblem};
+    use chrono::{DateTime, Duration, Utc};
+
+    fn now() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    fn check(start_min: i64, len_min: i64, paid: bool) -> Option<BookingTimeProblem> {
+        let start = now() + Duration::minutes(start_min);
+        booking_time_problem(start, start + Duration::minutes(len_min), paid, now())
+    }
+
+    #[test]
+    fn an_unpaid_booking_that_has_started_is_refused() {
+        assert_eq!(
+            check(-1, 50, false),
+            Some(BookingTimeProblem::AlreadyStarted)
+        );
+    }
+
+    #[test]
+    fn an_unpaid_booking_starting_this_instant_is_refused() {
+        assert_eq!(
+            check(0, 50, false),
+            Some(BookingTimeProblem::AlreadyStarted)
+        );
+    }
+
+    #[test]
+    fn an_unpaid_future_slot_is_accepted() {
+        assert_eq!(check(24 * 60, 50, false), None);
+    }
+
+    // A payment can land after the start (settled on reload); refusing it would strand the money.
+    #[test]
+    fn a_paid_booking_whose_start_has_passed_is_still_recorded() {
+        assert_eq!(check(-30, 50, true), None);
+    }
+
+    #[test]
+    fn an_hour_long_booking_is_accepted() {
+        assert_eq!(check(60, 60, false), None);
+    }
+
+    #[test]
+    fn a_booking_over_an_hour_is_refused_even_when_paid() {
+        assert_eq!(check(60, 61, true), Some(BookingTimeProblem::TooLong));
+    }
+
+    #[test]
+    fn a_booking_that_ends_when_or_before_it_starts_is_refused() {
+        assert_eq!(
+            check(60, 0, false),
+            Some(BookingTimeProblem::EndsBeforeStart)
+        );
+        assert_eq!(
+            check(60, -10, true),
+            Some(BookingTimeProblem::EndsBeforeStart)
+        );
     }
 }
 

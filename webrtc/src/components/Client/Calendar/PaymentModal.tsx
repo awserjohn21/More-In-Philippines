@@ -502,7 +502,7 @@ export default function PaymentModal({
 
     const bookSlotWithMonthlyProBono = async (code: string) => {
         try {
-        const bookingId = await bookSlot();
+        const bookingId = await bookSlot(code);
 
         // The booking id lets the paywall confirm this booking as it redeems the code.
         const res = await paywallFetch(`/use-monthly-probono-code`, {
@@ -582,7 +582,7 @@ export default function PaymentModal({
 
     // Book the slot (used only by the in-modal Pro Bono flow now; BTCPay booking
     // happens on the /payment/return page after redirect).
-    const bookSlot = async () => {
+    const bookSlot = async (probonoCode: string) => {
         //REMOVED: resume invoice -> now handled by the return page and calendar banner
         if (!ctxStartISO || !ctxEndISO) {
         console.error('Missing slot start or end time');
@@ -593,6 +593,8 @@ export default function PaymentModal({
         start_time: ctxStartISO,
         end_time: ctxEndISO,
         lawyer_id: parseInt(lawyerId),
+        // The server books an unpaid slot only against a code it checks itself.
+        probono_code: probonoCode,
         });
         return data?.id ?? null;
     };
