@@ -119,18 +119,6 @@ t_refuses_without_gcp_project() {
   if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
 }
 
-t_refuses_without_chunk_bucket() {
-  unset CHUNK_BUCKET
-  if deploy "$MAIN"; then fail "deployed with no chunk bucket"; return; fi
-  grep -q "CHUNK_BUCKET" "$T/out" || { fail "$(cat "$T/out")"; return; }
-  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
-}
-
-t_no_chunks_needs_no_chunk_bucket() {
-  unset CHUNK_BUCKET
-  deploy --no-chunks "$MAIN" || fail "$(cat "$T/out")"
-}
-
 t_refuses_without_repo() {
   if "$SCRIPT" --no-chunks "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
   grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
@@ -376,37 +364,16 @@ t_local_images_are_removed_afterwards_even_on_failure() {
   done
 }
 
-t_no_chunks_uploads_nothing() {
-  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+t_never_uploads_chunks_even_without_no_chunks() {
+  unset CHUNK_BUCKET
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
   if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
 }
 
-t_chunks_are_uploaded_and_latest_written_last() {
-  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called "^gcloud storage cp --no-clobber .*chunk.json gs://test-bucket/chunk/$MAIN/chunk.json | as=$SA$" || { fail "$(calls)"; return; }
-  called "^gcloud storage cp --no-clobber .*chunk.bin gs://test-bucket/chunk/$MAIN/chunk.bin " || { fail "$(calls)"; return; }
-  calls | grep '^gcloud storage cp' | tail -1 | grep -q "gs://test-bucket/chunk/latest.json" || fail "$(calls)"
-}
-
-t_chunks_are_skipped_when_the_chunked_source_is_unchanged() {
-  git -C "$T/work" checkout -q main
-  put "$T/work" README.md "docs only"
-  commit_all "$T/work" docs
-  local docs
-  docs=$(git -C "$T/work" rev-parse HEAD)
-  git -C "$T/work" push -q "$T/gw.git" main
-  FAKE_PUBLISHED="$MAIN" deploy "$docs" || { fail "$(cat "$T/out")"; return; }
-  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
-}
-
-t_chunks_are_published_when_the_chunked_source_changed() {
-  FAKE_PUBLISHED="$OLD" deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called '^chunker' || fail "$(calls)"
-}
-
-t_chunks_wait_for_a_successful_roll() {
-  FAKE_ROLL_EXITS="1" deploy "$MAIN"
-  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
+t_accepts_no_chunks_as_a_no_op() {
+  unset CHUNK_BUCKET
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
 }
 
 t_a_tunnel_lost_mid_roll_is_not_run_again() {
