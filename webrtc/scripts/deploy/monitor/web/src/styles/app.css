@@ -97,7 +97,7 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
 .fig.idle{color:var(--ghost)}
 .runner h3{font-size:18px;font-variation-settings:'wght' 650;line-height:1.25}
 .runner:hover h3{text-decoration:underline;text-decoration-color:var(--accent)}
-.runner .rd{text-align:right;color:var(--text-muted);line-height:1.65;white-space:nowrap}
+.runner .rd{text-align:right;color:var(--text-muted);line-height:1.65;white-space:nowrap;min-width:27ch}
 .axis{grid-column:1/3;height:2px;background:var(--border);margin-top:12px}.axis i{display:block;width:100%;height:2px;background:var(--accent)}
 .axl{grid-column:1/3;display:flex;justify-content:space-between;gap:12px;color:var(--text-muted);font:12px var(--font-mono);font-variation-settings:'MONO' 1}
 /* Motion: the world snaps. Changes step through visible frames like a type specimen's slider, never glide. */
@@ -142,9 +142,9 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
 .st .lane-act{margin-top:auto;padding-top:10px}
 
 /* the latest runs and deploys as glyphs whose weight is how long they took */
-.glyphs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.glyphs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
 .g{padding:12px 14px 10px 0;border-bottom:1px solid var(--surface-2);text-decoration:none;display:block;min-width:0;color:inherit}
-.gl{font-size:64px;line-height:1;letter-spacing:-.02em}
+.gl{font-size:40px;line-height:1;letter-spacing:-.025em}
 .gl.bad{color:var(--danger)}
 .g .c{font-size:12.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .g .c.m{font-size:12px;white-space:normal}.g .c.m span{white-space:nowrap}
@@ -333,4 +333,4 @@ dialog.dlg::backdrop{background:var(--backdrop)}
   .crumb>span,.synced{display:none}.banner.head{padding:10px 12px}
   .phases li{grid-template-columns:minmax(0,1fr) 64px}.phases li .t{grid-column:1/3;grid-row:2}
 }
-@media (max-width:520px){.fig{font-size:120px}.runner{grid-template-columns:1fr}.runner .rd{text-align:left;grid-column:1}}
+@media (max-width:520px){.fig{font-size:120px}.runner{grid-template-columns:1fr}.runner .rd{text-align:left;grid-column:1;min-width:0}}

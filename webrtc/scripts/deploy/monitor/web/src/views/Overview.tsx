@@ -120,8 +120,8 @@ export function Overview() {
 
   const ids = deployIds(state.deploys)
   const items = [
-    ...(state.deploys || []).map((d: Any, i: number) => ({ at: d.at, g: 'D', kind: deployKind(d), secs: d.duration_secs, text: deployText(d), href: '#' + ids[i] })),
-    ...allRuns(b).filter((r) => r.finished_at).map((r) => ({ at: r.finished_at, g: r.label === 'Offline' ? 'B' : 'A', kind: runKind(r.state), secs: r.duration_secs, text: runTitle(r), href: runHref(r) })),
+    ...(state.deploys || []).map((d: Any, i: number) => ({ at: d.at, g: 'Online', kind: deployKind(d), secs: d.duration_secs, text: deployText(d), href: '#' + ids[i] })),
+    ...allRuns(b).filter((r) => r.finished_at).map((r) => ({ at: r.finished_at, g: r.label === 'Offline' ? 'Offline' : 'Online', kind: runKind(r.state), secs: r.duration_secs, text: runTitle(r), href: runHref(r) })),
   ].filter((x) => x.at).sort((a, c) => Date.parse(c.at) - Date.parse(a.at)).slice(0, 12)
 
   return <>
@@ -141,7 +141,7 @@ export function Overview() {
 
     {b && b.runners && <div className="runners">{b.runners.map((s: Any) => <Runner key={s.slot} slot={s.slot} r={s.run} />)}</div>}
 
-    <h3 className="hd">Latest runs and deploys <span>weight = how long it took · A Online · B Offline · D deploy</span></h3>
+    <h3 className="hd">Latest runs and deploys <span>weight = how long it took</span></h3>
     {items.length ? <Glyphs items={items} /> : <p className="note">Nothing yet.</p>}
 
     {red && <Proof run={red.run} job={red.run.failed_jobs[0]} />}
