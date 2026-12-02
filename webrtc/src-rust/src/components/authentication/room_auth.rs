@@ -1,3 +1,8 @@
+//! Decides who may enter a lawyer's consultation room and who may open the session running in
+//! it. This runs when the user joins a consultation: a booked client knocks at "Waiting to join",
+//! and its notes, chat and files open only after the lawyer admits them into that session. Bugs
+//! show as "stuck waiting after Admit" or "I could see another client's notes".
+//!
 //! Authorization for video-room access: `GET /api/rooms/{room_id}/access` (consumed by
 //! `yjs-server.cjs`, which terminates the document socket but has no Postgres of its own)
 //! and the `/ws/{room_id}` presence upgrade.
@@ -112,6 +117,8 @@ pub async fn room_access(
                  WHERE a.room_id = $7
                    AND a.user_id = $1
                    AND a.expires_at > now()
+                   AND a.session_epoch = (SELECT r.session_epoch FROM public.rooms r
+                                           WHERE r.room_id = $7)
              )) AS "admitted!"
            FROM public.users u
            WHERE u.id = $1"#,
@@ -148,6 +155,82 @@ pub async fn room_access(
         RoomAccess::Participant
     } else {
         RoomAccess::Denied
+    })
+}
+
+/// May this caller open the session running in this room right now: its documents, chat, files
+/// and video link?
+///
+/// Narrower than [`room_access`] on purpose. A lawyer's room is reused by every client, and a
+/// booking's window opens 15 minutes before its start, so "booked in-window" would hand the next
+/// client the previous client's live session (audit H-04). Only the lawyer, or someone the lawyer
+/// admitted while the room was on its current `session_epoch`, gets in. Every client knocks and
+/// is admitted, so this costs a legitimate client nothing but the wait for Admit.
+pub async fn session_member_access(
+    pool: &PgPool,
+    claims: &Claims,
+    room_id: i32,
+) -> Result<RoomAccess, ApiError> {
+    let caller_id = claims.user_id;
+    let is_host = caller_id == room_id;
+
+    let row = sqlx::query!(
+        r#"SELECT
+             u.deactivated_at IS NULL AS "active!",
+             (NOT $2 AND EXISTS (
+                 SELECT 1
+                 FROM public.room_admissions a
+                 JOIN public.rooms r ON r.room_id = a.room_id
+                 WHERE a.room_id = $3
+                   AND a.user_id = $1
+                   AND a.expires_at > now()
+                   AND a.session_epoch = r.session_epoch
+             )) AS "admitted!"
+           FROM public.users u
+           WHERE u.id = $1"#,
+        caller_id,
+        is_host,
+        room_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id = caller_id, room_id, "[room-auth] session access lookup failed");
+        ApiError::Db(e)
+    })?;
+
+    let Some(row) = row else {
+        return Ok(RoomAccess::Denied);
+    };
+    if !row.active {
+        return Ok(RoomAccess::Denied);
+    }
+    if claims.role == "guest"
+        && !crate::components::api::guest_links::guest_may_use_room(pool, claims, room_id).await?
+    {
+        return Ok(RoomAccess::Denied);
+    }
+
+    Ok(if is_host {
+        RoomAccess::Host
+    } else if row.admitted {
+        RoomAccess::Participant
+    } else {
+        RoomAccess::Denied
+    })
+}
+
+/// The session the room is on now; `None` when there is no such room.
+pub async fn current_session_epoch(pool: &PgPool, room_id: i32) -> Result<Option<i32>, ApiError> {
+    sqlx::query_scalar!(
+        "SELECT session_epoch FROM public.rooms WHERE room_id = $1",
+        room_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, room_id, "[room-auth] session epoch lookup failed");
+        ApiError::Db(e)
     })
 }
 
@@ -251,11 +334,13 @@ pub async fn record_admission(
     user_id: i32,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO public.room_admissions (room_id, user_id, admitted_at, expires_at)
-         VALUES ($1, $2, now(), now() + make_interval(hours => $3))
+        "INSERT INTO public.room_admissions (room_id, user_id, admitted_at, expires_at, session_epoch)
+         VALUES ($1, $2, now(), now() + make_interval(hours => $3),
+                 (SELECT session_epoch FROM public.rooms WHERE room_id = $1))
          ON CONFLICT (room_id, user_id) DO UPDATE
-           SET admitted_at = now(),
-               expires_at  = now() + make_interval(hours => $3)",
+           SET admitted_at   = now(),
+               expires_at    = now() + make_interval(hours => $3),
+               session_epoch = EXCLUDED.session_epoch",
         room_id,
         user_id,
         ADMISSION_TTL_HOURS,
@@ -265,7 +350,7 @@ pub async fn record_admission(
     .map(|_| ())
 }
 
-/// Whether the lawyer already admitted this account to the room in the current meeting. A
+/// Whether the lawyer already admitted this account to the room in the current session. A
 /// reconnect (a refresh) with one is let straight back in instead of knocking again; a client
 /// booked but never admitted still knocks.
 pub async fn has_live_admission(
@@ -274,8 +359,10 @@ pub async fn has_live_admission(
     user_id: i32,
 ) -> Result<bool, ApiError> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.room_admissions
-                         WHERE room_id = $1 AND user_id = $2 AND expires_at > now())",
+        "SELECT EXISTS (SELECT 1 FROM public.room_admissions a
+                         WHERE a.room_id = $1 AND a.user_id = $2 AND a.expires_at > now()
+                           AND a.session_epoch = (SELECT r.session_epoch FROM public.rooms r
+                                                   WHERE r.room_id = $1))",
     )
     .bind(room_id)
     .bind(user_id)
@@ -353,20 +440,115 @@ mod db_tests {
             }
         }
 
-        async fn client_access(&self) -> RoomAccess {
-            let claims = Claims {
-                sub: self.client_npub.clone(),
-                user_id: self.client_id,
-                role: "client".into(),
+        fn claims(npub: &str, user_id: i32, role: &str) -> Claims {
+            Claims {
+                sub: npub.to_string(),
+                user_id,
+                role: role.into(),
                 token_type: "access".into(),
                 jti: None,
                 approval_status: "approved".into(),
                 exp: usize::MAX,
-            };
-            room_access(&self.pool, &claims, self.lawyer_id)
+            }
+        }
+
+        fn client_claims(&self) -> Claims {
+            Self::claims(&self.client_npub, self.client_id, "client")
+        }
+
+        async fn client_access(&self) -> RoomAccess {
+            room_access(&self.pool, &self.client_claims(), self.lawyer_id)
                 .await
                 .unwrap()
         }
+
+        async fn client_session_access(&self) -> RoomAccess {
+            session_member_access(&self.pool, &self.client_claims(), self.lawyer_id)
+                .await
+                .unwrap()
+        }
+
+        async fn lawyer_session_access(&self) -> RoomAccess {
+            let claims = Self::claims(&self.lawyer_npub, self.lawyer_id, "lawyer");
+            session_member_access(&self.pool, &claims, self.lawyer_id)
+                .await
+                .unwrap()
+        }
+
+        /// The lawyer's room; deleting the lawyer cascades it away.
+        async fn open_room(&self) {
+            sqlx::query(
+                "INSERT INTO rooms (room_id, room_name, user_count, active)
+                 VALUES ($1, 'test room', 0, false)
+                 ON CONFLICT (room_id) DO NOTHING",
+            )
+            .bind(self.lawyer_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        async fn admit_client(&self) {
+            record_admission(&self.pool, self.lawyer_id, self.client_id)
+                .await
+                .unwrap();
+        }
+
+        /// What ending a session does to the room's documents namespace.
+        async fn end_session(&self) {
+            sqlx::query("UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1")
+                .bind(self.lawyer_id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Ending the session must close the admitted client's way back into it even when the
+    /// admission row itself survives, because the delete at session end is fire-and-forget.
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn an_admission_does_not_survive_the_session_it_was_given_in() {
+        let booking = Booking::now(false).await;
+        booking.open_room().await;
+        booking.admit_client().await;
+        assert_eq!(
+            booking.client_session_access().await,
+            RoomAccess::Participant
+        );
+
+        booking.end_session().await;
+        assert!(
+            !has_live_admission(&booking.pool, booking.lawyer_id, booking.client_id)
+                .await
+                .unwrap()
+        );
+        assert_eq!(booking.client_session_access().await, RoomAccess::Denied);
+        assert_eq!(booking.client_access().await, RoomAccess::Denied);
+    }
+
+    /// The 14:45 case: the next client's booking is open while the previous client's session
+    /// still runs. Their booking lets them knock, never into that session's documents.
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn a_booking_alone_does_not_open_the_session_documents() {
+        let booking = Booking::now(true).await;
+        booking.open_room().await;
+        assert_eq!(booking.client_access().await, RoomAccess::Participant);
+        assert_eq!(booking.client_session_access().await, RoomAccess::Denied);
+    }
+
+    #[actix_web::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn a_client_admitted_this_session_opens_its_documents() {
+        let booking = Booking::now(true).await;
+        booking.open_room().await;
+        booking.admit_client().await;
+        assert_eq!(
+            booking.client_session_access().await,
+            RoomAccess::Participant
+        );
+        assert_eq!(booking.lawyer_session_access().await, RoomAccess::Host);
     }
 
     /// A client the lawyer admitted reconnects (a refresh) without knocking again, but only
