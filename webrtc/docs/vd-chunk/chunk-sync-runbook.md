@@ -1,7 +1,6 @@
 # Chunk sync runbook
 
-After a maintainer deploys a commit of `main` with `webrtc/scripts/deploy/deploy-test.sh` (not
-`--no-chunks`, which serverlan's autodeploy uses), the script cuts MoreInLaw - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
+After a maintainer deploys a commit of `main` to production with `webrtc/scripts/deploy/deploy-production.sh` (unless `--no-chunks` is passed), the script cuts MoreInLaw - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
 (`chunk.bin`, about 5 minutes, so phones don't have to) and publishes both to a private bucket,
 where MoreInLaw - Offline picks them up. It does nothing when the chunked source (`webrtc/src-rust/src`,
 `webrtc/src`, `webrtc/code-chunker`, `webrtc/scripts/chunker.sh`) is unchanged since the published commit. The chunker is `webrtc/code-chunker`; the script that runs it
@@ -35,7 +34,7 @@ gcloud storage buckets update gs://moreinlaw-chunk --lifecycle-file=lifecycle.js
 
 ## 3. Let the deploy account write
 
-`deploy-test.sh` acts as `cd-deployer`, the same account it deploys with. It can add new objects freely,
+`deploy-production.sh` acts as `cd-deployer`, the same account it deploys with. It can add new objects freely,
 but may overwrite only `latest.json`, because overwriting needs delete rights.
 
 ```bash
@@ -71,13 +70,13 @@ to the `STORAGE_*` key, which is what local development and CI use.
 
 ## 5. The bucket setting
 
-`deploy-test.sh` reads the bucket name from `CHUNK_BUCKET` in `webrtc/scripts/deploy/deploy.env`;
+`deploy-production.sh` reads the bucket name from `CHUNK_BUCKET` in `webrtc/scripts/deploy/deploy.env`;
 it has no default. Once the backend serves the chunks to phones (Phase C), it reads the
 same name from `CHUNK_BUCKET` in `.env.deploy`.
 
 ## Running it by hand
 
-It runs with each `deploy-test.sh` deploy from a maintainer's machine. To publish again, deploy
+It runs with each `deploy-production.sh` deploy from a maintainer's machine. To publish again, deploy
 that commit again (the chunk step skips itself if the chunked source is unchanged since the
 published commit).
 
