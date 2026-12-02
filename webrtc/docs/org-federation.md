@@ -69,5 +69,5 @@ it changed. The Federation panel shows the last sync, last error and last publis
 5. Accounts, Organizations: **Add organization** by URL, **Accept peer** for firms you want to
    exchange verifications with, **Verify** the ones you vouch for.
 
-The maintainer registry (kind 30778, `/api/host/registry/*`, `/api/host_organizations`) still
-exists unchanged, pending agreement with its developers.
+The maintainer registry (kind 30778) runs on MoreInLaw's maintainer instance only, from
+MoreInLaw's own repository; this copy applies to it and reads it, but does not include it.

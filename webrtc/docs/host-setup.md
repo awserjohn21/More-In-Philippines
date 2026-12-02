@@ -12,7 +12,7 @@ services):
 - [COMPLETE_SETUP_GUIDE.md](COMPLETE_SETUP_GUIDE.md) — full-stack setup, start to finish
 - [RUN_GUIDE.md](RUN_GUIDE.md) — condensed step-by-step execution checklist
 - `webrtc/.env.example` — copy to `.env`, fill in every required var (DB creds, JWT secret,
-  `AUTODRAFTER_SECRET`, `CHAT_ENCRYPTION_KEY`, object storage credentials)
+  `CHAT_ENCRYPTION_KEY`, object storage credentials)
 - `webrtc/scripts/README.md` — one-time Docker setup for the integration test suite
 
 ## 2. Host identity & badges (Nostr)
@@ -57,8 +57,8 @@ HOST_ORG_URL=https://<your-domain>
 ## Checklist
 
 - [ ] App running end-to-end (frontend + all three WebSocket services + Rust backend)
-- [ ] `CHAT_ENCRYPTION_KEY` set (backend won't boot without it). `AUTODRAFTER_SECRET` is the
-      maintainer key: **leave it unset** unless this is the maintainer instance
+- [ ] `CHAT_ENCRYPTION_KEY` set (backend won't boot without it)
+- [ ] `MAINTAINER_NPUB` set to MoreInLaw's maintainer npub, so `/organizations` lists the directory
 - [ ] `HOST_OPERATOR_NSEC` generated and set (dedicated per-Host key, never a personal nsec)
 - [ ] `HOST_OPERATOR_NPUB` stored in case setup asks for matching npub, mainly for reference only
 - [ ] `HOST_BADGE_*` vars set, all four together (the badge definition is published on the
@@ -66,7 +66,6 @@ HOST_ORG_URL=https://<your-domain>
 - [ ] `HOST_ORG_SLUG`/`HOST_ORG_NAME`/`HOST_ORG_URL` set and registration published
 - [ ] `GET <your API>/api/host_identity` answers with your slug and operator npub (this is the
       check the maintainer runs, and the npub to give anyone who asks)
-- [ ] Registration approved by the maintainer (your org appears in the maintainer's public
-      `GET /api/host_organizations`)
+- [ ] Registration approved by the maintainer (your org appears on `/organizations`)
 - [ ] First Super Admin account seeded via `BOOTSTRAP_SUPER_ADMIN_NPUB`, logged in, and able to
       reach every dashboard tab

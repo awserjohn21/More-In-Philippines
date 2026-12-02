@@ -9,8 +9,8 @@
 //! `p` tag. The event's own signature *is* the Host attestation (that is what a
 //! verifier checks), which is the honest, federation-aligned trust model: Host A's
 //! signature present and Host B's absent is meaningful for multi-homed accounts,
-//! and it underpins the future Global Server Directory. The maintainer key
-//! (`AUTODRAFTER_SECRET`) is reserved for Host-level directory announcements.
+//! and it underpins the future Global Server Directory. Only MoreInLaw's maintainer
+//! signs Host-level directory announcements.
 //!
 //! Proprietary kind, closed federation (decided 2026-07-27): the Global Server
 //! Directory and lawyer multi-homing are designed to work only between

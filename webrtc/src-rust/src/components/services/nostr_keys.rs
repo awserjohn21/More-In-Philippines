@@ -3,11 +3,8 @@
 //! host-group roster (`nostr_roster.rs`). Extracted once a second caller needed the same
 //! read-env/parse/warn-on-failure logic `nostr_badge.rs` already had inline.
 //!
-//! Also the accessor for the maintainer key (`AUTODRAFTER_SECRET`), used only for the
-//! kind-30778 org directory (`nostr_org_directory.rs`) — see the two-tier signing decision in
-//! `webrtc/docs/badges/lawyer-badge-architecture.md`.
-
-use std::str::FromStr;
+//! Also reads `MAINTAINER_NPUB`, the public key of MoreInLaw's maintainer, whose signature is
+//! what makes an entry in the organization directory trustworthy.
 
 use nostr_sdk::prelude::*;
 use tracing::warn;
@@ -33,30 +30,8 @@ pub fn host_operator_keys() -> Option<Keys> {
     }
 }
 
-/// Parses `AUTODRAFTER_SECRET` (the maintainer key) into a `Keys`. Startup already validates
-/// this env var's format (`main.rs`), so this should never fail at runtime — but kept `None`-
-/// on-failure, same as `host_operator_keys()`, rather than panicking, for consistency.
-pub fn maintainer_keys() -> Option<Keys> {
-    let maintainer_secret = match std::env::var("AUTODRAFTER_SECRET") {
-        Ok(v) if !v.trim().is_empty() => v,
-        _ => {
-            warn!("AUTODRAFTER_SECRET not set — skipping maintainer-signed Nostr publish");
-            return None;
-        }
-    };
-
-    match Keys::parse(&maintainer_secret) {
-        Ok(k) => Some(k),
-        Err(e) => {
-            warn!(error = %e, "AUTODRAFTER_SECRET is not a valid key — skipping publish");
-            None
-        }
-    }
-}
-
-/// Pubkey readers trust for the kind-30778 organization directory: `MAINTAINER_NPUB` (public,
-/// set on every instance), else the pubkey of `AUTODRAFTER_SECRET` on the maintainer instance.
-/// An invalid `MAINTAINER_NPUB` is ignored with a single warning.
+/// Pubkey readers trust for the kind-30778 organization directory: `MAINTAINER_NPUB`. An
+/// invalid value is ignored with a single warning.
 pub fn maintainer_pubkey() -> Option<PublicKey> {
     static WARNED: std::sync::Once = std::sync::Once::new();
     match std::env::var("MAINTAINER_NPUB") {
@@ -68,44 +43,5 @@ pub fn maintainer_pubkey() -> Option<PublicKey> {
         },
         _ => {}
     }
-    let secret = std::env::var("AUTODRAFTER_SECRET").ok()?;
-    if secret.trim().is_empty() {
-        return None;
-    }
-    Keys::parse(secret.trim()).ok().map(|k| k.public_key())
-}
-
-/// Whether this instance is the maintainer instance, judged from `AUTODRAFTER_SECRET`. An
-/// ordinary Host leaves it unset and boots normally; one that sets it to something that is not a
-/// key is refused at startup rather than failing quietly on the first publish.
-pub fn maintainer_secret_state(value: Option<&str>) -> Result<bool, String> {
-    let Some(secret) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(false);
-    };
-    SecretKey::from_str(secret).map(|_| true).map_err(|_| {
-        "AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format."
-            .to_string()
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn boot_without_autodrafter_secret_is_allowed() {
-        assert_eq!(maintainer_secret_state(None), Ok(false));
-        assert_eq!(maintainer_secret_state(Some("   ")), Ok(false));
-    }
-
-    #[test]
-    fn boot_with_invalid_autodrafter_secret_fails() {
-        assert!(maintainer_secret_state(Some("not-a-key")).is_err());
-    }
-
-    #[test]
-    fn a_valid_autodrafter_secret_marks_the_maintainer_instance() {
-        let hex = Keys::generate().secret_key().unwrap().to_secret_hex();
-        assert_eq!(maintainer_secret_state(Some(&hex)), Ok(true));
-    }
+    None
 }

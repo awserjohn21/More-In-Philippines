@@ -40,7 +40,6 @@ else
   echo "==> Creating .env.test (gitignored; keys below are freshly generated, local-only, never real secrets)"
   # Generated fresh each time rather than hardcoded, so no static secret-shaped
   # string ever sits in a tracked file for a secret scanner to (falsely) flag.
-  autodrafter_secret="$(openssl rand -hex 32)"
   chat_encryption_key="$(openssl rand -hex 32)"
 probono_code_hmac_key="$(openssl rand -hex 32)"
 
@@ -63,7 +62,6 @@ DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
 
 JWT_SECRET=local-test-secret
 USE_HTTPS=false
-AUTODRAFTER_SECRET=${autodrafter_secret}
 CHAT_ENCRYPTION_KEY=${chat_encryption_key}
 PROBONO_CODE_HMAC_KEY=${probono_code_hmac_key}
 EOF

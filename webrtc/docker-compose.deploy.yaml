@@ -83,10 +83,6 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy is the only thing terminating TLS in this deployment
       JWT_SECRET: ${JWT_SECRET}
-      # Maintainer instance only: it signs every approved organization's directory entry. An
-      # ordinary Host leaves it unset (empty is treated as unset) and applies with a
-      # registration instead -- see docs/badges/host-setup.md.
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
@@ -140,12 +136,6 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
-      # R2 storage (not Amazon) holds the Android APK; /api/app/android signs 6-hour links
-      # to it with a read-only key. Unset, the endpoint answers "not available yet".
-      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
-      R2_BUCKET: ${R2_BUCKET:-}
       #
       # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
       # reader treats an empty value exactly like an unset one, so leaving them out keeps
@@ -160,8 +150,8 @@ services:
       #     another origin than HOST_ORG_URL. Off, HOST_ORG_URL is not compared or validated at
       #     login. Leave it off until every phone build signs the tag, and never set it without
       #     HOST_ORG_URL: the boot fails.
-      #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
-      #     applications from, and how often (services/host_registry.rs).
+      #   REGISTRY_RELAYS: relays this organization publishes its directory application to
+      #     (services/org_relays.rs); HOST_BADGE_RELAYS when unset.
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
       #     Logging); anything else, or unset, is the human-readable format.
       HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
@@ -177,7 +167,6 @@ services:
       HOST_ORG_GEOHASH: ${HOST_ORG_GEOHASH:-}
       LOGIN_REQUIRE_SERVER_TAG: ${LOGIN_REQUIRE_SERVER_TAG:-}
       REGISTRY_RELAYS: ${REGISTRY_RELAYS:-}
-      REGISTRY_SYNC_SECS: ${REGISTRY_SYNC_SECS:-}
       LOG_FORMAT: ${LOG_FORMAT:-}
       # Bucket the chunk-sync CI job publishes to; GET /api/vd/chunk presigns links into it.
       # Empty = unset: the endpoint answers 204 (no chunks yet).
@@ -234,7 +223,6 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
       JWT_SECRET: ${JWT_SECRET}
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}

@@ -7,6 +7,26 @@ a shared dashboard to approve lawyers and review legal-aid applications.
 Built with **React** and **Rust**. Sign-in is a keypair, not a password, and the private chat is
 end-to-end encrypted.
 
+Those who have less in the Philippines should have more in law.
+
+## Start your organization's instance
+
+This repository, **More-In-Philippines**, is the copy of MoreInLaw that an organization forks to
+run its own instance. It is generated from MoreInLaw's own repository, with the parts only
+MoreInLaw's maintainer instance uses left out (the organization registry and the Android download
+ledger). Every other feature, including your own branding, is here.
+
+1. Fork this repository on gitworkshop.
+2. Follow [`webrtc/docs/host-setup.md`](./webrtc/docs/host-setup.md) to configure the server, and
+   [`docs/deployment/DEPLOYMENT.md`](./docs/deployment/DEPLOYMENT.md) to deploy it. A new database
+   starts from `webrtc/db/prod-schema.sql`.
+3. Set your organization's name, colours and logo in the Host Dashboard under Branding.
+4. Apply to the MoreInLaw directory: [`webrtc/docs/badges/host-setup.md`](./webrtc/docs/badges/host-setup.md),
+   step 3.
+
+New releases arrive as one commit on `main`, "release from MoreInLaw <commit>". Merge it into your
+fork to update.
+
 > ## 📖 The real documentation is one level down
 >
 > This page is a landing page. Setup, architecture, testing and every feature live in:

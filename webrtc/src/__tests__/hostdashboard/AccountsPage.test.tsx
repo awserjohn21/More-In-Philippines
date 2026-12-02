@@ -18,7 +18,6 @@ jest.mock("../../components/Utils/AlertContext", () => ({
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
 const LINK = "https://morein.ph/accept-invite?token=Qx7f2";
-const notFound = () => Object.assign(new Error("not found"), { isAxiosError: true, response: { status: 404 } });
 
 function serve() {
   mockedApi.get.mockImplementation((url: string) => {
@@ -33,8 +32,6 @@ function serve() {
         return Promise.resolve({
           data: { orgs: [], state: { last_published_set_id: null, last_published_coords: [], last_sync_at: null, last_sync_error: null } },
         });
-      case "/api/host/registry/organizations":
-        return Promise.reject(notFound());
       case "/api/host/organization/roster":
         return Promise.resolve({
           data: { current_member_count: 65, last_event_id: null, last_published_at: null, member_count: 0 },

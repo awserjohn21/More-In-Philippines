@@ -5,9 +5,8 @@
 //! trailing slash, a relay that is not `wss://`, or an event whose signature does not verify.
 //!
 //! This runs when a Host presses "republish" on its own instance (build) and when the maintainer
-//! instance ingests registrations from relays (parse). The rules mirror the CHECK constraints on
-//! `host_organizations` (migration 109) so a value that passes here can never be refused by the
-//! database halfway through an ingest.
+//! instance ingests registrations from relays (parse). The rules mirror the maintainer's registry
+//! constraints, so a registration built here is never refused there.
 //!
 //! Kind 30779 is proprietary and addressable, like the 30777 badge and the maintainer-signed
 //! 30778 directory entry it leads to. It is signed by the Host, never by the maintainer: it is a

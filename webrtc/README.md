@@ -95,7 +95,6 @@ fill in at least:
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string (ask the team) |
 | `JWT_SECRET` | Signs sign-in tokens. The backend and the Yjs server must use the same value |
-| `AUTODRAFTER_SECRET` | The maintainer key: a 32-byte secp256k1 private key in hex. Signs Host-level directory announcements and is required at startup. Lawyer badges are signed with the Host's own key, `HOST_OPERATOR_NSEC`, instead |
 | `CHAT_ENCRYPTION_KEY` | 32-byte hex key. The backend refuses to start without it |
 | `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER` | Where the frontend finds each service |
 
@@ -626,7 +625,7 @@ webrtc/
 | **Certificate of indigency** | A document proving a client cannot afford a lawyer; the basis for free help |
 | **coturn** | Our relay server for video when two browsers cannot reach each other directly |
 | **Host** | The Super Admin account (role `host`): the person who runs a deployment. An account that signs in with its own key, not the organisation, the server or a key |
-| **Maintainer** | The one deployment that keeps the registry of MoreInLaw organizations and signs the directory entries (kind 30778) that list them. It is identified by the maintainer key, `AUTODRAFTER_SECRET`, whose npub the MoreInLaw app pins at build time |
+| **Maintainer** | The one deployment that keeps the registry of MoreInLaw organizations and signs the directory entries (kind 30778) that list them. It runs from MoreInLaw's own repository, not this copy; its npub (`MAINTAINER_NPUB`) is pinned in the MoreInLaw app at build time |
 | **MLS** | Messaging Layer Security: group-chat encryption where only the participants hold keys |
 | **npub / nsec** | A Nostr public key (shareable) and private key (never leaves the device) |
 | **Operator key** | `HOST_OPERATOR_NSEC`: the signing key of a deployment, held in its server's `.env` and never typed in. It signs lawyer badges, the roster and the deployment's registration for the directory (kind 30779). It is not the Host's login key. See [Host login account vs `HOST_OPERATOR_NSEC`](docs/badges/host-setup.md#host-login-account-vs-host_operator_nsec) |

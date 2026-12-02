@@ -97,7 +97,7 @@ cd webrtc/
 
 > **There is no separate root-level `.env`.** A single `webrtc/.env` serves both the frontend
 > (`VITE_*` vars) and the Rust backend (`src-rust/.env` is a symlink to this same file).
-> `DATABASE_URL`, `AUTODRAFTER_SECRET`, and `CHAT_ENCRYPTION_KEY` are **required — the backend
+> `DATABASE_URL`, `JWT_SECRET` and `CHAT_ENCRYPTION_KEY` are **required — the backend
 > panics at startup without them.** See `webrtc/.env.example` for the full, current list.
 
 ```bash
@@ -114,7 +114,6 @@ VITE_PAYWALL_SERVER_URL=http://localhost:8084
 
 # Backend — required, backend panics at startup without these:
 DATABASE_URL=postgres://auto_admin:***@<machine-ip>:5432/auto_db
-AUTODRAFTER_SECRET=<64-char hex secp256k1 private key — ask team>
 CHAT_ENCRYPTION_KEY=<shared 64-char hex — ask team>
 
 # Authentication

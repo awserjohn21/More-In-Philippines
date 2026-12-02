@@ -5,7 +5,6 @@ import AccountRosterPanel from "./AccountRosterPanel";
 import DirectoryRegistrationPanel from "./DirectoryRegistrationPanel";
 import HostGroupRosterPanel from "./HostGroupRosterPanel";
 import FederationPanel from "./FederationPanel";
-import HostOrganizationsPanel from "./HostOrganizationsPanel";
 import InviteDialog from "./InviteDialog";
 import InvitesPanel from "./InvitesPanel";
 
@@ -97,10 +96,7 @@ function AccountsPage() {
       )}
 
       {section === "orgs" && (
-        <>
-          <FederationPanel />
-          <HostOrganizationsPanel />
-        </>
+        <FederationPanel />
       )}
 
       {section === "publishing" && (

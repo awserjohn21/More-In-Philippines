@@ -140,11 +140,6 @@ use crate::components::api::host_group_roster::{
 };
 use crate::components::api::host_identity::get_host_identity;
 use crate::components::api::host_org_directory::{get_org_directory, republish_host_org_directory};
-use crate::components::api::host_registry::{
-    approve_host_organization, list_host_organizations, list_public_host_organizations,
-    remove_host_organization, republish_all_host_entries, require_maintainer_instance,
-    reverify_host_organization, suspend_host_organization, sync_host_registry,
-};
 use crate::components::api::org_federation as org_federation_api;
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
@@ -152,12 +147,10 @@ use crate::components::services::attachment_lifecycle::start_attachment_lifecycl
 use crate::components::services::booking_reminder::start_booking_reminder_worker;
 use crate::components::services::bug_log;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
-use crate::components::services::host_registry::{start_host_registry_worker, MaintainerInstance};
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
-use crate::components::services::nostr_keys::maintainer_secret_state;
 use crate::components::services::org_federation::start_federation_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
@@ -278,16 +271,6 @@ async fn main() -> std::io::Result<()> {
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
-    // AUTODRAFTER_SECRET is the maintainer key: it signs the directory entry of every approved
-    // organization, so only the maintainer instance holds it. An ordinary Host leaves it unset.
-    // A value that is set but not a key still fails the boot, rather than the first publish.
-    let is_maintainer =
-        maintainer_secret_state(std::env::var("AUTODRAFTER_SECRET").ok().as_deref())
-            .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
-    if !is_maintainer {
-        tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
-    }
-
     crate::components::authentication::global_auth::validate_login_server_policy()
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
 
@@ -385,12 +368,6 @@ async fn main() -> std::io::Result<()> {
     // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
-
-    // Keeps the organization registry current: reads Host applications from the relays and
-    // proves their addresses. Maintainer instance only.
-    if is_maintainer {
-        start_host_registry_worker(pool.clone());
-    }
 
     // Org federation: every instance reads the other organizations' registrations from relays
     // and publishes its own set. Idles until the operator key and relays are configured.
@@ -570,7 +547,6 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(probono_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(event_hub.clone()))
-            .app_data(web::Data::new(MaintainerInstance(is_maintainer)))
             .app_data(tab_access_cache.clone())
             .app_data(approval_cache.clone())
             // 10 MB, not the 2 MB default. Its original reason, inline ticket screenshots, is gone;
@@ -614,12 +590,6 @@ async fn main() -> std::io::Result<()> {
                     .route("/version", web::get().to(version))
                     // Open: the status page must load when sign-in is what is down.
                     .configure(crate::components::api::status::configure)
-                    // Open: visitors download the app before they have an account. The
-                    // handler caps links per visitor and per day; see app_download.rs.
-                    .route(
-                        "/app/android",
-                        web::get().to(crate::components::api::app_download::android_download),
-                    )
                     // Open by necessity: both are reached during signup, before a token
                     // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))
@@ -860,33 +830,6 @@ async fn main() -> std::io::Result<()> {
                                 web::post().to(republish_host_org_directory),
                             ),
                     )
-                    // MoreInLaw organization registry. Only the maintainer instance answers; the
-                    // scope 404s elsewhere. Guards run bearer -> Host role -> maintainer check.
-                    .service(
-                        web::scope("/host/registry")
-                            .wrap(from_fn(require_maintainer_instance))
-                            .wrap(from_fn(require_super_admin_role))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("/organizations", web::get().to(list_host_organizations))
-                            .route(
-                                "/organizations/{id}/approve",
-                                web::post().to(approve_host_organization),
-                            )
-                            .route(
-                                "/organizations/{id}/suspend",
-                                web::post().to(suspend_host_organization),
-                            )
-                            .route(
-                                "/organizations/{id}/remove",
-                                web::post().to(remove_host_organization),
-                            )
-                            .route(
-                                "/organizations/{id}/reverify",
-                                web::post().to(reverify_host_organization),
-                            )
-                            .route("/sync", web::post().to(sync_host_registry))
-                            .route("/republish_all", web::post().to(republish_all_host_entries)),
-                    )
                     // Org federation. Host side: the Federation panel's list, verifications and peers.
                     .service(
                         web::scope("/host/federation")
@@ -930,14 +873,9 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/federation/verifications")
                             .route(web::get().to(org_federation_api::get_verifications)),
                     )
-                    // Public: who this instance says it is (the maintainer's address check), and
-                    // the approved organizations (the phone app's list).
+                    // Public: who this instance says it is, for the directory's address check.
                     .service(
                         web::resource("/host_identity").route(web::get().to(get_host_identity)),
-                    )
-                    .service(
-                        web::resource("/host_organizations")
-                            .route(web::get().to(list_public_host_organizations)),
                     )
                     // Host branding (white-labelling). The PUT is Super Admin only; the GET is
                     // registered unauthenticated below, since the login page is branded too.

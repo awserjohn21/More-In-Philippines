@@ -57,7 +57,7 @@ them. Both belong to an MIL - Online instance, not to a person's account: nobody
 
 | | Maintainer key | Host operator key |
 |---|---|---|
-| Variable | `AUTODRAFTER_SECRET` | `HOST_OPERATOR_NSEC` (step 1) |
+| Variable | none here: MoreInLaw's maintainer instance holds it | `HOST_OPERATOR_NSEC` (step 1) |
 | Who has one | One instance for all of MoreInLaw: the maintainer | Every Host, one per organization |
 | Signs | Kind 30778, the directory entry that lists you | Kind 30779 registration, kind 30777 badges, the roster |
 | In a 30778 entry | The event's author (`pubkey`) | The `p` tag |
@@ -66,8 +66,8 @@ them. Both belong to an MIL - Online instance, not to a person's account: nobody
   by it. Give that npub to the app team; do not give them a Host operator key. A Host operator key
   pinned by mistake makes every entry fail the signature check, and the app lists nothing from the
   relays.
-- **Changing `AUTODRAFTER_SECRET` changes the maintainer npub**, so every already-released app
-  stops seeing any organization on the relays until a new release pins the new key.
+- **If MoreInLaw changes its maintainer key, the maintainer npub changes**, so every already-released
+  app stops seeing any organization on the relays until a new release pins the new key.
 - To read the maintainer from a live entry: query the relays for kind 30778 with your `d` slug.
   The author is the maintainer; the `p` tag is your operator key.
 
@@ -99,14 +99,14 @@ legitimate MoreInLaw Host". It is a two-step handshake, so no Host ever holds th
 2. **The maintainer lists you.** The maintainer instance reads registrations from the relays and
    approves them automatically: your organization is listed as soon as the next sync reads it, and
    the **kind-30778 directory entry** is published, signed by the maintainer key
-   (`AUTODRAFTER_SECRET`, held by the maintainer instance alone). The maintainer checks that your
+   (held by MoreInLaw's maintainer instance alone). The maintainer checks that your
    site answers `<your API>/api/host_identity` with your slug and operator key and shows the result
    ("Address proved" or "Not proved"), but listing does not wait on it. The maintainer can
    **suspend** or **remove** an organization that does not meet its requirements. This completes
    the two-tier signing model in
    [lawyer-badge-architecture.md](lawyer-badge-architecture.md#nostr-badge-layer).
 
-You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
+Your instance has no maintainer key and needs none.
 
 | Var | Purpose |
 |---|---|
@@ -133,25 +133,15 @@ until the site proves the new address again. Changing the name, geohash or relay
 
 ### The maintainer's side
 
-Only the maintainer instance (the one with `AUTODRAFTER_SECRET` set) has the registry. In the same
-panel it shows every applicant with its status and whether its address has been proved:
-
-| Action | What it does |
-|---|---|
-| **Check relays now** | Reads registrations immediately instead of waiting for the timer (`REGISTRY_SYNC_SECS`, default 600). |
-| **Re-check** | Asks the site for `/api/host_identity` again. |
-| **Approve** | Needed only to list a **suspended** organization again by hand: checks the address, records the result, then publishes the 30778 entry. New applications are approved by the sync. |
-| **Suspend** / **Remove** | Publishes a deletion plus a status-tagged entry, so the app stops listing it. A removed organization stays removed even if it keeps applying. |
-| **Republish all** | Signs and publishes every approved entry again, for relays that lost them. |
-
-Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (default:
-its own `HOST_BADGE_RELAYS`) and `REGISTRY_SYNC_SECS`. For local development only,
-`REGISTRY_ALLOW_PRIVATE_URLS=true` lets the address check reach `http://` and private hosts; it is
-never set in a deployment.
+MoreInLaw's maintainer instance keeps the registry: it reads your registration, checks that your
+site answers `/api/host_identity` with your slug and operator key, lists you, and can suspend or
+remove a listing. None of that runs on your instance. Ask MoreInLaw if your organization does not
+appear after a sync.
 
 The address check refuses private, loopback and link-local addresses, follows no redirects and
-reads at most 4 KB, because it calls a URL that anyone who can publish to a relay could have
-chosen. At most 200 applications wait in *pending* at a time.
+reads at most 4 KB, so `/api/host_identity` must answer directly on your public address. For local
+development only, `REGISTRY_ALLOW_PRIVATE_URLS=true` lets your own instance's federation checks
+reach `http://` and private hosts; it is never set in a deployment.
 
 ## 4. Host-group roster (kind 30000) — informational only
 
@@ -180,5 +170,5 @@ HOST_ORG_URL=https://<your-domain>
 
 Then, once deployed: log in as Super Admin under `/host/accounts`, republish the roster, and
 press **Publish registration** in the "MoreInLaw Directory" panel to apply to the directory. Your
-organization is listed in the app automatically on the maintainer's next sync (at most
-`REGISTRY_SYNC_SECS`, default 600, or at once when the maintainer presses **Check relays now**).
+organization is listed in the app automatically on the maintainer's next sync, within about ten
+minutes.

@@ -10,7 +10,7 @@ One-time local setup so a new machine can run the integration test suite
 3. Checks the Docker daemon is actually running
 4. Creates `webrtc/.env.test` if it doesn't exist yet — this file is gitignored on
    purpose (it's throwaway, local-only test config, never real secrets), so a fresh
-   clone won't have it. Its `AUTODRAFTER_SECRET`/`CHAT_ENCRYPTION_KEY` values are
+   clone won't have it. Its `CHAT_ENCRYPTION_KEY` and `PROBONO_CODE_HMAC_KEY` values are
    freshly generated with `openssl rand -hex 32` each time it's created.
 5. Builds the backend Docker image once, so the first real test run isn't also
    paying for that build time

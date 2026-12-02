@@ -25,7 +25,6 @@ the self-signed cert that already covers `localhost`.
 ```env
 DATABASE_URL=postgres://auto_admin:<password>@<db-host-ip>:5432/auto_db
 JWT_SECRET=<secret>
-AUTODRAFTER_SECRET=<secret>
 USE_HTTPS=true
 
 VITE_API_URL=https://localhost:6969
@@ -58,7 +57,6 @@ pointing to the remote DB at `<db-host-ip>` — **do not change that line**.
 ```env
 DATABASE_URL=postgres://auto_admin:<password>@<db-host-ip>:5432/auto_db
 JWT_SECRET=<secret>
-AUTODRAFTER_SECRET=<secret>
 USE_HTTPS=true
 
 VITE_API_URL=https://<your-machine-ip>:6969

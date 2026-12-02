@@ -311,7 +311,6 @@ unlock real client data. Every secret value is also saved in the team password m
 | `AR_HOST` | Where images are pulled from (the registry path in section 1) | — |
 | `POSTGRES_PASSWORD` | Database password | `openssl rand -hex 24` |
 | `JWT_SECRET` | Signs logins. Backend, yjs and peerjs all read this one value. | `openssl rand -hex 24` |
-| `AUTODRAFTER_SECRET` | The Host's signing key. **Exactly 64 hex characters**, or the backend refuses to start. | `openssl rand -hex 32` |
 | `CHAT_ENCRYPTION_KEY` | At-rest chat key. **Exactly 64 hex characters.** | `openssl rand -hex 32` |
 | `TURN_SHARED_SECRET` | Shared by backend and coturn for video relay logins | `openssl rand -hex 24` |
 | `TURN_PUBLIC_IP` / `TURN_INTERNAL_IP` | The VM's public and internal addresses. Wrong values mean no relayed call ever connects. | see below |
@@ -356,34 +355,6 @@ while it's happening, so check them.
 
 The test server uses its own `autodrafter-*` buckets. Never point production at them, or the
 other way round.
-
-### Android app download (R2 storage)
-
-The MoreInLaw Android APK carries its AI model, about 2.9 GB, which GitHub Releases refuses. It
-sits in a **private R2 storage bucket**. `GET /api/app/android` checks the daily limits
-(5 links per visitor, 1,000 for the site), then redirects to a link signed for 6 hours. The
-bytes go from R2 to the phone, never through Google Cloud.
-
-**No Amazon (AWS) is involved.** The code uses the `aws-sdk-s3` library only because "S3" is the
-file-storage standard that R2 and Google Cloud Storage both speak. The uploads above
-use the same library to talk to Google. Every request in this section goes to R2.
-
-| Variable | Value |
-|---|---|
-| `R2_ACCOUNT_ID` | the R2 account ID |
-| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | an R2 API token with **Object Read only**, limited to the bucket |
-| `R2_BUCKET` | `moreinlaw-downloads` (also the default) |
-
-Unset, the endpoint answers "The download is not available yet." and nothing else changes.
-
-**Staying at $0:**
-- The bucket stays private, with r2.dev public access off and no custom domain, so the only way
-  in is a signed link.
-- The site cap of 1,000 links a day is far inside R2's 10 million free requests a month, and R2
-  never charges for data sent.
-- The release script keeps at most two APKs, about 5.8 GB, inside the 10 GB of free storage.
-- A $1 billing notification on the R2 account is the last line, since R2 has no hard
-  spending cap.
 
 ### Optional: off unless set
 
@@ -632,7 +603,7 @@ VM, and create `/opt/autodrafter/.env.deploy` with every value from
 
 ```bash
 for k in POSTGRES_PASSWORD JWT_SECRET TURN_SHARED_SECRET; do echo "$k=$(openssl rand -hex 24)"; done
-for k in AUTODRAFTER_SECRET CHAT_ENCRYPTION_KEY PROBONO_CODE_HMAC_KEY; do echo "$k=$(openssl rand -hex 32)"; done
+for k in CHAT_ENCRYPTION_KEY PROBONO_CODE_HMAC_KEY; do echo "$k=$(openssl rand -hex 32)"; done
 ```
 
 ```bash
@@ -860,7 +831,7 @@ changes with a deploy, `$DC up -d coturn` is enough.
 | `health check failed … rolling back` | The new version didn't come up; the old one was put back | `$DC logs --tail 50 backend web`. Fix forward with a new pull request. |
 | `needs a person now` | The previous version failed its health check too | Check `$DC ps` and the logs straight away. Roll to a known-good SHA (section 5). |
 | `==> applying 0XX_….sql` then an SQL error | A migration failed. It rolled back, and no container changed. | Fix with a new migration. Never edit the merged one. |
-| Backend log: `AUTODRAFTER_SECRET is invalid` (or `CHAT_ENCRYPTION_KEY`) | That value isn't exactly 64 hex characters | Replace it with `openssl rand -hex 32` output, save it in the password manager, re-run the deploy. |
+| Backend log: `CHAT_ENCRYPTION_KEY` is invalid | That value isn't exactly 64 hex characters | Replace it with `openssl rand -hex 32` output, save it in the password manager, re-run the deploy. |
 | Log: `PROBONO_CODE_HMAC_KEY not set` | Pro bono approvals are off, so no new bookings | Set it (section 8), recreate `backend` and `paywall`. |
 | Logs: `signature does not verify` on yjs/peerjs | `JWT_SECRET` differs between services | All three read the same `.env.deploy` value. Recreate them all. |
 | https://morein.ph: 502 / no healthy upstream | Health check hasn't caught up, or the site is down on the VM | Wait 2 minutes. Then on the VM: `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/` should print `200`. If it does, suspect the `allow-lb-to-prod` firewall rule. |

@@ -22,7 +22,7 @@ Comment it out and add a local one right below it, so switching back later is a 
 DATABASE_URL=postgres://auto_admin:localtest@localhost:5433/auto_db
 ```
 
-Leave every other variable in `.env` untouched (`JWT_SECRET`, `AUTODRAFTER_SECRET`, `CHAT_ENCRYPTION_KEY`, AWS keys, etc.) — only `DATABASE_URL` needs to change.
+Leave every other variable in `.env` untouched (`JWT_SECRET`, `CHAT_ENCRYPTION_KEY`, AWS keys, etc.) — only `DATABASE_URL` needs to change.
 
 ## 2. Start a local Postgres container
 

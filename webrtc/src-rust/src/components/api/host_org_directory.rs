@@ -5,21 +5,14 @@
 //! overlap the maintainer's registry relays, and that the operator key and organization details
 //! are configured.
 //!
-//! On the maintainer instance the registration is also added to the registry directly, so the
-//! maintainer's own organization does not depend on a relay round trip to appear as pending.
-//!
 //! Mounted under the same `/host/organization` scope as the kind-30000 roster.
 
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
-use tracing::warn;
 
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::host_registration::publish_host_registration;
-use crate::components::services::host_registry::{
-    ingest_events, MaintainerInstance, MAX_PENDING_ROWS,
-};
 use crate::components::services::nostr_keys::maintainer_pubkey;
 use crate::components::services::org_relays::{registry_relays, ORG_DIRECTORY_KIND};
 use crate::components::structs::auth::Claims;
@@ -33,7 +26,6 @@ use crate::components::structs::host_org_directory::{
 pub async fn republish_host_org_directory(
     claims: Claims,
     pool: web::Data<PgPool>,
-    maintainer: web::Data<MaintainerInstance>,
 ) -> Result<HttpResponse, ApiError> {
     let result = publish_host_registration().await;
 
@@ -55,17 +47,6 @@ pub async fn republish_host_org_directory(
     .await;
 
     let event = result?;
-    if maintainer.0 {
-        let added = ingest_events(
-            pool.get_ref(),
-            std::slice::from_ref(&event),
-            MAX_PENDING_ROWS,
-        )
-        .await;
-        if let Err(e) = added {
-            warn!(error = %e, "[HOST_REGISTRY] could not add this instance's own registration");
-        }
-    }
     Ok(HttpResponse::Ok().json(RepublishHostOrgDirectoryResponse {
         event_id: event.id.to_hex(),
     }))

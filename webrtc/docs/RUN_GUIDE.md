@@ -98,7 +98,7 @@ JWT_SECRET=<ask team>
 **If .env is missing or incomplete, create it:**
 
 > **This one `webrtc/.env` file serves both the frontend and the Rust backend** (`src-rust/.env`
-> is a symlink to it). `DATABASE_URL`, `AUTODRAFTER_SECRET`, and `CHAT_ENCRYPTION_KEY` are
+> is a symlink to it). `DATABASE_URL`, `JWT_SECRET` and `CHAT_ENCRYPTION_KEY` are
 > **required — the backend panics at startup without them.** See `webrtc/.env.example` for the
 > full, current list; the block below is the minimum to get everything running.
 
@@ -114,7 +114,6 @@ AWS_REGION=ap-southeast-1
 
 # Required — backend panics at startup without these:
 DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/auto_db
-AUTODRAFTER_SECRET=<64-char hex secp256k1 private key — ask team>
 CHAT_ENCRYPTION_KEY=<shared 64-char hex — ask team>
 EOF
 ```
