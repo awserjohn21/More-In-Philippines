@@ -282,16 +282,6 @@ pub async fn register_user(
                 }
             }
 
-            if let Some(sid) = form.submission_id {
-                let _ = sqlx::query!(
-                    "UPDATE affidavit_screening_submissions SET lawyer_id = $1 WHERE id = $2 AND lawyer_id IS NULL",
-                    user.id,
-                    sid
-                )
-                .execute(pool.get_ref())
-                .await;
-            }
-
             // No badge is issued at signup. End-users have no badge at all (removed
             // 2026-07-24: a badge attests role and standing, and self-registration
             // vouches for nothing). Lawyers land 'pending' and receive the lawyer
@@ -1855,7 +1845,6 @@ mod npub_binding_tests {
         SignupRequest {
             npub: npub.to_string(),
             is_lawyer: true,
-            submission_id: None,
             profile_pic_url: None,
             live_check_photo: None,
             login: None,

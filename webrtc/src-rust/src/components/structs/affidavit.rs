@@ -32,14 +32,6 @@ pub struct ListAffidavitQuery {
     pub status: Option<String>,
 }
 
-#[derive(Serialize)]
-pub struct AffidavitStatusView {
-    pub id: i64,
-    pub status: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
 #[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct AffidavitScreeningSubmission {
     pub id: i64,

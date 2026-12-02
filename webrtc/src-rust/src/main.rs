@@ -1492,20 +1492,10 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("/{lawyer_id}", web::get().to(check_pro_bono_availability)),
             )
-            // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
-            // check_auth_bearer in the handler) rather than middleware, because each one has
-            // to treat "linked to an account" vs. "anonymous signup" as a per-request branch:
-            //   create submissions (POST)        auth optional — required only when linking to
-            //                                      an existing account (npub supplied); a true
-            //                                      anonymous signup needs none.
-            //   list submissions (GET)           auth required — scoped to the bearer token's
-            //                                      own user id.
-            //   get submission/{id} (GET)        auth optional — required only for linked
-            //                                      submissions; unlinked ones return a redacted
-            //                                      AffidavitStatusView instead.
-            //   update selfie/{id} (PATCH)       auth optional — same linked/unlinked split,
-            //                                      with a time window standing in for auth on
-            //                                      the unlinked path.
+            // Affidavit of Lawyer Screening — every route needs the owner's bearer token, checked
+            // inline (check_auth_bearer in the handler). A submission belongs to whoever sent it
+            // and to nobody else; one with no owner is answered as not found, because the ids are
+            // sequential and anything looser makes it claimable by anyone.
             .route(
                 "/affidavit_screening/submissions",
                 web::post().to(create_affidavit_submission),

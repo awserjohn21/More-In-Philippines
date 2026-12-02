@@ -789,3 +789,40 @@ async fn a_refused_signup_proof_writes_nothing() {
     assert_eq!(body["code"], "INVALID_SIGNATURE");
     assert_eq!(account_rows(&fx).await, 0);
 }
+
+/// Naming an ownerless submission at signup once attached a stranger's identity papers to the
+/// caller, who could then list them and download the ID card.
+#[actix_web::test]
+#[ignore]
+async fn signup_does_not_link_a_submission_it_names() {
+    let fx = Fixture::without_user().await;
+    let submission: i64 = sqlx::query_scalar(
+        "INSERT INTO affidavit_screening_submissions
+            (lawyer_id, affidavit_key, id_card_key, full_name, country, address, status)
+         VALUES (NULL, 'test/affidavit', 'test/id-card', 'Someone Else', 'PH', 'Manila', 'pending')
+         RETURNING id",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    let status = signed_signup(
+        &fx,
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": true, "submission_id": submission }),
+    )
+    .await;
+
+    let owner: Option<i32> =
+        sqlx::query_scalar("SELECT lawyer_id FROM affidavit_screening_submissions WHERE id = $1")
+            .bind(submission)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    sqlx::query("DELETE FROM affidavit_screening_submissions WHERE id = $1")
+        .bind(submission)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner, None);
+}
