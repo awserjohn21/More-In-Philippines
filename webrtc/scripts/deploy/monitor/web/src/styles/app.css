@@ -106,8 +106,6 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
   .fig{transition:font-variation-settings 480ms steps(6,end)}
   .axis i{transition:transform 480ms steps(6,end)}
   .fig .set{display:inline-block;animation:set 240ms steps(4,end)}
-  .g.new .gl{animation:weigh 480ms steps(6,end)}
-  .g.new .c{animation:arrive 240ms steps(3,end)}
   .banner.head.changed{animation:wipe 320ms steps(5,end)}
   .live i.beat{animation:beat 700ms cubic-bezier(0.16,1,0.3,1)}
   .toast{animation:toast 220ms cubic-bezier(0.16,1,0.3,1)}
@@ -117,8 +115,6 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
 }
 @media (prefers-reduced-motion:reduce){.live i.beat{animation:blink 400ms steps(2,end)}}
 @keyframes set{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0 0 0 0)}}
-@keyframes weigh{from{font-variation-settings:'wght' 300}}
-@keyframes arrive{from{opacity:0}}
 @keyframes wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes beat{from{box-shadow:0 0 0 0 color-mix(in oklab,var(--success) 60%,transparent)}to{box-shadow:0 0 0 7px transparent}}
 @keyframes blink{50%{opacity:.3}}
@@ -141,14 +137,6 @@ code,.mono,.m{font-family:var(--font-mono);font-variation-settings:'MONO' 1,'wgh
 .st>.muted{font-size:12.5px}
 .st .lane-act{margin-top:auto;padding-top:10px}
 
-/* the latest runs and deploys as glyphs whose weight is how long they took */
-.glyphs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
-.g{padding:12px 14px 10px 0;border-bottom:1px solid var(--surface-2);text-decoration:none;display:block;min-width:0;color:inherit}
-.gl{font-size:40px;line-height:1;letter-spacing:-.025em}
-.gl.bad{color:var(--danger)}
-.g .c{font-size:12.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
-.g .c.m{font-size:12px;white-space:normal}.g .c.m span{white-space:nowrap}
-.g:hover .gl{color:var(--accent)}
 
 /* the failing lines beside the failure */
 .proof{border-top:2px solid var(--danger);border-bottom:1px solid var(--border)}

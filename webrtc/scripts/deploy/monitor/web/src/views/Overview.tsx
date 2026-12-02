@@ -1,12 +1,12 @@
 // The landing tab, "Now": what each CI runner is doing and how far along, what is queued, how far
-// main has reached, and the latest runs and deploys. A runner's big number is jobs done; its
+// main has reached. A runner's big number is jobs done; its
 // weight grows with progress. If it reads "All good" while a server is down, the pipeline state is misread.
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
-import { allRuns, deployIds, deployKind, deployText, DONE, PIPE, runAuthor, runKind, runTitle, sortWarnings, worstConn, type Any, type Kind } from '../lib/kinds'
+import { DONE, PIPE, runAuthor, runKind, runTitle, sortWarnings, worstConn, type Any, type Kind } from '../lib/kinds'
 import { clock, dur, mbps, wght } from '../lib/format'
 import { St, tone } from '../ui/icons'
-import { Ago, Elapsed, Left, ProgressBar, useNow } from '../ui/time'
+import { Elapsed, Left, ProgressBar, useNow } from '../ui/time'
 import { By, People } from '../ui/People'
 import { hostSummary, servicesSummary } from './Host'
 import { Pipe } from './Deploys'
@@ -91,18 +91,6 @@ function Proof({ run, job }: { run: Any; job: string }) {
 }
 const ERR = /FAILED|panicked|error(\[|:)|❌|exitcode/i
 
-type Glyph = { at: string; g: string; kind: Kind; secs: number; text: string; href: string }
-// Glyphs that arrive while the page is open weigh in; the first draw does not, so a reload never replays history.
-const seenGlyphs = new Set<string>()
-function Glyphs({ items }: { items: Glyph[] }) {
-  const first = seenGlyphs.size === 0
-  useEffect(() => { items.forEach((x) => seenGlyphs.add(x.href + x.at)) })
-  return <div className="glyphs">{items.map((x) => <a key={x.href + x.at} className={'g' + (first || seenGlyphs.has(x.href + x.at) ? '' : ' new')} href={x.href} title={x.text}>
-    <div className={'gl' + (x.kind === 'failure' ? ' bad' : '')} style={{ fontVariationSettings: "'wght' " + wght((x.secs || 0) / 3600) }}>{x.g}</div>
-    <div className="c">{x.text}</div>
-    <div className="c m"><span>{x.kind === 'failure' ? 'failed' : x.kind === 'success' ? 'passed' : x.kind === 'warning' ? 'stopped' : 'seen'}</span> · <span>{dur(x.secs)}</span> · <span><Ago iso={x.at} /></span></div></a>)}</div>
-}
-
 export function Overview() {
   const { state } = useApp()
   // The held bar wipes in only when the pipeline state changes, never on the first draw.
@@ -117,12 +105,6 @@ export function Overview() {
   const dock = dockerSummary(state.docker), host = hostSummary(state.host), svc = servicesSummary(state.host)
   const queue: Any[] = (b && b.queue) || []
   const red = ((b && b.mains) || []).find((x: Any) => x.run && runKind(x.state) === 'failure' && x.run.failed_jobs && x.run.failed_jobs.length)
-
-  const ids = deployIds(state.deploys)
-  const items = [
-    ...(state.deploys || []).map((d: Any, i: number) => ({ at: d.at, g: 'Online', kind: deployKind(d), secs: d.duration_secs, text: deployText(d), href: '#' + ids[i] })),
-    ...allRuns(b).filter((r) => r.finished_at).map((r) => ({ at: r.finished_at, g: r.label === 'Offline' ? 'Offline' : 'Online', kind: runKind(r.state), secs: r.duration_secs, text: runTitle(r), href: runHref(r) })),
-  ].filter((x) => x.at).sort((a, c) => Date.parse(c.at) - Date.parse(a.at)).slice(0, 12)
 
   return <>
     <div className={'banner head ' + tone(kind) + (lastPipe && lastPipe !== p.state ? ' changed' : '')} key={p.state}>
@@ -140,9 +122,6 @@ export function Overview() {
     </div>
 
     {b && b.runners && <div className="runners">{b.runners.map((s: Any) => <Runner key={s.slot} slot={s.slot} r={s.run} />)}</div>}
-
-    <h3 className="hd">Latest runs and deploys <span>weight = how long it took</span></h3>
-    {items.length ? <Glyphs items={items} /> : <p className="note">Nothing yet.</p>}
 
     {red && <Proof run={red.run} job={red.run.failed_jobs[0]} />}
 
