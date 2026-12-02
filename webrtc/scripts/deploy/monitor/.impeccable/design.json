@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T01:06:30.880Z",
+  "title": "Design System: Deploy Monitor",
+  "extensions": {
+    "colorMeta": {
+      "foundry-violet": {
+        "role": "primary",
+        "displayName": "Foundry Violet",
+        "canonical": "#3d2bff",
+        "themes": {
+          "dark": "#8f84ff",
+          "miku": "#86cecb"
+        },
+        "tonalRamp": [
+          "#120a5c",
+          "#1d1294",
+          "#2a1ccc",
+          "#3d2bff",
+          "#6a5dff",
+          "#9890ff",
+          "#c4beff",
+          "#ebe9ff"
+        ]
+      },
+      "failed-red": {
+        "role": "tertiary",
+        "displayName": "Failed Red",
+        "canonical": "#d92b26",
+        "themes": {
+          "dark": "#ff5a54",
+          "miku": "#ff6fae"
+        },
+        "tonalRamp": [
+          "#4a0e0c",
+          "#7a1512",
+          "#a81f1b",
+          "#d92b26",
+          "#ea5d58",
+          "#f48e8a",
+          "#fabdba",
+          "#fdebea"
+        ]
+      },
+      "degraded-amber": {
+        "role": "tertiary",
+        "displayName": "Degraded Amber",
+        "canonical": "#9a6500",
+        "themes": {
+          "dark": "#e0a526",
+          "miku": "#ffd166"
+        },
+        "tonalRamp": [
+          "#2e1e00",
+          "#4f3400",
+          "#744c00",
+          "#9a6500",
+          "#c48a1a",
+          "#e0a526",
+          "#f0cc7a",
+          "#fbf0d6"
+        ]
+      },
+      "passed-green": {
+        "role": "tertiary",
+        "displayName": "Passed Green",
+        "canonical": "#1e7f45",
+        "themes": {
+          "dark": "#4cc47e",
+          "miku": "#93e6aa"
+        },
+        "tonalRamp": [
+          "#082b16",
+          "#0f4527",
+          "#165f35",
+          "#1e7f45",
+          "#3aa565",
+          "#6cc890",
+          "#a9e3bf",
+          "#e4f6eb"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f2f3f0",
+        "themes": {
+          "dark": "#0e0e0e",
+          "miku": "#2a2d30"
+        },
+        "tonalRamp": [
+          "#1b1c1a",
+          "#33342f",
+          "#55574f",
+          "#8e9088",
+          "#d3d4ce",
+          "#e4e5e0",
+          "#f2f3f0",
+          "#fafaf8"
+        ]
+      },
+      "paper-raised": {
+        "role": "neutral",
+        "displayName": "Raised Paper",
+        "canonical": "#fafaf8",
+        "themes": {
+          "dark": "#151614",
+          "miku": "#33373a"
+        }
+      },
+      "paper-shade": {
+        "role": "neutral",
+        "displayName": "Paper Shade",
+        "canonical": "#e4e5e0",
+        "themes": {
+          "dark": "#1e1f1c",
+          "miku": "#3b4044"
+        }
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#d3d4ce",
+        "themes": {
+          "dark": "#2c2d2a",
+          "miku": "#137a7f"
+        }
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#0e0e0e",
+        "themes": {
+          "dark": "#ecede8",
+          "miku": "#eef2f5"
+        },
+        "tonalRamp": [
+          "#0e0e0e",
+          "#1e1f1c",
+          "#33342f",
+          "#55574f",
+          "#8e9088",
+          "#c2c3bd",
+          "#e4e5e0",
+          "#f2f3f0"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#55574f",
+        "themes": {
+          "dark": "#9c9e95",
+          "miku": "#bec8d1"
+        }
+      },
+      "ghost": {
+        "role": "neutral",
+        "displayName": "Ghost",
+        "canonical": "#8e9088",
+        "themes": {
+          "dark": "#64665f",
+          "miku": "#8a959b"
+        }
+      },
+      "on-violet": {
+        "role": "neutral",
+        "displayName": "On Violet",
+        "canonical": "#ffffff",
+        "themes": {
+          "dark": "#0e0e0e",
+          "miku": "#0f2b2c"
+        }
+      },
+      "bar-ink": {
+        "role": "neutral",
+        "displayName": "Status Bar Ink",
+        "canonical": "#0e0e0e",
+        "themes": {
+          "dark": "#ecede8",
+          "miku": "#1f2224"
+        }
+      },
+      "bar-paper": {
+        "role": "neutral",
+        "displayName": "Status Bar Paper",
+        "canonical": "#f2f3f0",
+        "themes": {
+          "dark": "#0e0e0e",
+          "miku": "#eef2f5"
+        }
+      },
+      "bar-red": {
+        "role": "tertiary",
+        "displayName": "Status Bar Red",
+        "canonical": "#ff6b66",
+        "themes": {
+          "dark": "#c8211c",
+          "miku": "#ff6fae"
+        }
+      },
+      "bar-green": {
+        "role": "tertiary",
+        "displayName": "Status Bar Green",
+        "canonical": "#5bd08c",
+        "themes": {
+          "dark": "#1e7f45",
+          "miku": "#93e6aa"
+        }
+      },
+      "miku-mark": {
+        "role": "secondary",
+        "displayName": "Miku Pink (Miku theme only)",
+        "canonical": "#e12885",
+        "purpose": "Current-section mark and merged/in-review marks in Miku; 2.7:1 on charcoal, never text."
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Runner Figure",
+        "purpose": "Jobs done on a runner; weight = progress."
+      },
+      "glyph": {
+        "displayName": "Run Glyph",
+        "purpose": "A/B/D glyph per finished run or deploy; weight = duration."
+      },
+      "headline": {
+        "displayName": "Stage SHA",
+        "purpose": "Commit sha of each pipeline stage, MONO."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Run titles; detail and dialog heads at 750."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose, nav and rows."
+      },
+      "readout": {
+        "displayName": "Readout",
+        "purpose": "Every hash, time and number, MONO tabular."
+      },
+      "label": {
+        "displayName": "Section Label",
+        "purpose": "Uppercase MONO section heads with a lowercase aside."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 14px 36px -10px rgb(14 14 14 / 0.28), 0 2px 6px rgb(14 14 14 / 0.08)",
+        "purpose": "Popover, menu, dialog, toast only. Dark: 0 16px 40px -12px rgb(0 0 0 / 0.9), 0 0 0 1px #2c2d2a. Miku: ring in #137a7f."
+      }
+    ],
+    "motion": [
+      {
+        "name": "weight-snap",
+        "value": "font-variation-settings 90ms steps(2)",
+        "purpose": "Figure and glyph weight changes; reduced-motion gated."
+      },
+      {
+        "name": "running-blink",
+        "value": "opacity 1.4s steps(2) infinite",
+        "purpose": "Running job icon in the workflow graph; reduced-motion gated."
+      },
+      {
+        "name": "elapsed-fill",
+        "value": "width 1s linear",
+        "purpose": "Elapsed-time bars tick with the clock."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "520px"
+      },
+      {
+        "name": "rail-collapse",
+        "value": "900px"
+      },
+      {
+        "name": "two-up-figures",
+        "value": "1100px"
+      }
+    ],
+    "fonts": {
+      "family": "Recursive",
+      "weights": "300-1000",
+      "axes": [
+        "wght",
+        "MONO",
+        "slnt"
+      ],
+      "source": "web/src/styles/fonts (self-hosted, OFL 1.1)"
+    },
+    "themes": [
+      "auto",
+      "light",
+      "dark",
+      "miku"
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Square ink outline that inverts on hover.",
+      "html": "<button class=\"ds-btn\">Deploy to test</button>",
+      "css": ".ds-btn{font:13.5px Recursive,system-ui,sans-serif;font-variation-settings:'wght' 620;padding:7px 13px;border:1px solid var(--text,#0e0e0e);background:transparent;color:var(--text,#0e0e0e);border-radius:0;cursor:pointer}.ds-btn:hover{background:var(--text,#0e0e0e);color:var(--bg,#f2f3f0)}.ds-btn:focus-visible{outline:2px solid var(--accent,#3d2bff);outline-offset:2px}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink fill; inverts to outline on hover.",
+      "html": "<button class=\"ds-btn-primary\">Sign in</button>",
+      "css": ".ds-btn-primary{font:13.5px Recursive,system-ui,sans-serif;font-variation-settings:'wght' 620;padding:7px 13px;border:1px solid var(--text,#0e0e0e);background:var(--text,#0e0e0e);color:var(--bg,#f2f3f0);border-radius:0;cursor:pointer}.ds-btn-primary:hover{background:transparent;color:var(--text,#0e0e0e)}.ds-btn-primary:focus-visible{outline:2px solid var(--accent,#3d2bff);outline-offset:2px}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Red outline; fills red on hover. Cancel a run.",
+      "html": "<button class=\"ds-btn-danger\">Cancel run</button>",
+      "css": ".ds-btn-danger{font:12.5px Recursive,system-ui,sans-serif;font-variation-settings:'wght' 620;padding:5px 10px;border:1px solid var(--danger,#d92b26);background:transparent;color:var(--danger,#d92b26);border-radius:0;cursor:pointer}.ds-btn-danger:hover{background:var(--danger,#d92b26);color:var(--bg,#f2f3f0)}.ds-btn-danger:focus-visible{outline:2px solid var(--accent,#3d2bff);outline-offset:2px}"
+    },
+    {
+      "name": "Theme Switch",
+      "kind": "nav",
+      "refersTo": "segment-pressed",
+      "description": "Segmented control; pressed option fills ink.",
+      "html": "<div class=\"ds-seg\"><button>Auto</button><button aria-pressed=\"true\">Light</button><button>Dark</button><button>Miku</button></div>",
+      "css": ".ds-seg{display:inline-flex;border:1px solid var(--border,#d3d4ce)}.ds-seg button{all:unset;cursor:pointer;font:12px Recursive,system-ui,sans-serif;padding:5px 9px;color:var(--text-muted,#55574f)}.ds-seg button+button{border-left:1px solid var(--border,#d3d4ce)}.ds-seg button:hover{color:var(--text,#0e0e0e)}.ds-seg button[aria-pressed=true]{background:var(--text,#0e0e0e);color:var(--bg,#f2f3f0);font-variation-settings:'wght' 650}.ds-seg button:focus-visible{outline:2px solid var(--accent,#3d2bff);outline-offset:-2px}"
+    },
+    {
+      "name": "Rail Nav Item",
+      "kind": "nav",
+      "description": "Section with a MONO state badge; current item gets a 3px mark.",
+      "html": "<nav class=\"ds-rail\"><a class=\"ds-nav\" aria-current=\"page\">Now<span>● CI failed</span></a><a class=\"ds-nav\">Docker<span>53 stale</span></a></nav>",
+      "css": ".ds-rail{display:flex;flex-direction:column;width:208px}.ds-nav{position:relative;display:grid;padding:8px 22px;font:15px Recursive,system-ui,sans-serif;color:var(--text-muted,#55574f);cursor:pointer;text-decoration:none}.ds-nav span{font:11.5px Recursive,monospace;font-variation-settings:'MONO' 1}.ds-nav:hover{color:var(--text,#0e0e0e)}.ds-nav[aria-current=page]{color:var(--text,#0e0e0e);font-variation-settings:'wght' 720}.ds-nav[aria-current=page]::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:3px;background:var(--mark,#0e0e0e)}"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "custom",
+      "refersTo": "status-bar",
+      "description": "The one solid block: what is held and why, with a live clock.",
+      "html": "<div class=\"ds-head\"><div><b>Not deploying: CI failed on main</b><span>Failed job: code-quality, on main <code>5777fca6</code>.</span></div><code class=\"ds-clock\">9:03 AM</code></div>",
+      "css": ".ds-head{display:flex;gap:12px;align-items:center;padding:12px 16px;background:var(--bar-bg,#0e0e0e);color:var(--bar-fg,#f2f3f0);font-family:Recursive,system-ui,sans-serif}.ds-head>div{flex:1;display:grid;gap:3px}.ds-head b{font-size:15px;font-variation-settings:'wght' 720;color:var(--bar-bad,#ff6b66)}.ds-head span{font-size:13.5px;opacity:.78}.ds-head code,.ds-clock{font:12px Recursive,monospace;font-variation-settings:'MONO' 1}"
+    },
+    {
+      "name": "Runner Figure",
+      "kind": "custom",
+      "description": "Jobs done at weight = progress, with readout and violet axis.",
+      "html": "<a class=\"ds-runner\"><div class=\"ds-fig\" style=\"font-variation-settings:'wght' 720\">3<small>/5</small></div><h3>Online · Add call diagnostics</h3><span class=\"ds-rd\">runner 1<br>174fc2e1<br>ETA 9:36 AM</span><span class=\"ds-axis\"><i style=\"width:60%\"></i></span><span class=\"ds-axl\"><span>code-quality</span><span>wght 720</span></span></a>",
+      "css": ".ds-runner{display:grid;grid-template-columns:1fr auto;gap:4px 18px;border-top:2px solid var(--text,#0e0e0e);padding-top:10px;color:var(--text,#0e0e0e);font-family:Recursive,system-ui,sans-serif;text-decoration:none;cursor:pointer}.ds-fig{grid-column:1/3;font-size:160px;line-height:.88;letter-spacing:-.045em;color:var(--accent,#3d2bff);font-variant-numeric:tabular-nums;transition:font-variation-settings 90ms steps(2)}.ds-fig small{font-size:.42em;color:var(--ghost,#8e9088);font-variation-settings:'wght' 300}.ds-runner h3{margin:0;font-size:18px;font-variation-settings:'wght' 650}.ds-runner:hover h3{text-decoration:underline;text-decoration-color:var(--accent,#3d2bff)}.ds-rd{text-align:right;color:var(--text-muted,#55574f);font:12px/1.65 Recursive,monospace;font-variation-settings:'MONO' 1}.ds-axis{grid-column:1/3;height:2px;background:var(--border,#d3d4ce);margin-top:12px}.ds-axis i{display:block;height:2px;background:var(--accent,#3d2bff)}.ds-axl{grid-column:1/3;display:flex;justify-content:space-between;color:var(--text-muted,#55574f);font:12px Recursive,monospace;font-variation-settings:'MONO' 1}"
+    },
+    {
+      "name": "Run Glyph",
+      "kind": "custom",
+      "description": "Finished run as a glyph at weight = duration; red when failed.",
+      "html": "<div class=\"ds-glyphs\"><a class=\"ds-g\"><div class=\"ds-gl\" style=\"font-variation-settings:'wght' 900\">A</div><div class=\"ds-c\">passed · 46m</div></a><a class=\"ds-g\"><div class=\"ds-gl bad\" style=\"font-variation-settings:'wght' 320\">D</div><div class=\"ds-c\">failed · 59s</div></a></div>",
+      "css": ".ds-glyphs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));font-family:Recursive,system-ui,sans-serif}.ds-g{padding:12px 14px 10px 0;border-bottom:1px solid var(--surface-2,#e4e5e0);color:var(--text,#0e0e0e);text-decoration:none;cursor:pointer}.ds-gl{font-size:64px;line-height:1;letter-spacing:-.02em}.ds-gl.bad{color:var(--danger,#d92b26)}.ds-g:hover .ds-gl{color:var(--accent,#3d2bff)}.ds-c{font-size:12.5px;color:var(--text-muted,#55574f);margin-top:4px}"
+    },
+    {
+      "name": "Status Label",
+      "kind": "chip",
+      "description": "MONO uppercase state word with a 7px dot; no fill.",
+      "html": "<span class=\"ds-pill ok\">passed</span> <span class=\"ds-pill bad\">failed</span> <span class=\"ds-pill run\">running</span>",
+      "css": ".ds-pill{display:inline-flex;align-items:center;gap:6px;font:11.5px Recursive,monospace;font-variation-settings:'MONO' 1,'wght' 650;text-transform:uppercase;letter-spacing:.08em}.ds-pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}.ds-pill.ok{color:var(--success,#1e7f45)}.ds-pill.bad{color:var(--danger,#d92b26)}.ds-pill.run{color:var(--accent,#3d2bff)}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "MONO field, raised paper, hairline, square.",
+      "html": "<input class=\"ds-input\" value=\"npub1…\">",
+      "css": ".ds-input{font:13px Recursive,monospace;font-variation-settings:'MONO' 1;padding:8px 10px;border:1px solid var(--border,#d3d4ce);background:var(--surface,#fafaf8);color:var(--text,#0e0e0e);border-radius:0}.ds-input:focus{outline:2px solid var(--accent,#3d2bff);outline-offset:0}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Live Type Specimen",
+    "overview": "The monitor is a specimen sheet for one variable typeface, printed live. The axis that a foundry would show off, weight, is wired to the data: a runner's jobs-done figure goes from hairline (wght 300) to black (wght 1000) as the run advances, and each finished run's glyph is as heavy as the run was long. The page carries no cards or tiles. Paper, ink and hairline rules hold the structure, size and weight set the hierarchy, and colour signals state only.\n\nDensity is an operator's: a 208px text rail, a sticky crumb bar, and one column of hairline-ruled sections that start with the two runner figures. A black status bar at the top of every page is the one solid block. It names what is held and why. State changes snap: weight transitions run in two steps, and pulses blink in two steps. Nothing eases.\n\nFour themes share the same type and structure: Auto (follows the OS), Light (paper), Dark (ink ground, paper type) and Miku (charcoal, teal and pink, kept at the user's request). A theme only reassigns the custom properties in `tokens.css`.",
+    "keyCharacteristics": [
+      "One family, Recursive. The sans axis sets prose and the MONO axis sets every hash, time and readout.",
+      "Variable weight encodes quantity: progress, duration, load.",
+      "Hairline rules, 2px ink top rules for section openers, zero radius everywhere.",
+      "One violet, for live progress, focus and links only.",
+      "State colour rides with a shape and a word, never alone."
+    ],
+    "rules": [
+      {
+        "name": "The Live-Only Violet Rule",
+        "body": "Violet means \"moving now\" (or focus). A finished, idle or static element never takes it. It is never a fill bigger than a line or a figure.",
+        "section": "colors"
+      },
+      {
+        "name": "The Dot-Not-Fill Rule",
+        "body": "Red, amber and green colour a figure, a glyph, a 2px rule, an icon stroke or a 7px dot. They never fill a block. The one solid block on the page is the status bar.",
+        "section": "colors"
+      },
+      {
+        "name": "The Theme-Is-Tokens Rule",
+        "body": "Components read only the custom properties in `tokens.css`. A new surface that hard-codes a hex breaks Dark and Miku.",
+        "section": "colors"
+      },
+      {
+        "name": "The Weight-Is-Data Rule",
+        "body": "A figure's `font-variation-settings: 'wght'` comes from `wght(f) = 300 + 700·f` (f clamped to 0 to 1): progress for runners, duration/1h for glyphs, usage for host and connection gauges. Do not set those weights decoratively.",
+        "section": "typography"
+      },
+      {
+        "name": "The MONO-For-Machines Rule",
+        "body": "Every sha, timestamp, duration, ETA and log line uses the MONO axis with tabular figures. Prose never does.",
+        "section": "typography"
+      },
+      {
+        "name": "The Rules-Not-Cards Rule",
+        "body": "Content in the page flow never sits in a bordered or shadowed box. A section is a top rule and its rows. The boxed exceptions are functional: the workflow graph, the log, inputs and controls.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** drive figure weight from data through `wght()` (300 to 1000) and show the wght value where the figure is the signature.",
+      "**Do** open every section with a rule (2px ink, or 2px red/amber for a problem) and separate rows with hairlines.",
+      "**Do** pair every status colour with an icon or dot and a word.",
+      "**Do** set every machine value in Recursive MONO with tabular figures.",
+      "**Do** keep state changes snapped (`steps(2)`, 90ms for weight) and gate them behind `prefers-reduced-motion: no-preference`.",
+      "**Do** add new colours as tokens in all four themes, keeping text at 4.5:1 or better (ghost is reserved for large display at 3:1)."
+    ],
+    "donts": [
+      "**Don't** use violet for anything finished, idle or decorative.",
+      "**Don't** fill a block with red, amber or green, or build a grid of equal coloured status tiles.",
+      "**Don't** add border radius, cards or in-flow shadows. The float shadow is for overlays only.",
+      "**Don't** introduce a second typeface or an icon font. Status marks are inline stroke SVGs at 16px.",
+      "**Don't** ease state changes or animate layout. Weight snaps."
+    ]
+  }
+}

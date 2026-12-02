@@ -26,6 +26,9 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return Math.floor(s / 86400) + ' d ago'
 }
 
+// Progress or duration drawn as type weight: hairline at nothing, black when done.
+export const wght = (f: number): number => Math.round(300 + 700 * Math.min(1, Math.max(0, f || 0)))
+
 export const mbps = (v: number | null | undefined): string =>
   v == null ? '—' : v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)
 export const msText = (v: number | null | undefined): string =>

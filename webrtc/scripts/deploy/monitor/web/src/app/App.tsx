@@ -18,7 +18,7 @@ import { Ci } from '../views/Ci'
 import { Connection } from '../views/Connection'
 import { About } from '../views/About'
 
-const THEMES = ['auto', 'light', 'dark', 'vanguard', 'zenith', 'miku'] as const
+const THEMES = ['auto', 'light', 'dark', 'miku'] as const
 type Theme = (typeof THEMES)[number]
 const THEME_KEY = 'deploy-monitor-theme'
 function readTheme(): Theme {
@@ -99,7 +99,7 @@ function badges(state: Any): Record<string, Badge> {
   return out
 }
 
-const TABS: [string, string][] = [['overview', 'Overview'], ['ci', 'CI'], ['deploys', 'Deploys'], ['docker', 'Docker'], ['host', 'Host & services'], ['connection', 'Connection']]
+const TABS: [string, string][] = [['overview', 'Now'], ['ci', 'CI'], ['deploys', 'Deploys'], ['docker', 'Docker'], ['host', 'Host & services'], ['connection', 'Connection']]
 
 export function App() {
   const hash = useHash()
@@ -176,7 +176,7 @@ export function App() {
             <NavIcon name={k} /><span>{label}</span>{b ? <span className="badge"><St kind={b[0]} />{b[1]}</span> : <span />}</a>
         })}</nav>
         <div className="grow" />
-        <div className="cue-slot" role="status">{cu && <a className={'banner cue ' + tone(cu.kind)} href={cu.href}>
+        <div className="cue-slot" role="status">{cu && r.tab !== 'overview' && <a className={'banner cue ' + tone(cu.kind)} href={cu.href}>
           <St kind={cu.kind} /><div><b>{cu.title}</b><span>{cu.detail}</span></div></a>}</div>
         <div className="seg" role="group" aria-label="Theme">{THEMES.map((t) =>
           <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>
@@ -195,6 +195,8 @@ export function App() {
           </div>
         </div>
         <div className="view">{view}</div>
+        <div className="seg theme-foot" role="group" aria-label="Theme">{THEMES.map((t) =>
+          <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>
       </main>
     </div>
     <Dialog spec={dlg} onClose={() => setDlg(null)} announce={announce} />
