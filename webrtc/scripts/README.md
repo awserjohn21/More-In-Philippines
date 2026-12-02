@@ -141,6 +141,35 @@ This is why commit messages matter: a `fix(video): ...` subject is exactly the l
 - Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MoreInLaw - Offline app's use of
   the API → MAJOR.
 
+# More-In-Philippines
+
+More-In-Philippines is the copy of MoreInLaw that organizations fork to run their own instance:
+MoreInLaw without the maintainer-only parts (`philippines/strip/`). Each release reaches it by
+itself: on serverlan, `ph-sync.timer` runs `philippines/auto-to-philippines.sh` every 15 minutes,
+which sends the newest `v*` tag through that release's own `philippines/to-philippines.sh`. Its
+commit is a merge of More-In-Philippines' `main` and the release, so a fork merges each release
+without force. Check what it did with `journalctl -u ph-sync`.
+
+When a release fails with "refresh strip/online-to-ph.patch", the release changed a stripped
+file. Refresh the patch (see the top of `to-philippines.sh`), merge it to `main`, and cut a new
+release; the failed one is not tried again.
+
+By hand, to test a copy before anything is sent, or once more after MoreInLaw's history is
+rewritten:
+
+```bash
+webrtc/scripts/philippines/to-philippines.sh --out /tmp/ph v0.9.6      # build and check only
+webrtc/scripts/philippines/to-philippines.sh --push --restart v0.9.6   # replace main by force
+```
+
+Setting it up on serverlan, once: as `autodeploy`, `ngit account login` with a More-In-Philippines
+co-maintainer's key; copy `philippines/auto-to-philippines.sh` to `/home/autodeploy/deploy/`
+(each release brings its own `to-philippines.sh`) and `deploy/systemd/ph-sync.*` to `/etc/systemd/system/`;
+write the release More-In-Philippines already holds to `~/.local/state/ph-sync/released` (its
+commit id), then `sudo systemctl daemon-reload && sudo systemctl enable --now ph-sync.timer`.
+Tests: `bash webrtc/scripts/philippines/tests/to-philippines.test.sh` and
+`auto-to-philippines.test.sh` beside it.
+
 # Deploy settings: `deploy.env`
 
 Every script in `deploy/` reads its settings from one file, `deploy/deploy.env` beside them, which git
