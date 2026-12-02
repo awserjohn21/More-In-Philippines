@@ -10,8 +10,6 @@ import { v4 as uuidv4 } from "uuid";
 import {
   Box,
   Typography,
-  Avatar,
-  Chip,
   IconButton,
   Button,
   Tooltip,
@@ -43,7 +41,6 @@ import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import StopCircleIcon from "@mui/icons-material/StopCircle";
-import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
@@ -72,6 +69,7 @@ import CameraOffAvatar from "./CameraOffAvatar";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import { mergeKnock, type KnockRequest } from "./knockRequests";
+import KnockPanel from "./KnockPanel";
 import SessionEndingWarning from "./SessionEndingWarning";
 import PresenceLinkBanner from "./PresenceLinkBanner";
 import { stateAfterDrop, type PresenceLinkState } from "./presenceLink";
@@ -169,7 +167,6 @@ import { trySetSinkId } from "../Utils/audioOutput";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
-import { getInitials } from "./participantVisuals";
 // Tile geometry lives in its own module so it can be asserted directly — it is pure
 // arithmetic whose mistakes look like a slightly odd layout rather than an error.
 import { STAGE_GUTTER_PX, TILE_GAP_PX, fitTileGrid } from "./tileGeometry";
@@ -6191,126 +6188,15 @@ const buildDspChainSafe = async (
 
       {/* ── Knock notifications (lawyer only) ──────────────────── */}
       {knockRequests.length > 0 && participantList.length < 5 && (
-        knockPanelHidden ? (isPhone ? null :
-        <Chip
-          className="knock-panel"
-          icon={<MeetingRoomIcon />}
-          label={`${knockRequests.length} waiting`}
-          color="warning"
-          onClick={() => setKnockPanelHidden(false)}
-          sx={{ position: "fixed", top: 20, right: 8, zIndex: 2100, fontWeight: 700 }}
+        <KnockPanel
+          requests={knockRequests}
+          hidden={knockPanelHidden}
+          isPhone={isPhone}
+          onAdmit={admitPeer}
+          onDeny={denyPeer}
+          onHide={() => setKnockPanelHidden(true)}
+          onShow={() => setKnockPanelHidden(false)}
         />
-        ) : (
-        <Box className="knock-panel" sx={{
-          position: "fixed", top: 20, zIndex: 2100,
-          // Phones: inset from both edges. A fixed 100% width plus a right offset used to push
-          // the panel off the left edge.
-          left: { xs: 8, sm: "auto" }, right: { xs: 8, sm: 20 },
-          width: { xs: "auto", sm: 360 },
-          display: "flex", flexDirection: "column", gap: 1.5,
-          animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",
-          "@keyframes knock-slide-in": {
-            from: { opacity: 0, transform: "translateX(110%)" },
-            to:   { opacity: 1, transform: "translateX(0)" },
-          },
-          "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-        }}>
-          {/* Section label — caption uppercase pattern per DESIGN.md */}
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5 }}>
-            <MeetingRoomIcon fontSize="small" sx={{ color: "warning.main" }} />
-            <Typography variant="caption" sx={{
-              fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1,
-            }}>
-              Waiting to join
-            </Typography>
-            <Typography variant="caption" sx={{
-              fontWeight: 700, color: "warning.main",
-            }}>
-              {knockRequests.length}
-            </Typography>
-            <IconButton size="small" aria-label="Hide waiting list" onClick={() => setKnockPanelHidden(true)}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </Box>
-
-          {knockRequests.map((req) => (
-            <Box key={req.peerId} sx={{
-              bgcolor: "background.paper",
-              borderRadius: 2,
-              p: 2,
-              // Left-border accent signals active/attention state — DESIGN.md pattern.
-              borderLeft: "4px solid",
-              borderLeftColor: "warning.main",
-              // Ambient lift + pulsing depth change signals live request (Von Restorff).
-              boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-              animation: "knock-pulse 1.8s ease-in-out infinite",
-              "@keyframes knock-pulse": {
-                "0%, 100%": { boxShadow: "0 2px 12px rgba(0,0,0,0.06)" },
-                "50%":       { boxShadow: "0 4px 24px rgba(0,0,0,0.14)" },
-              },
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-              display: "flex", flexDirection: "column", gap: 2,
-            }}>
-              {/* Person row */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                {/* Avatar with dual ripple rings — signals live/active state */}
-                <Box sx={{ position: "relative", flexShrink: 0, width: 44, height: 44 }}>
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.main",
-                    animation: "knock-ripple 2s ease-out infinite",
-                    "@keyframes knock-ripple": {
-                      "0%":   { transform: "scale(1)", opacity: 0.8 },
-                      "100%": { transform: "scale(2.1)", opacity: 0 },
-                    },
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.light",
-                    animation: "knock-ripple 2s ease-out 0.7s infinite",
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Avatar sx={{
-                    width: 44, height: 44, fontWeight: 700,
-                    bgcolor: "warning.main", color: "warning.contrastText",
-                  }}>
-                    {getInitials(req.displayName)}
-                  </Avatar>
-                </Box>
-
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>
-                    {req.displayName}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Requesting to join
-                  </Typography>
-                </Box>
-              </Box>
-
-              {/* Actions — Admit is primary (fullWidth + large per Fitts's Law),
-                  Deny is secondary (outlined), variant change signals priority per Hick's Law. */}
-              <Box sx={{ display: "flex", gap: 1 }}>
-                <Button
-                  variant="contained" color="success" fullWidth size="large"
-                  onClick={() => admitPeer(req.peerId)}
-                  sx={{ fontWeight: 700 }}
-                >
-                  Admit
-                </Button>
-                <Button
-                  variant="outlined" color="error" fullWidth size="large"
-                  onClick={() => denyPeer(req.peerId)}
-                  sx={{ fontWeight: 600 }}
-                >
-                  Deny
-                </Button>
-              </Box>
-            </Box>
-          ))}
-        </Box>
-        )
       )}
     </Box>
   );
