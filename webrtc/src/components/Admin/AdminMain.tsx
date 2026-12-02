@@ -627,7 +627,11 @@ const AdminMain = () => {
 
                     {embedTab === "calendar" ? (
                         <Suspense fallback={<Skeleton variant="rounded" height={320} />}>
-                            <EmbedWeekCalendar weekEvents={weekEvents} clientNames={clientNames} />
+                            <EmbedWeekCalendar
+                                weekEvents={weekEvents}
+                                clientNames={clientNames}
+                                onOpenBooking={(slotId, reschedule) => sheet.open(`/admin/bookings/${slotId}`, reschedule ? { openReschedule: true } : undefined)}
+                            />
                         </Suspense>
                     ) : requestsLoading ? (
                         <EmbedCardSkeletons count={2} height={152} />
@@ -808,6 +812,7 @@ const AdminMain = () => {
                                     clientName={sessionName(nextSession)}
                                     now={now}
                                     onOpen={() => sheet.open(`/admin/bookings/${nextSession.id}`)}
+                                    onReschedule={() => sheet.open(`/admin/bookings/${nextSession.id}`, { openReschedule: true })}
                                 />
                             )}
 

@@ -261,3 +261,49 @@ describe("booking page opened from a reschedule notification", () => {
     expect(screen.getByText("Reschedule picker")).toBeInTheDocument();
   });
 });
+
+// The dashboard card, the calendar panel and the phone calendar open this page with
+// `openReschedule` so the lawyer lands on the picker; it opens only where the row would offer it.
+describe("booking page opened from a Reschedule button", () => {
+  function renderWithReschedule() {
+    return render(
+      <MemoryRouter initialEntries={[{ pathname: "/admin/bookings/42", state: { openReschedule: true } }]}>
+        <Routes>
+          <Route path="/admin/bookings/:id" element={<BookingDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("opens the picker once the booking has loaded", async () => {
+    requests = [];
+    renderWithReschedule();
+
+    expect(await screen.findByText("Reschedule picker")).toBeInTheDocument();
+  });
+
+  it("keeps the picker closed while the client's own request waits, and says why", async () => {
+    renderWithReschedule();
+
+    expect(await screen.findByText(/Answer the request above first/)).toBeInTheDocument();
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
+  });
+
+  it("keeps the picker closed for a session that has already started", async () => {
+    requests = [];
+    booking = makeBooking({ start_time: "2000-01-01T04:00:00Z", end_time: "2000-01-01T04:50:00Z" });
+    renderWithReschedule();
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith("/db_api/lawyer_bookings/42"));
+    await screen.findByText("Open file");
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
+  });
+
+  it("does not open the picker when the page is opened the ordinary way", async () => {
+    requests = [];
+    renderPage();
+
+    expect(await screen.findByText("Pick a new time yourself")).toBeInTheDocument();
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
+  });
+});
