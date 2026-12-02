@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Writes the GitHub Release notes for one MoreInLaw - Online release to stdout: the commits since the
+# Writes the release notes for one MoreInLaw - Online release to stdout: the commits since the
 # previous release, grouped by their conventional-commit type (feat, fix, ...), with the scope
-# in bold. Used by .github/workflows/release.yaml; safe to run locally to preview the notes.
+# in bold. Used by scripts/deploy/release.sh; safe to run locally to preview the notes.
 #
 # Usage: release-notes.sh <tag> <sha> [<base>]
 #   <tag>   the version being released, e.g. v0.9.1 (only used for the compare link)

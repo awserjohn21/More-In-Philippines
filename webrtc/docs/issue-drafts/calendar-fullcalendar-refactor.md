@@ -28,7 +28,7 @@ We need to replace the two hand-rolled, non-reusable calendar UIs (client bookin
 - FullCalendar v6 standard plugins (`daygrid`, `timegrid`, `interaction`, `list`) are MIT-licensed; no premium/scheduler plugins are needed or should be used.
 - `react-big-calendar` is currently an unused dependency and should be removed as part of this work.
 - The UTC refactor touches both `webrtc/db/dump.sql` and a new migration under `db/migrations/`, plus Rust structs/queries in `src-rust` — requires `cargo sqlx prepare` after the schema change.
-- All new network calls (Nager.Date fetch, geolocation) must follow `.github/instructions/error-handling.instructions.md` (route failures through `showAlert`, no empty catches, no blocking the UI on holiday-fetch failure).
+- All new network calls (Nager.Date fetch, geolocation) must follow `.ngit/instructions/error-handling.md` (route failures through `showAlert`, no empty catches, no blocking the UI on holiday-fetch failure).
 - This is a larger change touching frontend, Rust backend, and DB schema — consider whether to split into sub-issues (calendar component, holiday blocking, UTC migration) before starting implementation. TBD on sequencing.
 
 ## 📚 Resources
@@ -38,4 +38,4 @@ We need to replace the two hand-rolled, non-reusable calendar UIs (client bookin
 - FullCalendar v6 upgrade notes (CSS auto-injection): https://fullcalendar.io/docs/upgrading-from-v5
 - Nager.Date API docs: https://date.nager.at/api
 - MDN Geolocation API: https://developer.mozilla.org/en-US/docs/Web/API/Geolocation_API
-- Error handling contract: `.github/instructions/error-handling.instructions.md`
+- Error handling contract: `.ngit/instructions/error-handling.md`

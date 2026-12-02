@@ -5,10 +5,10 @@ back, how releases and backups work, and how production was built in case it eve
 built again.
 
 **Who this is for:** anyone on the team who deploys, approves a release, or gets called when
-the site is down. You don't need to know the codebase. You do need access to the GitHub repo,
+the site is down. You don't need to know the codebase. You do need access to the gitworkshop repo,
 the Google Cloud project, and the team password manager.
 
-**Source of truth.** The scripts and workflows named here are what actually runs. This doc says
+**Source of truth.** The scripts named here are what actually runs. This doc says
 what to run and what you should see; each script's header comment says how it works. If the two
 ever disagree, the script is right and this doc needs fixing in the same pull request.
 
@@ -47,7 +47,7 @@ the same Docker images.
 | Address | its own `<ip>.sslip.io` name | `https://morein.ph` |
 | HTTPS handled by | Caddy on the VM (Let's Encrypt) | Google's load balancer, with Cloud Armor in front |
 | Caddy config | `Caddyfile` | `Caddyfile.lb` (plain HTTP on port 80, LB only) |
-| Updated | automatically, on every merged pull request | by hand, with the **Deploy production** workflow |
+| Updated | automatically, by serverlan, once a new commit on `main` passes CI | by hand, with `deploy-production.sh` |
 | Data | test accounts | real clients |
 | Nightly backup to Cloud Storage | no | yes |
 
@@ -73,34 +73,57 @@ commit SHA. The registry keeps only the **10 most recent builds** of each image.
 with a release version (`v0.9.0` and so on) are kept forever.
 
 **Who can log in to the VMs:** everyone uses `gcloud compute ssh <vm> --zone=<zone>
---tunnel-through-iap`. That needs the OS Admin Login role on the VM. GitHub's deploy jobs sign in
-as the service account `cd-deployer@white-list-504802-c8.iam.gserviceaccount.com` through
-Workload Identity Federation. There's no stored key, and Google trusts only jobs running on
-this repo's `main` branch.
+--tunnel-through-iap`. That needs the OS Admin Login role on the VM. The deploy scripts act as a deploy service account:
+on a maintainer's laptop, `cd-deployer`, which your own Google sign-in impersonates (Service Account
+Token Creator); on serverlan, `test-deployer`, through a key file, which can reach the test server
+only.
+
+### Deploy settings: MoreInLaw's `deploy.env`
+
+The deploy scripts in `webrtc/scripts/deploy/` have no built-in values. They read
+`webrtc/scripts/deploy/deploy.env`, git-ignored (template: `deploy.env.example`; how it works:
+`webrtc/scripts/README.md`, "Deploy settings"). MoreInLaw's own values:
+
+| Setting | Value |
+|---|---|
+| `TEAM_REPO` | `nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online` |
+| `GCP_PROJECT` | `white-list-504802-c8` |
+| `AR_HOST` | `asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test` |
+| `GCP_DEPLOY_SA` | a laptop: `cd-deployer@white-list-504802-c8.iam.gserviceaccount.com`; serverlan: `test-deployer@white-list-504802-c8.iam.gserviceaccount.com` |
+| `VM_NAME` / `VM_ZONE` | `autodrafter-video-test` / `us-west1-b` |
+| `PROD_VM_NAME` / `PROD_VM_ZONE` | `moreinlaw-prod` / `asia-southeast1-b` |
+| `CHUNK_BUCKET` | `moreinlaw-chunk` |
+
+serverlan also sets `CLOUDSDK_CORE_PROJECT` to the project, `CLOUDSDK_CORE_ACCOUNT` to its
+`test-deployer` account, and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` to that account's key file
+in `/home/autodeploy/.config/`. A fork sets its own values for every row; with any missing, the
+scripts stop before touching anything.
 
 ---
 
 ## 2. How a change reaches users
 
 ```text
-pull request ──merge──▶ main ──CI (5 jobs)──▶ merged-pr check ──▶ deploy ──▶ TEST SERVER
+pull request ──merge──▶ main ──ngit-ci (5 jobs)──▶ serverlan autodeploy ──▶ TEST SERVER
                                                                               │
                                                        QA checks it ◀─────────┘
                                                               │
-                                    Actions → Deploy production (same SHA) ──▶ PRODUCTION
+                                deploy-production.sh (same SHA) ──▶ PRODUCTION
 ```
 
-1. **Merge a pull request into `main`.** CI (`.github/workflows/ci.yaml`, listed on the Actions
-   tab as **API Integration Tests**) runs its five jobs: `build-backend`, `integration-tests`,
-   `migrations`, `code-quality`, `frontend`.
-2. **`merged-pr`** asks GitHub whether the commit came from a merged pull request. A commit
-   pushed straight to `main` (or edited on GitHub's website) is still fully tested, but
-   `merged-pr` fails on purpose and **nothing is deployed**. It ships with the next merged pull
-   request. To deploy a change, always merge it through a pull request.
-3. **`deploy`** runs only after all of the above pass. It pushes the four images tagged with the
-   commit SHA, copies the deploy files to the test server, and runs `deploy-roll.sh` there (see
-   [section 3](#3-what-a-deploy-does-on-the-server)). A green CI run on `main` means "this is on
-   the test server now".
+1. **Merge a pull request into `main` on gitworkshop.** CI (`.ngit/act/workflows/ci.yml`, run by
+   ngit-ci on serverlan) runs its five jobs: `build-backend`, `integration-tests`, `migrations`,
+   `code-quality`, `frontend`.
+2. **serverlan deploys it.** Every few minutes its `autodeploy` timer runs
+   `webrtc/scripts/deploy/auto-deploy-test.sh`, which hands each new commit on `main` to
+   `deploy-test.sh` once that commit's CI is green. `deploy-test.sh` builds the four images
+   tagged with the commit SHA, pushes them, copies the deploy files to the test server, and runs
+   `deploy-roll.sh` there (see [section 3](#3-what-a-deploy-does-on-the-server)). A commit whose
+   CI fails is never deployed. The deploy monitor's **Deploy** button sends any commit on `main`
+   to the test server the same way (`manual-deploy-test.sh`).
+3. **Or deploy it from your own machine**, with your `deploy.env` filled in:
+   `webrtc/scripts/deploy/deploy-test.sh <commit-id>`. This also uploads the code chunks
+   MoreInLaw - Offline's drafting helper searches, which serverlan's account cannot.
 4. **QA tests the test server.**
 5. **Production gets exactly that commit,** never anything newer and never a rebuild. See
    [section 4](#4-deploying-to-production).
@@ -117,7 +140,7 @@ Both servers use the same script, `webrtc/scripts/deploy-roll.sh`. It runs on th
 from `/opt/autodrafter`, under a lock (`flock /opt/autodrafter/.deploy.lock`) so two deploys
 can never overlap.
 
-1. **Copies the deploy files** (done by the workflow just before, using
+1. **Copies the deploy files** (done by the deploy script just before, using
    `webrtc/scripts/make-deploy-bundle.sh`): the compose file, the coturn config,
    `db/prod-schema.sql`, the deploy and backup scripts, the backup timer, the logs agent's config,
    and every migration.
@@ -172,13 +195,16 @@ that commit's full 40-character ID.
 > requests merge, QA's version is gone and can't be deployed. QA then has to approve a newer one.
 > A commit that has been released with a version tag is kept forever.
 
-### 4b. Run the workflow
+### 4b. Run the deploy
 
-1. GitHub → **Actions** → **Deploy production** → **Run workflow**.
-2. Branch: `main` (any other branch fails at Google sign-in). Paste the 40-character SHA. Run.
-3. The workflow checks that the commit is on `main` and that its four images exist, copies that
-   commit's own deploy files to `moreinlaw-prod`, then runs `deploy-roll.sh`.
-4. Wait for green. The last step's log ends with `==> deployed …`.
+```bash
+webrtc/scripts/deploy/deploy-production.sh "$SHA"
+```
+
+1. It checks that the commit is on gitworkshop's `main` and that its four images exist.
+2. It asks you to type the production VM's name, so it never runs by accident.
+3. It copies that commit's own deploy files to `moreinlaw-prod`, then runs `deploy-roll.sh`.
+4. The output ends with `==> deployed …`.
 
 ### 4c. Check it from outside
 
@@ -198,19 +224,15 @@ load balancer a minute). Open https://morein.ph and sign in once.
 
 | Server | How |
 |---|---|
-| Production | **Deploy production** again, with the SHA of the previous good version. Its images must still be in the registry (last 10, or a release tag). |
-| Test server | Actions → **Rollback test VM** → Run workflow (from `main`) with an earlier deployed SHA. Any green `deploy` run on the Actions tab shows one. |
+| Production | `deploy-production.sh` again, with the SHA of the previous good version. Its images must still be in the registry (last 10, or a release tag). |
+| Test server | `webrtc/scripts/deploy/rollback.sh <sha>` with an earlier deployed SHA, or that commit through the deploy monitor's **Deploy** button. |
 
 Both run the same `deploy-roll.sh`, so a rollback also takes a fresh backup first. Migrations
 are never undone, so the older images run against the newer schema. That's normal and expected.
 
-> **Wait for a running deploy to finish before starting a rollback.** The rollback workflow
-> shares a GitHub concurrency group with the test server's deploy, but it doesn't take the
-> VM-side lock that the deploy jobs use.
-
 **To find the previous version on a server**, log in and run
 `cat /opt/autodrafter/.deployed-tag /opt/autodrafter/.deployed-version`. Those files show what's
-running now. The commit before it is in the Actions history.
+running now. Earlier commits are in `git log --first-parent origin/main`.
 
 ---
 
@@ -219,13 +241,14 @@ running now. The commit before it is in the Actions history.
 A release puts a version name on a commit that has **already passed CI and been deployed to the
 test server**. Nothing is rebuilt.
 
-1. GitHub → **Actions** → **Release** → **Run workflow** (from `main`).
-2. Enter the version without the `v` (for example `0.9.1` or `1.0.0-rc.1`), pick a stage
-   (alpha / beta / release candidate / stable), optionally a SHA (empty = latest on `main`), and
-   an optional one-line summary for the top of the notes.
-3. The workflow refuses versions that already exist, versions that aren't SemVer, and commits
-   without a green CI run on `main`. It then adds the version as a tag on that commit's four
-   images (kept forever), creates the git tag, and creates the GitHub Release.
+1. Run `webrtc/scripts/deploy/release.sh [--stage <stage>] [--summary <text>] <version> [<sha>]`.
+2. The version goes without the `v` (for example `0.9.1` or `1.0.0-rc.1`). The stage is alpha
+   (default), beta, "release candidate" or stable. With no SHA, it releases the latest commit on
+   `main`. The summary is an optional line for the top of the notes.
+3. It refuses versions that already exist, versions that aren't SemVer, and commits without a
+   green CI run. It then adds the version as a tag on that commit's four images (kept forever)
+   and pushes an annotated git tag holding the title and the notes. gitworkshop has no Releases
+   page: the tag is the release.
 
 **Numbering:** `0.9.x` for QA builds, `1.0.0-rc.N` for launch candidates, `1.0.0` at launch.
 After that, a bug fix bumps the last number, a new feature bumps the middle one, and a change that
@@ -525,7 +548,7 @@ gcloud compute instances create $PVM --zone=$ZONE \
   --address=moreinlaw-prod-vm --tags=moreinlaw-prod \
   --metadata=enable-oslogin=TRUE
 
-# let GitHub's deploy log in
+# let the deploy account log in
 gcloud compute instances add-iam-policy-binding $PVM --zone=$ZONE \
   --member=serviceAccount:$SA --role=roles/compute.osAdminLogin
 # only if cd-deployer doesn't already have IAP access project-wide:
@@ -765,7 +788,7 @@ $DC exec -T db psql -U test_user -d autodrafter -At \
 newer ones. "The database system is starting up" means wait 10 seconds and run the last command
 again.
 
-Then run **Deploy production** ([section 4b](#4b-run-the-workflow)), install the backup timer
+Then run `deploy-production.sh` ([section 4b](#4b-run-the-deploy)), install the backup timer
 ([section 9](#9-backups)) and the logs agent ([Logs in Cloud Logging](#logs-in-cloud-logging)),
 and have the Super Admin sign in at https://morein.ph. They should land on the Host Dashboard.
 
@@ -851,12 +874,12 @@ changes with a deploy, `$DC up -d coturn` is enough.
 
 | You see | It means | Do this |
 |---|---|---|
-| CI green but no deploy; `merged-pr` failed | The commit was pushed straight to `main` | Nothing is broken. It ships with the next merged pull request. |
-| Deploy production: `is not on main` | The SHA isn't a merged commit | Paste the full 40 characters from section 4a. |
-| Deploy production: `… not found` | That version's images are gone (10 newer builds since) or it never reached the test server | QA approves a newer version; start again from 4a. |
-| Deploy production: `predates production support` | The commit is older than the production setup | Pick a newer commit. |
+| CI green but the test server didn't update | serverlan's autodeploy didn't run or failed | Check the deploy monitor, or deploy it yourself with `deploy-test.sh` (section 2). |
+| `deploy-production.sh`: `is not on main` | The SHA isn't a merged commit | Paste the full 40 characters from section 4a. |
+| `deploy-production.sh`: `… not found` | That version's images are gone (10 newer builds since) or it never reached the test server | QA approves a newer version; start again from 4a. |
+| `deploy-production.sh`: `predates production support` | The commit is older than the production setup | Pick a newer commit. |
 | `Could not log in to … over IAP after 3 attempts` | SSH through IAP refused. Nothing on the VM changed. | Re-run. If it keeps failing, check cd-deployer's OS Login role on the VM and the VM's disk space. |
-| `service "db" is not running` | The database is down (or a new VM where 10i wasn't done) | `$DC up -d db`, then re-run the workflow. |
+| `service "db" is not running` | The database is down (or a new VM where 10i wasn't done) | `$DC up -d db`, then re-run the deploy. |
 | `health check failed … rolling back` | The new version didn't come up; the old one was put back | `$DC logs --tail 50 backend web`. Fix forward with a new pull request. |
 | `needs a person now` | The previous version failed its health check too | Check `$DC ps` and the logs straight away. Roll to a known-good SHA (section 5). |
 | `==> applying 0XX_….sql` then an SQL error | A migration failed. It rolled back, and no container changed. | Fix with a new migration. Never edit the merged one. |
@@ -970,7 +993,6 @@ Logging and Cloud Monitoring, an amount of $1, and an alert at 100%.
   badge settings
 - [db/migrations/SHARED_DB_CATCHUP.md](../../db/migrations/SHARED_DB_CATCHUP.md): catching up the
   shared LAN dev database
-- Workflows: [ci.yaml](../../.github/workflows/ci.yaml),
-  [deploy-production.yaml](../../.github/workflows/deploy-production.yaml),
-  [rollback.yaml](../../.github/workflows/rollback.yaml),
-  [release.yaml](../../.github/workflows/release.yaml)
+- CI: [.ngit/act/workflows/ci.yml](../../.ngit/act/workflows/ci.yml); deploy scripts:
+  [webrtc/scripts/deploy/](../../webrtc/scripts/deploy/), described in
+  [webrtc/scripts/README.md](../../webrtc/scripts/README.md)

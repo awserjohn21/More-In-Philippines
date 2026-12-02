@@ -5,22 +5,58 @@
 # fix to one (such as naming the Google Cloud project) reaches them all.
 # Sourced, never run.
 #
-# Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
-# GCP_PROJECT, VM_NAME, VM_ZONE. DEPLOY_AS_SELF=1 when gcloud is already
-# signed in as the deploy account (the mini PC's test-deployer key).
-# GITWORKSHOP_CACHE: a folder for a mirror of gitworkshop reused between runs.
+# Every setting comes from one file, deploy.env (see deploy.env.example), or
+# from the shell, which wins. None has a default: a fork that inherited
+# MoreInLaw's project, registry or repository would build and deploy into
+# ours, so a missing setting stops the script before it touches anything.
+# DEPLOY_AS_SELF=1 when gcloud is already signed in as the deploy account
+# (the mini PC's test-deployer key).
 
-TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online"
-AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
-GCP_DEPLOY_SA="${GCP_DEPLOY_SA:-cd-deployer@white-list-504802-c8.iam.gserviceaccount.com}"
-GCP_PROJECT="${GCP_PROJECT:-white-list-504802-c8}"
-VM="${VM_NAME:-autodrafter-video-test}"
-ZONE="${VM_ZONE:-us-west1-b}"
-RETRY_SLEEP="${DEPLOY_RETRY_SLEEP:-20}"
+# Beside the scripts, git-ignored: one place to edit in a clone and in
+# serverlan's copy alike.
+DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy.env}"
 PROG="$(basename "$0" .sh)"
 
 die() { echo "$PROG: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
+
+# Parsed, never sourced: serverlan's systemd units load the same file, so it
+# keeps systemd's KEY=value form, and a stray $( ) in it must not run.
+load_deploy_env() {
+  local line key value
+  [[ -f "$DEPLOY_ENV_FILE" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+    [[ -z "${!key+set}" ]] || continue
+    if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    export "$key=$value"
+  done <"$DEPLOY_ENV_FILE"
+}
+load_deploy_env
+
+TEAM_REPO="${TEAM_REPO:-}"
+AR_HOST="${AR_HOST:-}"
+GCP_DEPLOY_SA="${GCP_DEPLOY_SA:-}"
+GCP_PROJECT="${GCP_PROJECT:-}"
+VM="${VM_NAME:-}"
+ZONE="${VM_ZONE:-}"
+RETRY_SLEEP="${DEPLOY_RETRY_SLEEP:-20}"
+
+# Before any gcloud call, so a fork missing one never reaches anyone's project.
+require_settings() {
+  local name missing=()
+  for name in "$@"; do
+    [[ -n "${!name:-}" ]] || missing+=("$name")
+  done
+  [[ ${#missing[@]} -eq 0 ]] ||
+    die "set ${missing[*]} in $DEPLOY_ENV_FILE (see webrtc/scripts/deploy/deploy.env.example); nothing was touched"
+}
+
+# $1: the repository the script was given, --repo or TEAM_REPO.
+require_repo() {
+  [[ -n "$1" ]] || die "set TEAM_REPO in $DEPLOY_ENV_FILE, or pass --repo; nothing was touched"
+}
 
 # $1: the argument given as the commit to deploy.
 require_commit_id() {
@@ -109,7 +145,7 @@ retry() {
   return 1
 }
 
-# Retries as ci.yaml's job does: OS Login has refused a fresh key for a few
+# Retries: OS Login has refused a fresh key for a few
 # seconds after it was registered.
 check_vm_login() {
   retry vm ssh "$VM" --command true || die "could not log in to $VM over IAP; the server is untouched"

@@ -21,7 +21,7 @@
 #       twin if origin refuses your branch. --force is for after an amend or
 #       rebase and uses --force-with-lease on both branches.
 #       A push that opens a pull request must bring its title and description,
-#       written to .github/instructions/github-pr-writing-conventions.instructions.md:
+#       written to .ngit/instructions/pr-writing-conventions.md:
 #       --title with --body (a Markdown file), or --interactive (-i), which asks
 #       for them and needs a terminal. A push to a pull request that is already
 #       open takes neither; ngit pr set-subject / set-cover-note change them.

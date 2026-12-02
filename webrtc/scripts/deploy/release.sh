@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Cuts a versioned release of MoreInLaw - Online from gitworkshop, from a maintainer's
-# own machine: what .github/workflows/release.yaml does, for after the move
+# own machine, in place of GitHub's former Release workflow
 # (AD.3 in webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
 # gitworkshop has no Releases page, so the release is an annotated tag on
 # gitworkshop holding the title and the notes, plus the version as a label on
@@ -54,6 +54,8 @@ esac
 [[ "$stage" != stable || "$version" != *-* ]] || die "$version has a pre-release part, so it cannot be released as stable"
 [[ ${#args[@]} -eq 1 ]] || require_commit_id "${args[1]}"
 tag="v$version"
+require_repo "$repo"
+require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT
 require_tools git gcloud ngit
 npub=$(git config nostr.npub || true)
 [[ "$npub" == npub1* ]] || die "no nostr.npub in your git config; the tag is signed off as your npub, never your name"

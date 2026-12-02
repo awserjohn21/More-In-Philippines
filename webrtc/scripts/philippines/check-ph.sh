@@ -17,7 +17,7 @@ bad() { echo "check-ph: $*" >&2; fail=1; }
 code_paths=(webrtc/src webrtc/src-rust/src webrtc/src-rust/paywall
             webrtc/docker-compose.yaml webrtc/docker-compose.deploy.yaml
             webrtc/.env.example webrtc/.env.deploy.example webrtc/scripts/setup-docker.sh
-            .github/workflows .ngit/act/workflows)
+            .ngit/act/workflows)
 gone='host_organizations|HostOrganization|host_registry|MaintainerInstance|maintainer_keys|maintainer_secret_state|AUTODRAFTER_SECRET|app_download|api/app/android|R2_BUCKET|REGISTRY_SYNC_SECS'
 # A comment in lawyer_auth.rs records an incident with the old signing key; it is history,
 # not configuration.

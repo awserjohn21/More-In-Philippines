@@ -233,7 +233,7 @@ We need our own server to be the gatekeeper for stored files, so only our users 
 - **Log disposal as evidence** — ISO/IEC 27002:2022 A.8.10 expects deletion events to be recorded. Write an `audit_logs` entry on tombstone and on lifecycle expiry (timestamp, object hash, actor). Adding a new audit category requires updating the `CHECK` constraint in **both** the migration and `dump.sql`, or the write is silently dropped.
 - Bucket name is `autovisiondrafter-messaging-001` per `.env` (authoritative), not the diagram's `autodrafter-messaging`.
 ## 📚 Resources
-- .github/instructions/error-handling.instructions.md, webrtc/postman/README.md
+- .ngit/instructions/error-handling.md, webrtc/postman/README.md
 - GCS S3 interoperability: https://docs.cloud.google.com/storage/docs/interoperability
 ```
 

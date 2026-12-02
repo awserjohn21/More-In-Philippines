@@ -35,8 +35,8 @@ echo "deploy $* | cache=${GITWORKSHOP_CACHE:-} | as_self=${DEPLOY_AS_SELF:-}" >>
 exit "${FAKE_DEPLOY_EXIT:-0}"
 EOF
   chmod +x "$T/fake-deploy"
-  export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state"
-  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF AUTODEPLOY_MAX_TRIES GITWORKSHOP_CACHE
+  export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state" DEPLOY_ENV_FILE="$T/deploy.env"
+  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF AUTODEPLOY_MAX_TRIES GITWORKSHOP_CACHE TEAM_REPO
 }
 
 new_commit() {
@@ -46,6 +46,12 @@ new_commit() {
 }
 
 watch() { "$SCRIPT" --repo "$T/gw.git" >"$T/out" 2>&1; }
+
+t_refuses_without_repo() {
+  if "$SCRIPT" >"$T/out" 2>&1; then fail "reported success with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  [[ -z "$(calls)" ]] || fail "deployed: $(calls)"
+}
 
 t_deploys_the_head_of_main_once() {
   watch || { fail "$(cat "$T/out")"; return; }
