@@ -1,7 +1,7 @@
 // The card beside the lawyer's week that shows the block they clicked: who or what it is,
-// when, how long, and what they can do about it. A booked consultation offers Details, and
-// their own unavailable time or note offers Edit and Delete. When Details does nothing, or
-// Edit/Delete appear on a client's booking, look here.
+// when, how long, and what they can do about it. A booked consultation offers Details, plus
+// Reschedule until it starts, and their own unavailable time or note offers Edit and Delete. When
+// Details or Reschedule does nothing, or Edit/Delete appear on a client's booking, look here.
 
 import { Box, Button } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -28,6 +28,7 @@ export default function ScheduleSidePanel({
   canModify,
   canDrag,
   onDetails,
+  onReschedule,
   onEdit,
   onDelete,
   flat = false,
@@ -40,6 +41,8 @@ export default function ScheduleSidePanel({
   /** Only the week view can drag; the hint is dropped where it would be a lie. */
   canDrag: boolean;
   onDetails: () => void;
+  /** Opens the booking with the reschedule picker up; offered on a booked block until it starts. */
+  onReschedule: () => void;
   onEdit: () => void;
   onDelete: () => void;
   flat?: boolean;
@@ -119,9 +122,14 @@ export default function ScheduleSidePanel({
       )}
       {note && <Box component="p" sx={{ m: 0, fontSize: 13.5, color: 'text.secondary' }}>{note}</Box>}
 
-      {kind === 'booked' && (
+      {kind === 'booked' && (start > new Date() ? (
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
+          <Button variant="outlined" onClick={onDetails} sx={actionSx}>Details</Button>
+          <Button variant="outlined" onClick={onReschedule} sx={actionSx}>Reschedule</Button>
+        </Box>
+      ) : (
         <Button variant="outlined" onClick={onDetails} sx={actionSx}>Details</Button>
-      )}
+      ))}
       {canModify && (
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
           <Button variant="outlined" onClick={onEdit} sx={actionSx}>Edit</Button>

@@ -1,6 +1,7 @@
 // A highlighted card on the lawyer's dashboard for the consultation that is running now or booked
-// next, today or on a later day: the date, how long until it starts, who it is with, and an "Open
-// booking" button. Without it the next session was only a small grey line and was easy to miss.
+// next, today or on a later day: the date, how long until it starts, who it is with, an "Open
+// booking" button and, until it starts, a "Reschedule" button that opens the booking with the
+// picker already up. Without it the next session was only a small grey line and was easy to miss.
 //
 // This runs when the lawyer opens the dashboard with a session still to come or in progress. They
 // would report that the card is missing, sits on a later day than the session due first today, shows
@@ -16,6 +17,7 @@ interface NextSessionCardProps {
     clientName: string
     now: Date
     onOpen: () => void
+    onReschedule: () => void
 }
 
 const GENERIC_NAME = "Client consultation"
@@ -27,7 +29,8 @@ const GENERIC_NAME = "Client consultation"
 const accentText = (mode: "light" | "dark") => (mode === "dark" ? "text.primary" : "primary.dark")
 const tint = (t: Theme) => alpha(t.palette.primary.main, t.palette.mode === "dark" ? 0.16 : 0.12)
 
-export default function NextSessionCard({ booking, clientName, now, onOpen }: NextSessionCardProps) {
+export default function NextSessionCard({ booking, clientName, now, onOpen, onReschedule }: NextSessionCardProps) {
+    const started = new Date(booking.start_time) <= now
     const when = slotWhen(booking.start_time, booking.end_time, now)
     const tile = dateTile(booking.start_time)
 
@@ -60,7 +63,7 @@ export default function NextSessionCard({ booking, clientName, now, onOpen }: Ne
                                     bgcolor: tint(t), color: accentText(t.palette.mode),
                                 })}
                             >
-                                {new Date(booking.start_time) <= now ? "In progress" : startsIn(booking.start_time, now)}
+                                {started ? "In progress" : startsIn(booking.start_time, now)}
                             </Box>
                         </Box>
                         <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 15 }}>{when.time}</Typography>
@@ -69,15 +72,26 @@ export default function NextSessionCard({ booking, clientName, now, onOpen }: Ne
                         </Typography>
                     </Box>
                 </Box>
-                <Button
-                    variant="contained"
-                    color="primary"
-                    fullWidth
-                    onClick={onOpen}
-                    sx={{ mt: 2, minHeight: 44, textTransform: "none", fontWeight: 600 }}
-                >
-                    Open booking
-                </Button>
+                <Box sx={{ mt: 2, display: "grid", gridTemplateColumns: started ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 1 }}>
+                    <Button
+                        variant="contained"
+                        color="primary"
+                        onClick={onOpen}
+                        sx={{ minHeight: 44, textTransform: "none", fontWeight: 600 }}
+                    >
+                        Open booking
+                    </Button>
+                    {!started && (
+                        <Button
+                            variant="outlined"
+                            color="primary"
+                            onClick={onReschedule}
+                            sx={{ minHeight: 44, textTransform: "none", fontWeight: 600 }}
+                        >
+                            Reschedule
+                        </Button>
+                    )}
+                </Box>
             </Box>
         </Box>
     )
