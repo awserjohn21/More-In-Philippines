@@ -78,7 +78,7 @@ Nostr clients (Damus, Amethyst, etc.):
 
 | Var | Purpose |
 |---|---|
-| `HOST_BADGE_RELAYS` | Comma-separated relay URLs. Must overlap the frontend's reading relays (`src/components/Utils/NostrUtilsGlobal.ts`) — exact match, no trailing-slash mismatches. |
+| `HOST_BADGE_RELAYS` | Optional, comma-separated relay URLs added on top of the shared default relays (`moreinlaw_kernel::params::DEFAULT_RELAYS`), which are always used and which the frontend also reads. Exact URLs, no trailing slash. |
 | `HOST_BADGE_NAME` | Badge display name, e.g. `"Certified MoreInLawyer"`. |
 | `HOST_BADGE_DESCRIPTION` | Short description shown alongside the badge. |
 | `HOST_BADGE_IMAGE_URL` / `HOST_BADGE_THUMB_URL` | Public URLs to `webrtc/public/badges/badge.png` (1024×1024) and `badge-thumb.png` (254×254). |
@@ -116,9 +116,9 @@ You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
 | `HOST_API_URL` *(optional)* | Where clients reach your API. Default: `HOST_ORG_URL` + `/backend`, which is how the shipped Caddy config routes it. No trailing slash. |
 | `HOST_ORG_GEOHASH` *(optional)* | 1 to 12 geohash characters, so the app can sort "nearest organizations". |
 | `LOGIN_REQUIRE_SERVER_TAG` *(optional, default off)* | `true` refuses a login whose signed event has no `["server", <origin>]` tag, or whose tag names another origin than `HOST_ORG_URL`. While off, nothing is compared and `HOST_ORG_URL` is not checked at login. Needs an `HOST_ORG_URL` that Publish registration accepts (https origin, no path, no trailing slash) (the server will not start without it) and every app build to sign the tag, including the MoreInLaw - Offline bridge login, so it is switched on last. |
-| `HOST_BADGE_RELAYS` | Where the registration is published (1 to 10 `wss://` relays). **Must overlap the maintainer's `REGISTRY_RELAYS`**, or your application is never seen. The maintainer should publish to every relay the app reads (`relay.damus.io`, `relay.snort.social`, `relay.primal.net`, `nos.lol`): on 2026-10-23 a directory entry was found on `nos.lol` only. |
+| `HOST_BADGE_RELAYS` | Optional. The registration is always published to the shared default relays plus these; it lists the defaults first, then these while room remains, at most 10 (`MAX_RELAYS`). Every instance reads the defaults, so a Host and the maintainer always meet: on 2026-10-23 a directory entry was found on `nos.lol` only, from lists that did not overlap. |
 
-`HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` and `HOST_BADGE_RELAYS` are required together.
+`HOST_ORG_SLUG`, `HOST_ORG_NAME` and `HOST_ORG_URL` are required together.
 
 ### Applying
 
@@ -144,8 +144,8 @@ panel it shows every applicant with its status and whether its address has been 
 | **Suspend** / **Remove** | Publishes a deletion plus a status-tagged entry, so the app stops listing it. A removed organization stays removed even if it keeps applying. |
 | **Republish all** | Signs and publishes every approved entry again, for relays that lost them. |
 
-Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (default:
-its own `HOST_BADGE_RELAYS`) and `REGISTRY_SYNC_SECS`. For local development only,
+Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (added on top of the
+default relays; when unset, its own `HOST_BADGE_RELAYS` is) and `REGISTRY_SYNC_SECS`. For local development only,
 `REGISTRY_ALLOW_PRIVATE_URLS=true` lets the address check reach `http://` and private hosts; it is
 never set in a deployment.
 

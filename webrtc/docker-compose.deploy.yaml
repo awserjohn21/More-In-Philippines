@@ -151,7 +151,8 @@ services:
       # reader treats an empty value exactly like an unset one, so leaving them out keeps
       # today's behaviour:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
-      #     published to those public relays (services/nostr_badge.rs; skipped when unset).
+      #     published to the shared default relays plus those (services/nostr_badge.rs;
+      #     skipped while HOST_OPERATOR_NSEC is unset).
       #   HOST_BADGE_NAME/DESCRIPTION/IMAGE_URL/THUMB_URL: the extra NIP-58 badge other Nostr
       #     apps display; skipped unless all four are set. The in-app badge never needs them.
       #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's

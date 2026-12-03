@@ -123,11 +123,11 @@ per-lawyer badges (30777) are Host-signed; this directory entry is signed by the
 (`AUTODRAFTER_SECRET`) instead, so a verifier can chain "maintainer vouches for this Host
 pubkey" → "this Host vouches for this lawyer." Only the maintainer instance holds that key: a Host
 applies with a kind-30779 registration it signs itself, and the maintainer signs the 30778 after
-approving it. Registrations are read from, and entries published to, `REGISTRY_RELAYS` (default
-`HOST_BADGE_RELAYS`). See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets
+approving it. Registrations are read from, and entries published to, the shared default
+relays plus `REGISTRY_RELAYS` (or `HOST_BADGE_RELAYS` when that is unset). See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets
 to apply.
 
-The public `/organizations` page reads kind-30778 events from `REGISTRY_RELAYS` authored by the
+The public `/organizations` page reads kind-30778 events from those same relays, authored by the
 maintainer pubkey (`GET /api/org_directory` returns `maintainer_pubkey`, `relays`, `entry_kind`;
 the pubkey comes from `MAINTAINER_NPUB`, else the key of `AUTODRAFTER_SECRET`). It keeps the newest
 entry per `d` slug and skips any carrying a `status` tag (suspended/removed). Kinds 30778 and 30779

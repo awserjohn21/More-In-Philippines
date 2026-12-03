@@ -386,7 +386,7 @@ async fn main() -> std::io::Result<()> {
     start_slot_hold_sweeper(pool.clone());
     // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
     // background with retry/backoff. Runs
-    // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
+    // unconditionally -- resolves whether HOST_OPERATOR_NSEC is configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
 
