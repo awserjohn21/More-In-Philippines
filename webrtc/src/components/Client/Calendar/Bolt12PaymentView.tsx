@@ -11,8 +11,8 @@ import { paywallFetch } from "../../Utils/paywallClient";
 /** Waiting view for a Lightning offer invoice. MoreInLaw can't see the lawyer's node, so the
  * receipt the client pastes is the only proof of payment; the paywall checks it against the
  * invoice's payment hash. There is no "Open in wallet": no link scheme opens lni1 yet. */
-export default function Bolt12PaymentView({ invoice, paymentId, compact = false, footerBg, onPaid }: {
-  invoice: Bolt12Invoice; paymentId: number; compact?: boolean; footerBg?: string;
+export default function Bolt12PaymentView({ invoice, paymentId, expired = false, compact = false, footerBg, onPaid }: {
+  invoice: Bolt12Invoice; paymentId: number; expired?: boolean; compact?: boolean; footerBg?: string;
   onPaid: (r: { paymentHash: string; amountSats: number }) => void;
 }) {
   const [receipt, setReceipt] = useState("");
@@ -98,7 +98,9 @@ export default function Bolt12PaymentView({ invoice, paymentId, compact = false,
           {!compact && <Box>{checkButton}</Box>}
         </Box>
 
-        {deadline && <Notice tone="warning">This invoice expires at <strong>{deadline}</strong>.</Notice>}
+        {expired
+          ? <Notice tone="warning">This invoice has expired. If you already paid it, paste your receipt.</Notice>
+          : deadline && <Notice tone="warning">This invoice expires at <strong>{deadline}</strong>.</Notice>}
       </PayLayout>
     </Box>
   );

@@ -298,6 +298,7 @@ export default function PaymentModal({
 	// resume or a retry that never saw the choice, so no `method` is sent and the paywall decides).
 	const [xbtpayInvoice, setXbtpayInvoice] = useState<XbtpayInvoice | null>(null);
 	const [bolt12Invoice, setBolt12Invoice] = useState<Bolt12Invoice | null>(null);
+	const [bolt12Expired, setBolt12Expired] = useState(false);
 	const [onchainPaidVia, setOnchainPaidVia] = useState<'onchain' | 'lightning' | 'bolt12' | null>(null);
 	const settledHandedOffRef = useRef(false);
 	const [onchainMethod, setOnchainMethod] = useState<'xbtpay' | 'static' | 'bolt12' | null>(null);
@@ -627,6 +628,7 @@ export default function PaymentModal({
         setOnchainStatic(null);
         setXbtpayInvoice(null);
         setBolt12Invoice(null);
+        setBolt12Expired(false);
         setOnchainPaidVia(null);
         setOnchainMethod(null);
         onchainStaticRef.current = false;
@@ -771,6 +773,10 @@ export default function PaymentModal({
                     clearPendingPayment(lawyerId);   // settled → must never resume again
                 }
                 else setOnchainStatus('confirming');
+            } else if (s.expired === true && s.mode === 'bolt12') {
+                // A receipt still proves payment after expiry (the paywall accepts it), and only
+                // the client can bring it, so the receipt box stays and the record is kept.
+                setBolt12Expired(true);
             } else if (s.expired === true) {
                 stopOnchainPoll();
                 clearPendingPayment(lawyerId);
@@ -787,7 +793,7 @@ export default function PaymentModal({
     setStep('onchain-wait'); setErrorMessage("");
     setOnchainStatus('waiting'); setOnchainTxid(null); setOnchainAmountSats(null);
     setOnchainForwardError(null); onchainBookedRef.current = false;
-    setOnchainPaidVia(null); setXbtpayInvoice(null); setBolt12Invoice(null);
+    setOnchainPaidVia(null); setXbtpayInvoice(null); setBolt12Invoice(null); setBolt12Expired(false);
     try {
         // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
         // tab is the single source of truth for booking, avoiding a cross-tab double-book.
@@ -1260,7 +1266,7 @@ export default function PaymentModal({
                 {onchainStatus === "waiting" && onchainStatic && !xbtpayInvoice && <StaticPaymentView info={onchainStatic} compact={compact} footerBg={pinBg} />}
 
                 {onchainStatus === "waiting" && bolt12Invoice && onchainPaymentIdRef.current != null && (
-                    <Bolt12PaymentView invoice={bolt12Invoice} paymentId={onchainPaymentIdRef.current} compact={compact} footerBg={pinBg} onPaid={(r) => void onBolt12Paid(r)} />
+                    <Bolt12PaymentView invoice={bolt12Invoice} paymentId={onchainPaymentIdRef.current} expired={bolt12Expired} compact={compact} footerBg={pinBg} onPaid={(r) => void onBolt12Paid(r)} />
                 )}
 
                 {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} compact={compact} footerBg={pinBg} />}
