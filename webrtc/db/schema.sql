@@ -5800,7 +5800,7 @@ CREATE TABLE IF NOT EXISTS public.lawyer_xbtpay_accounts (
     created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 
--- Mirror of db/migrations/143_bolt12_payments.sql. BOLT12 Lightning offer payment columns on
+-- Mirror of db/migrations/144_bolt12_payments.sql. BOLT12 Lightning offer payment columns on
 -- btcpay_onchain_payments: bolt12_invoice (lni1...), payment_hash (64 lowercase hex, unique when
 -- set) and receipt_preimage (64 lowercase hex, set once the receipt matches).
 ALTER TABLE public.btcpay_onchain_payments

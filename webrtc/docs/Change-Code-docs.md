@@ -231,9 +231,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `140` | dev7 | `140_lawyer_xbtpay_accounts.sql` — new `lawyer_xbtpay_accounts` (`lawyer_id` PK → `users`, `email`, `xbtpay_user_id`, `created_at`): one XBTPay login per lawyer, made by the paywall's `POST /xbtpay-account` ("Create my XBTPay account" in the Wallet tab). No password or set-password link is stored. Additive only. |
 | `141` | dev5 | `141_host_branding_org_icon.sql` — `host_branding.org_icon_data_url` (text, nullable) and `org_icon_everywhere` (boolean NOT NULL DEFAULT false): a separate organization icon served as uploaded by `GET /host_branding/org_icon`, used in the organization list and, when the flag is on, across the instance. Additive only. |
 | `142` | dev6 | `142_room_admissions_session_epoch.sql` — `room_admissions.session_epoch` (integer, nullable): the session an admission was given in. A session's documents, chat, files and video link now open only for the lawyer or someone admitted in the current session, not for a booking whose window is open (audit H-04). NULL rows never match and expire on their TTL. Additive only. |
-| `143` | dev7 | `143_bolt12_payments.sql` — `btcpay_onchain_payments` gains `bolt12_invoice` (text, nullable), `payment_hash` (text, nullable; 64 lowercase hex CHECK and unique partial index `btcpay_onchain_payments_payment_hash_key` when non-null) and `receipt_preimage` (text, nullable): stores direct BOLT12 Lightning offer invoices and verified payment receipts. Additive only. |
+| `144` | dev7 | `144_bolt12_payments.sql` — `btcpay_onchain_payments` gains `bolt12_invoice` (text, nullable), `payment_hash` (text, nullable; 64 lowercase hex CHECK and unique partial index `btcpay_onchain_payments_payment_hash_key` when non-null) and `receipt_preimage` (text, nullable): stores direct BOLT12 Lightning offer invoices and verified payment receipts. Additive only. |
 
-Next free number: **143**.
+Next free number: **145**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-12-03, after `db/migrations/143_bolt12_payments.sql`.
+2026-12-03, after `db/migrations/144_bolt12_payments.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1426,7 +1426,7 @@ a fact about any individual invoice.
 > adds 'cancelled': a client releasing their hold frees the amount at once. Migration 134 adds
 > paid_via, which rail actually paid an XBTPay invoice that offered both (static rows are
 > 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
-> 143 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
+> 144 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
 > NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
 > receipt_preimage is recorded once the client's receipt matches.
 

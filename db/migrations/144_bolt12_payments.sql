@@ -1,4 +1,4 @@
--- 143_bolt12_payments.sql
+-- 144_bolt12_payments.sql
 --
 -- Adds BOLT12 Lightning offer payment columns to btcpay_onchain_payments so a client can pay a
 -- lawyer's BOLT12 offer directly and prove payment with the preimage receipt. A BOLT12 row is
