@@ -5,7 +5,7 @@ import type { AudioSample } from "../../components/Utils/audioStats";
 const sample = (o: Partial<AudioSample> = {}): AudioSample => ({
   peerId: "peer-1234567890abcdef", outPackets: 100, outLevelDb: -30, remoteLossPct: 0, rttMs: 40,
   inPackets: 100, inLossPct: 0, inLevelDb: -30, concealedPct: 0, silentConcealedPct: 0,
-  concealmentEvents: 0, playoutSynthMs: 0, path: "direct", ...o,
+  audibleConcealedPct: 0, concealmentEvents: 0, playoutSynthMs: 0, jitterMs: 2, latePct: 0, path: "direct", ...o,
 });
 
 describe("audioHealthReporter", () => {
@@ -102,6 +102,22 @@ describe("audioHealthReporter", () => {
     r.setContext({ selfMuted: true });
     r.onAudioSample(sample({ outPackets: 0 }));
     expect(sent).toHaveLength(0);
+    r.stop();
+  });
+
+  it("send loss counts under send-loss; jitter, late and audible gaps keep the window's worst", () => {
+    const { sent, r } = setup();
+    r.onAudioSample(sample({ jitterMs: 40, latePct: 2, concealedPct: 20, audibleConcealedPct: 3 }));
+    r.onAudioSample(sample({ jitterMs: 10, latePct: 0, concealedPct: 5, audibleConcealedPct: 1, remoteLossPct: 6 }));
+    expect(sent).toHaveLength(1);
+    expect((sent[0].peers as unknown[])[0]).toMatchObject({
+      dropouts: { "send-loss": 1 },
+      jitterMs: 40,
+      latePct: 2,
+      worstConcealedPct: 20,
+      worstAudibleConcealedPct: 3,
+      remoteLossPct: 6,
+    });
     r.stop();
   });
 

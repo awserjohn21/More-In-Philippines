@@ -31,7 +31,19 @@ describe('cue', () => {
 
   it('warns about the internet only while CI has work', () => {
     const busy = board({ queue: [run({ state: 'queued' })] })
-    expect(cue({ ci_board: busy, connection: net('down') })).toMatchObject({ kind: 'failure', href: '#connection' })
+    expect(cue({ ci_board: busy, connection: net('down') })).toMatchObject({ kind: 'failure', title: 'The internet is down', href: '#connection' })
     expect(cue({ ci_board: board({}), connection: net('down') })).toBeNull()
+  })
+
+  it('does not claim the internet is down when only a single relay times out', () => {
+    const busy = board({ runners: [{ slot: 1, run: run({}) }] })
+    const conn = {
+      internet: { down: { status: 'ok' }, up: { status: 'ok' } },
+      relays: [{ target: 'wss://relay.ngit.dev', status: 'ok' }, { target: 'wss://nos.lol', status: 'down' }],
+      git: [{ target: 'https://relay.ngit.dev', status: 'ok' }],
+    }
+    const c = cue({ ci_board: busy, connection: conn })
+    expect(c).toMatchObject({ kind: 'warning', title: '1 relay is down', href: '#connection' })
+    expect(c!.detail).toContain('nos.lol')
   })
 })

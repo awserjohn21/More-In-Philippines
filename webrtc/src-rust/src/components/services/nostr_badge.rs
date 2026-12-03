@@ -115,6 +115,7 @@ use tracing::{error, info, warn};
 
 use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
+use super::org_relays::host_relays;
 use moreinlaw_kernel::badge::build_badge;
 use moreinlaw_kernel::params::NIP58_DEFINITION_SLUG;
 
@@ -197,8 +198,8 @@ fn build_badge_award(keys: &Keys, definition: &Event, lawyer_pubkey: PublicKey) 
 /// Why a delivery attempt didn't produce a published badge, and what the caller
 /// (the outbox worker) should do about it.
 pub enum BadgeError {
-    /// `HOST_OPERATOR_NSEC` or `HOST_BADGE_RELAYS` isn't configured. Not a
-    /// delivery failure — there's nowhere to publish yet — so the outbox
+    /// `HOST_OPERATOR_NSEC` isn't configured. Not a
+    /// delivery failure — nothing can sign the badge yet — so the outbox
     /// reverts the row to `pending` without burning an attempt or backing off.
     Unconfigured,
     /// Will never succeed on retry (e.g. a malformed npub, or event
@@ -231,18 +232,9 @@ pub async fn try_publish_badge(
     // other key.
     let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
 
-    // Relay set must overlap the frontend's reading relays (exact URLs, incl.
-    // trailing slash) or published badges won't appear after refresh. Comma-
-    // separated in HOST_BADGE_RELAYS; if unset there is nowhere to publish.
-    let relays: Vec<String> = std::env::var("HOST_BADGE_RELAYS")
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if relays.is_empty() {
-        return Err(BadgeError::Unconfigured);
-    }
+    // Always includes the kernel's defaults, which the frontend also reads (exact URLs, incl.
+    // trailing slash), so a published badge appears after refresh.
+    let relays = host_relays();
 
     let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
         .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;

@@ -7,7 +7,7 @@
 //! 2026-09-25 (was originally every non-deactivated account, any role).
 //!
 //! Signing and relay model exactly mirror the kind-30777 lawyer badge (`nostr_badge.rs`):
-//! signed with `HOST_OPERATOR_NSEC`, published to `HOST_BADGE_RELAYS`. No new env vars.
+//! signed with `HOST_OPERATOR_NSEC`, published to the shared default relays plus `HOST_BADGE_RELAYS`. No new env vars.
 //!
 //! Two ways to trigger a republish:
 //! - **Automatic**, via `sync_host_group_roster()` — fire-and-forget, called from the same
@@ -34,6 +34,7 @@ use sqlx::PgPool;
 use tracing::{error, warn};
 
 use super::nostr_keys::host_operator_keys;
+use super::org_relays::host_relays;
 use crate::components::errors::ApiError;
 use crate::components::structs::host_group_roster::HostGroupRosterMember;
 
@@ -98,17 +99,7 @@ pub async fn publish_host_group_roster(
         )
     })?;
 
-    let relays: Vec<String> = std::env::var("HOST_BADGE_RELAYS")
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if relays.is_empty() {
-        return Err(ApiError::Internal(
-            "HOST_BADGE_RELAYS is not configured — nowhere to publish the roster.".to_string(),
-        ));
-    }
+    let relays = host_relays();
 
     let members = fetch_roster_members(pool).await?;
 

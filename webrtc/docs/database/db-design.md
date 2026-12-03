@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-12-03, after `db/migrations/142_bolt12_payments.sql`.
+2026-12-03, after `db/migrations/143_bolt12_payments.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1426,7 +1426,7 @@ a fact about any individual invoice.
 > adds 'cancelled': a client releasing their hold frees the amount at once. Migration 134 adds
 > paid_via, which rail actually paid an XBTPay invoice that offered both (static rows are
 > 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
-> 142 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
+> 143 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
 > NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
 > receipt_preimage is recorded once the client's receipt matches.
 
@@ -1604,10 +1604,16 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 | user_id | integer | NOT NULL | |
 | admitted_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 | expires_at | timestamptz | NOT NULL | |
+| session_epoch | integer | | |
 
 - PRIMARY KEY (room_id, user_id)
 - FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
+
+> Note: `session_epoch` is the `rooms.session_epoch` the lawyer admitted this person in. A
+> session's documents, chat, files and video link open only for the lawyer or someone admitted
+> in the session the room is on now, so the next client's open booking cannot reach the previous
+> client's session (audit H-04). NULL, on rows from before migration 142, never matches.
 
 ## **`room_guest_links`** — a lawyer's shared link into their video room, for guests with no account.
 

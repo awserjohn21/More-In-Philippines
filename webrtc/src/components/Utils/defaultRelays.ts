@@ -1,6 +1,7 @@
 import { API_URL } from "../../config/api";
 
-/** Built-in copy of `moreinlaw_kernel::params::DEFAULT_RELAYS`; `loadDefaultRelays` replaces it with the server's. */
+/** Built-in copy of the server's `CHAT_RELAYS` (chat only; the kernel's org-to-org relays are
+ * separate); `loadDefaultRelays` replaces it with the server's. */
 export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
@@ -9,7 +10,7 @@ export const DEFAULT_RELAYS = [
   "wss://relay.nostr.band",
 ];
 
-/** Fetches the kernel list from `GET /api/relays` once and swaps it into `DEFAULT_RELAYS` in
+/** Fetches the chat list from `GET /api/relays` once and swaps it into `DEFAULT_RELAYS` in
  * place, so every importer sees it. Returns the new list, or null and keeps the built-in copy. */
 export async function loadDefaultRelays(): Promise<string[] | null> {
   try {

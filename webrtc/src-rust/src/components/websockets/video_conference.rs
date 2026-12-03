@@ -762,6 +762,9 @@ pub struct WebSocketSession {
     /// Authenticated account behind this socket, bound from the access token at upgrade
     /// time in [`ws_index`]. Never client-supplied over the wire.
     user_id: i32,
+    /// The account's role from the same token, already reduced to a log-safe word. Only for
+    /// the `[audio-health]` and `[conn]` lines; never an authorization input.
+    role: String,
     /// May this socket `join` the call? Seeded at upgrade from `room_access` (host, booked
     /// in-window, or an unexpired admission) and flipped by [`LobbyAdmitted`] when the host
     /// admits it live. Without it the knock lobby was advisory: any authenticated account that
@@ -864,6 +867,7 @@ impl WebSocketSession {
         let ctx = LineCtx {
             room: &self.room_id,
             side,
+            role: &self.role,
             peer: &peer,
         };
         let lines = audio_health::format_event_lines(&report, &ctx)
@@ -897,6 +901,7 @@ impl WebSocketSession {
             room_id: self.room_id.clone(),
             self_id,
             side,
+            role: self.role.clone(),
             peer,
             t_ms: self.since_join_ms(),
             report,
@@ -940,6 +945,7 @@ impl Actor for WebSocketSession {
         let ctx = LineCtx {
             room: &self.room_id,
             side,
+            role: &self.role,
             peer: &peer,
         };
         if let Some(line) = self.audio_totals.summary_line(&ctx, self.since_join_ms()) {
@@ -2265,6 +2271,7 @@ pub struct ConnReportLog {
     pub room_id: String,
     pub self_id: String,
     pub side: &'static str,
+    pub role: String,
     pub peer: String,
     pub t_ms: u64,
     pub report: ConnReport,
@@ -2289,6 +2296,7 @@ impl Handler<ConnReportLog> for WebSocketManager {
         let ctx = LineCtx {
             room: &msg.room_id,
             side: msg.side,
+            role: &msg.role,
             peer: &msg.peer,
         };
         for line in conn_report::format_conn_lines(&msg.report, &ctx, msg.t_ms, &members) {
@@ -3225,6 +3233,7 @@ pub async fn ws_index(
             room_id,
             hb: Instant::now(),
             user_id: claims.user_id,
+            role: audio_health::token(&claims.role).to_string(),
             admitted,
             readmit,
             booking_ends_at,

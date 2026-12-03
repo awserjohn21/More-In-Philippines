@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE lawyer_approval_requests\n         SET approval_status = 'pending', reviewed_at = NULL, updated_at = NOW()\n         WHERE user_id = $1 AND approval_status = 'rejected'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dc265fca86d188450b8d3db3aadd361d083ce42577f3476e9b60fd0ea3029084"
+}

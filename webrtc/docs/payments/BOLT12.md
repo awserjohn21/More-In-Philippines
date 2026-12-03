@@ -17,7 +17,7 @@ its node key cannot spend. XBTPay is on-chain only (see [../XBTPAY.md](../XBTPAY
    when the lawyer has an offer and this server has a node. `POST /generate-onchain-payment`
    with `method: "bolt12"` asks MoreInLaw's node for an invoice (`lni1…`) at the consultation fee
    (`/v2/offers/fetchinvoice`). The paywall checks the invoice is signed and for the exact fee,
-   then stores it in a `btcpay_onchain_payments` row with its `payment_hash` (migration 142).
+   then stores it in a `btcpay_onchain_payments` row with its `payment_hash` (migration 143).
 3. **The client pays the lawyer directly** from a Lightning Fork wallet that pays `lni1`
    invoices. The money goes to the lawyer's node; MoreInLaw's node only fetched the invoice.
 4. **The client pastes the receipt**, the preimage the wallet shows as "Proof of payment".

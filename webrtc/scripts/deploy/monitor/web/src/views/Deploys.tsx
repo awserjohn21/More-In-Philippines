@@ -36,6 +36,13 @@ function Phases({ title, items }: { title: React.ReactNode; items: Phase[] }) {
 }
 
 // main, the test server and production at one scale on one baseline, so how far main has got reads left to right.
+// The rubber stamp on each leg of the trip main → test → production; the pill beside it says the same in plain words.
+const STAMP: Partial<Record<Kind, string>> = { failure: 'Void', warning: 'Delayed', info: 'Boarding', running: 'Boarding', queued: 'Boarding' }
+const Stamp = ({ k, ok }: { k: Kind; ok: string }) => {
+  const w = k === 'success' ? ok : STAMP[k]
+  return w ? <span className={'stamp ' + tone(k)} aria-hidden="true">{w}</span> : null
+}
+
 export function Pipe({ actions }: { actions?: boolean }) {
   const { state, canAct } = useApp()
   const acts = useActs()
@@ -45,18 +52,18 @@ export function Pipe({ actions }: { actions?: boolean }) {
   const ci: [Kind, string] = CI_PILL[m.ci && m.ci.state] || (bm ? [runKind(bm.state), 'CI ' + (RUN_WORD[bm.state] || bm.state).toLowerCase()] : ['neutral', 'CI unknown'])
   return <div className="pipe">
     <div className="st"><span className="k">main <span className={'pill ' + tone(ci[0])}>{ci[1]}</span></span>
-      <b className="sha">{m.short || '—'}</b>
+      <b className="sha">{m.short || '—'}</b><Stamp k={ci[0]} ok="Validated" />
       {m.subject && <p>{m.subject}</p>}
       {m.author && <span className="sub"><People who={m.author} />{m.date && <>, <Ago iso={m.date} /></>}</span>}
       {actions && canAct && FULL_SHA.test(m.sha || '') && <div className="lane-act"><button className="btn primary" type="button" onClick={() => acts.deployTest(m.sha)}><NavIcon name="key" /> Deploy to test…</button></div>}</div>
     <div className="st"><span className="k">{t.url ? <a href={t.url} target="_blank" rel="noopener">Test server</a> : 'Test server'} <span className={'pill ' + tone(serverKind(t))}>{serverWord(t)}</span></span>
-      <b className="sha">{t.short || '—'}</b>
+      <b className="sha">{t.short || '—'}</b><Stamp k={serverKind(t)} ok="Landed" />
       <p>{t.subject}</p>
       <span className="sub">{t.version || '—'}{t.behind_main > 0 ? ' · ' + commits(t.behind_main) + ' behind main' : ''}</span>
       <Deployed s={t} />
       {actions && <div className="lane-act"><button className="btn danger" type="button" onClick={() => acts.prod(FULL_SHA.test(t.sha || '') ? t.sha : '')}><NavIcon name="key" /> Deploy to production…</button></div>}</div>
     <div className="st"><span className="k">{p.url ? <a href={p.url} target="_blank" rel="noopener">Production · {p.url.replace(/^https?:\/\/|\/$/g, '')}</a> : 'Production'} <span className={'pill ' + tone(serverKind(p))}>{serverWord(p)}</span></span>
-      <b className="sha">{p.short || '—'}</b>
+      <b className="sha">{p.short || '—'}</b><Stamp k={serverKind(p)} ok="Landed" />
       <p>{p.same_as_test ? 'Same commit as test' : p.subject}</p>
       <span className="sub">{p.version || '—'}{!p.same_as_test && p.behind_test ? ' · ' + commits(p.behind_test) + ' behind test' : ''}</span>
       <Deployed s={p} /></div>

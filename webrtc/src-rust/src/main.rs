@@ -199,9 +199,19 @@ async fn version() -> actix_web::HttpResponse {
         .json(serde_json::json!({ "version": release_label(std::env::var("APP_VERSION").ok()) }))
 }
 
-/// `GET /api/relays` — the kernel's default relays, so the web app follows kernel releases.
+/// The relays the web app's chat starts from. This instance's own choice: the kernel's
+/// `DEFAULT_RELAYS` are for organizations reaching each other, never chat.
+pub const CHAT_RELAYS: &[&str] = &[
+    "wss://relay.damus.io",
+    "wss://relay.snort.social",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://relay.nostr.band",
+];
+
+/// `GET /api/relays` — the chat relays (`CHAT_RELAYS`), so the web app follows this server.
 async fn relays() -> actix_web::HttpResponse {
-    actix_web::HttpResponse::Ok().json(moreinlaw_kernel::params::DEFAULT_RELAYS)
+    actix_web::HttpResponse::Ok().json(CHAT_RELAYS)
 }
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
@@ -386,7 +396,7 @@ async fn main() -> std::io::Result<()> {
     start_slot_hold_sweeper(pool.clone());
     // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
     // background with retry/backoff. Runs
-    // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
+    // unconditionally -- resolves whether HOST_OPERATOR_NSEC is configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
 
@@ -1499,20 +1509,10 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("/{lawyer_id}", web::get().to(check_pro_bono_availability)),
             )
-            // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
-            // check_auth_bearer in the handler) rather than middleware, because each one has
-            // to treat "linked to an account" vs. "anonymous signup" as a per-request branch:
-            //   create submissions (POST)        auth optional — required only when linking to
-            //                                      an existing account (npub supplied); a true
-            //                                      anonymous signup needs none.
-            //   list submissions (GET)           auth required — scoped to the bearer token's
-            //                                      own user id.
-            //   get submission/{id} (GET)        auth optional — required only for linked
-            //                                      submissions; unlinked ones return a redacted
-            //                                      AffidavitStatusView instead.
-            //   update selfie/{id} (PATCH)       auth optional — same linked/unlinked split,
-            //                                      with a time window standing in for auth on
-            //                                      the unlinked path.
+            // Affidavit of Lawyer Screening — every route needs the owner's bearer token, checked
+            // inline (check_auth_bearer in the handler). A submission belongs to whoever sent it
+            // and to nobody else; one with no owner is answered as not found, because the ids are
+            // sequential and anything looser makes it claimable by anyone.
             .route(
                 "/affidavit_screening/submissions",
                 web::post().to(create_affidavit_submission),
