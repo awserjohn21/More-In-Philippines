@@ -6,13 +6,8 @@ import { rankRelays } from "./relayScoring";
 import { readProfile, writeProfile } from "./nostrProfileCache";
 
 const pool = new SimplePool();
-export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol",
-  "wss://relay.nostr.band",
-];
+import { DEFAULT_RELAYS } from "./defaultRelays";
+export { DEFAULT_RELAYS };
 
 /** Fallback Blossom server used when a user hasn't configured one yet (e.g. during signup). */
 export const DEFAULT_SERVERS = ["https://blossom.primal.net"];

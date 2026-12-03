@@ -52,7 +52,7 @@ be shipping logs: `call 22 --from-vm` reads the container instead. Both commands
 Each participant gets one line when they leave, even if their tab crashed or lost its network:
 
 ```
-[audio-health] SUMMARY room=22 side=lawyer peer=1a2b3c4d call=48m12s | reports=48 bad_reports=6 | mic_cut_total=19.4s/97 network_loss=0 glitch_no_loss=0 | warn_events=mic-track-muted:2 dropped_events=0 | worst=t26m(mic) | nc=on
+[audio-health] SUMMARY room=22 side=lawyer role=lawyer peer=1a2b3c4d call=48m12s | reports=48 bad_reports=6 | mic_cut_total=19.4s/97 network_loss=0 late_packets=0 glitch_no_loss=0 send_loss=0 | warn_events=mic-track-muted:2 dropped_events=0 | worst=t26m(mic) | nc=on
 ```
 
 `worst=t26m(mic)` says where to look next: minute 26, and the cause was on this person's
@@ -63,18 +63,25 @@ microphone side.
 One line per participant per minute, per other participant they hear:
 
 ```
-[audio-health] t=26m10s room=22 side=lawyer peer=1a2b3c4d other=9c1e77ab mic=cut hearing=ok | loss=0.0% uplink_loss=0.0% concealed=0.3% rtt=40ms glitch=0ms path=direct | mic_cut=2350ms/14 mic_speech=31s mic_quiet_p10=-58dB | nc=on eq=on share=on muted=off browser=chrome trigger=dropout period=12s
+[audio-health] t=26m10s room=22 side=lawyer role=lawyer peer=1a2b3c4d other=9c1e77ab mic=cut hearing=ok sending=ok | loss=0.0% uplink_loss=0.0% concealed=0.3% concealed_audible=0.1% jitter=4ms late=0.0% rtt=40ms glitch=0ms path=direct | mic_cut=2350ms/14 mic_speech=31s mic_quiet_p10=-58dB | nc=on eq=on share=on muted=off browser=chrome trigger=dropout period=12s
 ```
 
 | Field | Meaning |
 |---|---|
 | `t` | Time since this participant joined, by the server's clock |
 | `side` | `lawyer` if this is the room's owner, else `client`. Decided by the server, not the browser |
+| `role` | The account's own role from its login (`lawyer`, `client`, `guest`, `host`…), so a second lawyer or a guest is not just `client`. Also on EVENT, SUMMARY and `[conn]` lines |
 | `mic` | What this person's **own** microphone chain did to what they said |
 | `hearing` | What this person **received** from `other` |
-| `loss` / `uplink_loss` | Packets lost coming in / reported lost going out |
-| `concealed` | Share of played sound the browser had to invent to cover gaps |
+| `sending` | What `other` reports losing of what this person **sent**. Kept out of `hearing`, so a bad uplink does not read as this person hearing badly |
+| `loss` / `uplink_loss` | Packets lost coming in / reported lost going out (the number behind `sending`) |
+| `concealed` | Share of played sound the browser had to invent to cover gaps, worst sample of the period |
+| `concealed_audible` | The part of `concealed` invented over sound. Invented silence is inaudible, so only this counts towards a verdict |
+| `jitter` | How unevenly packets arrive; a few ms is normal, 30 ms or more means they bunch up and come late |
+| `late` | Packets that arrived after their moment and were thrown away, as a share of those received |
 | `glitch` | Sound invented on the listener's side, not because of the network (Chrome only) |
+
+`concealed_audible`, `jitter` and `late` read `-` from a tab loaded before they were added.
 | `path` | `direct` or `relay` (through the TURN server) |
 | `mic_cut` | Speech muted by noise cancellation before it was sent: total ms / number of cuts. Close to `mic_speech` for a whole minute while the person talks means noise cancellation has stopped sending sound altogether; nothing recovers that automatically, so they should turn noise cancellation off and on |
 | `mic_quiet_p10` | How quiet this speaker gets (10th percentile of speech level). Below about -50 dB, noise cancellation starts cutting words |
@@ -84,10 +91,16 @@ One line per participant per minute, per other participant they hear:
 
 | Verdict | Means | Points at |
 |---|---|---|
+| `mic=track-ended` | The microphone went away (unplugged, headset switched off) | The speaker's device; the call moves to another mic on its own, see `mic-switched` |
 | `mic=cut` | Speech went in, near-silence came out | Noise cancellation (the gate or RNNoise) on the **speaker's** computer |
 | `mic=no-packets-sent` | Nothing sent while not muted | The speaker's microphone or browser |
-| `hearing=network-loss` | Packets lost on the way | The network; check `path` and `rtt` |
-| `hearing=glitch-no-loss` | Gaps with no loss | The **listener's** computer (CPU); check `cpu-pressure` events |
+| `hearing=network-loss` | 3% or more of packets lost on the way | The network; check `path` and `rtt` |
+| `hearing=late-packets` | Audible gaps (5% or more) with no loss, and `jitter` 30 ms or more or `late` 1% or more | The route, not either computer: a relay or congested link delivers packets too late to play. Check `path` and `rtt` |
+| `hearing=glitch-no-loss` | Audible gaps with no loss and packets on time | The **listener's** computer (CPU); check `cpu-pressure` events |
+| `sending=network-loss` | The other end lost 3% or more of what this person sent | This person's uplink; the other person's `hearing` usually agrees |
+
+Under 3% loss Opus hides the gaps, so it is not a verdict. The 30 ms and 1% limits are judgment
+calls not yet checked against our own calls; the numbers sit beside the verdict to retune them.
 
 A cut that shows as `mic=cut` on the speaker's line, with `hearing=ok` on the listener's line, is
 the speaker's noise cancellation. A silence that arrives is never a dropout on its own: the
@@ -98,8 +111,8 @@ noise gate sends pure silence whenever someone is just listening.
 Written the moment they happen. Paired events carry how long the gap lasted:
 
 ```
-[audio-health] EVENT t=26m04s room=22 side=lawyer peer=1a2b3c4d event=mic-track-muted
-[audio-health] EVENT t=26m09s room=22 side=lawyer peer=1a2b3c4d event=mic-track-unmuted gap_ms=5100
+[audio-health] EVENT t=26m04s room=22 side=lawyer role=lawyer peer=1a2b3c4d event=mic-track-muted
+[audio-health] EVENT t=26m09s room=22 side=lawyer role=lawyer peer=1a2b3c4d event=mic-track-unmuted gap_ms=5100
 ```
 
 | Event | Warning? | Means |
@@ -108,7 +121,7 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `remote-track-muted` / `-unmuted` | muted | The other person's sound stopped arriving |
 | `devices-changed` | | Audio devices changed (`audio_in`, `audio_out` counts) |
 | `mic-switched` | | The call moved microphones on its own: `reason=pinned` at start (the browser's "default" was swapped for the same mic by its own id, so plugging another one in cannot move the call), `reason=unplugged` after the mic in use went away |
-| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means the browser suspended its audio, it could not be resumed, and noise cancellation was switched off for the rest of the call |
+| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means the browser suspended its audio, it could not be resumed, and noise cancellation was switched off for the rest of the call; later lines read `nc=off eq=off` and still count `mic_speech`, with no cuts since nothing processes the sound |
 | `playback-failed` / `playback-stalled` | yes | The listener's browser could not play the other person |
 | `ice-state` | disconnected, failed | Connection state changed |
 | `path-changed` | | Switched between `direct` and `relay` |
@@ -124,7 +137,7 @@ link changes (after it has held for about 6 s), every 5 minutes, and when the pe
 line per other person:
 
 ```
-[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open turn=yes trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=connected-stun pair=srflx/srflx/udp cand=h1s1p0r1m1/h1s1p0r1m0 audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
+[conn] t=0m12s room=22 side=client role=client peer=22-15-ba browser=chrome/131 signaling=open turn=yes trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=connected-stun pair=srflx/srflx/udp cand=h1s1p0r1m1/h1s1p0r1m0 audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
 ```
 
 The browser reports what it can see. The server adds what only it knows: everyone else in the
@@ -173,7 +186,7 @@ The `[conn]` lines go through the same script as `[audio-health]`, and every mod
 3. **After the call**, pull the whole call from Cloud Logging:
    `webrtc/scripts/audio-health-logs.sh call 22 --since 3h --server prod > call.log`
 4. **List who is who.** Each person has one `peer=`, plus their `side` and `browser`:
-   `grep '\[conn\]' call.log | grep -o 'side=[a-z]* peer=[^ ]* browser=[^ ]*' | sort -u`
+   `grep '\[conn\]' call.log | grep -o 'side=[a-z]* \(role=[^ ]* \)\?peer=[^ ]* browser=[^ ]*' | sort -u`
 5. **Find the problems.** Look at the warning lines first:
    `grep '\[conn\]' call.log | grep WARN`
 6. **Read both ends of a pair.** Each pair has two views, A's line for B and B's line for A:

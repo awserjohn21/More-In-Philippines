@@ -43,7 +43,7 @@ struct BadgeRow {
 }
 
 /// Starts the Nostr badge outbox worker. Runs unconditionally: it
-/// resolves whether it's configured (`HOST_OPERATOR_NSEC`/`HOST_BADGE_RELAYS`) per attempt via
+/// resolves whether it's configured (`HOST_OPERATOR_NSEC`) per attempt via
 /// `try_publish_badge`, and self-throttles to `pending` (no wasted attempts) when it isn't.
 pub fn start_nostr_badge_outbox_worker(pool: PgPool) {
     let poll_ms = std::env::var("NOSTR_BADGE_OUTBOX_POLL_MS")
@@ -116,7 +116,7 @@ async fn sweep(
     // a batch -- looped again without sleeping: a warning every ~200ms and constant writes.
     if !badge_publishing_configured() {
         if !UNCONFIGURED_LOGGED.swap(true, Ordering::Relaxed) {
-            info!("[nostr_badge_outbox] badge publishing not configured -- pending badges wait until HOST_OPERATOR_NSEC and HOST_BADGE_RELAYS are set");
+            info!("[nostr_badge_outbox] badge publishing not configured -- pending badges wait until HOST_OPERATOR_NSEC is set");
         }
         return Ok(0);
     }
@@ -325,20 +325,15 @@ async fn revert_to_pending_unconfigured(
 /// Logged once per process when publishing is unconfigured, instead of once per badge per sweep.
 static UNCONFIGURED_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Whether there's a Host key and at least one relay to publish badges with. Reads the env only
-/// -- `nostr_keys::host_operator_keys()` warns on every call when the key is unset, which is
-/// right for a real publish attempt but would make this check itself spam the log.
+/// Whether there's a Host key to sign badges with; relays always exist (the kernel's defaults).
+/// Reads the env only -- `nostr_keys::host_operator_keys()` warns on every call when the key is
+/// unset, which is right for a real publish attempt but would make this check itself spam the log.
 fn badge_publishing_configured() -> bool {
-    badge_publishing_configured_from(
-        std::env::var("HOST_OPERATOR_NSEC").ok().as_deref(),
-        std::env::var("HOST_BADGE_RELAYS").ok().as_deref(),
-    )
+    badge_publishing_configured_from(std::env::var("HOST_OPERATOR_NSEC").ok().as_deref())
 }
 
-fn badge_publishing_configured_from(nsec: Option<&str>, relays: Option<&str>) -> bool {
-    let has_key = nsec.is_some_and(|v| !v.trim().is_empty());
-    let has_relay = relays.is_some_and(|v| v.split(',').any(|r| !r.trim().is_empty()));
-    has_key && has_relay
+fn badge_publishing_configured_from(nsec: Option<&str>) -> bool {
+    nsec.is_some_and(|v| !v.trim().is_empty())
 }
 
 async fn mark_abandoned(
@@ -362,15 +357,11 @@ async fn mark_abandoned(
 mod tests {
 
     #[test]
-    fn badge_publishing_needs_both_a_key_and_a_relay() {
+    fn badge_publishing_needs_only_a_key() {
         use super::badge_publishing_configured_from as configured;
-        assert!(configured(Some("nsec1abc"), Some("wss://relay.one")));
-        assert!(configured(Some("nsec1abc"), Some(" , wss://relay.one ,")));
-        assert!(!configured(None, Some("wss://relay.one")));
-        assert!(!configured(Some("   "), Some("wss://relay.one")));
-        assert!(!configured(Some("nsec1abc"), None));
-        assert!(!configured(Some("nsec1abc"), Some(" , ,")));
-        assert!(!configured(None, None));
+        assert!(configured(Some("nsec1abc")));
+        assert!(!configured(Some("   ")));
+        assert!(!configured(None));
     }
 
     use super::*;

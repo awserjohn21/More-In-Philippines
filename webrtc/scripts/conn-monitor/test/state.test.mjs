@@ -72,6 +72,13 @@ test('audio_sets_rtt_and_loss_on_link', () => {
   assert.equal(person(c, '22-17-b0').sharing, true);
 });
 
+test('role_from_either_line_is_kept_beside_side', () => {
+  const c = call(feed(F.CONN_B_ROLE));
+  assert.equal(person(c, '9c1e77ab').side, 'client');
+  assert.equal(person(c, '9c1e77ab').role, 'lawyer');
+  assert.equal(person(call(feed(F.AUDIO_B_ROLE)), '9c1e77ab').role, 'lawyer');
+});
+
 test('audio_before_any_conn_line_still_shows_once_the_link_exists', () => {
   const c = call(feed(F.AUDIO_A, F.CONN_A_CONNECTED));
   assert.equal(link(c, '22-17-b0', '9c1e77ab').rttMs, 40);

@@ -1,6 +1,7 @@
 // Reads the call's own connection statistics to tell what happened to the sound every few
-// seconds: lost on the network, glitched on the listener's computer, or never sent. This runs
-// during every video call and feeds the audio reports read when someone says the audio cut out.
+// seconds: lost on the network, arrived too late, glitched on the listener's computer, lost on
+// the way out, or never sent. This runs during every video call and feeds the audio reports
+// read when someone says the audio cut out or sounded choppy.
 
 export interface AudioBaseline {
   at: number;
@@ -12,6 +13,7 @@ export interface AudioBaseline {
   concealmentEvents: number;
   totalSamplesReceived: number;
   synthesizedSamplesDuration: number;
+  packetsDiscarded: number;
 }
 
 export interface AudioSample {
@@ -26,18 +28,35 @@ export interface AudioSample {
   inLevelDb: number | null;
   concealedPct: number;
   silentConcealedPct: number;
+  /** Filled-in sound the listener could hear: concealment over silence is inaudible. */
+  audibleConcealedPct: number;
   concealmentEvents: number;
   /** Listener-side glitches (Chrome media-playout); 0 where the browser does not report it. */
   playoutSynthMs: number;
+  jitterMs: number;
+  /** Packets that arrived after their moment and were thrown away, as a share of those received. */
+  latePct: number;
   path: "direct" | "relay" | "unknown";
 }
 
-export type AudioDropoutKind = "network-loss" | "concealment-no-loss" | "no-outbound-packets";
+export type AudioDropoutKind =
+  | "network-loss"
+  | "late-packets"
+  | "concealment-no-loss"
+  | "send-loss"
+  | "no-outbound-packets";
 
-/** Opus with FEC hides around 2-3% loss; beyond this listeners start to hear gaps. */
-export const LOSS_DROPOUT_PCT = 5;
+/** Opus with FEC hides around 2-3% loss; from here listeners hear gaps. */
+export const LOSS_DROPOUT_PCT = 3;
 /** Share of played audio the receiver had to invent. Above this a gap is audible. */
 export const CONCEALED_DROPOUT_PCT = 5;
+/**
+ * Evidence that gaps with no loss came from packets arriving late (relay, congested route)
+ * rather than the listener's computer. Judgment values, not measured on our calls yet: the
+ * raw numbers are logged beside the verdict so they can be retuned.
+ */
+export const LATE_JITTER_MS = 30;
+export const LATE_DISCARD_PCT = 1;
 
 type Stat = Record<string, unknown>;
 const num = (s: Stat | undefined, k: string) => (typeof s?.[k] === "number" ? (s[k] as number) : 0);
@@ -86,6 +105,7 @@ export function sampleAudioFromReport(
     concealmentEvents: num(inb, "concealmentEvents"),
     totalSamplesReceived: num(inb, "totalSamplesReceived"),
     synthesizedSamplesDuration: num(playout, "synthesizedSamplesDuration"),
+    packetsDiscarded: num(inb, "packetsDiscarded"),
   };
   const prev = baselines.get(peerId);
   baselines.set(peerId, current);
@@ -96,6 +116,7 @@ export function sampleAudioFromReport(
   const lost = d("packetsLost");
   const samples = d("totalSamplesReceived");
   const inLevel = num(inb, "audioLevel");
+  const pctOfSamples = (n: number) => (samples > 0 ? round1((n / samples) * 100) : 0);
 
   return {
     peerId,
@@ -106,23 +127,37 @@ export function sampleAudioFromReport(
     inPackets: received,
     inLossPct: received + lost > 0 ? round1((lost / (received + lost)) * 100) : 0,
     inLevelDb: levelToDb(inLevel),
-    concealedPct: samples > 0 ? round1((d("concealedSamples") / samples) * 100) : 0,
-    silentConcealedPct: samples > 0 ? round1((d("silentConcealedSamples") / samples) * 100) : 0,
+    concealedPct: pctOfSamples(d("concealedSamples")),
+    silentConcealedPct: pctOfSamples(d("silentConcealedSamples")),
+    audibleConcealedPct: pctOfSamples(Math.max(0, d("concealedSamples") - d("silentConcealedSamples"))),
     concealmentEvents: d("concealmentEvents"),
     playoutSynthMs: Math.round(d("synthesizedSamplesDuration") * 1000),
+    jitterMs: Math.round(num(inb, "jitter") * 1000),
+    latePct: received > 0 ? round1((d("packetsDiscarded") / received) * 100) : 0,
     path: pathOf(byId, entries),
   };
 }
 
 /**
- * Most specific first: loss explains concealment, so concealment only counts as its own
- * cause when nothing was lost. Silence arriving is deliberately not a dropout: the sender's
- * noise gate sends pure silence whenever that person is just listening, so the listener cannot
- * tell a cut from a pause. Cuts in someone's speech are caught on their side (dspCutMonitor).
+ * What went wrong in one sample: at most one cause for what was heard, plus loss on what was
+ * sent and silence going out. Hearing is most specific first: loss explains gaps, then late
+ * arrival does, and only gaps with neither point at the listener's own computer.
+ *
+ * Send loss (`remoteLossPct`, what the other end reports losing from us) is kept apart from
+ * hearing: folded together, a line would say this person heard badly when it was the other one.
+ *
+ * Silence arriving is deliberately not a dropout: the sender's noise gate sends pure silence
+ * whenever that person is just listening, so the listener cannot tell a cut from a pause. Cuts
+ * in someone's speech are caught on their side (dspCutMonitor). For the same reason gaps count
+ * only when filled in over sound: concealed silence is inaudible.
  */
-export function isAudioDropout(s: AudioSample): AudioDropoutKind | null {
-  if (s.inLossPct >= LOSS_DROPOUT_PCT || s.remoteLossPct >= LOSS_DROPOUT_PCT) return "network-loss";
-  if (s.concealedPct >= CONCEALED_DROPOUT_PCT) return "concealment-no-loss";
-  if (s.outPackets === 0) return "no-outbound-packets";
-  return null;
+export function audioDropouts(s: AudioSample): AudioDropoutKind[] {
+  const kinds: AudioDropoutKind[] = [];
+  const gaps = s.audibleConcealedPct >= CONCEALED_DROPOUT_PCT;
+  if (s.inLossPct >= LOSS_DROPOUT_PCT) kinds.push("network-loss");
+  else if (gaps && (s.jitterMs >= LATE_JITTER_MS || s.latePct >= LATE_DISCARD_PCT)) kinds.push("late-packets");
+  else if (gaps) kinds.push("concealment-no-loss");
+  if (s.remoteLossPct >= LOSS_DROPOUT_PCT) kinds.push("send-loss");
+  if (s.outPackets === 0) kinds.push("no-outbound-packets");
+  return kinds;
 }

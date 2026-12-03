@@ -4178,6 +4178,8 @@ CREATE TABLE IF NOT EXISTS public.room_admissions (
     user_id     INTEGER     NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     admitted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at  TIMESTAMPTZ NOT NULL,
+    -- 142: the rooms.session_epoch this admission was given in; NULL never matches a session.
+    session_epoch INTEGER,
     CONSTRAINT room_admissions_pk PRIMARY KEY (room_id, user_id)
 );
 

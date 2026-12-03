@@ -34,3 +34,7 @@ export const REGISTER_B_JSON = JSON.stringify({
   level: 'INFO',
   fields: { message: '[presence] register session request', peer_id: PEER_B, room_id: '22', display_name: 'Juan Cruz' },
 });
+
+// A second lawyer in someone else's room: not the owner (side=client), but a lawyer account.
+export const CONN_B_ROLE = CONN_B_CONNECTED.replace('side=client peer=', 'side=client role=lawyer peer=');
+export const AUDIO_B_ROLE = '2026-12-02T03:08:31.000000Z  WARN [audio-health] t=1m00s room=22 side=client role=lawyer peer=9c1e77ab other=22-17-b0 mic=ok hearing=late-packets sending=ok | loss=0.0% uplink_loss=0.0% concealed=31.0% concealed_audible=29.4% jitter=48ms late=2.1% rtt=207ms glitch=0ms path=relay | mic_cut=0ms/0 mic_speech=31s mic_quiet_p10=-58dB | nc=on eq=on share=off muted=off browser=chrome trigger=dropout period=12s';

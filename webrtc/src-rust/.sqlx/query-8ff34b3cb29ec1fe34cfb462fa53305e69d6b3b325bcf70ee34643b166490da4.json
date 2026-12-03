@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO public.room_admissions (room_id, user_id, admitted_at, expires_at, session_epoch)\n         VALUES ($1, $2, now(), now() + make_interval(hours => $3),\n                 (SELECT session_epoch FROM public.rooms WHERE room_id = $1))\n         ON CONFLICT (room_id, user_id) DO UPDATE\n           SET admitted_at   = now(),\n               expires_at    = now() + make_interval(hours => $3),\n               session_epoch = EXCLUDED.session_epoch",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ff34b3cb29ec1fe34cfb462fa53305e69d6b3b325bcf70ee34643b166490da4"
+}

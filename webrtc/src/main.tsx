@@ -18,11 +18,17 @@ import GuidedTour from './components/Tour/GuidedTour.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import RealtimeConnection from './components/Utils/realtime/RealtimeConnection.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
+import { loadDefaultRelays } from './components/Utils/defaultRelays.ts'
+import { useNostrState } from './components/States/NostrStates.tsx'
 import RootThemeProvider from './components/Routes/RootThemeProvider.tsx'
 import { installMilBridgeListener } from './components/Auth/milBridge.ts'
 import { captureOrgHeaderChoice } from './components/Routes/embedChrome.ts'
 
 installGlobalErrorListeners()
+void loadDefaultRelays().then((list) => {
+  // A user who never saved relays follows the server's list; setState skips persisting it.
+  if (list && !localStorage.getItem('relays')) useNostrState.setState({ relays: [...list] })
+})
 // A no-op unless this app is embedded in a frame, as it is in Vision
 // Drafter's in-app browser. See milBridge.ts.
 installMilBridgeListener()

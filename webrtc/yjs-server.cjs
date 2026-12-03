@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// TLS-enabled y-websocket server with JWT authentication and booking-based authorization.
+// TLS-enabled y-websocket server with JWT authentication and session-based authorization.
 // Plain HTTP bin/server.js has no TLS support.
 //
 // This process serves the room's collaborative documents and in-room chat. It had no
@@ -28,6 +28,7 @@ const WebSocket = require('ws');
 const decoding = require('lib0/dist/decoding.cjs');
 const syncProtocol = require('y-protocols/dist/sync.cjs');
 const { setupWSConnection, docs } = require('y-websocket/bin/utils');
+const { parseDocName, docsOfEndedSessions } = require('./session-gate.cjs');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT || '1234', 10);
@@ -44,8 +45,8 @@ const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
 
 // The backend speaks TLS with an mkcert certificate in local dev, and Node -- unlike a browser
 // the developer already clicked through -- rejects it. `resolveAccess` fails closed, so the
-// policy lookup throwing means every CLIENT is denied while the HOST sails through, because the
-// host path short-circuits on `roomId === userId` and never calls the backend at all. The
+// policy lookup throwing meant every CLIENT was denied while the HOST sailed through, because the
+// host path then short-circuited on `roomId === userId` and never called the backend at all. The
 // symptom is a room where the lawyer connects and the client sits at "Connecting...", reported
 // as "far side sent no candidates -- a signaling failure, not a NAT one".
 //
@@ -174,23 +175,13 @@ const verifyToken = (token) => {
   return { claims, reason: null };
 };
 
-/**
- * Doc names are `<roomId>-<epoch>` (chat, the shared editor, the document list) or
- * `<roomId>-<epoch>-doc-<docId>` (one session document).
- *
- * The epoch is what makes a document belong to one *session* rather than to the room
- * forever: the backend bumps it when a session ends, so the next consultation in the same
- * room gets a fresh namespace instead of the previous client's drafts and chat. Only the
- * room id is returned, because authorization is per-room -- the epoch is a namespace, not
- * a permission.
- *
- * Anything else is rejected, including bare `<roomId>` (pre-epoch clients) and the old
- * "default" / "default-room" fallbacks.
- */
-const parseRoomId = (docName) => {
-  const m = /^(\d+)-\d+(?:-(?:doc|updoc)-\d+)?$/.exec(docName);
-  return m ? m[1] : null;
-};
+// Doc names are `<roomId>-<epoch>` (chat, the shared editor, the document list) or
+// `<roomId>-<epoch>-doc|updoc-<n>` (one session document); see session-gate.cjs.
+//
+// The epoch is a permission, not just a namespace. A lawyer's room is reused by every client and
+// the next client's booking opens before the previous session ends, so treating the epoch as a
+// label let that client open the live session, or pre-open a future one and wait (audit H-04).
+// A document opens only for the session the backend says the room is on now.
 
 /**
  * Whether a non-host participant may write to this doc.
@@ -207,26 +198,39 @@ const parseRoomId = (docName) => {
 const participantMayWrite = (docName) => !/-doc-\d+$/.test(docName);
 
 // ── Authorization, delegated to the Rust policy ──────────────────────────────
-const ALLOW_TTL_MS = 60_000;
+// Also bounds how long a socket outlives the end of its session: the re-check below reads
+// through this cache.
+const ALLOW_TTL_MS = 30_000;
 // Denials expire faster: a denied client reconnects every ~2.5s forever, so caching
 // protects the backend, but a client whose booking window just opened should not wait a
 // full minute to get in.
 // 2 s, not 15: a walk-in client or guest is refused until the lawyer admits them, and a longer
 // "no" kept them stuck at reconnecting well after they were let in.
 const DENY_TTL_MS = 2_000;
-const policyCache = new Map(); // `${userId}:${roomId}` -> { access, expiresAt }
+const policyCache = new Map(); // `${userId}:${roomId}` -> { policy, expiresAt }
 
-/** Resolves 'host' | 'participant' | 'none'. Fails closed on any error. */
-const resolveAccess = async (userId, roomId, token) => {
-  // Host-ness is provable from the token alone (room_id IS the owner's user id), so the
-  // lawyer's own room never costs a round trip.
-  if (parseInt(roomId, 10) === userId) return 'host';
-
+/**
+ * Resolves { access: 'host' | 'participant' | 'none', epoch, broken }. Fails closed on any error.
+ *
+ * The lawyer is asked about too: the session number comes from the backend, and a host opening
+ * an ended session's document must be refused like anyone else.
+ *
+ * `broken` marks a lookup that could not run, as opposed to a "no". An upgrade refuses both; the
+ * re-check of open sockets acts only on a real "no", so a backend restart does not cut every
+ * call's notes.
+ */
+const resolveAccess = async (userId, roomId, token, wantedEpoch) => {
   const key = `${userId}:${roomId}`;
   const hit = policyCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.access;
+  // A cached "yes" names the session it was given for. Asked about another one, it is stale
+  // whichever way it differs: kept, it let a reconnect back into a just-ended session and held
+  // the lawyer out of the new one until it expired.
+  const sameSession = !hit || !Number.isInteger(hit.policy.epoch) || hit.policy.epoch === wantedEpoch;
+  // Nor is it current once any connection has shown the room moved past it.
+  const ended = hit && Number.isInteger(hit.policy.epoch) && hit.policy.epoch < (roomEpoch.get(roomId) ?? -1);
+  if (hit && hit.expiresAt > Date.now() && sameSession && !ended) return hit.policy;
 
-  let access = 'none';
+  let policy = { access: 'none', epoch: null, broken: true };
   try {
     const res = await getJson(`${apiUrl}/api/rooms/${roomId}/access`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -236,8 +240,16 @@ const resolveAccess = async (userId, roomId, token) => {
     // could not run -- treat it as broken, not as a decision.
     if (res.ok) {
       const body = await res.json();
-      if (body && body.allowed === true) {
-        access = body.role === 'host' ? 'host' : 'participant';
+      if (body && body.allowed === true && Number.isInteger(body.session_epoch)) {
+        policy = {
+          access: body.role === 'host' ? 'host' : 'participant',
+          epoch: body.session_epoch,
+          broken: false,
+        };
+      } else if (body && body.allowed === true) {
+        console.error(`[yjs] policy allowed room ${roomId} without a session_epoch`);
+      } else {
+        policy = { access: 'none', epoch: null, broken: false };
       }
     } else {
       console.error(`[yjs] policy returned ${res.status} for room ${roomId}`);
@@ -247,10 +259,32 @@ const resolveAccess = async (userId, roomId, token) => {
   }
 
   policyCache.set(key, {
-    access,
-    expiresAt: Date.now() + (access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
+    policy,
+    expiresAt: Date.now() + (policy.access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
   });
-  return access;
+  return policy;
+};
+
+// ── Ended sessions ───────────────────────────────────────────────────────────
+const roomEpoch = new Map(); // roomId -> highest session epoch the backend has reported
+
+/** Closes and destroys every document of a session that has ended: nobody may read it again. */
+const dropEndedSessions = (roomId, currentEpoch) => {
+  for (const docName of docsOfEndedSessions(docs.keys(), roomId, currentEpoch)) {
+    const doc = docs.get(docName);
+    docs.delete(docName);
+    clearTimeout(evictionTimers.get(docName));
+    evictionTimers.delete(docName);
+    for (const conn of doc.conns.keys()) conn.close(4003, 'session ended');
+    doc.destroy();
+    console.log(`[yjs] dropped ${docName}: room ${roomId} is on session ${currentEpoch}`);
+  }
+};
+
+const learnEpoch = (roomId, policy) => {
+  if (!Number.isInteger(policy.epoch) || policy.epoch <= (roomEpoch.get(roomId) ?? -1)) return;
+  roomEpoch.set(roomId, policy.epoch);
+  dropEndedSessions(roomId, policy.epoch);
 };
 
 // Bound the cache in a long-lived process.
@@ -319,7 +353,8 @@ const withMessageFilter = (ws, fn) => {
 
 // ── Doc eviction ─────────────────────────────────────────────────────────────
 /**
- * How long a doc with no connections is kept before being destroyed.
+ * How long a doc with no connections is kept before being destroyed, unless its session ends
+ * first (`dropEndedSessions`).
  *
  * This is not politeness, it is the document's lifetime. No persistence provider is
  * configured, so the in-memory doc IS the document — evicting it destroys the content.
@@ -329,11 +364,38 @@ const withMessageFilter = (ws, fn) => {
  * written early in a consultation was silently empty when downloaded or presented later in
  * that same consultation. The default now spans a realistic session instead.
  *
- * Documents still do not survive a restart of this process, and are unreachable to the next
- * consultation regardless, because the room's session epoch is part of every doc name.
+ * Documents still do not survive a restart of this process.
  */
 const EVICT_GRACE_MS = Number(process.env.YJS_EVICT_GRACE_MS ?? 8 * 60 * 60_000);
 const evictionTimers = new Map();
+
+// ── Re-checking open sockets ─────────────────────────────────────────────────
+// Access was checked only at upgrade, so a socket stayed in its session forever. Each one is
+// asked about again while its token is valid. Tokens live ~5 minutes and an expired one would
+// read as "broken", so past that a socket is not checked on its own: it goes when its room's
+// session ends, which any other connection in the room reveals (`learnEpoch`).
+const RECHECK_MS = 30_000;
+const connections = new Map(); // ws -> { userId, roomId, epoch, token, exp }
+let rechecking = false;
+
+setInterval(async () => {
+  if (rechecking) return;
+  rechecking = true;
+  try {
+    for (const [ws, c] of connections) {
+      if (c.exp * 1000 <= Date.now()) continue;
+      const policy = await resolveAccess(c.userId, c.roomId, c.token, c.epoch);
+      learnEpoch(c.roomId, policy);
+      if (policy.broken || ws.readyState !== WebSocket.OPEN) continue;
+      if (policy.access === 'none' || policy.epoch !== c.epoch) {
+        console.warn(`[yjs] closing user ${c.userId} in room ${c.roomId}: no longer in session ${c.epoch}`);
+        ws.close(4003, 'not in this session');
+      }
+    }
+  } finally {
+    rechecking = false;
+  }
+}, RECHECK_MS).unref();
 
 // ── Server ───────────────────────────────────────────────────────────────────
 const server = useHttps
@@ -365,17 +427,23 @@ server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => {});
 
   const docName = req.url.slice(1).split('?')[0]; // identical to setupWSConnection's default
-  const roomId = parseRoomId(docName);
-  if (!roomId) return deny(socket, 403, `bad doc name "${docName}"`);
+  const ref = parseDocName(docName);
+  if (!ref) return deny(socket, 403, `bad doc name "${docName}"`);
+  const { roomId } = ref;
 
   const token = new URL(req.url, 'https://localhost').searchParams.get('token');
   const verified = token ? verifyToken(token) : reject('no token on the connection');
   const claims = verified.claims;
   if (!claims) return deny(socket, 401, `room ${roomId}: ${verified.reason}`);
 
-  const access = await resolveAccess(claims.user_id, roomId, token);
+  const policy = await resolveAccess(claims.user_id, roomId, token, ref.epoch);
+  learnEpoch(roomId, policy);
+  const { access } = policy;
   if (access === 'none') {
-    return deny(socket, 403, `user ${claims.user_id} not authorized for room ${roomId}`);
+    return deny(socket, 403, `user ${claims.user_id} not in the session running in room ${roomId}`);
+  }
+  if (ref.epoch !== policy.epoch) {
+    return deny(socket, 403, `"${docName}" is not room ${roomId}'s current session (${policy.epoch})`);
   }
   if (socket.destroyed) return; // client gave up while we were asking
 
@@ -387,6 +455,10 @@ server.on('upgrade', async (req, socket, head) => {
   }
 
   wss.handleUpgrade(req, socket, head, (ws) => {
+    // The token is kept only to ask about this socket again; it dies with the socket.
+    connections.set(ws, { userId: claims.user_id, roomId, epoch: ref.epoch, token, exp: claims.exp });
+    ws.on('close', () => connections.delete(ws));
+
     if (access === 'host' || participantMayWrite(docName)) {
       setupWSConnection(ws, req, { docName });
     } else {

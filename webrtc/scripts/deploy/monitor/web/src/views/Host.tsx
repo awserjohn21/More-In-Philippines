@@ -2,7 +2,7 @@
 // leans on. "Snapshot is old" means deploymon-host.timer stopped writing the host file.
 import { useApp } from '../app/context'
 import { type Any, type Kind } from '../lib/kinds'
-import { bytes, clock, dur } from '../lib/format'
+import { bytes, clock, dur, wght } from '../lib/format'
 import { St } from '../ui/icons'
 
 const DISK_ALERT = 85
@@ -70,16 +70,16 @@ export function Host() {
     {h.stale && <div className="banner warn"><St kind="warning" /><div><b>The host snapshot is {dur(h.age_secs)} old</b>
       <span>deploymon-host.timer writes it every 10 s; check it with <code>systemctl status deploymon-host.timer</code>.</span></div></div>}
     <div className="gauges">
-      <div className="gauge"><span className="tile-l">Load (1, 5, 15 min)</span><b>{h.load.map((l: number) => l.toFixed(2)).join(' · ')}</b>
+      <div className="gauge"><span className="tile-l">Load (1, 5, 15 min)</span><b style={{ fontVariationSettings: "'wght' " + wght(h.load[0] / h.cpus) }}>{h.load.map((l: number) => l.toFixed(2)).join(' · ')}</b>
         <span className="bar"><span className={'fill' + fill((h.load[0] / h.cpus) * 100, 80, 100)} style={{ width: Math.min(100, (h.load[0] / h.cpus) * 100) + '%' }} /></span>
         <span className="muted">{h.cpus} cores</span></div>
-      <div className="gauge"><span className="tile-l">Memory</span><b>{bytes(usedMem)} of {bytes(h.mem.total)}</b>
+      <div className="gauge"><span className="tile-l">Memory</span><b style={{ fontVariationSettings: "'wght' " + wght(h.mem.used_pct / 100) }}>{bytes(usedMem)} of {bytes(h.mem.total)}</b>
         <span className="bar"><span className={'fill' + fill(h.mem.used_pct, 85, 95)} style={{ width: h.mem.used_pct + '%' }} /></span>
         <span className="muted">{h.mem.cached != null ? bytes(h.mem.cached) + ' cache, ' : ''}{!h.swap.total ? 'no swap' : h.swap.total === h.swap.free ? 'swap unused' : bytes(h.swap.total - h.swap.free) + ' swap used'}</span></div>
-      {h.disks.map((d: Any) => <div className="gauge" key={d.mount}><span className="tile-l">Disk {d.mount}</span><b>{gb(d.used)} of {gb(d.size)} GB</b>
+      {h.disks.map((d: Any) => <div className="gauge" key={d.mount}><span className="tile-l">Disk {d.mount}</span><b style={{ fontVariationSettings: "'wght' " + wght(d.pct / 100) }}>{gb(d.used)} of {gb(d.size)} GB</b>
         <span className="bar"><span className={'fill' + fill(d.pct, DISK_ALERT, 95)} style={{ width: d.pct + '%' }} /></span>
         <span className="muted">{gb(d.avail)} GB free, alert at {DISK_ALERT}%</span></div>)}
-      {t.cpu && <div className="gauge"><span className="tile-l">Temperature</span><b>CPU {t.cpu.c.toFixed(1)} °C</b>
+      {t.cpu && <div className="gauge"><span className="tile-l">Temperature</span><b style={{ fontVariationSettings: "'wght' " + wght(t.cpu.c / TEMP_BAD) }}>CPU {t.cpu.c.toFixed(1)} °C</b>
         <span className="bar"><span className={'fill' + fill(t.cpu.c, TEMP_WARN, TEMP_BAD)} style={{ width: Math.min(100, t.cpu.c) + '%' }} /></span>
         <span className="muted">{t.others || t.cpu.chip}</span></div>}
     </div>

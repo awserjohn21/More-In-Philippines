@@ -22,7 +22,7 @@ function roomOf(state, id, at) {
 function personOf(r, peer, at) {
   let p = r.people.get(peer);
   if (!p) {
-    p = { peer, name: null, side: null, isAdmin: null, browser: null, signaling: null, turn: null, sharing: false, joinedAt: at, leftAt: null };
+    p = { peer, name: null, side: null, role: null, isAdmin: null, browser: null, signaling: null, turn: null, sharing: false, joinedAt: at, leftAt: null };
     r.people.set(peer, p);
   }
   return p;
@@ -71,6 +71,7 @@ export function apply(state, e) {
       // The goodbye report arrives as the person leaves; it must not bring them back.
       if (e.head.trigger !== 'leave') present(r, p, e.at);
       if (e.side) p.side = e.side;
+      if (e.role) p.role = e.role;
       if (e.browser) p.browser = e.browser;
       p.signaling = e.head.signaling ?? p.signaling;
       p.turn = e.head.turn ?? p.turn;
@@ -88,6 +89,7 @@ export function apply(state, e) {
     case 'audio': {
       const p = personOf(r, e.peer, e.at);
       if (e.side) p.side = e.side;
+      if (e.role) p.role = e.role;
       if (p.sharing !== e.share) {
         act(r, { at: e.at, kind: 'share', peer: e.peer, state: e.share ? 'on' : 'off' });
         p.sharing = e.share;

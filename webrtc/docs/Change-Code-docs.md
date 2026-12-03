@@ -230,8 +230,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `139` | dev7 | `139_refund_settle_on_mark_paid.sql` — data only: every `refund_requests` row on `marked_paid` or `confirming` becomes `settled` (`settled_at` from `marked_paid_at`). A hand-paid on-chain refund now closes when the lawyer says it was paid, and the paywall's refund watcher is removed. The two statuses and 136's watch columns stay for one deploy, then a later migration drops them. Idempotent. |
 | `140` | dev7 | `140_lawyer_xbtpay_accounts.sql` — new `lawyer_xbtpay_accounts` (`lawyer_id` PK → `users`, `email`, `xbtpay_user_id`, `created_at`): one XBTPay login per lawyer, made by the paywall's `POST /xbtpay-account` ("Create my XBTPay account" in the Wallet tab). No password or set-password link is stored. Additive only. |
 | `141` | dev5 | `141_host_branding_org_icon.sql` — `host_branding.org_icon_data_url` (text, nullable) and `org_icon_everywhere` (boolean NOT NULL DEFAULT false): a separate organization icon served as uploaded by `GET /host_branding/org_icon`, used in the organization list and, when the flag is on, across the instance. Additive only. |
+| `142` | dev6 | `142_room_admissions_session_epoch.sql` — `room_admissions.session_epoch` (integer, nullable): the session an admission was given in. A session's documents, chat, files and video link now open only for the lawyer or someone admitted in the current session, not for a booking whose window is open (audit H-04). NULL rows never match and expire on their TTL. Additive only. |
 
-Next free number: **142**.
+Next free number: **143**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

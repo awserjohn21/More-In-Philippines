@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             u.deactivated_at IS NULL AS \"active!\",\n             (NOT $2 AND EXISTS (\n                 SELECT 1\n                 FROM public.room_admissions a\n                 JOIN public.rooms r ON r.room_id = a.room_id\n                 WHERE a.room_id = $3\n                   AND a.user_id = $1\n                   AND a.expires_at > now()\n                   AND a.session_epoch = r.session_epoch\n             )) AS \"admitted!\"\n           FROM public.users u\n           WHERE u.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "admitted!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "65b5618de5d645611462d0d38bdf8e01ebce753919f40b9101ed2a8f0cb04f26"
+}
