@@ -17,12 +17,38 @@ import { Deploys } from '../views/Deploys'
 import { Ci } from '../views/Ci'
 import { Connection } from '../views/Connection'
 import { About } from '../views/About'
+import { Stage } from '../scene/Stage'
+import { REACT_EVENT, diffReaction } from '../scene/reaction'
+import { chime } from '../lib/chime'
 
-const THEMES = ['auto', 'light', 'dark', 'miku'] as const
+const THEMES = ['christmas', 'miku'] as const
 type Theme = (typeof THEMES)[number]
 const THEME_KEY = 'deploy-monitor-theme'
+const SLAB_KEY = 'deploy-monitor-slab-w'
+const SLAB_MIN = 720
+const SLAB_MAX_CAP = 1680
+const STAGE_MIN = 240
+const SLAB_EVENT = 'deploy-monitor:slab-drag'
+function clampSlab(w: number): number {
+  const hi = Math.min(SLAB_MAX_CAP, Math.max(SLAB_MIN, innerWidth - STAGE_MIN))
+  return Math.round(Math.min(Math.max(w, SLAB_MIN), hi))
+}
+function readSlab(): number | null {
+  try {
+    const raw = localStorage.getItem(SLAB_KEY)
+    const n = raw ? Number(raw) : NaN
+    return Number.isFinite(n) && n >= SLAB_MIN ? clampSlab(n) : null
+  } catch { return null }
+}
+// Auto, Light and Dark were retired with the Christmas redesign; a saved one lands on Christmas.
+export const toTheme = (t: string | null): Theme => (t === 'miku' ? 'miku' : 'christmas')
 function readTheme(): Theme {
-  try { const t = localStorage.getItem(THEME_KEY) as Theme; return THEMES.includes(t) ? t : 'auto' } catch { return 'auto' }
+  try { return toTheme(localStorage.getItem(THEME_KEY)) } catch { return 'christmas' }
+}
+function useSaved(key: string, initial: boolean): [boolean, () => void] {
+  const [v, setV] = useState(() => { try { const s = localStorage.getItem(key); return s == null ? initial : s === '1' } catch { return initial } })
+  const flip = useCallback(() => setV((o) => { try { localStorage.setItem(key, o ? '0' : '1') } catch { /* storage blocked */ } return !o }), [key])
+  return [v, flip]
 }
 
 function useHash() {
@@ -43,10 +69,21 @@ export function route(h: string): { tab: string; filter?: string; run?: string }
   return { tab: 'overview' }
 }
 
-function netTrouble(c: Any): { down: number; slow: number } | null {
+function netTrouble(c: Any): { netDown: boolean; downRelays: string[]; downGit: string[]; down: number; slow: number } | null {
   if (!c || !c.internet) return null
-  const all = [c.internet.down, c.internet.up, ...c.relays, ...c.git]
-  return { down: all.filter((e: Any) => e.status === 'down').length, slow: all.filter((e: Any) => e.status === 'slow').length }
+  const relays = c.relays || [], git = c.git || []
+  const all = [c.internet.down, c.internet.up, ...relays, ...git]
+  const downRelays = relays.filter((e: Any) => e.status === 'down').map((e: Any) => String(e.label || e.target || 'relay').replace(/^wss?:\/\//, ''))
+  const downGit = git.filter((e: Any) => e.status === 'down').map((e: Any) => String(e.label || e.target || 'git').replace(/^https?:\/\//, ''))
+  const netDown = c.internet.down.status === 'down' || c.internet.up.status === 'down'
+    || (git.length > 0 && downGit.length === git.length)
+  return {
+    netDown,
+    downRelays,
+    downGit,
+    down: all.filter((e: Any) => e.status === 'down').length,
+    slow: all.filter((e: Any) => e.status === 'slow').length,
+  }
 }
 
 type Cue = { kind: Kind; title: string; detail: string; href: string }
@@ -68,7 +105,16 @@ export function cue(state: Any): Cue | null {
   }
   // CI downloads every commit it tests, so a bad connection only matters while there is work.
   const busy = b.runners.some((s: Any) => s.run) || (b.queue && b.queue.length)
-  if (busy && n && n.down) return { kind: 'failure', title: 'The internet is down', detail: "CI can't download code until it's back.", href: '#connection' }
+  if (busy && n && n.netDown) return { kind: 'failure', title: 'The internet is down', detail: "CI can't download code until it's back.", href: '#connection' }
+  if (busy && n && (n.downRelays.length || n.downGit.length)) {
+    const names = [...n.downGit, ...n.downRelays]
+    const what = n.downGit.length && !n.downRelays.length
+      ? (n.downGit.length === 1 ? '1 git server is down' : n.downGit.length + ' git servers are down')
+      : !n.downGit.length
+        ? (n.downRelays.length === 1 ? '1 relay is down' : n.downRelays.length + ' relays are down')
+        : names.length + ' endpoints are down'
+    return { kind: 'warning', title: what, detail: names.slice(0, 2).join(', ') + ' unreachable; the internet is still up.', href: '#connection' }
+  }
   if (busy && n && n.slow) return { kind: 'warning', title: 'The internet is slow', detail: 'CI downloads code, so runs will take longer than usual.', href: '#connection' }
   return null
 }
@@ -109,7 +155,52 @@ export function App() {
   const [about, setAbout] = useState(false)
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [bell, setBell] = useState(false)
+  const [sound, flipSound] = useSaved('deploy-monitor-sound', false)
   const bellRef = useRef<HTMLDivElement>(null)
+  const appRef = useRef<HTMLDivElement>(null)
+  const [slabW, setSlabW] = useState<number | null>(readSlab)
+  const [dragging, setDragging] = useState(false)
+  useEffect(() => {
+    const onResize = () => setSlabW((w) => (w == null ? null : clampSlab(w)))
+    addEventListener('resize', onResize)
+    return () => removeEventListener('resize', onResize)
+  }, [])
+  const startDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    setDragging(true)
+    document.body.classList.add('resizing-slab')
+    let prevW = appRef.current?.getBoundingClientRect().width ?? (slabW ?? 1160)
+    let totalDelta = 0
+    const onMove = (ev: PointerEvent) => {
+      const hi = Math.min(SLAB_MAX_CAP, Math.max(SLAB_MIN, innerWidth - STAGE_MIN))
+      const next = Math.round(Math.min(Math.max(ev.clientX, SLAB_MIN), hi))
+      const delta = next - prevW
+      prevW = next
+      totalDelta += delta
+      setSlabW(next)
+      dispatchEvent(new CustomEvent(SLAB_EVENT, { detail: { delta, phase: 'move', clamped: ev.clientX >= hi } }))
+    }
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointercancel', onUp)
+      setDragging(false)
+      document.body.classList.remove('resizing-slab')
+      try { localStorage.setItem(SLAB_KEY, String(prevW)) } catch { /* storage blocked */ }
+      dispatchEvent(new CustomEvent(SLAB_EVENT, { detail: { delta: totalDelta, phase: 'end', clamped: false } }))
+    }
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerup', onUp)
+    el.addEventListener('pointercancel', onUp)
+  }, [slabW])
+  const resetSlab = useCallback(() => {
+    setSlabW(null)
+    try { localStorage.removeItem(SLAB_KEY) } catch { /* storage blocked */ }
+    dispatchEvent(new CustomEvent(SLAB_EVENT, { detail: { delta: -120, phase: 'end', clamped: false } }))
+  }, [])
   useEffect(() => {
     if (!bell) return
     const off = (e: MouseEvent) => { if (!bellRef.current?.contains(e.target as Node)) setBell(false) }
@@ -120,6 +211,7 @@ export function App() {
 
   const announce = useCallback((kind: Kind, text: string) => {
     setToast({ kind, text })
+    dispatchEvent(new CustomEvent(REACT_EVENT, { detail: kind }))
     if ('Notification' in window && Notification.permission === 'granted') new Notification('Deploy Monitor', { body: text })
   }, [])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 20000); return () => clearTimeout(t) }, [toast])
@@ -134,12 +226,20 @@ export function App() {
     }
     const t0 = before.servers && before.servers.test, t1 = after.servers && after.servers.test
     if (t0 && t1 && t0.version !== t1.version && t1.version) announce('success', 'The test server now runs ' + t1.version + '.')
+    const dr = diffReaction(before, after)
+    if (dr) dispatchEvent(new CustomEvent(REACT_EVENT, { detail: dr }))
   }, [announce])
   const { state, live, patch } = useMonitor(onChange)
 
   useEffect(() => {
-    if (theme === 'auto') delete document.documentElement.dataset.theme
-    else document.documentElement.dataset.theme = theme
+    if (!sound) return
+    const on = (e: Event) => chime((e as CustomEvent<string>).detail)
+    addEventListener(REACT_EVENT, on)
+    return () => removeEventListener(REACT_EVENT, on)
+  }, [sound])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
     try { localStorage.setItem(THEME_KEY, theme) } catch { /* storage blocked */ }
   }, [theme])
 
@@ -150,7 +250,12 @@ export function App() {
     document.title = (bits.length ? '(' + bits.join(', ') + ') ' : '') + 'Deploy Monitor'
   }, [state])
 
-  useEffect(() => { scrollTo(0, 0) }, [r.tab, r.run])
+  const firstTab = useRef(true)
+  useEffect(() => {
+    scrollTo(0, 0)
+    if (firstTab.current) firstTab.current = false
+    else dispatchEvent(new CustomEvent(REACT_EVENT, { detail: 'glance' }))
+  }, [r.tab, r.run])
 
   const bs = badges(state)
   const cu = cue(state)
@@ -166,7 +271,8 @@ export function App() {
   else view = <Overview />
 
   return <Ctx.Provider value={{ state, canAct: !!(state && state.actions && state.actions.enabled), announce, open: setDlg, patch }}>
-    <div className="app">
+    <Stage theme={theme} sound={sound} say={cu ? { text: cu.title, href: cu.href } : state && state.pipeline ? { text: (PIPE[state.pipeline.state] || ['', state.pipeline.state])[1], href: '#overview' } : null} />
+    <div ref={appRef} className="app" style={slabW ? { maxWidth: slabW } : undefined}>
       <aside className="side">
         <div className="brand"><span className="logo"><NavIcon name="logo" /></span><div><b>MoreInLaw</b><span>Deploy monitor · dev-1</span></div></div>
         <div className="live" title={updated}><i key={state && state.generated_at} className={live ? 'beat' : 'off'} />{updated}</div>
@@ -187,6 +293,8 @@ export function App() {
           <span className="synced"><i className={live ? '' : 'off'} />{live ? 'Synced' : 'Reconnecting…'}</span>
           <span className="grow" />
           <SignIn />
+          <button className="icon-btn" type="button" aria-pressed={sound} aria-label="Sound when a run finishes" title={sound ? 'Sound on' : 'Sound off'}
+            onClick={() => { if (!sound) chime('success'); flipSound() }}><NavIcon name={sound ? 'sound' : 'mute'} /></button>
           <button className="icon-btn" type="button" aria-label="About this page" title="About this page" onClick={() => setAbout(true)}><NavIcon name="info" /></button>
           <div ref={bellRef} style={{ position: 'relative' }}>
             <button className={'bell' + (bell ? ' on' : '')} type="button" aria-expanded={bell} onClick={() => setBell((o) => !o)}>
@@ -198,6 +306,9 @@ export function App() {
         <div className="seg theme-foot" role="group" aria-label="Theme">{THEMES.map((t) =>
           <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>
       </main>
+      <div className={'slab-handle' + (dragging ? ' dragging' : '')} role="separator" aria-orientation="vertical"
+        aria-label="Resize panel" title="Drag to extend panel (double-click to reset)"
+        onPointerDown={startDrag} onDoubleClick={resetSlab} />
     </div>
     <Dialog spec={dlg} onClose={() => setDlg(null)} announce={announce} />
     <About state={state} open={about} onClose={() => setAbout(false)} />
