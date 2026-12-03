@@ -5510,7 +5510,7 @@ const buildDspChainSafe = async (
                 gridTemplateColumns: `repeat(${phoneGrid.columns}, 1fr)`, gridAutoRows: "1fr",
               }
           : effectiveMode === "spotlight-strip"
-            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5, flexShrink: 0 }
+            ? { display: "flex", justifyContent: "safe center", gap: 1, overflowX: "auto", pb: 0.5, flexShrink: 0 }
             : effectiveMode === "speaker"
               ? {
                   display: "grid",

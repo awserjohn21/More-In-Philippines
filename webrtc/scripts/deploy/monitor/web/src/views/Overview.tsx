@@ -1,10 +1,10 @@
 // The landing tab, "Now": what each CI runner is doing and how far along, what is queued, how far
-// main has reached. A runner's big number is jobs done; its
-// weight grows with progress. If it reads "All good" while a server is down, the pipeline state is misread.
+// main has reached. Each runner is a boarding pass: its big number is jobs done and its perforation
+// tears as the run goes. If it reads "All good" while a server is down, the pipeline state is misread.
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
 import { DONE, PIPE, runAuthor, runKind, runTitle, sortWarnings, worstConn, type Any, type Kind } from '../lib/kinds'
-import { clock, dur, mbps, wght } from '../lib/format'
+import { clock, dur, mbps } from '../lib/format'
 import { St, tone } from '../ui/icons'
 import { Elapsed, Left, ProgressBar, useNow } from '../ui/time'
 import { By, People } from '../ui/People'
@@ -40,25 +40,29 @@ export function dockerSummary(d: Any): { kind: Kind; big: string; sub: string } 
   return { kind: d.leftover ? 'warning' : 'success', big: d.running + ' running', sub: d.leftover ? d.leftover + ' stopped CI leftovers' : d.stopped + ' stopped' }
 }
 
-// One runner: the figure is jobs done over jobs in the run, drawn at a weight that is its progress.
+const Perf = ({ f }: { f: number }) => <span className="axis"><i style={{ clipPath: 'inset(0 ' + (100 - Math.min(1, f) * 100).toFixed(1) + '% 0 0)' }} /></span>
+
+// One runner as a boarding pass: jobs done over jobs in the run, and a perforation that tears as it goes.
 function Runner({ slot, r }: { slot: number; r: Any }) {
   const now = useNow()
-  if (!r) return <div className="runner"><div className="fig idle" style={{ fontVariationSettings: "'wght' 300" }}>Free</div>
-    <h3>Runner {slot}</h3><span className="rd m">idle</span><span className="axis" /><span className="axl"><span>takes the next queued run</span><span>wght 300</span></span></div>
+  if (!r) return <div className="runner idle"><div className="pass-l"><span className="pass-h"><span>Runner {slot}</span><span>Free</span></span>
+    <div className="fig idle">Free</div><h3>Takes the next queued run</h3><Perf f={0} /></div><span className="rd m"><small>Next</small><b>—</b>idle</span></div>
   const total = r.jobs_total || 0, done = r.jobs_done != null ? r.jobs_done : (r.jobs || []).filter((j: Any) => DONE.includes(j.state)).length
   const spent = r.started_at ? (now - Date.parse(r.started_at)) / 1000 : 0
   const f = total ? done / total : r.expected_secs ? spent / r.expected_secs : 0
   const job = (r.jobs || []).find((j: Any) => j.state === 'running')
   const who = runAuthor(r)
   return <a className="runner" href={runHref(r)}>
-    <div className="fig" style={{ fontVariationSettings: "'wght' " + wght(f) }} aria-label={total ? done + ' of ' + total + ' jobs done' : 'running'}>
-      {total ? <><span className="set" key={r.id + done}>{done}</span><small>/{total}</small></> : <>{Math.round(f * 100)}<small>%</small></>}</div>
-    <h3>{r.label} · {runTitle(r)}</h3>
-    <span className="rd m">runner {slot}<br />{(r.short || '').slice(0, 8)}{who ? <> · <People who={who} /></> : null}<br />
-      {r.started_at ? <Elapsed since={r.started_at} /> : '—'}{r.expected_secs ? ' of ~' + dur(r.expected_secs) : ''}<br />
-      {r.overdue ? 'overdue' : r.eta_finish ? 'ETA ' + clock(r.eta_finish) : ''}</span>
-    <span className="axis"><i style={{ transform: 'scaleX(' + Math.min(1, f).toFixed(3) + ')' }} /></span>
-    <span className="axl"><span>{job ? job.name + (job.legs_total > 1 ? ' ' + job.legs_done + '/' + job.legs_total : '') : 'starting'}</span><span>wght {wght(f)}</span></span>
+    <div className="pass-l">
+      <span className="pass-h"><span>Runner {slot} · {r.label}</span><span>{(r.short || '').slice(0, 8)}</span></span>
+      <div className="fig" aria-label={total ? done + ' of ' + total + ' jobs done' : 'running'}>
+        {total ? <><span className="set" key={r.id + done}>{done}</span><small>/{total}</small></> : <>{Math.round(f * 100)}<small>%</small></>}</div>
+      <h3>{runTitle(r)}</h3>
+      <Perf f={f} />
+      <span className="axl"><span>{job ? job.name + (job.legs_total > 1 ? ' ' + job.legs_done + '/' + job.legs_total : '') : 'starting'}</span><span>{Math.round(Math.min(1, f) * 100)}%</span></span>
+    </div>
+    <span className="rd m"><small>{r.overdue ? 'Overdue' : 'ETA'}</small><b>{r.overdue ? '—' : r.eta_finish ? clock(r.eta_finish) : '—'}</b>
+      {r.started_at ? <Elapsed since={r.started_at} /> : '—'}{r.expected_secs ? ' of ~' + dur(r.expected_secs) : ''}{who ? <><br /><People who={who} /></> : null}</span>
   </a>
 }
 
