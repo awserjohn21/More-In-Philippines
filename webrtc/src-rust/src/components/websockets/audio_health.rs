@@ -91,7 +91,7 @@ pub struct Line {
     pub text: String,
 }
 
-fn is_token(s: &str) -> bool {
+pub(crate) fn is_token(s: &str) -> bool {
     (1..=24).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -102,7 +102,7 @@ fn is_token(s: &str) -> bool {
 const EVENT_KEYS: &[&str] = &["gap_ms", "state", "path", "audio_in", "audio_out"];
 
 /// A browser-supplied word, or `?` when it is not a plain short token.
-fn token(s: &str) -> &str {
+pub(crate) fn token(s: &str) -> &str {
     if is_token(s) {
         s
     } else {
@@ -110,7 +110,7 @@ fn token(s: &str) -> &str {
     }
 }
 
-fn short_id(s: &str) -> String {
+pub(crate) fn short_id(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(8)

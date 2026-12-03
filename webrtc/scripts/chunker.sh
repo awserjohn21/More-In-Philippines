@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cuts this app's source into the chunks MoreInLaw - Offline's drafting helper searches, and
-# refuses to produce one that leaks tests or looks wrong. The chunk-sync job in CI
-# runs it after every deploy; it can be run by hand too.
+# refuses to produce one that leaks tests or looks wrong. deploy-production.sh
+# runs it after every production deploy; it can be run by hand too.
 #
 # Usage (from anywhere): webrtc/scripts/chunker.sh <out-dir>
 # Writes <out-dir>/chunk.json, <out-dir>/chunk.bin (its search vectors) and <out-dir>/meta.env.

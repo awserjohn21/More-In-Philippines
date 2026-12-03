@@ -25,8 +25,8 @@
 # file for what's required. No top-level `networks:` block, same convention as
 # docker-compose.yaml — every service reaches the others by name on the default bridge network.
 #
-# CD (the `deploy` job in .github/workflows/ci.yaml) runs this file on the VM from
-# /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
+# A deploy (webrtc/scripts/deploy/deploy-test.sh or deploy-production.sh) runs this file on the VM
+# from /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
 # Unset IMAGE_TAG means `latest`, so a manual run still works.
 
 # Pinned, not left to Compose's folder-name default: the project name decides the volume names,
@@ -362,6 +362,10 @@ services:
       --realm=${DEPLOY_DOMAIN}
       --static-auth-secret=${TURN_SHARED_SECRET}
       --pidfile=/var/tmp/turnserver.pid
+      --no-tls
+    # --no-tls holds turnserver.conf's TLS-on-443 back: this VM has no relay certificate yet and
+    # 443 is published for Caddy. Remove it only with both in place (docs/testing/netlab.md shows
+    # what it fixes), or coturn fails to bind 443 and runs without TLS.
 
   web:
     image: ${AR_HOST}/web:${IMAGE_TAG:-latest}
@@ -372,7 +376,7 @@ services:
         # Paths only, no domain: the browser resolves them against whatever site served it
         # (src/config/wsUrl.ts resolveAgainstPage), so the SAME web image runs on the test server
         # and on production -- production deploys the exact images the test server ran. Keep in
-        # sync with the "Build and push web" step in .github/workflows/ci.yaml.
+        # sync with the web image's --build-arg list in webrtc/scripts/deploy/deploy-test.sh.
         VITE_API_URL: /backend
         VITE_WS_URL_QUILL: /yjs
         VITE_WS_URL_PEER: /peerjs
@@ -391,8 +395,8 @@ services:
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
         # Mirror of WEB_LAWYER_SIGNUP; baked at build. "false"/"0" hides the web lawyer signup screens.
         VITE_WEB_LAWYER_SIGNUP: ${VITE_WEB_LAWYER_SIGNUP:-}
-        # PAYMENT_GATE, baked at build. Follows the paywall's switch for a local build; CD uses
-        # the repo variable PAYMENTS_ENABLED instead (ci.yaml).
+        # PAYMENT_GATE, baked at build. Follows the paywall's switch for a local build; a deploy uses
+        # PAYMENTS_ENABLED instead (scripts/deploy/deploy-test.sh).
         VITE_PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.

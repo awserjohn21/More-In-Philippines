@@ -199,9 +199,14 @@ async fn version() -> actix_web::HttpResponse {
         .json(serde_json::json!({ "version": release_label(std::env::var("APP_VERSION").ok()) }))
 }
 
+/// `GET /api/relays` — the kernel's default relays, so the web app follows kernel releases.
+async fn relays() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok().json(moreinlaw_kernel::params::DEFAULT_RELAYS)
+}
+
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
 /// actix's plain-text default response instead of the `{ "error", "code" }` shape every other
-/// error path in this codebase uses (see `.github/instructions/error-handling.instructions.md`).
+/// error path in this codebase uses (see `.ngit/instructions/error-handling.md`).
 /// The parse error text itself is safe to surface — it describes the caller's own malformed
 /// input, not internal state.
 fn json_error_handler(
@@ -611,6 +616,8 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     // Open: which release is running, and nothing else.
                     .route("/version", web::get().to(version))
+                    // Open: the web app reads its default Nostr relays before sign-in.
+                    .route("/relays", web::get().to(relays))
                     // Open: the status page must load when sign-in is what is down.
                     .configure(crate::components::api::status::configure)
                     // Open: visitors download the app before they have an account. The
@@ -1286,8 +1293,9 @@ async fn main() -> std::io::Result<()> {
                                     ),
                             )
                             // Bookings — full route inventory (recorded per review request):
-                            //   add_booked_slot             any authenticated user — a client books
-                            //                                 a lawyer's open slot.
+                            //   add_booked_slot             a client, or an approved lawyer booking
+                            //                                 a colleague; checked in the handler,
+                            //                                 which also needs a payment or code.
                             //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
                             //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:

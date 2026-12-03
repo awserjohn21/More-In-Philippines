@@ -2,9 +2,11 @@
 #
 # Refuses a push to gitworkshop that adds a commit or annotated tag whose
 # author, committer or tagger is not "<npub> <npub>" (GD.11), so no developer's
-# name or email is published. It is the only check: real data, secrets and
-# commits that are on GitHub are allowed since 2026-11-06 (GD.2 reversed), so the
-# old history can be attached once its authors are npubs (import-history.sh).
+# name or email is published. Real data, secrets and commits that are on GitHub
+# are allowed since 2026-11-06 (GD.2 reversed). Once the remote's main has been
+# joined to the old history (join-history.sh, 2026-11-16), it also refuses a push
+# that still reaches the old single commit: that would publish again the commits
+# the join replaced, private names and all.
 # Pushes to anywhere else (GitHub included) are not checked.
 #
 # Install, keeping whatever pre-push hook the clone had. Safe to rerun:
@@ -31,6 +33,21 @@ refuse() { echo "pre-push: $*" >&2; exit 1; }
 # A nostr:// address, or one of gitworkshop's git servers pushed to directly,
 # whose address names the owner's npub. GitHub addresses never hold "npub1".
 if [[ "$url" == nostr://* || "$url" == *npub1* ]]; then
+  # Only after the join: before it, every branch reaches the old single commit. A
+  # clone that has not fetched since then still pushes; git refuses its stale
+  # branches as non-fast-forward, and its first fetch turns this check on.
+  old_root="${GITWORKSHOP_OLD_ROOT:-7e74f38b1758a6ec07011acc8a6ddf5f7f9c20d2}"
+  if git cat-file -e "$old_root^{commit}" 2>/dev/null \
+    && git rev-parse -q --verify "refs/remotes/$remote/main" >/dev/null \
+    && ! git merge-base --is-ancestor "$old_root" "refs/remotes/$remote/main"; then
+    while read -r local_ref local_oid _; do
+      [[ -n "$local_oid" && ! "$local_oid" =~ ^0+$ ]] || continue
+      ! git merge-base --is-ancestor "$old_root" "$local_oid" 2>/dev/null \
+        || refuse "$local_ref still holds the history from before the join (it reaches ${old_root:0:8}), which $remote replaced on 2026-11-16.
+Do not merge it: re-clone, then move your own commits across with git rebase --onto (MIGRATION_GUIDE.md)."
+    done <<<"$refs"
+  fi
+
   # What this push adds: each pushed tip less what the remote has, by its
   # tracking refs and, when we hold it, the tip it reported.
   revs=()

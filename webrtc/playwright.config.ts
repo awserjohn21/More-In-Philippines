@@ -6,6 +6,8 @@ import { e2eBaseUrl } from "./e2e/support/env";
 
 export default defineConfig({
   testDir: "./e2e",
+  // The network lab has its own config (playwright.netlab.config.ts) and needs the lab running.
+  testIgnore: "netlab/**",
   // One shared client and lawyer account: two runs interleaving would approve each other's requests.
   fullyParallel: false,
   workers: 1,

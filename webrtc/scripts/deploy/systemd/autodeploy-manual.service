@@ -14,12 +14,10 @@ WorkingDirectory=/home/autodeploy
 # The same settings as autodeploy.service; see the reasons there.
 Environment=SHELL=/bin/bash
 Environment=PATH=/home/autodeploy/.local/bin:/home/autodeploy/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin
-Environment=CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=/home/autodeploy/.config/test-deployer.json
-Environment=CLOUDSDK_CORE_PROJECT=white-list-504802-c8
-Environment=CLOUDSDK_CORE_ACCOUNT=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
-Environment=GCP_DEPLOY_SA=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
-EnvironmentFile=/home/autodeploy/.config/autodeploy.env
-ExecStart=/home/autodeploy/deploy/manual-deploy-test.sh --repo ${AUTODEPLOY_REPO}
+# Every deploy setting, the gcloud sign-in included, is in this one file
+# (webrtc/scripts/deploy/deploy.env.example); the scripts read it too.
+EnvironmentFile=/home/autodeploy/deploy/deploy.env
+ExecStart=/home/autodeploy/deploy/manual-deploy-test.sh
 TimeoutStartSec=90min
 NoNewPrivileges=yes
 PrivateTmp=yes

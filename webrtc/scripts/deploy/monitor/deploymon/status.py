@@ -198,8 +198,14 @@ class _Builder:
         test_full = _full(sha_from_label(srv.get("version")), self.s.commits)
         status = self.test_status(test_full)
         run = self.deployed_run(test_full) if test_full else None
+        # A redeploy of the same commit leaves the version unchanged, so history never sees it:
+        # only the Deploy button's own run can move the card's time.
+        manual = next((r for r in reversed(self.s.manual_runs) if r.outcome == "deployed" and r.finished
+                       and test_full and r.sha.startswith(test_full[:7])), None)
         cur = self.s.history.current("test")
-        if run:
+        if manual and (not run or manual.finished > run.finished):
+            out = self.server("test", status, manual.finished, True, f"by hand, for {manual.by or 'a maintainer'}", test_full)
+        elif run:
             author = author_name((self.s.commits.get(run.sha) or {}).get("author"), self.s.names)
             by = "auto deploy (test-deployer)" + (f", merged by {author}" if author else "")
             out = self.server("test", status, run.finished, True, by, test_full)

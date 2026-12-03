@@ -378,6 +378,31 @@ export function classifyVerdict(
   return s.tier === "connecting" ? "connecting" : "unknown";
 }
 
+export interface CandTally { h: number; s: number; p: number; r: number; m: number }
+
+export interface LinkDiagnosis {
+  verdict: FailureVerdict | "-";
+  pair: { local: string; remote: string; protocol: string } | null;
+  cand: { l: CandTally; r: CandTally } | null;
+}
+
+const countsOf = (t: CandidateTally): CandTally => ({ h: t.host, s: t.srflx, p: t.prflx, r: t.relay, m: t.mdns });
+
+/** The verdict and the counts behind it, for the server log. Counts only: this goes to Cloud
+ *  Logging, which must never hold a participant's address (see the module header). */
+export function linkDiagnosis(
+  s: PeerDiagSummary | undefined,
+  now: number = Date.now(),
+  turnProvisioned?: boolean,
+): LinkDiagnosis {
+  if (!s) return { verdict: "-", pair: null, cand: null };
+  return {
+    verdict: classifyVerdict(s, now, { turnProvisioned }),
+    pair: s.selectedPair ? { ...s.selectedPair } : null,
+    cand: { l: countsOf(s.local), r: countsOf(s.remote) },
+  };
+}
+
 /** Serializes a value for the `data` bag: JSON-safe, circular-safe, redacted, size-capped. */
 function safeData(data?: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!data) return undefined;

@@ -219,7 +219,9 @@ export const sampleFromReport = (
     inLossPct: inTotal > 0 ? round((dLost / inTotal) * 100, 1) : 0,
     freezeCount: num(inb, "freezeCount"),
     candType: pair ? `${(local?.candidateType as string) ?? "?"}/${(remote?.candidateType as string) ?? "?"}` : "?",
-    candProto: (local?.protocol as string) ?? "?",
+    // A relay candidate's `protocol` is the relay-to-peer leg, always udp; relayProtocol is the
+    // leg a restrictive network actually sees, and the only way to tell a 443/TLS rescue apart.
+    candProto: ((local?.candidateType === "relay" && local?.relayProtocol) || local?.protocol || "?") as string,
     availOutKbps: round(num(pair, "availableOutgoingBitrate") / 1000),
     pairRttMs: round(num(pair, "currentRoundTripTime") * 1000),
   };

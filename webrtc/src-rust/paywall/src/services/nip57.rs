@@ -15,17 +15,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 /// Relay set used both to request the zap receipt (embedded in the zap request's
-/// `relays` tag) and to read it back. Matches the frontend's own default relay list
-/// (`src/components/States/NostrStates.tsx` `DEFAULT_RELAYS`) so publish and read sets
-/// overlap — the same relay-consistency caveat that already applies to Nostr profile
-/// publishing elsewhere in this codebase.
-pub const DEFAULT_RELAYS: &[&str] = &[
-    "wss://relay.damus.io",
-    "wss://relay.snort.social",
-    "wss://relay.primal.net",
-    "wss://nos.lol",
-    "wss://relay.nostr.band",
-];
+/// `relays` tag) and to read it back. The kernel's list, which the frontend also reads
+/// (`GET /api/relays`), so publish and read sets overlap.
+pub use moreinlaw_kernel::params::DEFAULT_RELAYS;
 
 /// Fetches a pubkey's NIP-65 (kind 10002, "Relay List Metadata") event and extracts its
 /// `r`-tag relay URLs. Mirrors the frontend's own discovery pattern

@@ -622,8 +622,10 @@ def handler_for(monitor):
                 if length > MAX_BODY:
                     raise Refused(413, "too_large", "The request is too large.")
                 body = self.rfile.read(length) if length else b""
-                # The browser signs the URL it sees, so it is rebuilt from the Host it used.
-                url = f"http://{self.headers.get('Host', '')}{path}"
+                # The browser signs the URL it sees, so it is rebuilt from the Host it used,
+                # and from the scheme nginx terminated TLS for (https://192.168.1.90 on dev-1).
+                scheme = self.headers.get("X-Forwarded-Proto", "http")
+                url = f"{scheme}://{self.headers.get('Host', '')}{path}"
                 if path == "/api/actions/retry":
                     result = monitor.actions.retry(body)
                 else:

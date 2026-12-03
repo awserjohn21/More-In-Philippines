@@ -1,5 +1,5 @@
-//! Reads the pointer to the newest MoreInLaw - Online code chunks that the CI chunk-sync job publishes to the
-//! chunk bucket (`chunk/latest.json`, written by the `chunk-sync` job in `ci.yaml`). MoreInLaw - Offline phones sync
+//! Reads the pointer to the newest MoreInLaw - Online code chunks that a deploy publishes to the
+//! chunk bucket (`chunk/latest.json`, written by `webrtc/scripts/deploy/deploy-test.sh`). MoreInLaw - Offline phones sync
 //! from it to draft fixes for reports, so when it can't be read a phone shows its sync icon as
 //! failed and reports are drafted against stale or missing code.
 //!

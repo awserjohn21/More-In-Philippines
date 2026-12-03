@@ -2,9 +2,9 @@
 # Rolls the deploy VM to one image tag: back up, migrate, swap backend/paywall/web/yjs/peerjs, health-check,
 # and put the previous tag back if the new one doesn't come up.
 #
-# Runs on the deploy VM, as root, from /opt/autodrafter. Called over the IAP tunnel by the
-# `deploy` job in .github/workflows/ci.yaml (tag = the merged commit's SHA) and by
-# .github/workflows/rollback.yaml (tag = an earlier deployed SHA).
+# Runs on the deploy VM, as root, from /opt/autodrafter. Called over the IAP tunnel by
+# scripts/deploy/deploy-test.sh and deploy-production.sh (tag = the deployed commit's SHA) and by
+# scripts/deploy/rollback.sh (tag = an earlier deployed SHA).
 #
 # db and coturn are never touched: they aren't built by CD, and restarting them would drop the
 # database connection or live relayed calls for no gain.

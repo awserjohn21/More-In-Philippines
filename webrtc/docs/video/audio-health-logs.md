@@ -76,7 +76,7 @@ One line per participant per minute, per other participant they hear:
 | `concealed` | Share of played sound the browser had to invent to cover gaps |
 | `glitch` | Sound invented on the listener's side, not because of the network (Chrome only) |
 | `path` | `direct` or `relay` (through the TURN server) |
-| `mic_cut` | Speech muted by noise cancellation before it was sent: total ms / number of cuts |
+| `mic_cut` | Speech muted by noise cancellation before it was sent: total ms / number of cuts. Close to `mic_speech` for a whole minute while the person talks means noise cancellation has stopped sending sound altogether; nothing recovers that automatically, so they should turn noise cancellation off and on |
 | `mic_quiet_p10` | How quiet this speaker gets (10th percentile of speech level). Below about -50 dB, noise cancellation starts cutting words |
 | `trigger` | `periodic`, `dropout`, `event` or `leave` |
 
@@ -108,7 +108,7 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `remote-track-muted` / `-unmuted` | muted | The other person's sound stopped arriving |
 | `devices-changed` | | Audio devices changed (`audio_in`, `audio_out` counts) |
 | `mic-switched` | | The call moved microphones on its own: `reason=pinned` at start (the browser's "default" was swapped for the same mic by its own id, so plugging another one in cannot move the call), `reason=unplugged` after the mic in use went away |
-| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means it was switched off for the rest of the call |
+| `dsp-suspended` / `dsp-resumed` / `dsp-fallback-raw` | suspended, fallback | Noise cancellation stopped; fallback means the browser suspended its audio, it could not be resumed, and noise cancellation was switched off for the rest of the call |
 | `playback-failed` / `playback-stalled` | yes | The listener's browser could not play the other person |
 | `ice-state` | disconnected, failed | Connection state changed |
 | `path-changed` | | Switched between `direct` and `relay` |
@@ -116,6 +116,120 @@ Written the moment they happen. Paired events carry how long the gap lasted:
 | `self-muted` / `self-unmuted` | | The mute button |
 | `cpu-pressure` | serious, critical | The computer is under load (Chrome only) |
 | `dropped` | yes | More than 20 events in a minute; this many were not written |
+
+## Connection lines (`[conn]`)
+
+Who each person is connected to, and whether each link carries sound and picture. Written when a
+link changes (after it has held for about 6 s), every 5 minutes, and when the person leaves. One
+line per other person:
+
+```
+[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open turn=yes trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=connected-stun pair=srflx/srflx/udp cand=h1s1p0r1m1/h1s1p0r1m0 audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours
+```
+
+The browser reports what it can see. The server adds what only it knows: everyone else in the
+room. A room member the browser never mentioned gets its own `state=unseen` line.
+
+Code: `src/components/Video/connectionReporter.ts`, `src/components/Utils/mediaFlow.ts`
+(browser); `src-rust/src/components/websockets/conn_report.rs` (format, tests).
+
+| Field | Means |
+|---|---|
+| `browser` | Browser name and major version. `chrome-ios`, `firefox-ios` and `edge-ios` are those apps on an iPhone. `facebook`, `instagram`, `line` and `google-app` are in-app browsers, and `ios-webview` is some other iPhone app. |
+| `signaling` | This person's connection to our PeerJS signaling server: `open`, `connecting` or `down`. Not `open` means they cannot be introduced to anyone. |
+| `state` | `connected` means the link works. `new`, `connecting`, `disconnected`, `failed` and `closed` are the browser's link states. For the other values, see the next table. |
+| `ice` | The network half of the link, for comparing with `state` |
+| `turn` | In the header: whether this call was given a relay (TURN) server. `yes`, `no`, or `unknown` before the call's network settings arrived. |
+| `path` | `direct` or `relay` (through our TURN server). Loss on 2026-11-24 was on relay links only. |
+| `verdict` | How this link connected, or why it did not. The same answer as the on-screen diagnostics panel; see the table under "Two people in the room who never connect". It describes the latest attempt, so a `none` link can still show why the last one ended. `-` when this browser never tried. |
+| `pair` | The address types the link uses, this side then theirs, then `udp` or `tcp`: `host/host/udp` is the same network, `srflx` is a public address found through STUN, `relay` is our TURN server. `-` until a pair is chosen. |
+| `cand` | How many addresses each side found, this side then theirs: `h` local network, `s` public (STUN), `p` public found during the handshake, `r` relay, `m` local addresses hidden by the browser (counted inside `h`). Counts only, never the addresses. |
+| `audio`, `video` | Packets actually moving to and from that person: `send+recv`, `send`, `recv`, `none` (`unknown` on the first reading) |
+| `vcodec` | Video format arriving from that person: `vp8`, `vp9`, `h264` or `av1`. `-` when no video arrives, or when the browser does not say (some Firefox versions). |
+| `vdec` | `ok`: this browser is turning their video into pictures. `stuck`: video arrives but nothing is played, for two readings in a row. `-`: no video arriving, for example a camera that is off. |
+| `dials` | How many times this browser tried to call that person |
+| `offer` | Which side should start the call for this pair: `ours` or `theirs` |
+| `room=absent` | This browser still shows someone the server no longer has in the room (a ghost) |
+
+The level is `WARN` when `state` is not `connected`, `signaling` is not `open`, there is
+`room=absent`, or `vdec=stuck`. Sound or video flow alone is never a warning: a muted microphone
+or a camera that is off looks the same.
+
+| `state` | Points to |
+|---|---|
+| `unseen` (server line) | The server has them in the room, but this browser never heard of them. Its room list missed them. |
+| `parked` | It knows them, but it is waiting for its own PeerJS connection or camera before calling. Check `signaling`. |
+| `none` | It knows them and has no call with them. If `offer=theirs`, check the other person's line for this pair. |
+| `awaiting-answer` | A call came in from them and has not been answered yet |
+
+### Checking a call's connections, step by step
+
+The `[conn]` lines go through the same script as `[audio-health]`, and every mode picks up both.
+
+1. **During a test call**, follow it live and leave it running:
+   `webrtc/scripts/audio-health-logs.sh live --room 22 --server prod`
+2. **Note the time** whenever someone says they can't see or hear another person. The `t=`
+   clock is minutes since that person joined.
+3. **After the call**, pull the whole call from Cloud Logging:
+   `webrtc/scripts/audio-health-logs.sh call 22 --since 3h --server prod > call.log`
+4. **List who is who.** Each person has one `peer=`, plus their `side` and `browser`:
+   `grep '\[conn\]' call.log | grep -o 'side=[a-z]* peer=[^ ]* browser=[^ ]*' | sort -u`
+5. **Find the problems.** Look at the warning lines first:
+   `grep '\[conn\]' call.log | grep WARN`
+6. **Read both ends of a pair.** Each pair has two views, A's line for B and B's line for A:
+   `grep '\[conn\]' call.log | grep -E 'peer=<A>.*other=<B>|peer=<B>.*other=<A>'`
+   Then use the tables above, and the two cases below, to name the cause.
+7. **Line up with sound.** The same person's `[audio-health]` lines have the same `peer=`.
+   A `path=relay` link with loss in `[audio-health]` and `path=relay` in `[conn]` is the same
+   link.
+
+Locally (`npm run dev`), pipe the backend's output through
+`webrtc/scripts/audio-health-logs.sh format --room <id>` instead.
+
+### Watching a call live
+
+To see these lines as a picture instead (who is in the call, how each pair connected, which pair
+failed and why), pipe the same stream, with `--raw`, into the local call monitor:
+`webrtc/scripts/audio-health-logs.sh live --raw --server prod | npm run conn-monitor`, then open
+<http://127.0.0.1:4646>. `--raw` keeps display names, so keep it off shared screens. Details and
+how to remove it: [scripts/conn-monitor/README.md](../../scripts/conn-monitor/README.md).
+
+### Two people in the room who never connect
+
+As on the first join of the second call on 2026-11-24: both people sat in the room for 6 minutes
+with `[audio-health] other=-`. Their `[conn]` lines show which side stopped. `signaling` other
+than `open`, or `state=parked`, means the browser never reached the PeerJS signaling server.
+`state=unseen` means the room list never told it about the other person. `state=none` with
+`offer=ours` and `dials=0` means it should have called and did not.
+
+When both sides did try, `verdict` names the cause. Read both lines of the pair; they should
+agree.
+
+| `verdict` | Means | Look at |
+|---|---|---|
+| `connected-lan` | Direct on the local network | Nothing, the best case |
+| `connected-stun` | Direct across networks via STUN | Nothing, the normal case for two places |
+| `connected-hairpinned` | Same network, but routed out and back | Latency; the router or Wi-Fi hides local addresses |
+| `connected-relay` | Relayed through our TURN server | Expected on mobile data and strict networks; check `[audio-health]` loss |
+| `connecting` | Still negotiating | Wait for the next line |
+| `no-remote-candidates` | The other side sent no addresses at all | Signaling, not the network: their `signaling`, `dials` and `offer` |
+| `mdns-blocked` | Only hidden local addresses, which the network will not resolve | Same-Wi-Fi pair on a network that isolates devices; TURN rescues it |
+| `no-stun-reflexive` | Neither side got a public address | UDP blocked on a network, or the STUN servers unreachable |
+| `symmetric-nat-or-hairpin` | Both had public addresses and still could not pair, with no relay | A strict network on one side; only a relay fixes it, so check `turn` |
+| `relay-never-allocated` | Relay offered, but no relay address ever came | Our coturn: reachability, shared secret, firewall |
+| `relay-allocated-still-failed` | The relay worked and the link still failed | The other person's network blocks calls outright |
+| `unknown` | The counts match no known pattern | `cand` on both lines, and the panel's export |
+
+### Can hear but can't see
+
+Read the viewer's line for the person they can't see:
+
+- `video=send+recv vdec=stuck`: the video arrives but their browser can't play it. Note `vcodec`
+  and `browser`.
+- No `recv` in `video` while the sender's line shows `send` to them: the video never reached that
+  connection.
+- `vdec=ok` while they still see black: the screen is not showing it. These lines do not cover
+  that case yet.
 
 ## Logs Explorer queries
 
@@ -126,6 +240,9 @@ Written the moment they happen. Paired events carry how long the gap lasted:
   the severity dropdown does not filter these)
 - each person's verdict for a call: `jsonPayload.message:"[audio-health] SUMMARY" AND jsonPayload.message:"room=22"`
 - every call where speech was cut: `jsonPayload.message:"mic=cut"`
+- every connection line in one call: `jsonPayload.message:"[conn]" AND jsonPayload.message:"room=22"`
+- pairs that were never introduced: `jsonPayload.message:"state=unseen"`
+- video arriving that could not be played: `jsonPayload.message:"vdec=stuck"`
 - lining up the time warning: `jsonPayload.message:"room" AND (jsonPayload.message:"[audio-health]" OR jsonPayload.message:"time limit")`
 
 The server's own `[session] approaching time limit` line is in the same log, so a report like

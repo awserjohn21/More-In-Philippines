@@ -1,3 +1,8 @@
+//! Keeps a video call's shared state in step: who is in, the lobby, raised hands, the shown file.
+//! This runs when the user joins or leaves a call, knocks, is let in, shares a screen, or presents
+//! or stops a file; problems look like being stuck in the lobby, others not seeing a shared file,
+//! or a stuck presentation.
+
 use actix::{
     Actor, ActorContext, Addr, AsyncContext, Context, Handler, Message, Recipient, StreamHandler,
 };
@@ -13,6 +18,7 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use super::audio_health::{self, AudioHealthTotals, LineCtx};
+use super::conn_report::{self, ConnReport};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{
     account_is_active, booking_ends_at, clear_room_admissions, has_live_admission,
@@ -83,10 +89,11 @@ pub struct WebSocketManager {
     /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
     /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
     host_absent_since: Arc<Mutex<HashMap<String, Instant>>>,
-    /// Document currently presented per room: room_id → raw present-doc JSON.
-    /// Retained so a late joiner is shown what is already on the room's stage,
-    /// mirroring `screen_shares`. Cleared on stop-present-doc and session end.
-    presented_docs: Arc<Mutex<HashMap<String, String>>>,
+    /// Document currently presented per room: room_id → (raw present-doc JSON, presenter's
+    /// user id). Retained so a late joiner is shown what is already on the room's stage,
+    /// mirroring `screen_shares`. Cleared on stop-present-doc and session end. The presenter
+    /// is kept because only they or the room's lawyer may take it down.
+    presented_docs: Arc<Mutex<HashMap<String, (String, i32)>>>,
     /// Rooms whose shared document editor is open: room_id → raw editor-open JSON.
     /// Broadcast rather than local, because opening the editor has to open it for
     /// everyone — `selectedQuill` is the lawyer's own Zustand state and reaches nobody
@@ -774,6 +781,7 @@ pub struct WebSocketSession {
     /// across a PeerJS re-join, so one call reads as one timeline.
     joined_at: Option<Instant>,
     last_audio_health: Option<Instant>,
+    last_conn_report: Option<Instant>,
     audio_totals: AudioHealthTotals,
 }
 
@@ -788,6 +796,16 @@ pub struct WebSocketSession {
 /// answer to "are you the host" is no.
 fn owns_room(user_id: i32, room_id: &str) -> bool {
     room_id.parse::<i32>().is_ok_and(|id| id == user_id)
+}
+
+/// Anyone in the call may present, and the stage holds one file at a time, so a stop clears it
+/// for everyone: only the room's lawyer or whoever put the file up may do that.
+fn may_stop_presentation(
+    room_id: &str,
+    sender_user_id: i32,
+    presenter_user_id: Option<i32>,
+) -> bool {
+    owns_room(sender_user_id, room_id) || presenter_user_id == Some(sender_user_id)
 }
 
 /// The peer a `force-mute` names, if its sender may mute anyone at all.
@@ -859,6 +877,30 @@ impl WebSocketSession {
             }
         }
         self.audio_totals.add(&report, t_ms);
+    }
+
+    /// Hands one participant's connection report to the manager, which alone knows who else is
+    /// in the room and so can name the members this browser never mentioned.
+    fn log_conn_report(&mut self, text: &str) {
+        if !audio_health::accept_report(&mut self.last_conn_report, Instant::now()) {
+            return;
+        }
+        let Some(report) = conn_report::parse_conn_report(text) else {
+            warn!(room_id = self.room_id, "[conn] rejected a malformed report");
+            return;
+        };
+        let Some(self_id) = self.id.clone() else {
+            return;
+        };
+        let (peer, side) = self.audio_line_ctx();
+        self.manager.do_send(ConnReportLog {
+            room_id: self.room_id.clone(),
+            self_id,
+            side,
+            peer,
+            t_ms: self.since_join_ms(),
+            report,
+        });
     }
 
     /// Room signals are only accepted from a socket whose `join` was accepted. Logs the refusal
@@ -1069,6 +1111,7 @@ pub struct ForceMute {
 pub struct RoomBroadcast {
     pub room_id: String,
     pub from_peer_id: String,
+    pub from_user_id: i32,
     pub content: String,
 }
 
@@ -1506,7 +1549,7 @@ impl Handler<RegisterSession> for WebSocketManager {
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            if let Some(content) = presented.get(&msg.room_id) {
+            if let Some((content, _)) = presented.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
                     to: Some(msg.id.clone()),
@@ -2216,6 +2259,48 @@ impl Handler<WebRTCMessage> for WebSocketManager {
     }
 }
 
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct ConnReportLog {
+    pub room_id: String,
+    pub self_id: String,
+    pub side: &'static str,
+    pub peer: String,
+    pub t_ms: u64,
+    pub report: ConnReport,
+}
+
+impl Handler<ConnReportLog> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: ConnReportLog, _: &mut Self::Context) {
+        let members: Vec<String> = {
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            rooms
+                .get(&msg.room_id)
+                .map(|room| {
+                    room.keys()
+                        .filter(|id| **id != msg.self_id)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let ctx = LineCtx {
+            room: &msg.room_id,
+            side: msg.side,
+            peer: &msg.peer,
+        };
+        for line in conn_report::format_conn_lines(&msg.report, &ctx, msg.t_ms, &members) {
+            if line.warn {
+                warn!("{}", line.text);
+            } else {
+                info!("{}", line.text);
+            }
+        }
+    }
+}
+
 impl Handler<RecordingBroadcast> for WebSocketManager {
     type Result = ();
 
@@ -2376,12 +2461,22 @@ impl Handler<RoomBroadcast> for WebSocketManager {
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            presented.insert(msg.room_id.clone(), msg.content.clone());
+            presented.insert(msg.room_id.clone(), (msg.content.clone(), msg.from_user_id));
         } else if msg.content.contains("\"stop-present-doc\"") {
             let mut presented = self
                 .presented_docs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
+            let presenter = presented.get(&msg.room_id).map(|(_, user_id)| *user_id);
+            if !may_stop_presentation(&msg.room_id, msg.from_user_id, presenter) {
+                warn!(
+                    room_id = msg.room_id,
+                    from = msg.from_peer_id,
+                    user_id = msg.from_user_id,
+                    "[ws] ignoring stop-present-doc from someone who is neither the lawyer nor the presenter"
+                );
+                return;
+            }
             presented.remove(&msg.room_id);
         } else if msg.content.contains("\"editor-open\"") {
             let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
@@ -2519,9 +2614,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
                     .unwrap_or_default();
 
-                // audio-health is logged as its own formatted lines; the raw payload would
-                // repeat every report once a minute per participant.
-                if msg_type != "audio-health" {
+                // audio-health and conn-report are logged as their own formatted lines; the raw
+                // payload would repeat every report, and conn-report's carries full peer ids.
+                if msg_type != "audio-health" && msg_type != "conn-report" {
                     info!(payload = %text, "[ws] received text message");
                 }
 
@@ -2534,6 +2629,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
 
                 match msg_type.as_str() {
                     "audio-health" => self.log_audio_health(&text),
+                    "conn-report" => self.log_conn_report(&text),
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
                             if join.room != self.room_id {
@@ -2793,6 +2889,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,
+                            from_user_id: self.user_id,
                             content: text.to_string(),
                         });
                     }
@@ -2864,7 +2961,7 @@ impl Handler<IsDocumentPresented> for WebSocketManager {
             .presented_docs
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let Some(raw) = presented.get(&msg.room_id) else {
+        let Some((raw, _)) = presented.get(&msg.room_id) else {
             return false;
         };
         // The map holds the raw broadcast payload, so the id is read back out of it rather
@@ -3134,6 +3231,7 @@ pub async fn ws_index(
             joined: false,
             joined_at: None,
             last_audio_health: None,
+            last_conn_report: None,
             audio_totals: AudioHealthTotals::default(),
         },
         &req,
@@ -3202,6 +3300,34 @@ mod tests {
         fn negative_and_zero_ids_still_have_to_match() {
             assert!(owns_room(-1, "-1"));
             assert!(!owns_room(0, "42"));
+        }
+    }
+
+    /// Anyone may present, but only one file is on the stage at a time, so a stop clears it for
+    /// the whole room. Before this rule any participant could clear the lawyer's file mid-call.
+    mod may_stop_presentation {
+        use super::*;
+
+        #[test]
+        fn the_lawyer_may_stop_anyones_presentation() {
+            assert!(may_stop_presentation("42", 42, Some(7)));
+        }
+
+        #[test]
+        fn the_presenter_may_stop_their_own() {
+            assert!(may_stop_presentation("42", 7, Some(7)));
+        }
+
+        #[test]
+        fn a_bystander_may_not_stop_someone_elses() {
+            assert!(!may_stop_presentation("42", 8, Some(7)));
+            assert!(!may_stop_presentation("42", 7, Some(42)));
+        }
+
+        #[test]
+        fn with_nothing_presented_only_the_lawyer_may_stop() {
+            assert!(may_stop_presentation("42", 42, None));
+            assert!(!may_stop_presentation("42", 7, None));
         }
     }
 

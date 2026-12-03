@@ -373,6 +373,10 @@ pub struct NewBookedSlot {
     /// pro-bono).
     #[serde(default)]
     pub onchain_payment_id: Option<i32>,
+    /// The pro bono code a booking with no payment must carry. Checked here, not spent: the
+    /// paywall's `use-monthly-probono-code` spends it and confirms the booking afterwards.
+    #[serde(default)]
+    pub probono_code: Option<String>,
 }
 
 /// Information about a request for lawyer approval.
