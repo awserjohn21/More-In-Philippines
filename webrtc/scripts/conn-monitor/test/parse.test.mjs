@@ -90,6 +90,13 @@ test('parses_audio_health_other_line_rtt_loss_share', () => {
   assert.equal(empty.share, false);
 });
 
+test('parses_role_on_audio_and_conn_lines_and_null_without_it', () => {
+  assert.equal(parseLine(F.CONN_B_ROLE).role, 'lawyer');
+  assert.equal(parseLine(F.AUDIO_B_ROLE).role, 'lawyer');
+  assert.equal(parseLine(F.CONN_B_CONNECTED).role, null);
+  assert.equal(parseLine(F.AUDIO_A).role, null);
+});
+
 test('parses_time_limit_line', () => {
   const e = parseLine(F.TIME_WARN);
   assert.equal(e.kind, 'clock');

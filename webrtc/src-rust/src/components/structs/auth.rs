@@ -13,8 +13,6 @@ pub struct SignupRequest {
     pub npub: String,
     /// Whether the user is registering as a lawyer.
     pub is_lawyer: bool,
-    /// Optional affidavit submission ID to backfill lawyer_id after user creation.
-    pub submission_id: Option<i64>,
     /// Optional profile picture URL (public S3 URL from autodrafter bucket).
     pub profile_pic_url: Option<String>,
     /// Optional live-check (liveness challenge) photo captured during account creation,

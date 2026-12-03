@@ -46,7 +46,8 @@
               "const b = pm.response.json();",
               "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
               "pm.test('role is host', function () { pm.expect(b.role).to.eql('host'); });",
-              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
+              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });",
+              "pm.test('carries the current session_epoch', function () { pm.expect(b.session_epoch).to.be.a('number'); });"
             ],
             "type": "text/javascript"
           }
@@ -154,7 +155,7 @@
       "response": []
     },
     {
-      "name": "200 - booked client is allowed on room access",
+      "name": "200 - a booked client the lawyer has not admitted is refused room access",
       "event": [
         {
           "listen": "prerequest",
@@ -192,8 +193,11 @@
             "exec": [
               "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
               "const b = pm.response.json();",
-              "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
-              "pm.test('role is participant', function () { pm.expect(b.role).to.eql('participant'); });",
+              "// A booking opens 15 minutes before its start, while the previous client's session may still",
+              "// run in the same room, so it lets the client knock, never into the session (audit H-04).",
+              "pm.test('allowed is false', function () { pm.expect(b.allowed).to.eql(false); });",
+              "pm.test('no role', function () { pm.expect(b).to.not.have.property('role'); });",
+              "pm.test('no session_epoch', function () { pm.expect(b).to.not.have.property('session_epoch'); });",
               "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
             ],
             "type": "text/javascript"

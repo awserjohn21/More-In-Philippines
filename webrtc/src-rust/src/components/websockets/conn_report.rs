@@ -190,10 +190,11 @@ pub fn format_conn_lines(
 ) -> Vec<Line> {
     let signaling = token(&r.signaling);
     let head = format!(
-        "[conn] t={} room={} side={} peer={} browser={}/{} signaling={} turn={} trigger={}",
+        "[conn] t={} room={} side={} role={} peer={} browser={}/{} signaling={} turn={} trigger={}",
         fmt_call_time(t_ms),
         ctx.room,
         ctx.side,
+        ctx.role,
         ctx.peer,
         token(&r.browser.name),
         r.browser.major.map_or("-".to_string(), |m| m.to_string()),
@@ -258,6 +259,7 @@ mod tests {
     const CTX: LineCtx = LineCtx {
         room: "22",
         side: "client",
+        role: "guest",
         peer: "22-15-ba",
     };
 
@@ -304,7 +306,7 @@ mod tests {
             lines[0],
             Line {
                 warn: false,
-                text: "[conn] t=0m12s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=open turn=unknown trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=- pair=- cand=- audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours".to_string(),
+                text: "[conn] t=0m12s room=22 side=client role=guest peer=22-15-ba browser=chrome/131 signaling=open turn=unknown trigger=change | other=22-15-57 state=connected ice=connected path=direct verdict=- pair=- cand=- audio=send+recv video=send+recv vcodec=vp8 vdec=ok dials=1 offer=ours".to_string(),
             }
         );
         assert!(lines[1]
@@ -320,7 +322,7 @@ mod tests {
         assert!(lines[0].warn);
         assert_eq!(
             lines[0].text,
-            "[conn] t=6m00s room=22 side=client peer=22-15-ba browser=chrome/131 signaling=connecting turn=unknown trigger=change | other=22-15-57 state=unseen"
+            "[conn] t=6m00s room=22 side=client role=guest peer=22-15-ba browser=chrome/131 signaling=connecting turn=unknown trigger=change | other=22-15-57 state=unseen"
         );
     }
 

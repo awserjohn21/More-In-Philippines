@@ -14,7 +14,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY yjs-server.cjs peerjs-server.cjs ./
+COPY yjs-server.cjs peerjs-server.cjs session-gate.cjs ./
 
 # No default CMD — docker-compose.deploy.yaml sets the command per service:
 #   yjs:    node yjs-server.cjs

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// TLS-enabled PeerJS signaling server with JWT authentication and booking-based
+// TLS-enabled PeerJS signaling server with JWT authentication and session-based
 // authorization.
 //
 // Replaces `npx peerjs`, which had no authentication of any kind: no token, no origin
@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { ExpressPeerServer } = require('peer');
+const { parsePeerId } = require('./session-gate.cjs');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PEER_PORT || '9000', 10);
@@ -39,8 +40,8 @@ const peerPath = process.env.PEER_PATH || '/peerjs';
 
 // The backend speaks TLS with an mkcert certificate in local dev, and Node -- unlike a browser
 // the developer already clicked through -- rejects it. `resolveAccess` fails closed, so the
-// policy lookup throwing means every CLIENT is denied while the HOST sails through, because the
-// host path short-circuits on `roomId === userId` and never calls the backend at all. The
+// policy lookup throwing meant every CLIENT was denied while the HOST sailed through, because the
+// host path then short-circuited on `roomId === userId` and never called the backend at all. The
 // symptom is a room where the lawyer connects and the client sits at "Connecting...", reported
 // as "far side sent no candidates -- a signaling failure, not a NAT one".
 //
@@ -170,22 +171,13 @@ const verifyToken = (token) => {
 };
 
 // ── Peer ids ─────────────────────────────────────────────────────────────────
-/**
- * Peer ids are `<roomId>-<epoch>-<uuid>`, mirroring the Yjs doc-name convention.
- *
- * A bare uuid — what this client sent before authentication existed — carries no room, so
- * the server would have nothing to authorize against. The room id is not a secret among
- * participants (it is the lawyer's own user id, already visible in the room), so encoding
- * it costs nothing and makes every connection self-describing.
- *
- * The epoch is namespacing only, exactly as in yjs-server.cjs: authorization is per-room,
- * so only the room id is returned.
- */
-const PEER_ID_RE = /^(\d+)-(\d+)-([0-9a-fA-F-]{36})$/;
-const parsePeerRoomId = (id) => {
-  const m = PEER_ID_RE.exec(id ?? '');
-  return m ? m[1] : null;
-};
+// Peer ids are `<roomId>-<epoch>-<uuid>`, mirroring the Yjs doc-name convention (see
+// session-gate.cjs). A bare uuid -- what this client sent before authentication existed --
+// carries no room, so the server would have nothing to authorize against. The room id is not a
+// secret among participants (it is the lawyer's own user id, already visible in the room).
+//
+// The epoch is a permission, exactly as in yjs-server.cjs: a peer registers only for the session
+// the room is on now, so the next client's open booking cannot reach the previous client's call.
 
 // ── Policy (delegated to the Rust backend) ───────────────────────────────────
 const ALLOW_TTL_MS = 60_000;
@@ -195,19 +187,25 @@ const ALLOW_TTL_MS = 60_000;
 // 2 s, not 15: a walk-in client or guest is refused until the lawyer admits them, and a longer
 // "no" kept them stuck at reconnecting well after they were let in.
 const DENY_TTL_MS = 2_000;
-const policyCache = new Map(); // `${userId}:${roomId}` -> { access, expiresAt }
+const policyCache = new Map(); // `${userId}:${roomId}` -> { policy, expiresAt }
+const roomEpoch = new Map(); // roomId -> highest session epoch the backend has reported
 
-/** Resolves 'host' | 'participant' | 'none'. Fails closed on any error. */
-const resolveAccess = async (userId, roomId, token) => {
-  // Host-ness is provable from the token alone (room_id IS the owner's user id), so the
-  // lawyer's own room never costs a round trip.
-  if (parseInt(roomId, 10) === userId) return 'host';
-
+/**
+ * Resolves { access: 'host' | 'participant' | 'none', epoch }. Fails closed on any error.
+ *
+ * The lawyer is asked about too: the session number comes from the backend.
+ */
+const resolveAccess = async (userId, roomId, token, wantedEpoch) => {
   const key = `${userId}:${roomId}`;
   const hit = policyCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.access;
+  // A cached "yes" names the session it was given for; asked about another, it is stale. Kept, it
+  // refused the lawyer's video link into the next session until the cache expired.
+  const sameSession = !hit || !Number.isInteger(hit.policy.epoch) || hit.policy.epoch === wantedEpoch;
+  // Nor is it current once any connection has shown the room moved past it.
+  const ended = hit && Number.isInteger(hit.policy.epoch) && hit.policy.epoch < (roomEpoch.get(roomId) ?? -1);
+  if (hit && hit.expiresAt > Date.now() && sameSession && !ended) return hit.policy;
 
-  let access = 'none';
+  let policy = { access: 'none', epoch: null };
   try {
     const res = await getJson(`${apiUrl}/api/rooms/${roomId}/access`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -217,8 +215,10 @@ const resolveAccess = async (userId, roomId, token) => {
     // could not run -- treat it as broken, not as a decision.
     if (res.ok) {
       const body = await res.json();
-      if (body && body.allowed === true) {
-        access = body.role === 'host' ? 'host' : 'participant';
+      if (body && body.allowed === true && Number.isInteger(body.session_epoch)) {
+        policy = { access: body.role === 'host' ? 'host' : 'participant', epoch: body.session_epoch };
+      } else if (body && body.allowed === true) {
+        console.error(`[peerjs] policy allowed room ${roomId} without a session_epoch`);
       }
     } else {
       console.error(`[peerjs] policy returned ${res.status} for room ${roomId}`);
@@ -227,11 +227,14 @@ const resolveAccess = async (userId, roomId, token) => {
     console.error(`[peerjs] policy lookup failed for room ${roomId}: ${err.message}`);
   }
 
+  if (Number.isInteger(policy.epoch) && policy.epoch > (roomEpoch.get(roomId) ?? -1)) {
+    roomEpoch.set(roomId, policy.epoch);
+  }
   policyCache.set(key, {
-    access,
-    expiresAt: Date.now() + (access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
+    policy,
+    expiresAt: Date.now() + (policy.access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
   });
-  return access;
+  return policy;
 };
 
 // Bound the cache in a long-lived process.
@@ -282,8 +285,9 @@ server.on('upgrade', async (req, socket, head) => {
 
   const url = new URL(req.url, 'https://localhost');
   const id = url.searchParams.get('id');
-  const roomId = parsePeerRoomId(id);
-  if (!roomId) return deny(socket, 403, `bad peer id "${id}"`);
+  const ref = parsePeerId(id);
+  if (!ref) return deny(socket, 403, `bad peer id "${id}"`);
+  const { roomId } = ref;
 
   // The access token rides in `token` because the PeerJS client sends no other
   // caller-controlled parameter on the handshake.
@@ -292,9 +296,12 @@ server.on('upgrade', async (req, socket, head) => {
   const claims = verified.claims;
   if (!claims) return deny(socket, 401, `room ${roomId}: ${verified.reason}`);
 
-  const access = await resolveAccess(claims.user_id, roomId, token);
-  if (access === 'none') {
-    return deny(socket, 403, `user ${claims.user_id} not authorized for room ${roomId}`);
+  const policy = await resolveAccess(claims.user_id, roomId, token, ref.epoch);
+  if (policy.access === 'none') {
+    return deny(socket, 403, `user ${claims.user_id} not in the session running in room ${roomId}`);
+  }
+  if (ref.epoch !== policy.epoch) {
+    return deny(socket, 403, `peer "${id}" is not room ${roomId}'s current session (${policy.epoch})`);
   }
   if (socket.destroyed) return; // client gave up while we were asking
 

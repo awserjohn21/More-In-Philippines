@@ -11,10 +11,12 @@ use nostr_sdk::prelude::*;
 pub use moreinlaw_kernel::registration::*;
 
 use super::nostr_keys::host_operator_keys;
-use super::org_relays::publish_events;
+use super::org_relays::{host_relays, host_relays_from, publish_events};
 use crate::components::errors::ApiError;
+use moreinlaw_kernel::params::MAX_RELAYS;
 
-/// Signs this Host's registration with its operator key and publishes it to its badge relays.
+/// Signs this Host's registration with its operator key and publishes it to the shared default
+/// relays plus its badge relays.
 /// Returns the event so the maintainer instance can also list itself without a relay round trip.
 pub async fn publish_host_registration() -> Result<Event, ApiError> {
     let keys = host_operator_keys().ok_or_else(|| {
@@ -26,7 +28,8 @@ pub async fn publish_host_registration() -> Result<Event, ApiError> {
     let input = input_from_lookup(|k| std::env::var(k).ok())
         .map_err(|e| ApiError::Internal(format!("Host registration is not configured: {e}.")))?;
     let event = build_registration_event(&keys, &input).map_err(ApiError::Internal)?;
-    publish_events(&keys, &input.relays, vec![event.clone()])
+    // The registration names at most MAX_RELAYS, but every relay this Host uses should hold it.
+    publish_events(&keys, &host_relays(), vec![event.clone()])
         .await
         .map_err(ApiError::Internal)?;
     Ok(event)
@@ -50,10 +53,9 @@ where
         name: required("HOST_ORG_NAME")?,
         portal_url: required("HOST_ORG_URL")?,
         api_url: optional("HOST_API_URL"),
-        relays: required("HOST_BADGE_RELAYS")?
-            .split(',')
-            .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty())
+        relays: host_relays_from(&get)
+            .into_iter()
+            .take(MAX_RELAYS)
             .collect(),
         geohash: optional("HOST_ORG_GEOHASH"),
         picture: optional("HOST_ORG_PICTURE"),
@@ -71,6 +73,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moreinlaw_kernel::params::DEFAULT_RELAYS;
 
     fn input() -> RegistrationInput {
         RegistrationInput {
@@ -84,20 +87,59 @@ mod tests {
         }
     }
 
+    fn defaults_then(extra: &[&str]) -> Vec<String> {
+        DEFAULT_RELAYS
+            .iter()
+            .chain(extra)
+            .map(|r| r.to_string())
+            .collect()
+    }
+
     #[test]
     fn input_from_lookup_reads_the_host_environment() {
         let env = |k: &str| match k {
             "HOST_ORG_SLUG" => Some("main-org".to_string()),
             "HOST_ORG_NAME" => Some("main-org".to_string()),
             "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
-            "HOST_BADGE_RELAYS" => Some(" wss://relay.damus.io , wss://nos.lol ,".to_string()),
+            "HOST_BADGE_RELAYS" => Some(" wss://own.example , wss://nos.lol ,".to_string()),
             "HOST_ORG_GEOHASH" => Some("wdw4f".to_string()),
             _ => None,
         };
         let got = input_from_lookup(env).unwrap();
         let mut want = input();
+        want.relays = defaults_then(&["wss://own.example"]);
         want.picture = Some("https://main-org.example/backend/api/host_branding/org_icon".into());
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn input_from_lookup_needs_no_relay_setting() {
+        let env = |k: &str| match k {
+            "HOST_ORG_SLUG" => Some("main-org".to_string()),
+            "HOST_ORG_NAME" => Some("main-org".to_string()),
+            "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
+            _ => None,
+        };
+        assert_eq!(input_from_lookup(env).unwrap().relays, defaults_then(&[]));
+    }
+
+    #[test]
+    fn registration_lists_defaults_first_and_at_most_max_relays() {
+        let many: String = (1..=12)
+            .map(|i| format!("wss://own{i}.example"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let env = |k: &str| match k {
+            "HOST_ORG_SLUG" => Some("main-org".to_string()),
+            "HOST_ORG_NAME" => Some("main-org".to_string()),
+            "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
+            "HOST_BADGE_RELAYS" => Some(many.clone()),
+            _ => None,
+        };
+        let got = input_from_lookup(env).unwrap();
+        assert_eq!(got.relays.len(), MAX_RELAYS);
+        assert_eq!(&got.relays[..DEFAULT_RELAYS.len()], DEFAULT_RELAYS);
+        assert!(validate_input(&got).is_ok());
     }
 
     #[test]

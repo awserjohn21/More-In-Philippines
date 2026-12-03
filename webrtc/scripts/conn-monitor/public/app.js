@@ -95,7 +95,11 @@ function clockOf(at) {
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString([], { hour12: false });
 }
-const sideWord = (p) => p?.side ?? 'unknown role';
+// side is only whether they own the room; a second lawyer or a guest shows their own role too.
+const sideWord = (p) => {
+  const side = p?.side ?? 'unknown role';
+  return p?.role && p.role !== p.side ? `${side} (${p.role} account)` : side;
+};
 
 function sortedCalls() {
   return snap.calls.slice().sort((x, y) => {
@@ -858,7 +862,7 @@ function makeScene() {
 
   function refresh(c) {
     const ps = pairs();
-    const sig = JSON.stringify([c.room, c.homes, ps.map((x) => [x.k, x.kind]), c.people.map((p) => [p.peer, p.side, p.sharing])]);
+    const sig = JSON.stringify([c.room, c.homes, ps.map((x) => [x.k, x.kind]), c.people.map((p) => [p.peer, p.side, p.role, p.sharing])]);
     if (sig !== signature) {
       signature = sig;
       build(c, ps);
@@ -867,7 +871,7 @@ function makeScene() {
       const mine = ps.filter((x) => x.a === f.peer || x.b === f.peer);
       const worst = mine.length ? mine.map((x) => x.tone).sort((x, y) => RANK[x] - RANK[y])[0] : 'idle';
       const p = personOf(f.peer);
-      f.tag.el.innerHTML = `<span class="sdot ${worst}"></span><b>${esc(nameOf(f.peer))}</b> <span class="role">${esc(p?.side ?? '')}</span>`;
+      f.tag.el.innerHTML = `<span class="sdot ${worst}"></span><b>${esc(nameOf(f.peer))}</b> <span class="role">${esc(p ? sideWord(p) : '')}</span>`;
     }
     const relayed = ps.filter((x) => x.kind === 'relay').length;
     relayCount = relayed;
