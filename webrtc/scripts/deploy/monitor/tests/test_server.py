@@ -213,6 +213,10 @@ class Endpoints(unittest.TestCase):
         # The browser signs the URL it sees, so the monitor rebuilds it from the Host header.
         self.assertEqual(url, f"{self.base}/api/actions/cancel")
 
+    def test_a_signed_action_behind_the_https_proxy_keeps_the_https_url(self):
+        self.post("/api/actions/cancel", b'{"run":"r1"}', {"Authorization": "Nostr abc", "X-Forwarded-Proto": "https"})
+        self.assertEqual(self.monitor.actions.calls[0][2], self.base.replace("http://", "https://", 1) + "/api/actions/cancel")
+
     def test_a_refused_action_answers_with_the_error_shape(self):
         status, body = self.post("/api/actions/cancel", b"{}")
         self.assertEqual(status, 401)

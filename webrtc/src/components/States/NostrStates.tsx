@@ -2,15 +2,8 @@ import { create } from "zustand";
 import { NostrType } from "./NostrTypes";
 import { publishRelayListExt, publishServerListExt, publishDmRelayListExt } from "../Utils/NostrUtilsExt";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { DEFAULT_RELAYS } from "../Utils/defaultRelays";
 // import { publishRelayList } from "../Utils/NostrUtilsMan";
-
-export const DEFAULT_RELAYS = [
-    "wss://relay.damus.io",
-    "wss://relay.snort.social",
-    "wss://relay.primal.net",
-    "wss://nos.lol",
-    "wss://relay.nostr.band",
-];
 
 // ✅ Safe JSON array loader that ignores empty arrays.
 function loadArray(key: string, fallback: string[] = []) {
