@@ -59,21 +59,31 @@ export function useActs() {
         } })
     },
     prod(sha: string) {
-      const cmd = 'webrtc/scripts/deploy/deploy-production.sh ' + sha
+      const cmds = sha ? prodCommands(sha) : null
+      const copy = (id: string, btn: HTMLButtonElement) => {
+        const input = document.getElementById(id) as HTMLInputElement
+        input.select()
+        // navigator.clipboard is HTTPS-only, and this page is plain http on the LAN.
+        btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it'
+      }
       open({ title: 'Deploy to production',
         body: () => <>
           <p>Production is deployed by hand from a maintainer's own computer, never from dev-1, which holds no production key.</p>
-          {sha ? <><p>Run this from the repository, signed in to Google Cloud (<code>gcloud auth login</code>). It deploys the commit the test server runs now,{' '}
+          {cmds ? <><p>Run one of these from the repository, signed in to Google Cloud (<code>gcloud auth login</code>). It deploys the commit the test server runs now,{' '}
             <span className="mono">{sha.slice(0, 8)}</span>, asks you to type the production server's name, then backs up, migrates and rolls.</p>
-            <div className="cmd"><input id="prod-cmd" readOnly value={cmd} aria-label="Command" />
-              <button className="btn" type="button" onClick={(e) => {
-                const input = document.getElementById('prod-cmd') as HTMLInputElement
-                input.select()
-                // navigator.clipboard is HTTPS-only, and this page is plain http on the LAN.
-                e.currentTarget.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it'
-              }}>Copy</button></div></>
+            <label htmlFor="prod-cmd-cached">With local mirror cache (faster after first run)</label>
+            <div className="cmd"><input id="prod-cmd-cached" readOnly value={cmds.cached} aria-label="Cached deploy command" />
+              <button className="btn" type="button" onClick={(e) => copy('prod-cmd-cached', e.currentTarget)}>Copy</button></div>
+            <label htmlFor="prod-cmd">Without cache (fresh clone)</label>
+            <div className="cmd"><input id="prod-cmd" readOnly value={cmds.uncached} aria-label="Uncached deploy command" />
+              <button className="btn" type="button" onClick={(e) => copy('prod-cmd', e.currentTarget)}>Copy</button></div></>
             : <p>The test server's commit is not known right now, so there is no command to give.</p>}
         </> })
     },
   }
+}
+
+export function prodCommands(sha: string): { cached: string; uncached: string } {
+  const uncached = 'webrtc/scripts/deploy/deploy-production.sh ' + sha
+  return { cached: 'GITWORKSHOP_CACHE=$HOME/.cache/gitworkshop-mirror ' + uncached, uncached }
 }
