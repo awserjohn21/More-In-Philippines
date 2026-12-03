@@ -176,6 +176,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(btcpay_onchain::probe_btcpay)
         .service(btcpay_onchain::get_onchain_options)
         .service(bolt12::probe_bolt12_offer)
+        .service(bolt12::submit_bolt12_receipt)
         .service(xbtpay_account::get_xbtpay_account)
         .service(xbtpay_account::create_xbtpay_account)
         // Refund endpoints (cancelled paid bookings)

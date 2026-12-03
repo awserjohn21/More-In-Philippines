@@ -5,21 +5,26 @@
 
 use std::time::Instant;
 
-use actix_web::{post, web, HttpRequest, HttpResponse, Responder, ResponseError};
+use actix_web::{http::StatusCode, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use serde_json::{json, Value};
-use sqlx::Row;
+use sqlx::{Pool, Postgres, Row};
 
 use crate::database::Database;
 use crate::handlers::btcpay_onchain::qr_svg;
-use crate::services::btcpay::BtcPayOnchainPayment;
+use crate::services::btcpay::{get_btcpay_onchain_payment, mark_bolt12_paid, BtcPayOnchainPayment};
 use crate::services::ln_node::{
-    check_invoice, offer_problem, Bolt12Error, DecodedOffer, LnNodeClient,
+    check_invoice, normalize_preimage, offer_problem, preimage_matches, Bolt12Error, DecodedOffer,
+    LnNodeClient,
 };
 
 const EMPTY_OFFER_MSG: &str =
     "This offer isn't valid. Copy it again with your dashboard's copy button.";
 const CLIENT_UNREACHABLE_MSG: &str =
     "The lawyer's node didn't answer. Try another way to pay, or try again later.";
+const RECEIPT_FORMAT_MSG: &str =
+    "A receipt is 64 characters, 0–9 and a–f. Copy it with your wallet's copy button.";
+const RECEIPT_MISMATCH_MSG: &str =
+    "This receipt doesn't match the invoice. Copy it again from your wallet's Proof of payment.";
 
 fn shorten_node_id(id: &str) -> String {
     if id.len() > 12 {
@@ -301,6 +306,204 @@ pub fn bolt12_status_json(p: &BtcPayOnchainPayment, now: chrono::DateTime<chrono
         "expired": expired,
         "expires_at": p.expires_at,
     })
+}
+
+/// Validates a client's BOLT12 payment preimage against the stored payment hash, marks the row
+/// paid on match, and writes client + lawyer notifications once on the unpaid -> paid transition.
+pub async fn apply_bolt12_receipt(
+    pool: &Pool<Postgres>,
+    client_id: i64,
+    client_npub: &str,
+    payment_id: i32,
+    raw_preimage: &str,
+) -> (StatusCode, Value) {
+    let payment = match get_btcpay_onchain_payment(pool, payment_id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                json!({
+                    "error": "Payment not found.",
+                    "code": "NOT_FOUND",
+                    "details": null
+                }),
+            )
+        }
+        Err(e) => {
+            tracing::error!(error = %e, payment_id, "loading payment for bolt12 receipt failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({
+                    "error": "Database error",
+                    "code": "DB_ERROR",
+                    "details": null
+                }),
+            );
+        }
+    };
+
+    if payment.client_id != Some(client_id) {
+        return (
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "You are not the owner of this payment.",
+                "code": "NOT_OWNER",
+                "details": null
+            }),
+        );
+    }
+
+    let (Some(_invoice), Some(payment_hash)) = (
+        payment.bolt12_invoice.as_deref(),
+        payment.payment_hash.as_deref(),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "This payment is not a Lightning offer payment.",
+                "code": "NOT_BOLT12",
+                "details": null
+            }),
+        );
+    };
+
+    let Some(preimage_hex) = normalize_preimage(raw_preimage) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": RECEIPT_FORMAT_MSG,
+                "code": "BOLT12_RECEIPT_FORMAT",
+                "details": null
+            }),
+        );
+    };
+
+    if !preimage_matches(&preimage_hex, payment_hash) {
+        return (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": RECEIPT_MISMATCH_MSG,
+                "code": "BOLT12_RECEIPT_MISMATCH",
+                "details": null
+            }),
+        );
+    }
+
+    let amount_sats = payment
+        .amount_received_sats
+        .or(payment.expected_amount_sats)
+        .unwrap_or(0);
+
+    // Accepted even after expires_at: a matching preimage cryptographically proves payment.
+    let newly_paid = match mark_bolt12_paid(pool, payment.id, &preimage_hex, amount_sats).await {
+        Ok(changed) => changed,
+        Err(e) => {
+            tracing::error!(error = %e, payment_id = payment.id, "marking bolt12 payment paid failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({
+                    "error": "Database error",
+                    "code": "DB_ERROR",
+                    "details": null
+                }),
+            );
+        }
+    };
+
+    if newly_paid {
+        let lawyer_npub: Option<String> =
+            sqlx::query_scalar("SELECT npub FROM users WHERE id = $1")
+                .bind(payment.lawyer_id)
+                .fetch_optional(pool)
+                .await
+                .unwrap_or(None);
+
+        let client_body = json!({
+            "lawyer_npub": lawyer_npub,
+            "amount_sats": amount_sats,
+            "txid": payment_hash,
+            "method": "bolt12",
+        })
+        .to_string();
+        if let Err(e) = crate::services::notifications::create_notification_once(
+            pool,
+            client_id as i32,
+            "onchain_success",
+            "Onchain payment success",
+            Some(&client_body),
+            payment.id as i64,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, payment_id = payment.id, "failed to write onchain_success notification");
+        }
+
+        let lawyer_body = json!({
+            "client_npub": client_npub,
+            "amount_sats": amount_sats,
+            "txid": payment_hash,
+            "method": "bolt12",
+        })
+        .to_string();
+        if let Err(e) = crate::services::notifications::create_notification_once(
+            pool,
+            payment.lawyer_id,
+            "payment_received",
+            "Payment received",
+            Some(&lawyer_body),
+            payment.id as i64,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, payment_id = payment.id, "failed to write payment_received notification");
+        }
+    }
+
+    (
+        StatusCode::OK,
+        json!({
+            "paid": true,
+            "payment_hash": payment_hash,
+            "amount_sats": amount_sats,
+        }),
+    )
+}
+
+/// Accepts a client's payment receipt (preimage) for a Lightning offer booking and marks it paid.
+/// If this fails, the client sees why their receipt was not accepted and the booking stays unpaid.
+/// This runs when the client clicks Check receipt after paying a Lightning invoice.
+#[post("/submit-bolt12-receipt")]
+pub async fn submit_bolt12_receipt(
+    req: HttpRequest,
+    db: web::Data<Database>,
+    body: web::Json<Value>,
+) -> impl Responder {
+    if !crate::payments_gate::payments_enabled() {
+        return crate::payments_gate::payments_disabled_response();
+    }
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
+    let Some(payment_id) = body
+        .get("payment_id")
+        .and_then(|v| v.as_i64())
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+    else {
+        return HttpResponse::BadRequest().json(json!({
+            "error": "Invalid payment_id",
+            "code": "INVALID_INPUT",
+            "details": null
+        }));
+    };
+
+    let preimage = body.get("preimage").and_then(|v| v.as_str()).unwrap_or("");
+    let (status, payload) =
+        apply_bolt12_receipt(&db.pool, client_id, &claims.sub, payment_id, preimage).await;
+    HttpResponse::build(status).json(payload)
 }
 
 #[cfg(test)]

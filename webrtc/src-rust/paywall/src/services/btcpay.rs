@@ -1251,6 +1251,37 @@ pub async fn update_btcpay_onchain_received(
     Ok(())
 }
 
+/// Marks a BOLT12 payment row paid once a matching preimage receipt is verified.
+/// Returns `true` only on the unpaid -> paid transition so callers fire notifications once.
+pub async fn mark_bolt12_paid(
+    db: &Pool<Postgres>,
+    payment_id: i32,
+    preimage_hex: &str,
+    amount_sats: i64,
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        r#"
+        UPDATE btcpay_onchain_payments
+        SET paid = TRUE,
+            paid_at = COALESCE(paid_at, now()),
+            txid = payment_hash,
+            paid_via = 'lightning',
+            receipt_preimage = $2,
+            amount_received_sats = $3,
+            lawyer_amount_sats = $3,
+            platform_fee_sats = 0
+        WHERE id = $1 AND bolt12_invoice IS NOT NULL AND paid IS NOT TRUE
+        "#,
+    )
+    .bind(payment_id)
+    .bind(preimage_hex)
+    .bind(amount_sats)
+    .execute(db)
+    .await?;
+
+    Ok(res.rows_affected() > 0)
+}
+
 pub async fn get_btcpay_onchain_payment(
     db: &Pool<Postgres>,
     payment_id: i32,
