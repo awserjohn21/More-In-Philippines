@@ -116,7 +116,10 @@ services:
       # the JS bundle. That is what makes moving the relay to another region later a config
       # change and a restart rather than a full frontend rebuild and redeploy. Keep it that way.
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
-      TURN_URIS: turn:${TURN_PUBLIC_IP}:3478?transport=udp,turn:${TURN_PUBLIC_IP}:3478?transport=tcp
+      # The turns: entry is for guests on networks that allow only 443: Caddy takes that name on 443
+      # and hands it to coturn (caddy/turn-relay.caddy). It must be a hostname, not the IP, because
+      # Caddy routes by the name the browser asks for and the certificate is issued for that name.
+      TURN_URIS: turn:${TURN_PUBLIC_IP}:3478?transport=udp,turn:${TURN_PUBLIC_IP}:3478?transport=tcp,turns:turn.${DEPLOY_DOMAIN}:443?transport=tcp
       # Optional. Lifetime of a minted credential; the backend defaults to 3600 when unset. The
       # frontend renews 5 minutes before expiry, so anything under ~10 minutes just means the
       # client re-fetches constantly for no benefit.
@@ -363,10 +366,6 @@ services:
       --realm=${DEPLOY_DOMAIN}
       --static-auth-secret=${TURN_SHARED_SECRET}
       --pidfile=/var/tmp/turnserver.pid
-      --no-tls
-    # --no-tls holds turnserver.conf's TLS-on-443 back: this VM has no relay certificate yet and
-    # 443 is published for Caddy. Remove it only with both in place (docs/testing/netlab.md shows
-    # what it fixes), or coturn fails to bind 443 and runs without TLS.
 
   web:
     image: ${AR_HOST}/web:${IMAGE_TAG:-latest}
@@ -412,6 +411,9 @@ services:
       # the VITE_* build args above: those are baked into the JS at build time and can't
       # change without a rebuild; this one Caddy re-reads at container start.
       DEPLOY_DOMAIN: ${DEPLOY_DOMAIN}
+      # Where caddy/turn-relay.caddy hands relay connections that arrive on 443: coturn runs on the
+      # host network and listens only on the VM's internal address.
+      TURN_INTERNAL_IP: ${TURN_INTERNAL_IP}
     ports:
       - "80:80"
       - "443:443"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts the video-call network lab. See docs/testing/netlab.md.
-#   bash e2e/netlab/up.sh                 TURN relay with TLS on 443 (the fixed state)
-#   bash e2e/netlab/up.sh --no-turn-tls   relay on 3478 only, as production runs today
+#   bash e2e/netlab/up.sh                 relay also reachable with TLS on 443 through Caddy
+#   bash e2e/netlab/up.sh --no-turn-tls   Caddy without the relay rule: relay on 3478 only, as
+#                                         deployments ran before caddy/turn-relay.caddy
 #   add --no-build to reuse the last dist-netlab build
 #   --no-preflight skips the dev-server check; --preflight-only runs just that check (run.sh uses both)
 set -euo pipefail
@@ -46,16 +47,16 @@ mkdir -p "$HERE/.certs"
 if [ ! -f "$HERE/.certs/app.pem" ]; then
 	mkcert -cert-file "$HERE/.certs/app.pem" -key-file "$HERE/.certs/app-key.pem" app.lab.test
 	mkcert -cert-file "$HERE/.certs/turn.pem" -key-file "$HERE/.certs/turn-key.pem" turn.lab.test
-	# coturn runs as an unprivileged user inside its container. Lab-only keys, never used elsewhere.
+	# Readable by any container user. Lab-only keys, never used elsewhere.
 	chmod 644 "$HERE/.certs/"*-key.pem
 fi
 
 if [ ! -f "$HERE/.netlab.env" ]; then
 	echo "NETLAB_TURN_SECRET=$(openssl rand -hex 24)" > "$HERE/.netlab.env"
 fi
-sed -i '/^NETLAB_CAROOT=/d;/^NETLAB_COTURN_EXTRA=/d' "$HERE/.netlab.env"
+sed -i '/^NETLAB_CAROOT=/d;/^NETLAB_COTURN_EXTRA=/d;/^NETLAB_RELAY_RULE=/d' "$HERE/.netlab.env"
 echo "NETLAB_CAROOT=$(mkcert -CAROOT)" >> "$HERE/.netlab.env"
-if [ "$TURN_TLS" = 0 ]; then echo "NETLAB_COTURN_EXTRA=--no-tls" >> "$HERE/.netlab.env"; fi
+if [ "$TURN_TLS" = 0 ]; then echo "NETLAB_RELAY_RULE=./caddy/no-relay.caddy" >> "$HERE/.netlab.env"; fi
 
 if [ "$BUILD" = 1 ] || [ ! -f "$WEBRTC/dist-netlab/index.html" ]; then
 	echo "Building the app as production does (path-only addresses, lab STUN only)..."
