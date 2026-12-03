@@ -166,6 +166,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Resolve main commit
+        id: main-sha
+        run: |
+          sha=$(git ls-remote "$BASE_REPO_URL" refs/heads/main | awk '{print $1}')
+          [ -n "$sha" ] || { echo "failed to resolve main on $BASE_REPO_URL" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached main base
+        id: main-base
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/base
+          key: migrations-base-main-${{ steps.main-sha.outputs.sha }}
+          restore-keys: migrations-base-main-
+
       # The script reads the base from git. main is fetched into a repository of its own whose
       # work tree is the checkout, leaving alone whatever .git ngit-ci's checkout carries (it
       # had one on 2026-10-21, with an origin), so the script checks the files against main.
@@ -174,9 +189,11 @@ jobs:
       - name: Make main the base of the checked-out files
         run: |
           base="$RUNNER_TEMP/base"
-          git init -q -b ci "$base"
-          git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
-          git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
+          if [ "${{ steps.main-base.outputs.cache-hit }}" != "true" ]; then
+            [ -d "$base/.git" ] || git init -q -b ci "$base"
+            git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
+            git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
+          fi
           echo "GIT_DIR=$base/.git" >> "$GITHUB_ENV"
           echo "GIT_WORK_TREE=$PWD" >> "$GITHUB_ENV"
 
