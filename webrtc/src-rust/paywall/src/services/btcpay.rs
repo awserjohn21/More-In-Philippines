@@ -1165,6 +1165,14 @@ pub struct BtcPayOnchainPayment {
     /// on BTCPay rows. Defaulted so queries that don't select it still read into this struct.
     #[sqlx(default)]
     pub watch_status: Option<String>,
+    #[sqlx(default)]
+    pub expected_amount_sats: Option<i64>,
+    #[sqlx(default)]
+    pub bolt12_invoice: Option<String>,
+    #[sqlx(default)]
+    pub payment_hash: Option<String>,
+    #[sqlx(default)]
+    pub receipt_preimage: Option<String>,
 }
 
 // ==================== Database Operations ====================
@@ -1254,7 +1262,8 @@ pub async fn get_btcpay_onchain_payment(
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
-               created_at, paid_at, forwarded_at, expires_at, watch_status
+               created_at, paid_at, forwarded_at, expires_at, watch_status,
+               expected_amount_sats, bolt12_invoice, payment_hash, receipt_preimage
         FROM btcpay_onchain_payments
         WHERE id = $1
         "#,
