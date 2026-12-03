@@ -6,12 +6,13 @@
 # sync runs only on production deploys (deploy-production.sh).
 #
 # Usage:
-#   webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url|folder>] [--skip-ci] <commit-id>
+#   webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url|folder>] [--skip-ci] [--no-tag] <commit-id>
 #
 #   --repo       the gitworkshop repository, TEAM_REPO by default
 #   --skip-ci    deploy without a green ngit-ci result: only for a maintainer's
 #                deliberate choice (the deploy monitor's "Deploy even if CI
 #                isn't green"), never for the automatic deploy
+#   --no-tag     skip auto-bumping the test-vX.Y.Z version tag on forward deploys
 #
 # Before anything is built it refuses a commit that is not on gitworkshop's
 # main, or whose ngit-ci result is not green, or a Google sign-in that has
@@ -32,18 +33,19 @@ set -euo pipefail
 # shellcheck source=deploy-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/deploy-lib.sh"
 
-repo="$TEAM_REPO" skip_ci=0
+repo="$TEAM_REPO" skip_ci=0 auto_tag=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) [[ $# -ge 2 ]] || die "--repo needs a value"; repo="$2"; shift 2 ;;
     # Accepted as a no-op so auto-deploy-test.sh and manual-deploy-test.sh stay compatible.
     --no-chunks) shift ;;
     --skip-ci) skip_ci=1; shift ;;
+    --no-tag) auto_tag=0; shift ;;
     -*) die "unknown option $1" ;;
     *) break ;;
   esac
 done
-[[ $# -eq 1 ]] || die "usage: deploy-test.sh [--repo <nostr-url|folder>] [--skip-ci] <commit-id>"
+[[ $# -eq 1 ]] || die "usage: deploy-test.sh [--repo <nostr-url|folder>] [--skip-ci] [--no-tag] <commit-id>"
 require_commit_id "$1"
 require_repo "$repo"
 require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT VM_NAME VM_ZONE
@@ -77,7 +79,33 @@ else
 fi
 
 git checkout -q --detach "$sha"
-label=$(release_label "$sha") || exit 1
+
+new_test_tag=""
+npub=""
+label=""
+if [[ $auto_tag -eq 1 ]]; then
+  existing_prod=$(git tag --points-at "$sha" --list 'v[0-9]*' --sort=-v:refname | head -n1 || true)
+  existing_test=$(git tag --points-at "$sha" --list 'test-v[0-9]*' --sort=-v:refname | head -n1 || true)
+  latest_ver=$(highest_version_tag)
+  if [[ -n "$existing_prod" ]]; then
+    label="$existing_prod"
+  elif [[ -n "$existing_test" ]]; then
+    label="${existing_test#test-}"
+  elif [[ -n "$latest_ver" ]] && is_older_than_version "$sha" "$latest_ver"; then
+    say "$sha is older than $latest_ver; not creating a new test tag"
+  elif [[ "$latest_ver" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    next_ver="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    new_test_tag="test-$next_ver"
+    npub=$(git config nostr.npub || true)
+    [[ "$npub" == npub1* ]] ||
+      die "no nostr.npub in your git config; the test tag $new_test_tag is signed off as your npub, never your name (pass --no-tag to skip tagging)"
+    label="$next_ver"
+  fi
+fi
+
+if [[ -z "$label" ]]; then
+  label=$(release_label "$sha") || exit 1
+fi
 say "release label: $label"
 
 act_as_cd_deployer
@@ -111,3 +139,10 @@ retry vm ssh "$VM" --command "if [ -f /tmp/deploy-$sha.tgz ]; then sudo tar xzf 
 
 rolled=1
 roll_vm "$sha" "$label"
+
+if [[ -n "$new_test_tag" ]]; then
+  GIT_COMMITTER_NAME="$npub" GIT_COMMITTER_EMAIL="$npub" \
+    git tag -a "$new_test_tag" -m "MoreInLaw ${label#v} (test)" "$sha"
+  git push -q origin "refs/tags/$new_test_tag"
+  say "tagged $sha as $new_test_tag ($label)"
+fi

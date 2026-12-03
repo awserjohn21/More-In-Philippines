@@ -320,6 +320,20 @@ t_no_chunks_still_bumps_version_tag() {
   [[ "$tagged" == "$MAIN" ]] || fail "v1.2.1 not pushed with --no-chunks"
 }
 
+t_promotes_test_version_tag_to_production_with_same_version() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" tag -a test-v1.2.3 -m "MoreInLaw 1.2.3 (test)" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0 test-v1.2.3
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.3 " || { fail "did not promote test version v1.2.3: $(calls)"; return; }
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.3^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || { fail "v1.2.3 points to '$tagged', expected $MAIN"; return; }
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.4 >/dev/null 2>&1; then
+    fail "bumped past test version to v1.2.4"
+  fi
+}
+
 # Production only ever runs images the test server already ran.
 t_builds_and_asks_ci_nothing() {
   deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }

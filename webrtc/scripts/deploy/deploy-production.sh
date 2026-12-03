@@ -74,12 +74,18 @@ next_tag=""
 npub=""
 if [[ $auto_tag -eq 1 ]]; then
   existing_tag=$(git tag --points-at "$sha" --list 'v[0-9]*' --sort=-v:refname | head -n1 || true)
-  latest_tag=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+  existing_test=$(git tag --points-at "$sha" --list 'test-v[0-9]*' --sort=-v:refname | head -n1 || true)
+  latest_ver=$(highest_version_tag)
   if [[ -n "$existing_tag" ]]; then
     say "$sha is already tagged $existing_tag; not creating a new tag"
-  elif [[ -n "$latest_tag" ]] && git merge-base --is-ancestor "$sha" "$latest_tag^{commit}" 2>/dev/null; then
-    say "$sha is older than $latest_tag (rollback); not creating a new tag"
-  elif [[ "$latest_tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  elif [[ -n "$existing_test" ]]; then
+    next_tag="${existing_test#test-}"
+    npub=$(git config nostr.npub || true)
+    [[ "$npub" == npub1* ]] ||
+      die "no nostr.npub in your git config; the release tag $next_tag is signed off as your npub, never your name (pass --no-tag to skip tagging)"
+  elif [[ -n "$latest_ver" ]] && is_older_than_version "$sha" "$latest_ver"; then
+    say "$sha is older than $latest_ver (rollback); not creating a new tag"
+  elif [[ "$latest_ver" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     next_tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
     npub=$(git config nostr.npub || true)
     [[ "$npub" == npub1* ]] ||
