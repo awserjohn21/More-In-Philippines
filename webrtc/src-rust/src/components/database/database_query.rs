@@ -1391,8 +1391,9 @@ async fn probono_code_fits(
     })
 }
 
-/// Whether XBTPay has seen a payment the paywall tracks without a watcher. The paywall writes
-/// `txid` and `paid` only from XBTPay's own answer, never from the client.
+/// Whether a payment the paywall tracks without a watcher has been seen. The paywall writes
+/// `txid` and `paid` only from XBTPay's own answer or, for a BOLT12 row, after checking the
+/// client's receipt against the invoice's payment hash; never from the client's word alone.
 fn unwatched_payment_seen(paid: bool, txid: Option<&str>) -> bool {
     paid || txid.is_some()
 }
