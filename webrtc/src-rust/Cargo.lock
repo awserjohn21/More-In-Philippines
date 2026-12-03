@@ -3525,9 +3525,9 @@ dependencies = [
 
 [[package]]
 name = "moreinlaw-kernel"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d05554a8f067aee8b86a8de1c6613ed9cef4151cc7c74cdd6949f46c14f76f4"
+checksum = "b7b029ed58f80ee7696efef248249745b1e8e87e78b936a134d9add682394fae"
 dependencies = [
  "base64 0.21.7",
  "nostr 0.33.0",
@@ -5780,7 +5780,7 @@ dependencies = [
  "imageproc",
  "jsonwebtoken 9.3.1",
  "lopdf",
- "moreinlaw-kernel 0.4.0",
+ "moreinlaw-kernel 0.5.0",
  "nostr 0.33.0",
  "nostr-sdk 0.33.0",
  "openssl",
