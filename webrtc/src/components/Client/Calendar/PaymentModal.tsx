@@ -104,10 +104,6 @@ interface GenerateResponse {
 	amount_btc?: string;
 	bip21?: string | null;
 	qr_svg?: string | null;
-	/** XBTPay: the Lightning side of the same invoice; null when the store has no Lightning. */
-	bolt11?: string | null;
-	lightning_uri?: string | null;
-	lightning_qr_svg?: string | null;
 	/** Lightning offer: the lni1 invoice fetched from the lawyer's offer (`qr_svg` is its QR). */
 	invoice?: string;
 	payment_hash?: string;
@@ -827,16 +823,13 @@ export default function PaymentModal({
         // XBTPay: paid right here, by QR or invoice from the client's own wallet. No checkout
         // page and no second tab, so the poll below is the only thing watching it.
         if (data.mode === "xbtpay") {
-            const hasChain = Boolean(data.address && data.qr_svg);
-            const hasLightning = Boolean(data.bolt11 && data.lightning_qr_svg);
-            if ((!hasChain && !hasLightning) || typeof data.amount_sats !== "number") {
+            if (!data.address || !data.qr_svg || typeof data.amount_sats !== "number") {
                 throw new Error("The payment details are incomplete. Please try again.");
             }
             const invoice: XbtpayInvoice = {
                 address: data.address ?? null, bip21: data.bip21 ?? null, qrSvg: data.qr_svg ?? null,
                 amountSats: data.amount_sats, amountBtc: data.amount_btc ?? "", feeSats: data.fee_sats ?? data.amount_sats,
-                bolt11: data.bolt11 ?? null, lightningUri: data.lightning_uri ?? null,
-                lightningQrSvg: data.lightning_qr_svg ?? null, expiresAt: data.expires_at ?? "",
+                expiresAt: data.expires_at ?? "",
             };
             setXbtpayInvoice(invoice);
             persistPendingPayment({ ...buildCtx('onchain', data.id), xbtpayInvoice: invoice });
@@ -899,7 +892,7 @@ export default function PaymentModal({
         step === "payment-choice" ? "Choose booking method"
         : step === "btcpay-method" ? "Choose how to pay"
         : awaitingPayment && bolt12Invoice ? "Pay with Lightning"
-        : awaitingPayment && xbtpayInvoice ? (xbtpayInvoice.address ? "Pay with XBTPay" : "Pay with Lightning")
+        : awaitingPayment && xbtpayInvoice ? "Pay with XBTPay"
         : awaitingPayment && onchainStatic ? "Send from your wallet"
         : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment sent"
         : step === "slot-unavailable" ? "Time slot unavailable"

@@ -24,9 +24,6 @@ export interface XbtpayInvoice {
   amountSats: number;
   amountBtc: string;
   feeSats: number;
-  bolt11: string | null;
-  lightningUri: string | null;
-  lightningQrSvg: string | null;
   expiresAt: string;
 }
 

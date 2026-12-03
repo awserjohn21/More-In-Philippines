@@ -1,9 +1,8 @@
 /**
- * The XBTPay payment screen: Lightning | On-chain tabs only when the invoice offers both, the
- * full fee as the amount, an Open in wallet link, and the waiting → detected → paid →
- * expired screens.
+ * The XBTPay payment screen: on-chain only, the full fee as the amount, an Open in wallet link,
+ * and the waiting → detected → paid → expired screens.
  */
-import { render, screen, fireEvent, waitFor, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import XbtpayPaymentView from "../../components/Client/Calendar/XbtpayPaymentView";
@@ -43,20 +42,15 @@ jest.mock("../../components/Client/Calendar/paymentsGate", () => ({
   NO_BOOKING_ROUTE_BODY: "not currently issuing pro bono codes",
 }));
 
-const BOTH: XbtpayInvoice = {
+const INVOICE: XbtpayInvoice = {
   address: "xbt1qlawyeraddress",
   bip21: "bitcoin:xbt1qlawyeraddress?amount=0.00050000",
   qrSvg: '<svg data-testid="chain-qr"><rect/><path/></svg>',
   amountSats: 50000,
   amountBtc: "0.00050000",
   feeSats: 50000,
-  bolt11: "lnxbt1bolt11invoice",
-  lightningUri: "lightning:lnxbt1bolt11invoice",
-  lightningQrSvg: '<svg data-testid="ln-qr"><rect/><path/></svg>',
   expiresAt: "2026-10-02T09:00:00Z",
 };
-const CHAIN_ONLY: XbtpayInvoice = { ...BOTH, bolt11: null, lightningUri: null, lightningQrSvg: null };
-const LN_ONLY: XbtpayInvoice = { ...BOTH, address: null, bip21: null, qrSvg: null };
 
 const view = (invoice: XbtpayInvoice, compact = false) =>
   render(
@@ -71,117 +65,72 @@ const before = (a: HTMLElement, b: HTMLElement) =>
 const noSteps = () => expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
 
 describe("XbtpayPaymentView", () => {
-  it("shows the tabs with Lightning first when both are offered", () => {
-    view(BOTH);
-    expect(screen.getByRole("button", { name: "Lightning" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "On-chain" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
-  });
-
-  it("shows the Lightning details: the full fee, the invoice, the note and the expiry", () => {
-    view(BOTH);
+  it("shows the on-chain details: the full fee, the address, the notes and the expiry", () => {
+    view(INVOICE);
+    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
     expect(screen.getByText("You pay")).toBeInTheDocument();
     expect(screen.getByText("50,000 sats")).toBeInTheDocument();
-    expect(screen.getByText("0.00050000 XBT")).toBeInTheDocument();
-    expect(screen.getByText(/· the full consultation fee/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Lightning invoice")).toHaveValue("lnxbt1bolt11invoice");
-    expect(screen.getByText(/Paid straight to the lawyer's own XBTPay store\. Your wallet must support XBT Lightning\./)).toBeInTheDocument();
-    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
-    expect(screen.getByText("Scan with a Lightning wallet")).toBeInTheDocument();
-  });
-
-  // A paid booking is final the moment the payment is seen, so the step row said nothing new.
-  it("shows no progress steps for a Lightning payment", () => {
-    view(BOTH);
-    noSteps();
-  });
-
-  it("switches to the address QR with the on-chain details", () => {
-    view(BOTH);
-    fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
-    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
-    expect(screen.queryByTestId("ln-qr")).not.toBeInTheDocument();
     expect(screen.getByText("0.00050000 XBT")).toBeInTheDocument();
     expect(screen.getByText(/· the full consultation fee/)).toBeInTheDocument();
     expect(screen.getByLabelText("Lawyer's XBTPay address")).toHaveValue("xbt1qlawyeraddress");
     expect(screen.getByText(/Send exactly 50,000 sats, in one payment\. This address is unique to your booking, so the full fee is shown\./)).toBeInTheDocument();
     expect(screen.getByText("Scan with a wallet that holds XBT")).toBeInTheDocument();
     expect(screen.getByText("A regular Bitcoin wallet will send the wrong coin.")).toBeInTheDocument();
+    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
     expect(screen.queryByText(/BTC/)).not.toBeInTheDocument();
   });
 
-  it("shows no progress steps for an on-chain payment, and still says when it expires", () => {
-    view(CHAIN_ONLY);
-    noSteps();
-    expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
-  });
-
-  it("shows no tabs for an on-chain-only store", () => {
-    view(CHAIN_ONLY);
+  it("has no Lightning tab or Lightning invoice field", () => {
+    view(INVOICE);
     expect(screen.queryByRole("button", { name: "Lightning" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
-  });
-
-  it("shows no tabs for a Lightning-only store", () => {
-    view(LN_ONLY);
     expect(screen.queryByRole("button", { name: "On-chain" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Lightning invoice")).not.toBeInTheDocument();
   });
 
-  it("opens the wallet with the Lightning invoice, then the on-chain payment", () => {
-    view(BOTH);
-    expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", BOTH.lightningUri);
-    fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
-    expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", BOTH.bip21);
+  // A paid booking is final the moment the payment is seen, so the step row said nothing new.
+  it("shows no progress steps", () => {
+    view(INVOICE);
+    noSteps();
+  });
+
+  it("opens the wallet with the on-chain payment", () => {
+    view(INVOICE);
+    expect(screen.getByRole("link", { name: "Open in wallet" })).toHaveAttribute("href", INVOICE.bip21);
   });
 
   it("has no Open in wallet link when the paywall sent none", () => {
-    view({ ...LN_ONLY, lightningUri: null });
+    view({ ...INVOICE, bip21: null });
     expect(screen.queryByRole("link", { name: "Open in wallet" })).not.toBeInTheDocument();
   });
 });
 
 describe("XbtpayPaymentView on a phone", () => {
-  it("says a Lightning-only store takes Lightning only", () => {
-    view(LN_ONLY, true);
-    expect(screen.getByText(/This lawyer takes Lightning only\. It's paid straight to their own node, and your wallet must support XBT Lightning\./)).toBeInTheDocument();
-    expect(screen.queryByText(/Paid straight to the lawyer's own XBTPay store/)).not.toBeInTheDocument();
-  });
-
   it("puts the amount above the QR code", () => {
-    view(BOTH, true);
-    expect(before(screen.getByText("50,000 sats"), screen.getByTestId("ln-qr"))).toBe(true);
+    view(INVOICE, true);
+    expect(before(screen.getByText("50,000 sats"), screen.getByTestId("chain-qr"))).toBe(true);
   });
 
   it("keeps the QR beside the amount's details on desktop", () => {
-    view(BOTH, false);
-    expect(before(screen.getByTestId("ln-qr"), screen.getByText("50,000 sats"))).toBe(true);
+    view(INVOICE, false);
+    expect(before(screen.getByTestId("chain-qr"), screen.getByText("50,000 sats"))).toBe(true);
   });
 
   it("shows no progress steps on a phone either", () => {
-    view(BOTH, true);
-    noSteps();
-    cleanup();
-    view(CHAIN_ONLY, true);
+    view(INVOICE, true);
     noSteps();
     expect(screen.getByText(/This invoice expires at/)).toBeInTheDocument();
   });
 
-  it("shows the amount in XBT, in the same font on Lightning and on-chain", () => {
-    const { unmount } = view(BOTH);
-    const lightning = screen.getByText("0.00050000 XBT");
-    const font = getComputedStyle(lightning).fontFamily;
-    expect(font).toMatch(/DM Mono/);
-    expect(screen.queryByText(/BTC/)).not.toBeInTheDocument();
-    unmount();
-    view(CHAIN_ONLY);
-    expect(getComputedStyle(screen.getByText("0.00050000 XBT")).fontFamily).toBe(font);
+  it("shows the amount in XBT in the mono font", () => {
+    view(INVOICE);
+    expect(getComputedStyle(screen.getByText("0.00050000 XBT")).fontFamily).toMatch(/DM Mono/);
   });
 
-  it("keeps Open in wallet as the last thing on the screen", () => {
-    view(BOTH, true);
+  it("pins Open in wallet as the last thing on the screen", () => {
+    view(INVOICE, true);
     const link = screen.getByRole("link", { name: "Open in wallet" });
-    expect(before(screen.getByLabelText("Lightning invoice"), link)).toBe(true);
+    expect(before(screen.getByLabelText("Lawyer's XBTPay address"), link)).toBe(true);
+    expect(link.parentElement).toHaveStyle({ position: "sticky" });
   });
 });
 
@@ -218,7 +167,7 @@ describe("XBTPay payment through the modal", () => {
     const open = jest.spyOn(window, "open").mockImplementation(() => null);
     await startPayment();
     await poll();
-    expect(screen.getByTestId("ln-qr")).toBeInTheDocument();
+    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
   });
@@ -282,6 +231,26 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.queryByText("The XBT transaction ID.")).not.toBeInTheDocument();
   });
 
+  it("ignores a Lightning invoice an older paywall still sends", async () => {
+    mockPaywallFetch.mockImplementation((url: string) => {
+      if (url.startsWith("/onchain-options/")) return json({ xbtpay: true, static: false });
+      if (url.startsWith("/generate-onchain-payment")) {
+        return json({
+          ...XBTPAY_INVOICE,
+          bolt11: "lnxbt1bolt11invoice",
+          lightning_uri: "lightning:lnxbt1bolt11invoice",
+          lightning_qr_svg: '<svg data-testid="ln-qr"><rect/><path/></svg>',
+        });
+      }
+      if (url.startsWith("/check-onchain-payment")) return json(status);
+      return json({});
+    });
+    await startPayment();
+    expect(screen.getByTestId("chain-qr")).toBeInTheDocument();
+    expect(screen.queryByTestId("ln-qr")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lightning" })).not.toBeInTheDocument();
+  });
+
   it("titles a confirming XBTPay payment Payment sent", async () => {
     renderModal({ embedded: false });
     fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
@@ -299,7 +268,7 @@ describe("XBTPay payment through the modal", () => {
     expect(screen.queryByText("Payment detected")).not.toBeInTheDocument();
   });
 
-  it("titles a Lightning-only store's screen Pay with Lightning", async () => {
+  it("treats an XBTPay answer with no address as an error, not a Lightning screen", async () => {
     mockPaywallFetch.mockImplementation((url: string) => {
       if (url.startsWith("/onchain-options/")) return json({ xbtpay: true, static: false });
       if (url.startsWith("/generate-onchain-payment"))
@@ -313,7 +282,8 @@ describe("XBTPay payment through the modal", () => {
     await clickContinue();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
-    expect(await screen.findByText("Pay with Lightning")).toBeInTheDocument();
+    expect(await screen.findByText("The payment details are incomplete. Please try again.")).toBeInTheDocument();
+    expect(screen.queryByText("Pay with Lightning")).not.toBeInTheDocument();
   });
 
   it("on a phone, hands a settled payment to the host instead of showing the desktop result", async () => {
