@@ -51,4 +51,9 @@ describe("call layout", () => {
     expect(shell.length).toBeGreaterThan(10);
     expect(shell).not.toMatch(/\d+vh/);
   });
+
+  it("centers the camera strip below a shared screen without clipping overflow", () => {
+    const strip = vc.slice(vc.indexOf('effectiveMode === "spotlight-strip"'), vc.indexOf('effectiveMode === "speaker"'));
+    expect(strip).toMatch(/justifyContent:\s*"safe center"/);
+  });
 });
