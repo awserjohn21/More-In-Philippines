@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the team repository for a new MoreInLaw release every 15 minutes
+
+[Timer]
+# The same three as autodeploy.timer, for the same reasons.
+OnActiveSec=1min
+OnBootSec=3min
+OnUnitInactiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { ago, dur, mbps, msText, npub, shortNpub } from './format'
+import { ago, dur, mbps, msText, npub, shortNpub, wght } from './format'
+
+describe('wght', () => {
+  it('maps progress onto the 300 to 1000 weight axis and clamps the ends', () => {
+    expect(wght(0)).toBe(300)
+    expect(wght(0.5)).toBe(650)
+    expect(wght(1)).toBe(1000)
+    expect(wght(-1)).toBe(300)
+    expect(wght(3)).toBe(1000)
+    expect(wght(NaN)).toBe(300)
+  })
+})
 
 describe('dur', () => {
   it('reads as hours, minutes and seconds', () => {
@@ -43,6 +54,6 @@ describe('shortNpub', () => {
   it('shortens a bare npub and leaves names alone', () => {
     const n = 'npub1uc90ukwph2hzquzfh6kzjwyu73lykr8ypnusjq6h05c86mnj9qnskfwnwu'
     expect(shortNpub(n)).toBe('npub1uc90u…wnwu')
-    expect(shortNpub('Mink')).toBe('Mink')
+    expect(shortNpub('teammate-a')).toBe('teammate-a')
   })
 })

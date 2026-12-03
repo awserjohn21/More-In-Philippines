@@ -1,6 +1,7 @@
 // The Calendar half of the lawyer dashboard's Requests / Calendar switch on a phone: a month
 // calendar with a dot on each day that has a session or a blocked time, and the chosen day's list
-// underneath ("Booked" or a blocked "Unavailable" hour).
+// underneath ("Booked" or a blocked "Unavailable" hour). A booked row offers Open, and Reschedule
+// until it starts; both open the booking over the dashboard, Reschedule with the picker up.
 //
 // This runs when a lawyer opens the dashboard inside the app and taps Calendar. It goes wrong as: a
 // session missing from its day, or a client shown as
@@ -11,31 +12,35 @@
 // dashboard loads bookings from today on only.
 
 import { useMemo, useState } from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { format, isSameDay, max, startOfDay, startOfMonth } from "date-fns";
 import { EmbedMonthGrid } from "../Client/Calendar/EmbedMonthGrid";
 import type { BookingResponse } from "./Calendar/LawyerCalendar";
 import { clientLabel } from "./dashboardRequests";
 
 type Kind = "booked" | "unavailable";
-type Item = { id: string; start: Date; end: Date; title: string; kind: Kind };
+type Item = { id: string; slotId: number; start: Date; end: Date; title: string; kind: Kind };
 
 const PILL: Record<Kind, { label: string; color: string } | null> = {
   booked: { label: "Booked", color: "success.main" },
   unavailable: null,
 };
 
+const actionSx = { flex: 1, minHeight: 44, borderRadius: 0, textTransform: "none", fontWeight: 600, fontSize: 14 } as const;
+
 export default function EmbedWeekCalendar({
-  weekEvents, clientNames,
+  weekEvents, clientNames, onOpenBooking,
 }: {
   weekEvents: BookingResponse[];
   clientNames: Record<number, string>;
+  /** Opens booking `slotId`; `reschedule` asks for the picker to be up when it opens. */
+  onOpenBooking: (slotId: number, reschedule: boolean) => void;
 }) {
   const items = useMemo<Item[]>(() => {
     const nameOf = (id: number | null, npub: string | null) =>
       id != null && clientNames[id] ? clientLabel(clientNames[id], npub) : "Client consultation";
     return weekEvents.map((e): Item => ({
-      id: `slot-${e.id}`, start: new Date(e.start_time), end: new Date(e.end_time),
+      id: `slot-${e.id}`, slotId: e.id, start: new Date(e.start_time), end: new Date(e.end_time),
       title: e.status === "booked" ? nameOf(e.client_id, null) : "Unavailable",
       kind: e.status === "booked" ? "booked" : "unavailable",
     })).sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -70,19 +75,29 @@ export default function EmbedWeekCalendar({
         </Typography>
       ) : (
         onDay.map((i) => (
-          <Stack key={i.id} direction="row" spacing={1.5} sx={{ alignItems: "center", p: 1.5, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: 2 }}>
-            <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 13, flex: "none", width: 72 }}>
-              {format(i.start, "h:mm a")}
-            </Typography>
-            <Typography noWrap sx={{ flex: 1, minWidth: 0, color: i.kind === "unavailable" ? "text.secondary" : "text.primary" }}>
-              {i.title}
-            </Typography>
-            {PILL[i.kind] && (
-              <Box component="span" sx={{ flex: "none", px: 1, py: "2px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: PILL[i.kind]!.color, fontSize: 11, whiteSpace: "nowrap" }}>
-                {PILL[i.kind]!.label}
+          <Box key={i.id} sx={{ bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: 2, overflow: "hidden" }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", p: 1.5 }}>
+              <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 13, flex: "none", width: 72 }}>
+                {format(i.start, "h:mm a")}
+              </Typography>
+              <Typography noWrap sx={{ flex: 1, minWidth: 0, color: i.kind === "unavailable" ? "text.secondary" : "text.primary" }}>
+                {i.title}
+              </Typography>
+              {PILL[i.kind] && (
+                <Box component="span" sx={{ flex: "none", px: 1, py: "2px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: PILL[i.kind]!.color, fontSize: 11, whiteSpace: "nowrap" }}>
+                  {PILL[i.kind]!.label}
+                </Box>
+              )}
+            </Stack>
+            {i.kind === "booked" && (
+              <Box sx={{ display: "flex", borderTop: 1, borderColor: "divider" }}>
+                <Button onClick={() => onOpenBooking(i.slotId, false)} sx={actionSx}>Open</Button>
+                {i.start > new Date() && (
+                  <Button onClick={() => onOpenBooking(i.slotId, true)} sx={[actionSx, { borderLeft: 1, borderColor: "divider" }]}>Reschedule</Button>
+                )}
               </Box>
             )}
-          </Stack>
+          </Box>
         ))
       )}
     </Box>

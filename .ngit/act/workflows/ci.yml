@@ -1,5 +1,5 @@
 # CI for pull requests on gitworkshop, run by ngit-ci on MoreInLaw - Offline's coordinator on serverlan.
-# Written from .github/workflows/ci.yaml, which no longer runs. What differs from it, and why, is AD.2 in
+# Written from GitHub's .github/workflows/ci.yaml, since removed. What differs from it, and why, is AD.2 in
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md: no `changes` job (no .git to diff), no
 # CD (deploys run by hand, AD.1), no secrets (a stranger's pull request gets none), no `services:`, no
 # folder mounts, and the jobs run one at a time.

@@ -95,8 +95,8 @@ follows, read in the code and MoreInLaw - Offline's docs, not tried:
   Docker, which MoreInLaw - Offline's coordinator keeps from jobs. Decided
   2026-10-20: jobs get it, for anyone, behind a guard in front of Docker,
   once escape tests prove the guard refuses every way out.
-- **The mirror's Actions must be off.** `.github/workflows/` is in the files,
-  so without that every mirror push would start runs there.
+- **The mirror's Actions must be off.** `.github/workflows/` was in the files
+  until 2026-11-24, so an older commit pushed there would start runs.
 - **No longer needed:** a federation trust, runners and secrets for the new
   GitHub repository; a change to `ci.yaml`'s `merged-pr` job; an authors
   file (GD.12).
@@ -410,7 +410,7 @@ GD.5's.
    git push <new-github-url> "$root:refs/heads/main"
    git ls-remote <new-github-url>                 # main alone, at $root
    ```
-   Then turn its Actions off, since `.github/workflows/` is in the files and
+   Then turn its Actions off, since older commits carry `.github/workflows/` and
    nothing is to run there (GD.5):
    ```bash
    gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false

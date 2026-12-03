@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the tarball of files a deploy copies to a VM's /opt/autodrafter. Used by both deploy
-# workflows, so the test server and production always get the same layout:
-#   .github/workflows/ci.yaml                 (deploy job, test server)  -> mode "test"
-#   .github/workflows/deploy-production.yaml  (by hand, production)      -> mode "production"
+# scripts, so the test server and production always get the same layout:
+#   scripts/deploy/deploy-test.sh        (test server)  -> mode "test"
+#   scripts/deploy/deploy-production.sh  (production)   -> mode "production"
 #
 # The images carry the app itself; this bundle is only what runs beside them on the VM: the
 # compose file, the relay config, the database init files, the deploy/backup scripts, the backup

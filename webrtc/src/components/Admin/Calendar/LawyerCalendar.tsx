@@ -819,6 +819,7 @@ const LawyerCalendar: React.FC = () => {
           canDrag={!isPhone}
           flat={embedded}
           onDetails={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`); }}
+          onReschedule={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`, { openReschedule: true }); }}
           onEdit={() => { if (selected) openEditFor(toSelectedEvent(selected)); }}
           onDelete={() => { if (selected) openDeleteFor(selected.id); }}
         />

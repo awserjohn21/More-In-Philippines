@@ -228,7 +228,7 @@ different key" reset) or the form: nsec field with show/hide, submit, divider, *
 (NIP-07)"**, error `Alert`, and a `/signup` footer. `USER_NOT_FOUND` gets its own panel — "This key
 isn't registered on MoreInLaw - Online" plus a primary **Create an account** button and a "try a different
 key" reset. Narrow errors with `extractApiError` from `apiClient.ts` — mandated by
-`.github/instructions/error-handling.instructions.md`, which all five current pages violate with ad-hoc
+`.ngit/instructions/error-handling.md`, which all five current pages violate with ad-hoc
 `err.response?.data?.error`.
 
 Both entry points funnel through one `runLogin(makeSigner)`: build signer →

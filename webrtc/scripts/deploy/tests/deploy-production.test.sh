@@ -51,6 +51,9 @@ case "$1 $2" in
       fi
     done
     exit 0 ;;
+  "storage cat")
+    [[ -n "${FAKE_PUBLISHED:-}" ]] || exit 1
+    printf '{"ad_sha": "%s"}\n' "$FAKE_PUBLISHED" ;;
 esac
 exit 0
 EOF
@@ -71,10 +74,14 @@ make_gitworkshop() {
   commit_all "$T/work" zero
   PRE=$(git -C "$T/work" rev-parse HEAD)
   put "$T/work" webrtc/scripts/make-deploy-bundle.sh 'echo bundle >"$1"; echo "bundle-one $*" >>"$T/calls"'
+  put "$T/work" webrtc/scripts/chunker.sh 'mkdir -p "$1"; echo j >"$1/chunk.json"; echo b >"$1/chunk.bin"
+printf "BIN_SHA256=b\nBIN_BYTES=2\nSHA256=s\nBYTES=2\nFORMAT_VERSION=1\nCHUNKS=1\n" >"$1/meta.env"
+echo "chunker $*" >>"$T/calls"'
   put "$T/work" webrtc/src/app.ts "one"
   commit_all "$T/work" one
   OLD=$(git -C "$T/work" rev-parse HEAD)
   put "$T/work" webrtc/scripts/make-deploy-bundle.sh 'echo bundle >"$1"; echo "bundle-two $*" >>"$T/calls"'
+  put "$T/work" webrtc/src/app.ts "two"
   commit_all "$T/work" two
   MAIN=$(git -C "$T/work" rev-parse HEAD)
   git -C "$T/work" checkout -qb side
@@ -97,9 +104,9 @@ setup_test() {
   # VM_NAME / VM_ZONE are the test server's; production must never read them.
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project \
     VM_NAME=test-vm VM_ZONE=test-zone PROD_VM_NAME=prod-vm PROD_VM_ZONE=prod-zone \
-    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp"
+    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp" DEPLOY_ENV_FILE="$T/deploy.env"
   mkdir -p "$T/tmp"
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS FAKE_PUBLISHED TEAM_REPO
 }
 
 # The confirmation is typed on stdin: the VM's name, unless a test says otherwise.
@@ -185,10 +192,31 @@ t_deploys_to_the_production_vm_never_the_test_vm() {
   called "^gcloud compute ssh prod-vm .*--zone=prod-zone" || fail "$(calls)"
 }
 
-t_its_defaults_are_production() {
+t_refuses_without_production_vm_settings() {
   unset PROD_VM_NAME PROD_VM_ZONE
-  ANSWER=moreinlaw-prod deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called "^gcloud compute ssh moreinlaw-prod .*--zone=asia-southeast1-b" || fail "$(calls)"
+  if deploy "$MAIN"; then fail "deployed with no production VM"; return; fi
+  grep -q "PROD_VM_NAME" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_ar_host() {
+  unset AR_HOST
+  if deploy "$MAIN"; then fail "deployed with no registry"; return; fi
+  grep -q "AR_HOST" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_repo() {
+  if printf 'prod-vm\n' | "$SCRIPT" "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_takes_production_settings_from_the_file() {
+  unset PROD_VM_NAME PROD_VM_ZONE
+  printf 'PROD_VM_NAME=file-vm\nPROD_VM_ZONE=file-zone\n' >"$DEPLOY_ENV_FILE"
+  ANSWER=file-vm deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "^gcloud compute ssh file-vm .*--zone=file-zone" || fail "$(calls)"
 }
 
 t_sends_that_commits_own_production_deploy_files() {
@@ -219,7 +247,7 @@ t_the_release_label_is_the_last_release_tag() {
 # Production only ever runs images the test server already ran.
 t_builds_and_asks_ci_nothing() {
   deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  if called '^docker' || called '^ngit' || called '^gcloud storage'; then fail "$(calls)"; fi
+  if called '^docker' || called '^ngit'; then fail "$(calls)"; fi
 }
 
 t_every_google_call_names_the_project() {
@@ -258,6 +286,51 @@ t_a_tunnel_lost_mid_roll_is_not_run_again() {
   if FAKE_ROLL_EXITS="drop 0" deploy "$MAIN"; then fail "reported success"; return; fi
   [[ $(grep -c 'deploy-roll.sh' "$T/calls") == 1 ]] || { fail "ran deploy-roll.sh again: $(calls)"; return; }
   grep -q "check the VM" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_refuses_without_chunk_bucket() {
+  unset CHUNK_BUCKET
+  if deploy "$MAIN"; then fail "deployed with no chunk bucket"; return; fi
+  grep -q "CHUNK_BUCKET" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_no_chunks_needs_no_chunk_bucket() {
+  unset CHUNK_BUCKET
+  deploy --no-chunks "$MAIN" || fail "$(cat "$T/out")"
+}
+
+t_no_chunks_uploads_nothing() {
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
+}
+
+t_chunks_are_uploaded_and_latest_written_last() {
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "^gcloud storage cp --no-clobber .*chunk.json gs://test-bucket/chunk/$MAIN/chunk.json | as=$SA$" || { fail "$(calls)"; return; }
+  called "^gcloud storage cp --no-clobber .*chunk.bin gs://test-bucket/chunk/$MAIN/chunk.bin | as=$SA$" || { fail "$(calls)"; return; }
+  calls | grep '^gcloud storage cp' | tail -1 | grep -q "gs://test-bucket/chunk/latest.json | as=$SA$" || fail "$(calls)"
+}
+
+t_chunks_are_skipped_when_the_chunked_source_is_unchanged() {
+  git -C "$T/work" checkout -q main
+  put "$T/work" README.md "docs only"
+  commit_all "$T/work" docs
+  local docs
+  docs=$(git -C "$T/work" rev-parse HEAD)
+  git -C "$T/work" push -q "$T/gw.git" main
+  FAKE_PUBLISHED="$MAIN" deploy "$docs" || { fail "$(cat "$T/out")"; return; }
+  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
+}
+
+t_chunks_are_published_when_the_chunked_source_changed() {
+  FAKE_PUBLISHED="$OLD" deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called '^chunker' || fail "$(calls)"
+}
+
+t_chunks_wait_for_a_successful_roll() {
+  FAKE_ROLL_EXITS="1" deploy "$MAIN"
+  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
 }
 
 run_tests() {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../app/context'
 import { CONN_KIND, type Any } from '../lib/kinds'
-import { clock, fmt, mbps, msText } from '../lib/format'
+import { clock, fmt, mbps, msText, wght } from '../lib/format'
 import { St } from '../ui/icons'
 import { Ago, useNow } from '../ui/time'
 
@@ -20,7 +20,7 @@ function Gauge({ label, e, extra }: { label: string; e: Any; extra?: string }) {
   const l = e.judged, k = ck(e.status), v = l ? (e.metric === 'mbps' ? l.mbps : l.ms) : undefined
   const fill = k === 'failure' ? ' bad' : k === 'warning' ? ' warn' : ''
   return <div className="gauge"><span className="tile-l">{label}</span>
-    <b>{l ? (e.metric === 'mbps' ? mbps(l.mbps) + ' Mbps' : msText(l.ms)) : '—'}</b>
+    <b style={{ fontVariationSettings: "'wght' " + wght(place(e, v) / 100) }}>{l ? (e.metric === 'mbps' ? mbps(l.mbps) + ' Mbps' : msText(l.ms)) : '—'}</b>
     <span className="bar"><span className={'fill' + fill} style={{ width: place(e, v) + '%' }} /></span>
     <span className="muted">{e.normal ? 'normal ' + fmt(e.metric, e.normal.median).replace(/ \S+$/, '') + ' (' + fmt(e.metric, e.normal.low).replace(/ \S+$/, '') + ' to ' + fmt(e.metric, e.normal.high).replace(/ \S+$/, '') + ')' : NOT_YET}{extra ? ', ' + extra : ''}</span></div>
 }
@@ -28,7 +28,8 @@ function ProbeRow({ e }: { e: Any }) {
   const l = e.latest
   const value = l && l.ok ? (e.metric === 'mbps' ? mbps(l.mbps) + ' Mbps, ' + msText(l.ms) : msText(l.ms)) : ''
   const detail = l && !l.ok ? l.error || 'no answer' : !l ? 'not measured yet' : value + (e.normal ? ', normally ' + fmt(e.metric, e.normal.median) : '') + (l.dns_ms >= 1000 ? ', name lookup ' + msText(l.dns_ms) : '')
-  return <li><St kind={ck(e.status)} /><div><b>{e.name}</b><span>{detail}</span></div><time>{l ? <Ago iso={l.at} /> : ''}</time></li>
+  // A failed latest probe outranks a status judged on older samples, so an unresolvable host is never a green check.
+  return <li><St kind={l && !l.ok && e.status !== 'down' ? 'warning' : ck(e.status)} /><div><b>{e.name}</b><span>{detail}</span></div><time>{l ? <Ago iso={l.at} /> : ''}</time></li>
 }
 
 // The server refuses a relay check within 10 s of the last and a speed test within 5 min or while

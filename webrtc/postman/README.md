@@ -36,7 +36,7 @@ block in `src-rust/src/main.rs`.
 
 **Adding a whole new feature/scope?**
 → New collection file, **and** one manual step: add it to
-`.github/workflows/ci.yaml`'s `matrix.collection` list.
+`.ngit/act/workflows/ci.yml`'s `matrix.collection` list.
 
 > ⚠️ **Easy to miss.** `run-all.sh` auto-discovers new files (it just globs the
 > folder). CI does **not** — its collection list is a hardcoded YAML array. Skip this
@@ -167,7 +167,7 @@ Otherwise your local/CI tests run against a stale schema, and you get confusing
 ## 6. Assert the JSON error shape, not raw text
 
 Every error response follows this shape (see
-`.github/instructions/error-handling.instructions.md`):
+`.ngit/instructions/error-handling.md`):
 
 ```json
 { "error": "Human-readable message", "code": "MACHINE_CODE", "details": {} }
@@ -203,7 +203,7 @@ that limiter mid-run.
 
 - ✅ **Do:** slow the test down with Newman's `--delay-request`, via the
   `NEWMAN_DELAY_MS` env var (already wired through `docker-compose.yaml`,
-  `run-all.sh`, and `ci.yaml`).
+  `run-all.sh`, and `.ngit/act/workflows/ci.yml`).
 - ❌ **Don't:** loosen the actual rate-limit config just so tests run faster.
 
 ## 8. Running tests: local vs CI
@@ -223,8 +223,8 @@ Run `./scripts/setup-docker.sh` once beforehand if this is a fresh machine — i
 checks Docker is installed/running and creates the `.env.test` file this depends on
 (gitignored, so a fresh clone won't have it). See `../scripts/README.md`.
 
-**CI — `.github/workflows/ci.yaml`:**
-- Runs one job per collection file, in parallel
+**CI — `.ngit/act/workflows/ci.yml`:**
+- Runs one job per collection file, up to four at a time
 - Each job gets its own fresh, throwaway `test-db` + `backend`
 
 **Paywall service (`pro_bono.json`):** the pro bono issue/validate/redeem routes live in the
@@ -261,5 +261,5 @@ Before opening a PR for a new/changed handler:
       flag conflicts)
 - [ ] Any new migration is also applied to `db/dump.sql`
 - [ ] Error assertions check `.error`/`.code`, not raw response text
-- [ ] New collection file? It's in `ci.yaml`'s `matrix.collection` list
+- [ ] New collection file? It's in `.ngit/act/workflows/ci.yml`'s `matrix.collection` list
 - [ ] `./postman/run-all.sh` passes clean, start to finish

@@ -127,6 +127,9 @@ ort-lib/
 *+*.pem
 *+*-key.pem
 
+# Deploy settings: real project, account and server names (deploy.env.example is the template).
+scripts/deploy/deploy.env
+
 # Speech clip for the noise-gate test (e2e/support/make-speech-fixture.sh); generated, never committed.
 e2e/.audio/
 

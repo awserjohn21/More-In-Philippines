@@ -55,7 +55,7 @@ MIL-Online/
 ├── webrtc/               # ← the app. Every command below runs from here.
 ├── db/migrations/        # numbered SQL migrations, shared across branches
 ├── docs/                 # feature write-ups with screenshots
-└── .github/              # CI, error-handling rules, PR conventions
+└── .ngit/                # CI, error-handling rules, PR and issue conventions
 ```
 
 > 📁 **Working directory.** Almost all work happens in `webrtc/`. Running `npm` from the
@@ -255,7 +255,7 @@ empty program and always passes.
 ```
 
 `details` never carries SQL or stack traces. Read
-`.github/instructions/error-handling.instructions.md` before editing backend or frontend error
+`.ngit/instructions/error-handling.md` before editing backend or frontend error
 handling. The frontend narrows errors with `extractApiError(err)`.
 
 ### Never compare a role to the literal `"super_admin"`
@@ -310,7 +310,9 @@ and fixtures. To explore by hand in Postman, import every collection plus
 <a id="ci"></a>
 ## 🤖 What CI runs
 
-`.github/workflows/ci.yaml` runs on pushes and pull requests to `main`, on a self-hosted runner.
+`.ngit/act/workflows/ci.yml` runs on every gitworkshop pull request and push to `main`, through
+ngit-ci on serverlan. Its jobs run one after another; nothing deploys from CI (deploys run by hand
+with `scripts/deploy/`, see `scripts/README.md`).
 
 | Job | What it does | Fails on |
 |---|---|---|
@@ -319,18 +321,17 @@ and fixtures. To explore by hand in Postman, import every collection plus
 | `migrations` | Merged migrations unchanged; new ones apply cleanly, twice; result equals `dump.sql` | Any of those |
 | `code-quality` | `cargo sqlx prepare`, `fmt --check`, `clippy`, `cargo test` | `cargo test` only |
 | `frontend` | `npm run build`, the `verify:mls*` scripts, ESLint, Jest | Build, lint errors, a failing test |
-| `deploy` | On pushes to `main` only, after the five above pass: pushes images and rolls the test VM, with automatic rollback | A failed health check |
 
 Keep the `integration-tests` matrix in step with the files in `postman/collections/`: a missing
 file is a collection nothing runs, and a dangling entry is a permanently red leg.
 
 The runner machine occasionally crashes under peak load (random `rustc` or `npm` SIGSEGV). That
-is hardware, not code: use "Re-run failed jobs".
+is hardware, not code: run CI again.
 
 To run the workflow locally, install [act](https://github.com/nektos/act):
 
 ```sh
-act push --secret-file .env.test
+act pull_request -W .ngit/act/workflows/ci.yml   # from the repository root
 ```
 
 <a id="debugging"></a>

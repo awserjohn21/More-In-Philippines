@@ -11,7 +11,6 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../deploy-test.sh"
-REPO_ROOT="$(cd "$HERE/../../../.." && pwd)"
 ROOT_TMP="${TMPDIR:-/tmp}"
 AR="registry.example.invalid/project/repo"
 SA="cd-deployer@project.iam.gserviceaccount.example"
@@ -100,9 +99,9 @@ setup_test() {
   make_fakes
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
-    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0
+    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0 DEPLOY_ENV_FILE="$T/deploy.env"
   unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT DEPLOY_AS_SELF FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
-    FAKE_ROLL_EXITS FAKE_PUBLISHED GITWORKSHOP_CACHE
+    FAKE_ROLL_EXITS FAKE_PUBLISHED GITWORKSHOP_CACHE TEAM_REPO
 }
 
 deploy() { "$SCRIPT" --repo "$T/gw.git" "$@" >"$T/out" 2>&1; }
@@ -111,6 +110,56 @@ nothing_shipped() {
   if calls | grep -qE '^docker (build|push)|^gcloud compute|^gcloud storage cp'; then
     fail "shipped something after refusing: $(calls)"
   fi
+}
+
+t_refuses_without_gcp_project() {
+  unset GCP_PROJECT
+  if deploy --no-chunks "$MAIN"; then fail "deployed with no project"; return; fi
+  grep -q "GCP_PROJECT" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_repo() {
+  if "$SCRIPT" --no-chunks "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_takes_the_repo_from_the_settings_file() {
+  echo "TEAM_REPO=$T/gw.git" >"$DEPLOY_ENV_FILE"
+  "$SCRIPT" --no-chunks "$MAIN" >"$T/out" 2>&1 || fail "$(cat "$T/out")"
+}
+
+t_reads_the_settings_file() {
+  unset GCP_PROJECT
+  echo "GCP_PROJECT=file-project" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "--project=file-project" || fail "$(calls)"
+}
+
+t_reads_deploy_env_beside_the_scripts() {
+  unset GCP_PROJECT DEPLOY_ENV_FILE
+  mkdir -p "$T/deploy"
+  cp "$SCRIPT" "$(dirname "$SCRIPT")/deploy-lib.sh" "$T/deploy/"
+  echo "GCP_PROJECT=beside-project" >"$T/deploy/deploy.env"
+  "$T/deploy/deploy-test.sh" --repo "$T/gw.git" --no-chunks "$MAIN" >"$T/out" 2>&1 || { fail "$(cat "$T/out")"; return; }
+  called "--project=beside-project" || fail "$(calls)"
+}
+
+t_a_setting_in_the_shell_beats_the_file() {
+  echo "GCP_PROJECT=file-project" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called "file-project"; then fail "used the file over the shell: $(calls)"; return; fi
+  called "--project=test-project" || fail "$(calls)"
+}
+
+t_the_settings_file_is_read_never_run() {
+  unset GCP_PROJECT
+  # shellcheck disable=SC2016 # the $( ) must reach the file unexpanded
+  printf '# a comment\n\nGCP_PROJECT="quoted-project"\nX=$(touch %s/ran)\n' "$T" >"$DEPLOY_ENV_FILE"
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  [[ ! -e "$T/ran" ]] || { fail "ran a command from the settings file"; return; }
+  called "--project=quoted-project" || fail "quotes not stripped: $(calls)"
 }
 
 t_refuses_an_argument_that_is_not_a_commit_id() {
@@ -273,28 +322,6 @@ t_the_release_label_is_the_last_release_tag() {
   called "^docker build .*--build-arg VITE_APP_VERSION=v1.2.0-1-g${MAIN:0:7} " || fail "$(calls)"
 }
 
-# The web image bakes its URLs in at build time, so a build argument that
-# differs from GitHub's deploy job ships a different app.
-t_web_build_args_match_github_deploy() {
-  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  local want got
-  want=$(python3 -I -B - "$REPO_ROOT/.github/workflows/ci.yaml" "${MAIN:0:7}" <<'PY'
-import re, sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["deploy"]["steps"]
-web = next(s for s in steps if s.get("name") == "Build and push web")
-for line in web["with"]["build-args"].splitlines():
-    line = line.strip()
-    if not line or line.startswith("#"):
-        continue
-    line = re.sub(r"\$\{\{ vars\.\w+ \|\| '([^']*)' \}\}", r"\1", line)
-    line = line.replace("${{ env.APP_VERSION }}", sys.argv[2])
-    print(line)
-PY
-)
-  got=$(calls | grep "^docker build .*Dockerfile.frontend" | grep -o -- '--build-arg [^ ]*' | cut -d' ' -f2)
-  [[ -n "$want" && "$want" == "$got" ]] || fail "GitHub's: $want / this script's: $got"
-}
-
 t_a_failed_build_pushes_nothing() {
   if FAKE_BUILD_EXIT=1 deploy --no-chunks "$MAIN"; then fail "carried on after a failed build"; return; fi
   if called '^docker push' || called '^gcloud compute'; then fail "$(calls)"; fi
@@ -337,37 +364,16 @@ t_local_images_are_removed_afterwards_even_on_failure() {
   done
 }
 
-t_no_chunks_uploads_nothing() {
-  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+t_never_uploads_chunks_even_without_no_chunks() {
+  unset CHUNK_BUCKET
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
   if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
 }
 
-t_chunks_are_uploaded_and_latest_written_last() {
-  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called "^gcloud storage cp --no-clobber .*chunk.json gs://test-bucket/chunk/$MAIN/chunk.json | as=$SA$" || { fail "$(calls)"; return; }
-  called "^gcloud storage cp --no-clobber .*chunk.bin gs://test-bucket/chunk/$MAIN/chunk.bin " || { fail "$(calls)"; return; }
-  calls | grep '^gcloud storage cp' | tail -1 | grep -q "gs://test-bucket/chunk/latest.json" || fail "$(calls)"
-}
-
-t_chunks_are_skipped_when_the_chunked_source_is_unchanged() {
-  git -C "$T/work" checkout -q main
-  put "$T/work" README.md "docs only"
-  commit_all "$T/work" docs
-  local docs
-  docs=$(git -C "$T/work" rev-parse HEAD)
-  git -C "$T/work" push -q "$T/gw.git" main
-  FAKE_PUBLISHED="$MAIN" deploy "$docs" || { fail "$(cat "$T/out")"; return; }
-  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
-}
-
-t_chunks_are_published_when_the_chunked_source_changed() {
-  FAKE_PUBLISHED="$OLD" deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called '^chunker' || fail "$(calls)"
-}
-
-t_chunks_wait_for_a_successful_roll() {
-  FAKE_ROLL_EXITS="1" deploy "$MAIN"
-  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
+t_accepts_no_chunks_as_a_no_op() {
+  unset CHUNK_BUCKET
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
 }
 
 t_a_tunnel_lost_mid_roll_is_not_run_again() {

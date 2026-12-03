@@ -1,454 +1,138 @@
 /*
-  The team's shared design tokens, copied from their source so the monitor matches
-  it in all four themes. Change them there first, then copy.
+  Live Type Specimen: paper and ink, one violet for live progress, and Recursive, a variable
+  family whose weight axis draws progress and whose MONO axis is the code voice. The names
+  are the ones every component already reads, so a theme only has to set these.
 */
 
+/* Self-hosted: dev-1 serves the page on the LAN and must not depend on a font CDN. OFL 1.1. */
+@font-face {
+  font-family: Recursive;
+  font-style: oblique 0deg 15deg;
+  font-weight: 300 1000;
+  font-display: swap;
+  src: url(./fonts/recursive-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: Recursive;
+  font-style: oblique 0deg 15deg;
+  font-weight: 300 1000;
+  font-display: swap;
+  src: url(./fonts/recursive-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
-  --bg: #f6f8fa;
-  --surface: #ffffff;
-  --surface-2: #eff2f5;
-  --border: #d1d9e0;
-  --text: #1f2328;
-  --text-muted: #59636e;
-  --accent: #0969da;
+  --bg: #f2f3f0;
+  --surface: #fafaf8;
+  --surface-2: #e4e5e0;
+  --border: #d3d4ce;
+  --text: #0e0e0e;
+  --text-muted: #55574f;
+  /* Large display only (the "/24" of a runner figure, an idle "Free"): 3:1 on --bg. */
+  --ghost: #8e9088;
+  /* Live progress, focus and links; never a fill bigger than a line. */
+  --accent: #3d2bff;
   --accent-contrast: #ffffff;
-  --danger: #d1242f;
-  --warning: #9a6700;
-  --success: #1a7f37;
-  --radius: 8px;
-  --radius-sm: 6px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
-  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-  --shadow-1: 0 1px 0 rgb(31 35 40 / 0.04), 0 1px 2px rgb(31 35 40 / 0.06);
-  --shadow-2: 0 12px 32px -8px rgb(31 35 40 / 0.2), 0 1px 3px rgb(31 35 40 / 0.12);
-  /* Column and priority marks: validated with the dataviz palette checker (see
-     src/lib/colors.ts). They clear 3:1 on --surface; words beside them use
-     the text tokens, never these. */
-  --col-backlog: #6e7781;
-  --col-ready: #0969da;
-  --col-in-progress: #bc4c00;
-  --col-in-review: #8250df;
-  --col-done: #1a7f37;
-  --prio-p0: #82071e;
-  --prio-p1: #a40e26;
-  --prio-p2: #cf222e;
-  --prio-p3: #e5534b;
-  --merged: #8250df;
-  --backdrop: rgb(31 35 40 / 0.3);
-  --toast-bg: #24292f;
-  --toast-fg: #f0f6fc;
-  --sidebar-w: 232px;
-  --titlebar-h: 52px;
-  /* Derived, so they follow the palette in both themes without their own dark values. */
-  --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
-  /* The Backlog's "stored privately" banner: a calm tint of the accent. */
-  --private-bg: color-mix(in oklab, var(--accent) 7%, var(--surface));
-  --private-border: color-mix(in oklab, var(--accent) 28%, var(--border));
-  --focus: color-mix(in oklab, var(--accent) 70%, var(--text));
-  --rail: color-mix(in oklab, var(--surface-2) 70%, var(--bg));
-  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --danger: #d92b26;
+  --warning: #9a6500;
+  --success: #1e7f45;
+  /* The held/clear bar at the top of every page is ink on paper turned over. */
+  --bar-bg: #0e0e0e;
+  --bar-fg: #f2f3f0;
+  --bar-bad: #ff6b66;
+  --bar-ok: #5bd08c;
+  /* The current section's mark in the rail; Miku makes it her pink. */
+  --mark: var(--text);
+  --backdrop: rgb(14 14 14 / 0.35);
+  --toast-bg: #0e0e0e;
+  --toast-fg: #f2f3f0;
+  --shadow-2: 0 14px 36px -10px rgb(14 14 14 / 0.28), 0 2px 6px rgb(14 14 14 / 0.08);
+  --col-in-review: var(--accent);
+  --radius: 0;
+  --radius-sm: 0;
+  --font: Recursive, system-ui, sans-serif;
+  --font-mono: Recursive, ui-monospace, monospace;
+  --sidebar-w: 208px;
   color-scheme: light;
-  /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-  --label-red-bg: #ffebe9;
-  --label-red-fg: #a40e26;
-  --label-red-bd: #ffaba8;
-  /* A filled amber chip for "Public on Nostr", meant to be noticed in the
-     private Backlog; the text clears 7:1 on its fill in both themes. */
-  --public-bg: #f5c547;
-  --public-fg: #3b2600;
-  --label-orange-bg: #fff1e5;
-  --label-orange-fg: #953800;
-  --label-orange-bd: #ffb77c;
-  --label-yellow-bg: #fff8c5;
-  --label-yellow-fg: #7d4e00;
-  --label-yellow-bd: #e3c46b;
-  --label-green-bg: #dafbe1;
-  --label-green-fg: #116329;
-  --label-green-bd: #8ddb8c;
-  --label-teal-bg: #d8f6f3;
-  --label-teal-fg: #0a5f5f;
-  --label-teal-bd: #7fd8d0;
-  --label-blue-bg: #ddf4ff;
-  --label-blue-fg: #0550ae;
-  --label-blue-bd: #80ccff;
-  --label-indigo-bg: #e6ebff;
-  --label-indigo-fg: #3730a3;
-  --label-indigo-bd: #a5b4fc;
-  --label-purple-bg: #fbefff;
-  --label-purple-fg: #6e40c9;
-  --label-purple-bd: #d8b9ff;
-  --label-pink-bg: #ffeff7;
-  --label-pink-fg: #99286e;
-  --label-pink-bd: #ffadda;
-  --label-gray-bg: #eff2f5;
-  --label-gray-fg: #424a53;
-  --label-gray-bd: #c8d1da;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: #0d1117;
-    --surface: #151b23;
-    --surface-2: #262c36;
-    --border: #3d444d;
-    --text: #f0f6fc;
-    --text-muted: #9198a1;
-    --accent: #4493f8;
-    --accent-contrast: #0d1117;
-    --danger: #f85149;
-    --warning: #d29922;
-    --success: #3fb950;
-    --public-bg: #d29922;
-    --public-fg: #1a1100;
-    --shadow-1: 0 0 0 1px rgb(1 4 9 / 0.4);
-    --shadow-2: 0 16px 40px -12px rgb(1 4 9 / 0.85), 0 0 0 1px rgb(61 68 77 / 0.6);
-    --col-backlog: #848d97;
-    --col-ready: #4493f8;
-    --col-in-progress: #db6d28;
-    --col-in-review: #9085e9;
-    --col-done: #2ea043;
-    --prio-p0: #ffaba8;
-    --prio-p1: #ff7b72;
-    --prio-p2: #f85149;
-    --prio-p3: #da3633;
-    --merged: #ab7df8;
-    --backdrop: rgb(1 4 9 / 0.6);
-    --toast-bg: #f0f6fc;
-    --toast-fg: #1f2328;
+  :root:not([data-theme]) {
+    --bg: #0e0e0e;
+    --surface: #151614;
+    --surface-2: #1e1f1c;
+    --border: #2c2d2a;
+    --text: #ecede8;
+    --text-muted: #9c9e95;
+    --ghost: #64665f;
+    --accent: #8f84ff;
+    --accent-contrast: #0e0e0e;
+    --danger: #ff5a54;
+    --warning: #e0a526;
+    --success: #4cc47e;
+    --bar-bg: #ecede8;
+    --bar-fg: #0e0e0e;
+    --bar-bad: #c8211c;
+    --bar-ok: #1e7f45;
+    --backdrop: rgb(0 0 0 / 0.6);
+    --toast-bg: #ecede8;
+    --toast-fg: #0e0e0e;
+    --shadow-2: 0 16px 40px -12px rgb(0 0 0 / 0.9), 0 0 0 1px #2c2d2a;
     color-scheme: dark;
-      /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-    --label-red-bg: #3d1214;
-    --label-red-fg: #ffaba8;
-    --label-red-bd: #8e1519;
-    --label-orange-bg: #3b1d0a;
-    --label-orange-fg: #ffb77c;
-    --label-orange-bd: #9b4215;
-    --label-yellow-bg: #332508;
-    --label-yellow-fg: #f2cc60;
-    --label-yellow-bd: #845d11;
-    --label-green-bg: #0f2d19;
-    --label-green-fg: #7ee787;
-    --label-green-bd: #1a7f37;
-    --label-teal-bg: #0b2c2c;
-    --label-teal-fg: #6ee0d5;
-    --label-teal-bd: #137a76;
-    --label-blue-bg: #0c2d50;
-    --label-blue-fg: #a5d6ff;
-    --label-blue-bd: #1f6feb;
-    --label-indigo-bg: #1b1f4a;
-    --label-indigo-fg: #c3c8ff;
-    --label-indigo-bd: #4f54c9;
-    --label-purple-bg: #2a1a4a;
-    --label-purple-fg: #d2a8ff;
-    --label-purple-bd: #8957e5;
-    --label-pink-bg: #3d1430;
-    --label-pink-fg: #ffadda;
-    --label-pink-bd: #a8336f;
-    --label-gray-bg: #262c36;
-    --label-gray-fg: #d1d9e0;
-    --label-gray-bd: #59636e;
+  }
 }
-}
-
 :root[data-theme='dark'] {
-  --prio-p0: #ffaba8;
-  --prio-p1: #ff7b72;
-  --prio-p2: #f85149;
-  --prio-p3: #da3633;
-  --merged: #ab7df8;
-  --backdrop: rgb(1 4 9 / 0.6);
-  --toast-bg: #f0f6fc;
-  --toast-fg: #1f2328;
-  --bg: #0d1117;
-  --surface: #151b23;
-  --surface-2: #262c36;
-  --border: #3d444d;
-  --text: #f0f6fc;
-  --text-muted: #9198a1;
-  --accent: #4493f8;
-  --accent-contrast: #0d1117;
-  --danger: #f85149;
-  --warning: #d29922;
-  --success: #3fb950;
-  --public-bg: #d29922;
-  --public-fg: #1a1100;
-  --shadow-1: 0 0 0 1px rgb(1 4 9 / 0.4);
-  --shadow-2: 0 16px 40px -12px rgb(1 4 9 / 0.85), 0 0 0 1px rgb(61 68 77 / 0.6);
-  --col-backlog: #848d97;
-  --col-ready: #4493f8;
-  --col-in-progress: #db6d28;
-  --col-in-review: #9085e9;
-  --col-done: #2ea043;
+  --bg: #0e0e0e;
+  --surface: #151614;
+  --surface-2: #1e1f1c;
+  --border: #2c2d2a;
+  --text: #ecede8;
+  --text-muted: #9c9e95;
+  --ghost: #64665f;
+  --accent: #8f84ff;
+  --accent-contrast: #0e0e0e;
+  --danger: #ff5a54;
+  --warning: #e0a526;
+  --success: #4cc47e;
+  --bar-bg: #ecede8;
+  --bar-fg: #0e0e0e;
+  --bar-bad: #c8211c;
+  --bar-ok: #1e7f45;
+  --backdrop: rgb(0 0 0 / 0.6);
+  --toast-bg: #ecede8;
+  --toast-fg: #0e0e0e;
+  --shadow-2: 0 16px 40px -12px rgb(0 0 0 / 0.9), 0 0 0 1px #2c2d2a;
   color-scheme: dark;
-  /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-  --label-red-bg: #3d1214;
-  --label-red-fg: #ffaba8;
-  --label-red-bd: #8e1519;
-  --label-orange-bg: #3b1d0a;
-  --label-orange-fg: #ffb77c;
-  --label-orange-bd: #9b4215;
-  --label-yellow-bg: #332508;
-  --label-yellow-fg: #f2cc60;
-  --label-yellow-bd: #845d11;
-  --label-green-bg: #0f2d19;
-  --label-green-fg: #7ee787;
-  --label-green-bd: #1a7f37;
-  --label-teal-bg: #0b2c2c;
-  --label-teal-fg: #6ee0d5;
-  --label-teal-bd: #137a76;
-  --label-blue-bg: #0c2d50;
-  --label-blue-fg: #a5d6ff;
-  --label-blue-bd: #1f6feb;
-  --label-indigo-bg: #1b1f4a;
-  --label-indigo-fg: #c3c8ff;
-  --label-indigo-bd: #4f54c9;
-  --label-purple-bg: #2a1a4a;
-  --label-purple-fg: #d2a8ff;
-  --label-purple-bd: #8957e5;
-  --label-pink-bg: #3d1430;
-  --label-pink-fg: #ffadda;
-  --label-pink-bd: #a8336f;
-  --label-gray-bg: #262c36;
-  --label-gray-fg: #d1d9e0;
-  --label-gray-bd: #59636e;
 }
 
-/* How wide pages and side sheets grow. Fixed caps left most of a wide
-   screen empty; past 1800 and 2400 page pixels they grow, still short of
-   lines too long to read. */
-:root {
-  --page-max: 1180px;
-  --list-max: 980px;
-  --sheet-w: 580px;
-  --sheet-wide: 1180px;
-}
-@media (min-width: 1800px) {
-  :root {
-    --page-max: 1560px;
-    --list-max: 1320px;
-    --sheet-w: 720px;
-    --sheet-wide: 1560px;
-  }
-}
-@media (min-width: 2400px) {
-  :root {
-    --page-max: 2000px;
-    --list-max: 1640px;
-    --sheet-w: 860px;
-    --sheet-wide: 1960px;
-  }
-}
-
-/* Vanguard, the hidden theme (src/lib/secretTheme.ts): dark's tokens with an
-   original palette blending three mecha looks: navy-violet armour, gold
-   trim, red for danger, magenta light and visor green. Last in the file so
-   it wins over the system-dark rule above. */
-:root[data-theme='vanguard'] {
-  color-scheme: dark;
-  --prio-p0: #ffaba8;
-  --prio-p1: #ff7b72;
-  --prio-p2: #f85149;
-  --prio-p3: #da3633;
-  --merged: #ff4fa3;
-  --backdrop: rgb(5 6 18 / 0.72);
-  --toast-bg: #f2efff;
-  --toast-fg: #120f1c;
-  --bg: #0b0d1f;
-  --surface: #161a3d;
-  --surface-2: #20265a;
-  --border: #3b4290;
-  --text: #eef0fb;
-  --text-muted: #a7add9;
-  --accent: #f2b522;
-  --accent-contrast: #140f24;
-  --danger: #ff5a62;
-  --warning: #ffb547;
-  --success: #5ff28a;
-  --shadow-1: 0 0 0 1px rgb(242 181 34 / 0.18);
-  --shadow-2: 0 18px 44px -12px rgb(5 6 18 / 0.95), 0 0 0 1px rgb(242 181 34 / 0.4), 0 0 30px -8px rgb(255 79 163 / 0.3);
-  --col-backlog: #848d97;
-  --col-ready: #4493f8;
-  --col-in-progress: #db6d28;
-  --col-in-review: #9085e9;
-  --col-done: #2ea043;
-  color-scheme: dark;
-  /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-  --label-red-bg: #3d1214;
-  --label-red-fg: #ffaba8;
-  --label-red-bd: #8e1519;
-  --label-orange-bg: #3b1d0a;
-  --label-orange-fg: #ffb77c;
-  --label-orange-bd: #9b4215;
-  --label-yellow-bg: #332508;
-  --label-yellow-fg: #f2cc60;
-  --label-yellow-bd: #845d11;
-  --label-green-bg: #0f2d19;
-  --label-green-fg: #7ee787;
-  --label-green-bd: #1a7f37;
-  --label-teal-bg: #0b2c2c;
-  --label-teal-fg: #6ee0d5;
-  --label-teal-bd: #137a76;
-  --label-blue-bg: #0c2d50;
-  --label-blue-fg: #a5d6ff;
-  --label-blue-bd: #1f6feb;
-  --label-indigo-bg: #1b1f4a;
-  --label-indigo-fg: #c3c8ff;
-  --label-indigo-bd: #4f54c9;
-  --label-purple-bg: #2a1a4a;
-  --label-purple-fg: #d2a8ff;
-  --label-purple-bd: #8957e5;
-  --label-pink-bg: #3d1430;
-  --label-pink-fg: #ffadda;
-  --label-pink-bd: #a8336f;
-  --label-gray-bg: #262c36;
-  --label-gray-fg: #d1d9e0;
-  --label-gray-bd: #59636e;
-}
-
-/* Miku: her classic palette. Charcoal #373b3e for cards on a darker shade of it,
-   light teal #86cecb as the accent, deep teal #137a7f for borders and glow, cool
-   gray #bec8d1 for secondary text, and pink #e12885 for the logo, the current tab
-   and what merged. That pink is 2.7:1 on charcoal, too faint for text, so danger
-   uses a lighter pink of the same hue; every text colour here is 4.5:1 or better. */
+/* Miku: her classic palette on the same type. Charcoal ground, light teal #86cecb for live
+   progress, deep teal #137a7f for rules, and pink #e12885 for the current section's mark.
+   That pink is 2.7:1 on charcoal, too faint for text, so danger is a lighter pink of the
+   same hue; every text colour here is 4.5:1 or better. */
 :root[data-theme='miku'] {
-  color-scheme: dark;
-  --prio-p0: #ffa3cd;
-  --prio-p1: #ff6fae;
-  --prio-p2: #e12885;
-  --prio-p3: #b01f68;
-  --merged: #e12885;
-  --backdrop: rgb(22 24 26 / 0.72);
-  --toast-bg: #e8f6f5;
-  --toast-fg: #1f2224;
   --bg: #2a2d30;
-  --surface: #373b3e;
-  --surface-2: #42474b;
-  --border: #4f5a5e;
+  --surface: #33373a;
+  --surface-2: #3b4044;
+  --border: #137a7f;
   --text: #eef2f5;
   --text-muted: #bec8d1;
+  --ghost: #8a959b;
   --accent: #86cecb;
   --accent-contrast: #0f2b2c;
   --danger: #ff6fae;
   --warning: #ffd166;
   --success: #93e6aa;
-  --shadow-1: 0 0 0 1px rgb(19 122 127 / 0.45);
-  --shadow-2: 0 18px 44px -12px rgb(16 18 20 / 0.9), 0 0 0 1px rgb(19 122 127 / 0.7), 0 0 30px -8px rgb(225 40 133 / 0.35);
-  --col-backlog: #848d97;
-  --col-ready: #86cecb;
-  --col-in-progress: #db6d28;
+  /* The held bar stays dark here: pink on her teal is under 4.5:1. */
+  --bar-bg: #1f2224;
+  --bar-fg: #eef2f5;
+  --bar-bad: #ff6fae;
+  --bar-ok: #93e6aa;
+  --mark: #e12885;
+  --backdrop: rgb(22 24 26 / 0.72);
+  --toast-bg: #e8f6f5;
+  --toast-fg: #1f2224;
+  --shadow-2: 0 18px 44px -12px rgb(16 18 20 / 0.9), 0 0 0 1px #137a7f;
   --col-in-review: #e12885;
-  --col-done: #2ea043;
-  /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-  --label-red-bg: #3d1214;
-  --label-red-fg: #ffaba8;
-  --label-red-bd: #8e1519;
-  --label-orange-bg: #3b1d0a;
-  --label-orange-fg: #ffb77c;
-  --label-orange-bd: #9b4215;
-  --label-yellow-bg: #332508;
-  --label-yellow-fg: #f2cc60;
-  --label-yellow-bd: #845d11;
-  --label-green-bg: #0f2d19;
-  --label-green-fg: #7ee787;
-  --label-green-bd: #1a7f37;
-  --label-teal-bg: #0b2c2c;
-  --label-teal-fg: #6ee0d5;
-  --label-teal-bd: #137a76;
-  --label-blue-bg: #0c2d50;
-  --label-blue-fg: #a5d6ff;
-  --label-blue-bd: #1f6feb;
-  --label-indigo-bg: #1b1f4a;
-  --label-indigo-fg: #c3c8ff;
-  --label-indigo-bd: #4f54c9;
-  --label-purple-bg: #2a1a4a;
-  --label-purple-fg: #d2a8ff;
-  --label-purple-bd: #8957e5;
-  --label-pink-bg: #3d1430;
-  --label-pink-fg: #ffadda;
-  --label-pink-bd: #a8336f;
-  --label-gray-bg: #262c36;
-  --label-gray-fg: #d1d9e0;
-  --label-gray-bd: #59636e;
-}
-:root[data-theme='miku'] .brand .logo { color: #e12885; border-color: #e12885; }
-:root[data-theme='miku'] .nav[aria-current='page']::before { background: #e12885; }
-:root[data-theme='miku'] .bar-top, :root[data-theme='miku'] .side { border-color: #137a7f; }
-
-/* Zenith, the second hidden theme (src/lib/secretTheme.ts): an oppressive
-   noon. Charcoal and white, one cold royal blue. --accent is also used as
-   text, so it is the lighter blue that reads on charcoal (5.4:1 on surface);
-   the deep royal blue of buttons lives in base.css. Last in the file so it
-   wins over the system-dark rule. */
-:root[data-theme='zenith'] {
-  /* Zenith's own: the red of a stare, the rust of chains. */
-  --zenith-red: #d4202c;
-  --zenith-rust: #b5652b;
-  /* The cold blue of a sun-and-chain sign's sky: the third colour. */
-  --zenith-blue: #7d8fd6;
-  --prio-p0: #ffb3b5;
-  --prio-p1: #ff7a7e;
-  --prio-p2: #ff4a51;
-  --prio-p3: #e0343c;
-  --merged: #8b9ce0;
-  --backdrop: rgb(0 0 0 / 0.8);
-  --toast-bg: #f4f4f4;
-  --toast-fg: #070707;
-  --bg: #070707;
-  --surface: #121212;
-  --surface-2: #1b1b1b;
-  --border: #2b2b2b;
-  --text: #f4f4f4;
-  --text-muted: #9d9d9d;
-  --accent: #f4f4f4;
-  --accent-contrast: #070707;
-  --danger: #ff5a5f;
-  --warning: #d39a52;
-  --success: #8fcf9f;
-  --public-bg: #d29922;
-  --public-fg: #1a1100;
-  --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.04);
-  --shadow-2: 0 18px 44px -12px rgb(0 0 0 / 0.95), 0 0 0 1px rgb(255 255 255 / 0.1);
-  --col-backlog: #848d97;
-  --col-ready: #6f82f5;
-  --col-in-progress: #d9a441;
-  --col-in-review: #9aa6ff;
-  --col-done: #7fd1c4;
   color-scheme: dark;
-  /* Topic label colours (lib/labelColor.ts): tint, text, border. */
-  --label-red-bg: #3d1214;
-  --label-red-fg: #ffaba8;
-  --label-red-bd: #8e1519;
-  --label-orange-bg: #3b1d0a;
-  --label-orange-fg: #ffb77c;
-  --label-orange-bd: #9b4215;
-  --label-yellow-bg: #332508;
-  --label-yellow-fg: #f2cc60;
-  --label-yellow-bd: #845d11;
-  --label-green-bg: #0f2d19;
-  --label-green-fg: #7ee787;
-  --label-green-bd: #1a7f37;
-  --label-teal-bg: #0b2c2c;
-  --label-teal-fg: #6ee0d5;
-  --label-teal-bd: #137a76;
-  --label-blue-bg: #0c2d50;
-  --label-blue-fg: #a5d6ff;
-  --label-blue-bd: #1f6feb;
-  --label-indigo-bg: #1b1f4a;
-  --label-indigo-fg: #c3c8ff;
-  --label-indigo-bd: #4f54c9;
-  --label-purple-bg: #2a1a4a;
-  --label-purple-fg: #d2a8ff;
-  --label-purple-bd: #8957e5;
-  --label-pink-bg: #3d1430;
-  --label-pink-fg: #ffadda;
-  --label-pink-bd: #a8336f;
-  --label-gray-bg: #262c36;
-  --label-gray-fg: #d1d9e0;
-  --label-gray-bd: #59636e;
 }
