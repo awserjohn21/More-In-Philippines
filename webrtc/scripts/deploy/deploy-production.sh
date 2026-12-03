@@ -8,19 +8,22 @@
 # production's rollback.
 #
 # Usage:
-#   webrtc/scripts/deploy/deploy-production.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>
+#   webrtc/scripts/deploy/deploy-production.sh [--repo <nostr-url|folder>] [--no-chunks] [--no-tag] <commit-id>
 #
 #   --repo       the gitworkshop repository, TEAM_REPO by default
 #   --no-chunks  skip the upload of the chunks MoreInLaw - Offline's drafting
 #                helper searches (useful for an urgent rollback)
+#   --no-tag     skip auto-bumping the vX.Y.Z release tag on forward deploys
 #
 # Nothing is built, so production only ever runs what the test server ran: it
 # refuses a commit that is not on gitworkshop's main, that predates
 # production support, or whose four images are not in Artifact Registry. Then
 # it asks you to type the production VM's name, sends that commit's own
 # production deploy files, runs deploy-roll.sh on the VM (backup, migrate,
-# roll, health check, rollback), and syncs the code chunks unless --no-chunks
-# is given or the chunked source is unchanged since latest.json.
+# roll, health check, rollback), bumps the patch release tag (vX.Y.Z -> vX.Y.Z+1)
+# and labels the four images on forward deploys (unless --no-tag), and syncs
+# the code chunks unless --no-chunks is given or the chunked source is
+# unchanged since latest.json.
 #
 # Settings: those of deploy-lib.sh, except the VM: PROD_VM_NAME and
 # PROD_VM_ZONE, never the test server's VM_NAME and VM_ZONE, so neither script
@@ -36,16 +39,17 @@ ZONE="${PROD_VM_ZONE:-}"
 CHUNK_BUCKET="${CHUNK_BUCKET:-}"
 CHUNKED_SOURCE=(webrtc/src-rust/src webrtc/src webrtc/code-chunker webrtc/scripts/chunker.sh)
 
-repo="$TEAM_REPO" chunks=1
+repo="$TEAM_REPO" chunks=1 auto_tag=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) [[ $# -ge 2 ]] || die "--repo needs a value"; repo="$2"; shift 2 ;;
     --no-chunks) chunks=0; shift ;;
+    --no-tag) auto_tag=0; shift ;;
     -*) die "unknown option $1" ;;
     *) break ;;
   esac
 done
-[[ $# -eq 1 ]] || die "usage: deploy-production.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>"
+[[ $# -eq 1 ]] || die "usage: deploy-production.sh [--repo <nostr-url|folder>] [--no-chunks] [--no-tag] <commit-id>"
 require_commit_id "$1"
 require_repo "$repo"
 require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT PROD_VM_NAME PROD_VM_ZONE
@@ -65,7 +69,29 @@ sha=$(commit_on_main "$1" "$repo") || exit 1
 git cat-file -e "$sha:webrtc/scripts/make-deploy-bundle.sh" 2>/dev/null ||
   die "$sha predates production support (no webrtc/scripts/make-deploy-bundle.sh); production is untouched"
 git checkout -q --detach "$sha"
-label=$(release_label "$sha") || exit 1
+
+next_tag=""
+npub=""
+if [[ $auto_tag -eq 1 ]]; then
+  existing_tag=$(git tag --points-at "$sha" --list 'v[0-9]*' --sort=-v:refname | head -n1 || true)
+  latest_tag=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+  if [[ -n "$existing_tag" ]]; then
+    say "$sha is already tagged $existing_tag; not creating a new tag"
+  elif [[ -n "$latest_tag" ]] && git merge-base --is-ancestor "$sha" "$latest_tag^{commit}" 2>/dev/null; then
+    say "$sha is older than $latest_tag (rollback); not creating a new tag"
+  elif [[ "$latest_tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    next_tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    npub=$(git config nostr.npub || true)
+    [[ "$npub" == npub1* ]] ||
+      die "no nostr.npub in your git config; the release tag $next_tag is signed off as your npub, never your name (pass --no-tag to skip tagging)"
+  fi
+fi
+
+if [[ -n "$next_tag" ]]; then
+  label="$next_tag"
+else
+  label=$(release_label "$sha") || exit 1
+fi
 
 act_as_cd_deployer
 for image in backend web yjs peerjs; do
@@ -87,6 +113,26 @@ retry vm ssh "$VM" --command "if [ -f /tmp/deploy-$sha.tgz ]; then sudo tar xzf 
   die "could not unpack the deploy files on $VM"
 
 roll_vm "$sha" "$label"
+
+if [[ -n "$next_tag" ]]; then
+  for image in backend web yjs peerjs; do
+    gcloud artifacts docker tags add "$AR_HOST/$image:$sha" "$AR_HOST/$image:$next_tag" --project="$GCP_PROJECT" --quiet ||
+      die "production is on $sha, but could not label $AR_HOST/$image:$sha as $next_tag; tag $next_tag was not pushed"
+  done
+  version="${next_tag#v}"
+  title="MoreInLaw $version"
+  notes=""
+  if [[ -f webrtc/scripts/release-notes.sh ]]; then
+    notes=$(bash webrtc/scripts/release-notes.sh "$next_tag" "$sha" | grep -v '^\*\*Full changelog\*\*')
+  fi
+  if [[ -n "$notes" ]]; then
+    GIT_COMMITTER_NAME="$npub" GIT_COMMITTER_EMAIL="$npub" git tag -a "$next_tag" -m "$title" -m "$notes" "$sha"
+  else
+    GIT_COMMITTER_NAME="$npub" GIT_COMMITTER_EMAIL="$npub" git tag -a "$next_tag" -m "$title" "$sha"
+  fi
+  git push -q origin "refs/tags/$next_tag"
+  say "tagged $sha as $next_tag ($title)"
+fi
 
 [[ $chunks == 1 ]] || { say "chunks skipped (--no-chunks)"; exit 0; }
 

@@ -99,6 +99,7 @@ setup_test() {
   git config --global init.defaultBranch main
   git config --global user.name tester
   git config --global user.email tester@example.invalid
+  git config --global nostr.npub npub1maintainerforthetests
   make_fakes
   make_gitworkshop
   # VM_NAME / VM_ZONE are the test server's; production must never read them.
@@ -240,8 +241,83 @@ t_an_older_commit_is_a_rollback() {
 t_the_release_label_is_the_last_release_tag() {
   git -C "$T/work" tag v1.2.0 "$OLD"
   git -C "$T/work" push -q "$T/gw.git" v1.2.0
-  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  deploy --no-tag "$MAIN" || { fail "$(cat "$T/out")"; return; }
   called "deploy-roll.sh $MAIN v1.2.0-1-g${MAIN:0:7} " || fail "$(calls)"
+}
+
+t_forward_deploy_bumps_patch_tag_and_labels_images() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.1 " || { fail "roll label not bumped: $(calls)"; return; }
+  for image in backend web yjs peerjs; do
+    called "^gcloud artifacts docker tags add $AR/$image:$MAIN $AR/$image:v1.2.1 --project=test-project --quiet | as=$SA$" ||
+      { fail "missing image label for $image: $(calls)"; return; }
+  done
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.1^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || { fail "v1.2.1 points to '$tagged', expected $MAIN"; return; }
+  git -C "$T/gw.git" cat-file tag v1.2.1 | grep -q "npub1maintainerforthetests" ||
+    fail "tagger not signed as npub: $(git -C "$T/gw.git" cat-file tag v1.2.1)"
+}
+
+t_already_tagged_commit_does_not_create_new_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.0 " || { fail "$(calls)"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images unexpectedly: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created unexpected v1.2.1 tag"
+  fi
+}
+
+t_rollback_to_older_commit_does_not_create_new_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$OLD" || { fail "$(cat "$T/out")"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images on rollback: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created v1.2.1 on rollback"
+  fi
+}
+
+t_no_tag_flag_skips_version_bump() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy --no-tag "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images with --no-tag: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created v1.2.1 with --no-tag"
+  fi
+}
+
+t_failed_roll_does_not_push_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  FAKE_ROLL_EXITS="1" deploy "$MAIN"
+  if called 'artifacts docker tags add'; then fail "labelled images after failed roll: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "pushed v1.2.1 after failed roll"
+  fi
+}
+
+t_refuses_forward_tag_without_nostr_npub() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  git config --global --unset nostr.npub
+  if deploy "$MAIN"; then fail "deployed without nostr.npub"; return; fi
+  grep -q "nostr.npub" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  server_untouched
+}
+
+t_no_chunks_still_bumps_version_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.1^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || fail "v1.2.1 not pushed with --no-chunks"
 }
 
 # Production only ever runs images the test server already ran.
