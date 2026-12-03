@@ -30,6 +30,16 @@ export interface XbtpayInvoice {
   expiresAt: string;
 }
 
+/** What the Lightning offer screen shows: the invoice fetched from the lawyer's own offer.
+ * Cached for the same reason as `XbtpayInvoice`: a reload must reopen the same invoice. */
+export interface Bolt12Invoice {
+  invoice: string;
+  qrSvg: string;
+  amountSats: number;
+  paymentHash: string;
+  expiresAt: string;
+}
+
 export interface PendingPayment {
   lawyerId: string;
   method: PaymentMethod;
@@ -61,6 +71,8 @@ export interface PendingPayment {
   lightningInvoice?: LightningInvoiceResponse;
   /** The XBTPay invoice behind an on-chain record, so a reload reopens the same QR. */
   xbtpayInvoice?: XbtpayInvoice;
+  /** The Lightning offer invoice behind an on-chain record (it shares the on-chain table). */
+  bolt12Invoice?: Bolt12Invoice;
 
   /** When the record was written. Absent on legacy records, which count as stale. */
   createdAtISO?: string;

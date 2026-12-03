@@ -38,7 +38,7 @@ jest.mock("../../components/Client/Calendar/paymentsGate", () => ({
   NO_BOOKING_ROUTE_BODY: "not currently issuing pro bono codes",
 }));
 
-function answerWith(options: { xbtpay: boolean; static: boolean }) {
+function answerWith(options: { xbtpay: boolean; static: boolean; bolt12?: boolean }) {
   mockPaywallFetch.mockImplementation((url: string) => {
     if (url.startsWith("/onchain-options/")) return json(options);
     if (url.startsWith("/generate-onchain-payment")) return json(XBTPAY_INVOICE);
@@ -46,8 +46,28 @@ function answerWith(options: { xbtpay: boolean; static: boolean }) {
   });
 }
 
-async function openMethodChoice() {
-  renderModal();
+const BOLT12_HASH = "aa".repeat(32);
+const BOLT12_INVOICE = {
+  id: 13,
+  mode: "bolt12",
+  invoice: "lni1qqgyexampleinvoice",
+  qr_svg: '<svg data-testid="bolt12-qr"><rect/><path/></svg>',
+  amount_sats: 50000,
+  payment_hash: BOLT12_HASH,
+  expires_at: "2026-10-02T09:00:00Z",
+};
+
+function answerBolt12(generate: () => Promise<unknown>) {
+  mockPaywallFetch.mockImplementation((url: string) => {
+    if (url.startsWith("/onchain-options/")) return json({ xbtpay: true, static: true, bolt12: true });
+    if (url.startsWith("/generate-onchain-payment")) return generate();
+    if (url.startsWith("/submit-bolt12-receipt")) return json({ paid: true, payment_hash: BOLT12_HASH, amount_sats: 50000 });
+    return json({});
+  });
+}
+
+async function openMethodChoice(over: Record<string, unknown> = {}) {
+  renderModal(over);
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
@@ -159,6 +179,72 @@ describe("Pay in Bitcoin · choose how to pay", () => {
     expect(generateBody()).toMatchObject({ lawyer_id: 7, method: "static" });
   });
 
+  it("shows three cards when bolt12 is set up, with Lightning offer first and preselected", async () => {
+    answerWith({ xbtpay: true, static: true, bolt12: true });
+    await openMethodChoice();
+    const radios = await screen.findAllByRole("radio");
+    expect(radios.map((r) => r.closest("label")?.textContent ?? "")).toEqual([
+      expect.stringContaining("Lightning offer"),
+      expect.stringContaining("XBTPay"),
+      expect.stringContaining(WALLET),
+    ]);
+    expect(await radio(/Lightning offer/)).toBeChecked();
+  });
+
+  it("crosses out Lightning offer when the lawyer has no offer", async () => {
+    answerWith({ xbtpay: true, static: true, bolt12: false });
+    await openMethodChoice();
+    expect(await radio(/Lightning offer/)).toBeDisabled();
+    expect(screen.getByText("Lightning offer")).toHaveStyle({ textDecoration: "line-through" });
+    expect(await radio(/XBTPay/)).toBeChecked();
+  });
+
+  it("the XBTPay card has no Lightning points", async () => {
+    answerWith({ xbtpay: true, static: true, bolt12: true });
+    await openMethodChoice();
+    expect(await screen.findByText("Pay on-chain through the lawyer's own XBTPay store.")).toBeInTheDocument();
+    expect(screen.getByText("A wallet that holds XBT")).toBeInTheDocument();
+    expect(screen.getByText("An address made for your booking")).toBeInTheDocument();
+    expect(screen.queryByText("Lightning, confirmed in seconds")).not.toBeInTheDocument();
+  });
+
+  it("the terms say the client pastes the receipt their wallet gives them", async () => {
+    answerWith({ xbtpay: true, static: true, bolt12: true });
+    await openMethodChoice();
+    await clickContinue();
+    expect(
+      await screen.findByText(/You'll pay from a Lightning Fork wallet and paste the receipt it gives you\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Lightning wallets must support XBT Lightning/)).not.toBeInTheDocument();
+  });
+
+  it("a Lightning offer payment books with the receipt and says how it was paid", async () => {
+    answerBolt12(() => json(BOLT12_INVOICE));
+    await openMethodChoice({ embedded: false });
+    await continueToPayment();
+    expect(generateBody()).toMatchObject({ lawyer_id: 7, method: "bolt12" });
+    expect(await screen.findByText("Pay with Lightning")).toBeInTheDocument();
+
+    fireEvent.change(await screen.findByLabelText("Payment receipt"), { target: { value: "bb".repeat(32) } });
+    fireEvent.click(screen.getByRole("button", { name: "Check receipt" }));
+
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/db_api/add_booked_slot",
+      expect.objectContaining({ onchain_payment_id: 13 }),
+    );
+    expect(screen.getByText("Lightning offer, straight to the lawyer's own node")).toBeInTheDocument();
+    expect(screen.getByText("The Lightning payment hash. Your receipt matched it, which proves the payment.")).toBeInTheDocument();
+  });
+
+  it("shows the error step when the lawyer's node doesn't answer", async () => {
+    const msg = "The lawyer's node didn't answer. Try another way to pay, or try again later.";
+    answerBolt12(() => json({ error: msg, code: "BOLT12_LAWYER_UNREACHABLE", details: null }, false));
+    await openMethodChoice();
+    await continueToPayment();
+    expect(await screen.findByText(msg)).toBeInTheDocument();
+  });
+
   it("names the dialog as the design does", async () => {
     answerWith({ xbtpay: true, static: true });
     renderModal({ embedded: false });
@@ -184,9 +270,9 @@ describe("Pay in Bitcoin · choose how to pay, on a phone", () => {
 
   it("describes each option in one line, with no bullet points", async () => {
     await openPhoneMethodChoice();
-    expect(await screen.findByText(/Lightning in seconds, or on-chain from any wallet\./)).toBeInTheDocument();
+    expect(await screen.findByText("On-chain through the lawyer's XBTPay store.")).toBeInTheDocument();
     expect(screen.getByText(/You have 24 hours to pay\./)).toBeInTheDocument();
-    expect(screen.queryByText("Lightning, confirmed in seconds")).not.toBeInTheDocument();
+    expect(screen.queryByText("A wallet that holds XBT")).not.toBeInTheDocument();
     expect(screen.queryByText("24 hours to pay")).not.toBeInTheDocument();
   });
 
@@ -214,8 +300,15 @@ describe("Pay in Bitcoin · choose how to pay, on a phone", () => {
     expect(screen.queryByText("This lawyer hasn't set up Bitcoin payments yet.")).not.toBeInTheDocument();
   });
 
+  it("shows the Lightning offer card in one line", async () => {
+    answerWith({ xbtpay: true, static: true, bolt12: true });
+    await openPhoneMethodChoice();
+    expect(await screen.findByText("Straight to the lawyer's node. Your wallet gives you a receipt.")).toBeInTheDocument();
+    expect(await radio(/Lightning offer/)).toBeChecked();
+  });
+
   it("still shows the bullet points on desktop", async () => {
     await openMethodChoice();
-    expect(await screen.findByText("Lightning, confirmed in seconds")).toBeInTheDocument();
+    expect(await screen.findByText("A wallet that holds XBT")).toBeInTheDocument();
   });
 });
