@@ -13,7 +13,7 @@ use jsonwebtoken::{
 };
 use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
-use std::{env, str::FromStr, sync::OnceLock};
+use std::{env, sync::OnceLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -28,6 +28,9 @@ use crate::components::structs::auth::{
     SignupRequest, UserInfo, VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
+#[cfg(test)]
+use moreinlaw_kernel::api::auth::origin_of;
+use moreinlaw_kernel::api::auth::{self as kernel_auth, LoginRejection};
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -403,95 +406,13 @@ pub async fn get_challenge(
     HttpResponse::Ok().json(serde_json::json!({"challenge": challenge}))
 }
 
-/// Verifies a Nostr event signature according to NIP-01.
-///
-/// Performs serialization, SHA256 hashing, and Schnorr verification.
-/// Returns `true` if the signature is valid for the given event and public key.
+/// Verifies a Nostr event signature according to NIP-01, by the kernel's rule.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
-    use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
-    use sha2::{Digest, Sha256};
-
-    info!(
-        pubkey = %event.pubkey,
-        kind = event.kind,
-        created_at = event.created_at,
-        sig_len = sig_hex.len(),
-        "[NOSTR] signature verification started"
-    );
-
-    // Step 1: Serialize the event per NIP-01
-    let serialized = serde_json::json!([
-        0,
-        event.pubkey,
-        event.created_at,
-        event.kind,
-        event.tags,
-        event.content
-    ])
-    .to_string();
-
-    let hash = Sha256::digest(serialized.as_bytes());
-    let hash_hex = hex::encode(hash);
-
-    debug!(pubkey = %event.pubkey, hash = %hash_hex, "[NOSTR] verification payload prepared");
-
-    let message = match Message::from_digest_slice(&hash) {
-        Ok(m) => m,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to parse message from hash");
-            return false;
-        }
-    };
-
-    // Step 2: Decode hex pubkey (not npub)
-    let pubkey = match nostr::PublicKey::from_str(&event.pubkey) {
-        Ok(pk) => pk,
-        Err(e) => {
-            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] invalid public key");
-            return false;
-        }
-    };
-
-    // Step 3: Decode signature
-    let sig_bytes = match hex::decode(sig_hex) {
-        Ok(b) => b,
-        Err(e) => {
-            warn!(sig_len = sig_hex.len(), error = ?e, "[NOSTR] failed to decode signature hex");
-            return false;
-        }
-    };
-
-    let signature = match SchnorrSignature::from_slice(&sig_bytes) {
-        Ok(sig) => sig,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to parse Schnorr signature");
-            return false;
-        }
-    };
-
-    // Step 4: Decode pubkey as XOnlyPublicKey
-    let xonly_pubkey = match XOnlyPublicKey::from_slice(&pubkey.to_bytes()) {
-        Ok(pk) => pk,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to convert pubkey to XOnly");
-            return false;
-        }
-    };
-
-    // Step 5: Verify the signature
-    let secp = Secp256k1::verification_only();
-    let result = secp.verify_schnorr(&signature, &message, &xonly_pubkey);
-
-    match result {
-        Ok(_) => {
-            info!(pubkey = %event.pubkey, "[NOSTR] signature verified");
-            true
-        }
-        Err(e) => {
-            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] signature verification failed");
-            false
-        }
+    let ok = kernel_auth::signature_valid(event, sig_hex);
+    if !ok {
+        warn!(pubkey = %event.pubkey, "[NOSTR] signature verification failed");
     }
+    ok
 }
 
 /// Maps a JWT `role` to the refresh-token cookie name set at login for that role.
@@ -1115,54 +1036,41 @@ pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
     )
 }
 
-fn origin_of(raw: &str) -> Option<String> {
-    let url = url::Url::parse(raw.trim()).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
-}
-
 /// Refuses a login signed for a different organization, only while `required` is on. Gated by
 /// the flag so a wrong `HOST_ORG_URL` can never block web logins before enforcement is
-/// switched on. The signature covers `tags`, so a rogue Host that fetched this user's challenge
-/// here cannot move the signed event to another Host. Origins are compared (scheme, host,
-/// port), never whole URLs, so a trailing slash or path cannot cause a false mismatch.
+/// switched on. The rule itself is the kernel's (`check_server_tag`); logins go through
+/// `verify_challenge`, so only the tests call this to pin the HTTP answer.
+#[cfg(test)]
 pub fn check_server_tag(
     event: &NostrEventPayload,
     expected_origin: Option<&str>,
     required: bool,
 ) -> Result<(), ApiError> {
-    if !required {
-        return Ok(());
+    kernel_auth::check_server_tag(event, expected_origin, required)
+        .map_err(|r| login_error(r, &event.pubkey))
+}
+
+/// The HTTP answer for each way the kernel refuses a login.
+fn login_error(rejection: LoginRejection, pubkey: &str) -> ApiError {
+    match rejection {
+        LoginRejection::ChallengeMismatch => {
+            ApiError::ChallengeMismatch("Challenge mismatch".into())
+        }
+        LoginRejection::InvalidSignature => ApiError::InvalidSignature("Invalid signature".into()),
+        LoginRejection::ServerMismatch => {
+            warn!(
+                pubkey = %pubkey,
+                "[AUTH] SERVER_MISMATCH: login names a different organization"
+            );
+            ApiError::Coded {
+                status: StatusCode::FORBIDDEN,
+                code: "SERVER_MISMATCH",
+                message:
+                    "This sign-in was made for a different organization. Please sign in again."
+                        .into(),
+            }
+        }
     }
-    let Some(expected) = expected_origin.and_then(origin_of) else {
-        return Ok(());
-    };
-
-    let claimed: Vec<&str> = event
-        .tags
-        .iter()
-        .filter(|t| t.first().map(String::as_str) == Some("server"))
-        .map(|t| t.get(1).map(String::as_str).unwrap_or(""))
-        .collect();
-
-    if !claimed.is_empty()
-        && claimed
-            .iter()
-            .all(|c| origin_of(c).as_ref() == Some(&expected))
-    {
-        return Ok(());
-    }
-
-    warn!(
-        pubkey = %event.pubkey,
-        claimed_count = claimed.len(),
-        expected = %expected,
-        "[AUTH] SERVER_MISMATCH: login names a different organization"
-    );
-    Err(ApiError::Coded {
-        status: StatusCode::FORBIDDEN,
-        code: "SERVER_MISMATCH",
-        message: "This sign-in was made for a different organization. Please sign in again.".into(),
-    })
 }
 
 struct LoginServerPolicy {
@@ -1219,7 +1127,9 @@ fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), St
     }
 }
 
-/// Signature first, so a forged event never reaches the tag comparison.
+/// Signature first, so a forged event never reaches the tag comparison. Test-only: logins go
+/// through `verify_challenge`.
+#[cfg(test)]
 fn verify_login_event(
     event: &NostrEventPayload,
     signature: &str,
@@ -1248,26 +1158,11 @@ pub async fn verify_challenge(
         .remove(&form.npub)
         .ok_or_else(|| ApiError::ChallengeNotFound("No challenge found or expired".into()))?;
 
-    if form.event.content != challenge {
-        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
-    }
-
-    // The signature proves who signed, not who the caller says they are. Challenges are handed
-    // out for any npub, so without this a stranger signs with their own key and logs in as
-    // whoever they named.
-    let claimed = PublicKey::parse(&form.npub).ok();
-    let signer = PublicKey::from_str(&form.event.pubkey).ok();
-    if claimed.is_none() || claimed != signer {
-        return Err(ApiError::InvalidSignature("Invalid signature".into()));
-    }
-
+    // Taken out above, so each challenge is good for one attempt; every check after that is the
+    // kernel's, including that the signer is the npub the caller names.
     let policy = login_server_policy();
-    verify_login_event(
-        &form.event,
-        &form.signature,
-        policy.origin.as_deref(),
-        policy.required,
-    )
+    kernel_auth::verify_login(form, &challenge, policy.origin.as_deref(), policy.required)
+        .map_err(|r| login_error(r, &form.event.pubkey))
 }
 
 // Try lookup user by npub

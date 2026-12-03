@@ -179,14 +179,10 @@ async fn probe_storage() -> Sample {
 }
 
 async fn probe_relays(client: &reqwest::Client) -> Sample {
-    // The kernel's default set, which the web app also reads, so the page reports the relays
-    // users depend on.
-    let relays = env_list("STATUS_RELAYS").unwrap_or_else(|| {
-        moreinlaw_kernel::params::DEFAULT_RELAYS
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
-    });
+    // The chat relays the web app reads from `/api/relays`, so the page reports the relays users
+    // depend on.
+    let relays = env_list("STATUS_RELAYS")
+        .unwrap_or_else(|| crate::CHAT_RELAYS.iter().map(|s| s.to_string()).collect());
     let checks = relays.iter().map(|relay| async move {
         let start = Instant::now();
         let ok = client

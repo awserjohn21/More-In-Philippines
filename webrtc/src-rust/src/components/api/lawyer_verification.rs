@@ -12,7 +12,6 @@ use std::sync::OnceLock;
 use actix_web::{web, HttpResponse};
 use aws_sdk_s3::presigning::PresigningConfig;
 use nostr::PublicKey;
-use serde::Deserialize;
 use sqlx::PgPool;
 use tracing::error;
 use zeroize::Zeroizing;
@@ -31,6 +30,9 @@ use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integra
 use crate::components::services::storage;
 use crate::components::services::watermark;
 use crate::components::structs::auth::Claims;
+use moreinlaw_kernel::api::lawyer_verification::{
+    revocation, verification_state, watermarked_copy_state, SubmissionBody,
+};
 use moreinlaw_kernel::manifest::{
     reviewed_hash, sha256_hex, verify_manifest, ManifestObject, ManifestRejection, KINDS,
 };
@@ -66,12 +68,6 @@ fn parse_max_age(raw: Option<&str>) -> i64 {
 }
 
 // ---------- manifest verification (pure) ----------
-
-#[derive(Deserialize)]
-pub struct SubmissionBody {
-    pub event: serde_json::Value,
-    pub wrapped_file_key: String,
-}
 
 // The manifest's format and every check that needs no storage are the kernel's, since every Host
 // takes submissions from the same phone app.
@@ -172,36 +168,6 @@ fn may_withdraw(approval: &str, previously_approved: bool, pending_submission: b
     approval == "rejected" && !previously_approved && !pending_submission
 }
 
-/// The caller's verification state, folded to one word. Pure so the precedence is testable.
-fn verification_state(
-    approval: &str,
-    verification: &str,
-    has_pending_submission: bool,
-    submission_count: i64,
-    within_window: bool,
-) -> &'static str {
-    match (approval, verification) {
-        // A lost key stays revoked even with a stray pending submission.
-        (_, "compromised") => "revoked",
-        (_, "revoked") if has_pending_submission => "pending",
-        (_, "revoked") => "revoked",
-        ("approved", _) if within_window => "active",
-        ("approved", _) => "expired",
-        ("rejected", _) => "rejected",
-        _ if submission_count > 0 => "pending",
-        _ => "none",
-    }
-}
-
-/// Where the approved lawyer's watermarked copy stands. Pure so the precedence is testable.
-fn watermarked_copy_state(has_hash: bool, keys_present: bool) -> &'static str {
-    match (has_hash, keys_present) {
-        (true, true) => "ready",
-        (true, false) => "destroyed",
-        (false, _) => "preparing",
-    }
-}
-
 /// Why a revoked verification ended, for the lawyer's own status; empty for any other status, so a
 /// lawyer back in review or approved again is never shown an old reason. The phone app shows these
 /// in a "Why" card. A revoke from before reasons were kept reads as null, which the app treats as
@@ -213,21 +179,11 @@ fn revocation_fields(
     at: Option<chrono::DateTime<chrono::Utc>>,
     inactive_days: i64,
 ) -> serde_json::Map<String, serde_json::Value> {
-    let mut fields = serde_json::Map::new();
-    if status != "revoked" {
-        return fields;
+    let at = at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    match revocation(status, reason, note, at.as_deref(), inactive_days).map(serde_json::to_value) {
+        Some(Ok(serde_json::Value::Object(fields))) => fields,
+        _ => serde_json::Map::new(),
     }
-    fields.insert("revoked_reason".into(), reason.into());
-    fields.insert("revoked_note".into(), note.into());
-    fields.insert(
-        "revoked_at".into(),
-        at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-            .into(),
-    );
-    if reason == Some("inactive") {
-        fields.insert("inactive_days".into(), inactive_days.into());
-    }
-    fields
 }
 
 /// GET /api/lawyer_verification/status

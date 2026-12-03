@@ -6,8 +6,8 @@
 <title>Deploy Monitor</title>
 <link rel="icon" id="favicon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='8' fill='%230969da'/%3E%3Cpath d='M8 17h4l2.5-6 4 11 2.5-7 1.5 2H24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script>
-  // Before the first paint, so a saved dark or hidden theme never flashes light.
-  try { var t = localStorage.getItem('deploy-monitor-theme'); if (t === 'light' || t === 'dark' || t === 'miku') document.documentElement.dataset.theme = t } catch (e) {}
+  // Before the first paint, so a saved Miku theme never flashes Christmas.
+  try { document.documentElement.dataset.theme = localStorage.getItem('deploy-monitor-theme') === 'miku' ? 'miku' : 'christmas' } catch (e) {}
 </script>
 </head>
 <body>

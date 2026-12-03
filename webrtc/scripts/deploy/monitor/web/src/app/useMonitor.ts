@@ -19,8 +19,10 @@ export function useMonitor(onChange: (before: Any, after: Any) => void) {
     const refresh = async (polling: boolean) => {
       try {
         const r = await fetch('api/state', { cache: 'no-store' })
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        const data = await r.json()
         if (polling) setLive(true)
-        apply(await r.json())
+        apply(data)
       } catch { setLive(false) }
     }
     if (!window.EventSource) {
@@ -31,7 +33,7 @@ export function useMonitor(onChange: (before: Any, after: Any) => void) {
     // EventSource reconnects by itself; onerror only tells the page it is behind.
     const es = new EventSource('api/stream')
     es.onopen = () => setLive(true)
-    es.onmessage = (ev) => { setLive(true); apply(JSON.parse(ev.data)) }
+    es.onmessage = (ev) => { try { const data = JSON.parse(ev.data); setLive(true); apply(data) } catch { /* ignore malformed frame */ } }
     es.onerror = () => {
       setLive(false)
       // A proxy that buffers the stream would leave the page empty; show the state once.

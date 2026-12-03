@@ -4,7 +4,7 @@
 //! where the maintainer approves a Host that applied.
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_ACTIVE: &str = "active";
@@ -51,14 +51,7 @@ pub struct HostOrganizationAdmin {
 
 /// What the phone app may know about an active organization. No operator key to rotate, no
 /// event ids, no internal status: just enough to list it and reach it.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-pub struct PublicHostOrganization {
-    pub slug: String,
-    pub name: String,
-    pub portal_url: String,
-    pub api_url: String,
-    pub geohash: Option<String>,
-}
+pub use moreinlaw_kernel::api::account::PublicHostOrganization;
 
 #[derive(Debug, Serialize)]
 pub struct IngestReport {

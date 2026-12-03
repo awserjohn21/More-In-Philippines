@@ -11,9 +11,8 @@ use nostr_sdk::prelude::*;
 pub use moreinlaw_kernel::registration::*;
 
 use super::nostr_keys::host_operator_keys;
-use super::org_relays::{host_relays, host_relays_from, publish_events};
+use super::org_relays::{host_relays, parse_list, publish_events};
 use crate::components::errors::ApiError;
-use moreinlaw_kernel::params::MAX_RELAYS;
 
 /// Signs this Host's registration with its operator key and publishes it to the shared default
 /// relays plus its badge relays.
@@ -53,10 +52,9 @@ where
         name: required("HOST_ORG_NAME")?,
         portal_url: required("HOST_ORG_URL")?,
         api_url: optional("HOST_API_URL"),
-        relays: host_relays_from(&get)
-            .into_iter()
-            .take(MAX_RELAYS)
-            .collect(),
+        // Own relays first, then defaults up to MAX_RELAYS, so peers learn the Host's own
+        // relays while at least one default is always listed.
+        relays: registration_relays(&parse_list(get("HOST_BADGE_RELAYS"))),
         geohash: optional("HOST_ORG_GEOHASH"),
         picture: optional("HOST_ORG_PICTURE"),
     };
@@ -73,7 +71,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moreinlaw_kernel::params::DEFAULT_RELAYS;
+    use moreinlaw_kernel::params::{DEFAULT_RELAYS, MAX_RELAYS};
 
     fn input() -> RegistrationInput {
         RegistrationInput {
@@ -85,14 +83,6 @@ mod tests {
             geohash: Some("wdw4f".into()),
             picture: None,
         }
-    }
-
-    fn defaults_then(extra: &[&str]) -> Vec<String> {
-        DEFAULT_RELAYS
-            .iter()
-            .chain(extra)
-            .map(|r| r.to_string())
-            .collect()
     }
 
     #[test]
@@ -107,7 +97,7 @@ mod tests {
         };
         let got = input_from_lookup(env).unwrap();
         let mut want = input();
-        want.relays = defaults_then(&["wss://own.example"]);
+        want.relays = registration_relays(&["wss://own.example".into(), "wss://nos.lol".into()]);
         want.picture = Some("https://main-org.example/backend/api/host_branding/org_icon".into());
         assert_eq!(got, want);
     }
@@ -120,11 +110,11 @@ mod tests {
             "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
             _ => None,
         };
-        assert_eq!(input_from_lookup(env).unwrap().relays, defaults_then(&[]));
+        assert_eq!(input_from_lookup(env).unwrap().relays, DEFAULT_RELAYS);
     }
 
     #[test]
-    fn registration_lists_defaults_first_and_at_most_max_relays() {
+    fn registration_lists_own_relays_first_with_at_least_one_default_and_at_most_max_relays() {
         let many: String = (1..=12)
             .map(|i| format!("wss://own{i}.example"))
             .collect::<Vec<_>>()
@@ -137,8 +127,12 @@ mod tests {
             _ => None,
         };
         let got = input_from_lookup(env).unwrap();
+        let expected_own: Vec<String> = (1..MAX_RELAYS)
+            .map(|i| format!("wss://own{i}.example"))
+            .collect();
         assert_eq!(got.relays.len(), MAX_RELAYS);
-        assert_eq!(&got.relays[..DEFAULT_RELAYS.len()], DEFAULT_RELAYS);
+        assert_eq!(&got.relays[..MAX_RELAYS - 1], expected_own.as_slice());
+        assert_eq!(got.relays[MAX_RELAYS - 1], DEFAULT_RELAYS[0]);
         assert!(validate_input(&got).is_ok());
     }
 

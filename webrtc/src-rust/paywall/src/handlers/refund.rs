@@ -301,10 +301,7 @@ pub async fn check_refund(
             let Some(zapper_pubkey) = row.nip57_zapper_pubkey.clone() else {
                 return HttpResponse::Ok().json(json!({"status": row.status}));
             };
-            let relays: Vec<String> = nip57::DEFAULT_RELAYS
-                .iter()
-                .map(|r| r.to_string())
-                .collect();
+            let relays: Vec<String> = nip57::ZAP_RELAYS.iter().map(|r| r.to_string()).collect();
             let since = (chrono::Utc::now() - chrono::Duration::hours(2)).timestamp() as u64;
             match nip57::find_zap_receipt(&relays, &zapper_pubkey, since).await {
                 Ok(receipts) => receipts.iter().any(|r| {
