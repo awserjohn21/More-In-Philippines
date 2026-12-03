@@ -43,7 +43,8 @@ import { useEmbedSheetTitle } from "../../Routes/embedSheetTitle";
 interface PaymentModalProps {
 	isOpen: boolean;
 	onClose: () => void;
-    onStepChange?: (step: PaymentStep) => void; //track changes in step
+    /** `method` is "bolt12" while paying a Lightning offer, so the page can label it. */
+    onStepChange?: (step: PaymentStep, method?: string | null) => void;
     onSlotReleased?: () => void;
 	lawyerId: string;
 	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
@@ -339,7 +340,9 @@ export default function PaymentModal({
     };
 
 
-    useEffect(() => { onStepChange?.(step); }, [step, onStepChange]);
+    // A resume has the invoice but not the choice, so either one means a Lightning offer.
+    const payingByOffer = onchainMethod === 'bolt12' || bolt12Invoice !== null;
+    useEffect(() => { onStepChange?.(step, payingByOffer ? 'bolt12' : onchainMethod); }, [step, payingByOffer, onchainMethod, onStepChange]);
 
     // The paywall says which Bitcoin routes this lawyer has; a card for one that doesn't work
     // would send the client into a payment that fails.
@@ -897,7 +900,7 @@ export default function PaymentModal({
     const title =
         step === "payment-choice" ? "Choose booking method"
         : step === "btcpay-method" ? "Choose how to pay"
-        : awaitingPayment && bolt12Invoice ? "Pay with Lightning"
+        : awaitingPayment && payingByOffer ? "Pay with Lightning"
         : awaitingPayment && xbtpayInvoice ? "Pay with XBTPay"
         : awaitingPayment && onchainStatic ? "Send from your wallet"
         : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment sent"
@@ -930,7 +933,7 @@ export default function PaymentModal({
     const stepEyebrow =
         step === "payment-choice" ? "Step 2 of 2 · Choose booking method"
         : step === "btcpay-method" ? "Pay in Bitcoin"
-        : awaitingPayment && bolt12Invoice ? "Pay in Bitcoin · Lightning offer"
+        : step === "onchain-wait" && payingByOffer ? "Pay in Bitcoin · Lightning offer"
         : awaitingPayment && xbtpayInvoice ? "Pay in Bitcoin · XBTPay"
         : awaitingPayment && onchainStatic ? "Pay in Bitcoin · Your wallet"
         : step === "terms" ? "Pay in Bitcoin · Review terms"
@@ -1271,7 +1274,15 @@ export default function PaymentModal({
 
                 {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} compact={compact} footerBg={pinBg} />}
 
-                {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && !bolt12Invoice && (
+                {onchainStatus === "waiting" && !bolt12Invoice && payingByOffer && (
+                <>
+                    <CircularProgress sx={{ mb: 2 }} />
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>Asking the lawyer&apos;s node for an invoice…</Typography>
+                    <Typography variant="body2" color="text.secondary">This usually takes a few seconds.</Typography>
+                </>
+                )}
+
+                {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && !payingByOffer && (
                 <>
                     <CircularProgress sx={{ mb: 2 }} />
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Waiting for your payment…</Typography>

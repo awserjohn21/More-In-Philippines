@@ -43,7 +43,7 @@ export default function Bolt12PaymentView({ invoice, paymentId, expired = false,
   };
 
   const checkButton = (
-    <Button variant="contained" fullWidth={compact} onClick={() => void check()} disabled={checking || !receipt.trim()} sx={{ minHeight: 48 }}>
+    <Button variant="contained" fullWidth={compact} onClick={() => void check()} disabled={checking || !receipt.trim()} sx={{ minHeight: 48, textTransform: "none" }}>
       {checking ? "Checking…" : "Check receipt"}
     </Button>
   );

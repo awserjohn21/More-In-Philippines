@@ -84,6 +84,11 @@ describe("Bolt12PaymentView", () => {
     await waitFor(() => expect(onPaid).toHaveBeenCalledWith({ paymentHash: HASH, amountSats: 50000 }));
   });
 
+  it("writes Check receipt in sentence case, like the app's other buttons", () => {
+    renderView();
+    expect(screen.getByRole("button", { name: "Check receipt" })).toHaveStyle({ textTransform: "none" });
+  });
+
   it("compact puts Check receipt in the pinned footer", () => {
     renderView({ compact: true });
 

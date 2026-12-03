@@ -30,6 +30,7 @@ import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { CHAT_TRANSPORT } from '../../config/api';
 import { chatEncryptionLabel } from '../Utils/chatEncryptionLabel';
 import PaymentModal from './Calendar/PaymentModal';
+import { paymentEyebrow as eyebrowFor } from "./paymentEyebrow";
 import {
   readPendingPayment,
   clearPendingPayment,
@@ -768,19 +769,8 @@ export default function BookingPage() {
               setPaymentEyebrow(null);
               setStep('schedule');
             }}
-            onStepChange={(s) => {
-              setPaymentEyebrow(
-                s === 'payment-choice' ? 'Step 2 of 2 · Choose booking method'
-                : s === 'btcpay-method' ? 'Pay in Bitcoin · Choose method'
-                : s === 'terms' ? 'Pay in Bitcoin · Review terms'
-                : s === 'probono-entry' ? 'Redeem Pro Bono Code'
-                : s === 'lightning' ? 'Pay in Bitcoin · Lightning'
-                : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
-                : s === 'slot-unavailable' ? 'Slot no longer available'
-                : s === 'error' ? 'Something went wrong'
-                : s === 'return' ? 'Pay in Bitcoin · Confirming payment'
-                : 'Booking Confirmed'
-              );
+            onStepChange={(s, method) => {
+              setPaymentEyebrow(eyebrowFor(s, method ?? null));
               const enteringProBono = s === 'probono-entry';
               // onStepChange re-fires on every BookingPage re-render (its identity
               // changes each render, and PaymentModal's effect depends on it) even

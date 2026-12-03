@@ -86,6 +86,37 @@ const resumeRecord = (over: Partial<PendingPayment> = {}): PendingPayment => ({
   ...over,
 });
 
+async function proceedToPayment(over: Record<string, unknown> = {}) {
+  renderModal(over);
+  fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await clickContinue();
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
+}
+
+describe("Lightning offer payment: what the screen says", () => {
+  it("tells the page it is paying by Lightning offer, so its label isn't On-chain", async () => {
+    const onStepChange = jest.fn();
+    await proceedToPayment({ onStepChange });
+    await screen.findByLabelText("Payment receipt");
+    expect(onStepChange).toHaveBeenCalledWith("onchain-wait", "bolt12");
+    expect(onStepChange).not.toHaveBeenCalledWith("onchain-wait", null);
+  });
+
+  it("says it is asking the lawyer's node while the invoice is fetched, not waiting for payment", async () => {
+    mockPaywallFetch.mockImplementation((url: string) => {
+      if (url.startsWith("/onchain-options/")) return json({ xbtpay: false, static: false, bolt12: true });
+      if (url.startsWith("/generate-onchain-payment")) return new Promise(() => {});
+      return json({});
+    });
+    await proceedToPayment();
+    expect(await screen.findByText("Asking the lawyer's node for an invoice…")).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for your payment…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/We'll confirm your payment here automatically/)).not.toBeInTheDocument();
+  });
+});
+
 describe("Lightning offer payment over time", () => {
   it("keeps the receipt box open after the invoice expires, and still books with the receipt", async () => {
     renderModal();
