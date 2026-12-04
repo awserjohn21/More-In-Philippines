@@ -1,5 +1,5 @@
 diff --git a/.ngit/act/workflows/ci.yml b/.ngit/act/workflows/ci.yml
-index cc42da5..5500185 100644
+index df6b70954..4d3cb9009 100644
 --- a/.ngit/act/workflows/ci.yml
 +++ b/.ngit/act/workflows/ci.yml
 @@ -117,7 +117,6 @@ jobs:
@@ -11,7 +11,7 @@ index cc42da5..5500185 100644
            PROBONO_CODE_HMAC_KEY=$(openssl rand -hex 32)
            EOF
 diff --git a/README.md b/README.md
-index 60f2946..2d6b528 100644
+index 60f2946fd..2d6b52808 100644
 --- a/README.md
 +++ b/README.md
 @@ -7,6 +7,26 @@ a shared dashboard to approve lawyers and review legal-aid applications.
@@ -42,7 +42,7 @@ index 60f2946..2d6b528 100644
  >
  > This page is a landing page. Setup, architecture, testing and every feature live in:
 diff --git a/db/migrations/109_host_organizations.sql b/db/migrations/109_host_organizations.sql
-index 0bca04f..a30b070 100644
+index 0bca04f7c..a30b07082 100644
 --- a/db/migrations/109_host_organizations.sql
 +++ b/db/migrations/109_host_organizations.sql
 @@ -1,56 +1,3 @@
@@ -106,7 +106,7 @@ index 0bca04f..a30b070 100644
 +-- migration numbers and deploy_migrations stay in step with MoreInLaw's.
 +SELECT 1;
 diff --git a/db/migrations/119_app_download_links.sql b/db/migrations/119_app_download_links.sql
-index 67d0748..5016001 100644
+index 67d074810..501600111 100644
 --- a/db/migrations/119_app_download_links.sql
 +++ b/db/migrations/119_app_download_links.sql
 @@ -1,15 +1,3 @@
@@ -129,7 +129,7 @@ index 67d0748..5016001 100644
 +-- migration numbers and deploy_migrations stay in step with MoreInLaw's.
 +SELECT 1;
 diff --git a/docs/deployment/DEPLOYMENT.md b/docs/deployment/DEPLOYMENT.md
-index 6732931..13cf5e4 100644
+index 6732931c5..13cf5e424 100644
 --- a/docs/deployment/DEPLOYMENT.md
 +++ b/docs/deployment/DEPLOYMENT.md
 @@ -334,7 +334,6 @@ unlock real client data. Every secret value is also saved in the team password m
@@ -194,7 +194,7 @@ index 6732931..13cf5e4 100644
  | Logs: `signature does not verify` on yjs/peerjs | `JWT_SECRET` differs between services | All three read the same `.env.deploy` value. Recreate them all. |
  | https://morein.ph: 502 / no healthy upstream | Health check hasn't caught up, or the site is down on the VM | Wait 2 minutes. Then on the VM: `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/` should print `200`. If it does, suspect the `allow-lb-to-prod` firewall rule. |
 diff --git a/webrtc/.env.deploy.example b/webrtc/.env.deploy.example
-index 855198d..b975a85 100644
+index a66464994..89eb41acf 100644
 --- a/webrtc/.env.deploy.example
 +++ b/webrtc/.env.deploy.example
 @@ -29,16 +29,8 @@ POSTGRES_PASSWORD=<generate a real password — openssl rand -hex 16>
@@ -216,7 +216,7 @@ index 855198d..b975a85 100644
  # MAINTAINER_NPUB=npub1...
  
  # Where this Host applies and, on the maintainer instance, where applications are read from.
-@@ -47,8 +39,7 @@ JWT_SECRET=<generate a real secret>
+@@ -48,8 +40,7 @@ JWT_SECRET=<generate a real secret>
  # HOST_API_URL=https://<host-domain>/backend   # default: HOST_ORG_URL + /backend
  # HOST_ORG_GEOHASH=<1-12 chars>                # lets the app sort "nearest organizations"
  # LOGIN_REQUIRE_SERVER_TAG=true                # default off, and while off HOST_ORG_URL is not checked at login. On: refuses a login whose server tag is missing or names another origin; needs HOST_ORG_URL
@@ -227,7 +227,7 @@ index 855198d..b975a85 100644
  # 32-byte (64-char hex) chat encryption-at-rest key. Generate: openssl rand -hex 32
  CHAT_ENCRYPTION_KEY=<64-char hex>
 diff --git a/webrtc/.env.example b/webrtc/.env.example
-index daeac6e..436a6d8 100644
+index af3d9e7f4..5e74567db 100644
 --- a/webrtc/.env.example
 +++ b/webrtc/.env.example
 @@ -1,15 +1,12 @@
@@ -254,14 +254,14 @@ index daeac6e..436a6d8 100644
  # FEDERATION_SYNC_SECS=3600   # how often this instance reads other organizations from the relays and publishes its list
  # LOGIN_REQUIRE_SERVER_TAG=true   # refuse logins whose server tag is missing or names another origin than HOST_ORG_URL; needs HOST_ORG_URL; leave off until every app build signs one
 -# Maintainer instance only:
--# REGISTRY_RELAYS=wss://relay.damus.io,wss://nos.lol
+-# REGISTRY_RELAYS=wss://relay.damus.io,wss://nos.lol   # added on top of the default relays
 -# REGISTRY_SYNC_SECS=600
 +# REGISTRY_RELAYS=wss://relay.damus.io,wss://nos.lol   # where the directory application is published; default HOST_BADGE_RELAYS
  # REGISTRY_ALLOW_PRIVATE_URLS=true   # local dev only: lets the address check reach http/private hosts
  
  # Chat message encryption-at-rest key (32 bytes = 64-char hex). Generate: openssl rand -hex 32
 diff --git a/webrtc/README.md b/webrtc/README.md
-index 0c6d4a6..dce9891 100644
+index 84ab0d22c..a982edce8 100644
 --- a/webrtc/README.md
 +++ b/webrtc/README.md
 @@ -95,7 +95,6 @@ fill in at least:
@@ -282,10 +282,10 @@ index 0c6d4a6..dce9891 100644
  | **npub / nsec** | A Nostr public key (shareable) and private key (never leaves the device) |
  | **Operator key** | `HOST_OPERATOR_NSEC`: the signing key of a deployment, held in its server's `.env` and never typed in. It signs lawyer badges, the roster and the deployment's registration for the directory (kind 30779). It is not the Host's login key. See [Host login account vs `HOST_OPERATOR_NSEC`](docs/badges/host-setup.md#host-login-account-vs-host_operator_nsec) |
 diff --git a/webrtc/ci/ngit/db/dump.sql b/webrtc/ci/ngit/db/dump.sql
-index d9a98bb..11b5189 100644
+index 8102a4696..f595060e7 100644
 --- a/webrtc/ci/ngit/db/dump.sql
 +++ b/webrtc/ci/ngit/db/dump.sql
-@@ -6301,44 +6301,7 @@ ALTER TABLE public.affidavit_screening_submissions
+@@ -6303,44 +6303,7 @@ ALTER TABLE public.affidavit_screening_submissions
  ALTER TABLE public.affidavit_screening_submissions
      ADD COLUMN IF NOT EXISTS watermark_fetch_count INTEGER NOT NULL DEFAULT 0;
  
@@ -331,7 +331,7 @@ index d9a98bb..11b5189 100644
  
  -- Mirror of db/migrations/110_lost_key_reports.sql. lost_key_reports: a lawyer's lost-key report and its review outcome.
  
-@@ -6555,18 +6518,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
+@@ -6557,18 +6520,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
      WHERE category = 'badge'
        AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
  
@@ -352,10 +352,10 @@ index d9a98bb..11b5189 100644
  -- ---------------------------------------------------------------------------
  -- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
 diff --git a/webrtc/db/dump.sql b/webrtc/db/dump.sql
-index d9a98bb..11b5189 100644
+index 8102a4696..f595060e7 100644
 --- a/webrtc/db/dump.sql
 +++ b/webrtc/db/dump.sql
-@@ -6301,44 +6301,7 @@ ALTER TABLE public.affidavit_screening_submissions
+@@ -6303,44 +6303,7 @@ ALTER TABLE public.affidavit_screening_submissions
  ALTER TABLE public.affidavit_screening_submissions
      ADD COLUMN IF NOT EXISTS watermark_fetch_count INTEGER NOT NULL DEFAULT 0;
  
@@ -401,7 +401,7 @@ index d9a98bb..11b5189 100644
  
  -- Mirror of db/migrations/110_lost_key_reports.sql. lost_key_reports: a lawyer's lost-key report and its review outcome.
  
-@@ -6555,18 +6518,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
+@@ -6557,18 +6520,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
      WHERE category = 'badge'
        AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
  
@@ -422,7 +422,7 @@ index d9a98bb..11b5189 100644
  -- ---------------------------------------------------------------------------
  -- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
 diff --git a/webrtc/docker-compose.deploy.yaml b/webrtc/docker-compose.deploy.yaml
-index a5c794b..7ec8668 100644
+index 4770ca84e..ab86b2578 100644
 --- a/webrtc/docker-compose.deploy.yaml
 +++ b/webrtc/docker-compose.deploy.yaml
 @@ -83,10 +83,6 @@ services:
@@ -449,7 +449,7 @@ index a5c794b..7ec8668 100644
        #
        # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
        # reader treats an empty value exactly like an unset one, so leaving them out keeps
-@@ -160,8 +150,8 @@ services:
+@@ -161,8 +151,8 @@ services:
        #     another origin than HOST_ORG_URL. Off, HOST_ORG_URL is not compared or validated at
        #     login. Leave it off until every phone build signs the tag, and never set it without
        #     HOST_ORG_URL: the boot fails.
@@ -460,7 +460,7 @@ index a5c794b..7ec8668 100644
        #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
        #     Logging); anything else, or unset, is the human-readable format.
        HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
-@@ -177,7 +167,6 @@ services:
+@@ -178,7 +168,6 @@ services:
        HOST_ORG_GEOHASH: ${HOST_ORG_GEOHASH:-}
        LOGIN_REQUIRE_SERVER_TAG: ${LOGIN_REQUIRE_SERVER_TAG:-}
        REGISTRY_RELAYS: ${REGISTRY_RELAYS:-}
@@ -468,7 +468,7 @@ index a5c794b..7ec8668 100644
        LOG_FORMAT: ${LOG_FORMAT:-}
        # Bucket the chunk-sync CI job publishes to; GET /api/vd/chunk presigns links into it.
        # Empty = unset: the endpoint answers 204 (no chunks yet).
-@@ -237,7 +226,6 @@ services:
+@@ -238,7 +227,6 @@ services:
        DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
        USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
        JWT_SECRET: ${JWT_SECRET}
@@ -477,7 +477,7 @@ index a5c794b..7ec8668 100644
        # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
        PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
 diff --git a/webrtc/docker-compose.yaml b/webrtc/docker-compose.yaml
-index a3e1268..5666641 100644
+index 2c654b9a2..0ae545345 100644
 --- a/webrtc/docker-compose.yaml
 +++ b/webrtc/docker-compose.yaml
 @@ -43,7 +43,6 @@ services:
@@ -488,7 +488,7 @@ index a3e1268..5666641 100644
        CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
        PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-} # 64-hex; empty disables issuing (503), the Postman pro bono legs need it set
        # Chat-attachment lifecycle sweeper (services/attachment_lifecycle.rs, AD-101 Phase 6).
-@@ -115,7 +114,6 @@ services:
+@@ -116,7 +115,6 @@ services:
        DATABASE_URL: ${DATABASE_URL}
        USE_HTTPS: "false"
        JWT_SECRET: ${JWT_SECRET}
@@ -497,7 +497,7 @@ index a3e1268..5666641 100644
  
    # 3. Newman Testing Service (New)
 diff --git a/webrtc/docs/COMPLETE_SETUP_GUIDE.md b/webrtc/docs/COMPLETE_SETUP_GUIDE.md
-index 7048cbc..797dc2f 100644
+index 7048cbc5c..797dc2fc5 100644
 --- a/webrtc/docs/COMPLETE_SETUP_GUIDE.md
 +++ b/webrtc/docs/COMPLETE_SETUP_GUIDE.md
 @@ -97,7 +97,7 @@ cd webrtc/
@@ -518,7 +518,7 @@ index 7048cbc..797dc2f 100644
  
  # Authentication
 diff --git a/webrtc/docs/RUN_GUIDE.md b/webrtc/docs/RUN_GUIDE.md
-index 41d44ca..8230faf 100644
+index 41d44ca11..8230fafca 100644
 --- a/webrtc/docs/RUN_GUIDE.md
 +++ b/webrtc/docs/RUN_GUIDE.md
 @@ -98,7 +98,7 @@ JWT_SECRET=<ask team>
@@ -539,7 +539,7 @@ index 41d44ca..8230faf 100644
  EOF
  ```
 diff --git a/webrtc/docs/badges/host-setup.md b/webrtc/docs/badges/host-setup.md
-index 58f755e..01848ea 100644
+index 249c603da..a7602ab8c 100644
 --- a/webrtc/docs/badges/host-setup.md
 +++ b/webrtc/docs/badges/host-setup.md
 @@ -57,7 +57,7 @@ them. Both belong to an MIL - Online instance, not to a person's account: nobody
@@ -594,8 +594,8 @@ index 58f755e..01848ea 100644
 -| **Suspend** / **Remove** | Publishes a deletion plus a status-tagged entry, so the app stops listing it. A removed organization stays removed even if it keeps applying. |
 -| **Republish all** | Signs and publishes every approved entry again, for relays that lost them. |
 -
--Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (default:
--its own `HOST_BADGE_RELAYS`) and `REGISTRY_SYNC_SECS`. For local development only,
+-Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (added on top of the
+-default relays; when unset, its own `HOST_BADGE_RELAYS` is) and `REGISTRY_SYNC_SECS`. For local development only,
 -`REGISTRY_ALLOW_PRIVATE_URLS=true` lets the address check reach `http://` and private hosts; it is
 -never set in a deployment.
 +MoreInLaw's maintainer instance keeps the registry: it reads your registration, checks that your
@@ -621,7 +621,7 @@ index 58f755e..01848ea 100644
 +organization is listed in the app automatically on the maintainer's next sync, within about ten
 +minutes.
 diff --git a/webrtc/docs/database/LOCAL_DB_SETUP.md b/webrtc/docs/database/LOCAL_DB_SETUP.md
-index fefb01b..bc5d609 100644
+index fefb01bb0..bc5d609b9 100644
 --- a/webrtc/docs/database/LOCAL_DB_SETUP.md
 +++ b/webrtc/docs/database/LOCAL_DB_SETUP.md
 @@ -22,7 +22,7 @@ Comment it out and add a local one right below it, so switching back later is a
@@ -634,7 +634,7 @@ index fefb01b..bc5d609 100644
  ## 2. Start a local Postgres container
  
 diff --git a/webrtc/docs/database/db-design.md b/webrtc/docs/database/db-design.md
-index efbed78..825275b 100644
+index f9ff47a09..890dcaaf1 100644
 --- a/webrtc/docs/database/db-design.md
 +++ b/webrtc/docs/database/db-design.md
 @@ -19,32 +19,26 @@ headings, so every table, including combined ones, keeps that heading format.
@@ -684,7 +684,7 @@ index efbed78..825275b 100644
  
  # Profile-related tables
  
-@@ -599,21 +593,6 @@ kind-30000 group roster (which accounts this Host vouches for).
+@@ -621,21 +615,6 @@ kind-30000 group roster (which accounts this Host vouches for).
  > Note: `component` is free text matching a `service_status_samples.component` key, or NULL for an
  > incident that affects the whole service. Incidents are entered by hand (SQL) for now.
  
@@ -706,7 +706,7 @@ index efbed78..825275b 100644
  ## **`evidence_deletion_queue`** — storage objects waiting until the bucket will let them be deleted.
  
  | Column | Type | Nullable | Default |
-@@ -639,51 +618,6 @@ kind-30000 group roster (which accounts this Host vouches for).
+@@ -661,51 +640,6 @@ kind-30000 group roster (which accounts this Host vouches for).
  
  # Organizations & federation
  
@@ -759,7 +759,7 @@ index efbed78..825275b 100644
  
  | Column | Type | Nullable | Default |
 diff --git a/webrtc/docs/deployment-env-checklist.md b/webrtc/docs/deployment-env-checklist.md
-index 66cfb4a..075edb9 100644
+index b6f5acbcb..3e72d117d 100644
 --- a/webrtc/docs/deployment-env-checklist.md
 +++ b/webrtc/docs/deployment-env-checklist.md
 @@ -48,7 +48,6 @@ probably deserves a startup warning.
@@ -767,22 +767,22 @@ index 66cfb4a..075edb9 100644
  | `STORAGE_*` / `AWS_*` | Chat attachments and session documents are written **inside the container**, which has no volume, and are destroyed by the next deploy. Uploads succeed; reads work until then | **Data loss** |
  | `HOST_OPERATOR_NSEC`, `HOST_BADGE_*` | Lawyer Nostr badges queue as `pending` forever. Platform badges still work, so nothing looks broken | Feature silently off |
 -| `AUTODRAFTER_SECRET` **on the maintainer instance** | Boots normally as an ordinary Host: the organization registry routes answer 404 and nothing is ever approved or listed in the app. Setting it on an ordinary Host is the opposite mistake: that Host can then sign directory entries. Its npub is **pinned in the MoreInLaw app at build time**, so changing the secret hides every organization from already-released apps until a new release pins the new one (see [Which key is which](badges/host-setup.md#which-key-is-which)) | Feature silently off (maintainer) |
- | `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL`, `HOST_BADGE_RELAYS` | "Publish registration" fails with a message, but nothing else does: the organization simply never appears in the app. Its `HOST_BADGE_RELAYS` must also overlap the maintainer's `REGISTRY_RELAYS`. Optional: `HOST_API_URL` (defaults to `HOST_ORG_URL` + `/backend`) and `HOST_ORG_GEOHASH` (unset means no `g` tag, so no "nearest" sorting) | Feature silently off |
+ | `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` | "Publish registration" fails with a message, but nothing else does: the organization simply never appears in the app. Relays are always the shared defaults plus optional `HOST_BADGE_RELAYS`. Optional: `HOST_API_URL` (defaults to `HOST_ORG_URL` + `/backend`) and `HOST_ORG_GEOHASH` (unset means no `g` tag, so no "nearest" sorting) | Feature silently off |
  | `HOST_ORG_URL` **not matching the address people browse** | Only matters once `LOGIN_REQUIRE_SERVER_TAG` is on: then every web login is refused with `SERVER_MISMATCH`, because the browser signs its own origin and the server compares it with `HOST_ORG_URL`. With the switch off, `HOST_ORG_URL` is not compared at login. Check it matches the address people browse before switching on. Leave `HOST_ORG_URL` unset on local dev machines | **Nobody can sign in, once enforcement is on** |
  | `LOGIN_REQUIRE_SERVER_TAG=true` without an `HOST_ORG_URL` that Publish registration accepts (https origin, no path, no trailing slash) | The backend refuses to start. With the switch off, a bad `HOST_ORG_URL` does not stop the boot | Fails loud |
 diff --git a/webrtc/docs/env-vars-reference.md b/webrtc/docs/env-vars-reference.md
-index d1c98b6..775b09f 100644
+index 334c420ff..16b5566b8 100644
 --- a/webrtc/docs/env-vars-reference.md
 +++ b/webrtc/docs/env-vars-reference.md
 @@ -12,5 +12,5 @@
     - `FRONTEND_BASE_URL`: Base URL for generating invite links (e.g. `http://localhost:5173` in dev)
     - `VITE_CHAT_OFFLINE_DELIVERY`, `VITE_CHAT_MULTI_DEVICE` (both default on): 1:1 MLS chat to someone offline, and across every device of an account. `false` restores the old behaviour without a code change.
     - AWS credentials (if using S3 uploads)
--4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `MAINTAINER_NPUB` (public npub of the maintainer, set on every instance; `/organizations` shows only its signed entries, default is the key of `AUTODRAFTER_SECRET`), `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](screening/ai-screening-workers.md). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). **First boot** — `BOOTSTRAP_SUPER_ADMIN_NPUB`: a database created from `webrtc/db/schema.sql` has no accounts, and Super Admin is the only role that can invite paralegals or configure the instance. Set it to the host's own npub before the first `up`; it is ignored once any super admin exists, so it is not an escalation path. **PAYMENT_GATE** — `PAYMENTS_ENABLED` (paywall crate, default **off**): while unset, `generate_invoice` and `generate_onchain_payment` refuse with 503 `PAYMENTS_DISABLED` and a pro bono code is the only route to a booking. Check/confirm/refund stay open so payments taken earlier still settle. The frontend half is `VITE_PAYMENTS_ENABLED`; `grep -rn PAYMENT_GATE` lists every call site. For the GitHub issue outbox (see [Escalation & Ticketing](tickets-and-audit-log.md)): `HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL` (optional — the worker self-disables if unset; `MAINTAINER_GITHUB_TOKEN` still read as a deprecated fallback for one release), `GITHUB_OUTBOX_POLL_MS` / `GITHUB_OUTBOX_BATCH` / `GITHUB_OUTBOX_MAX_ATTEMPTS`, `ESCALATION_INCLUDE_LOGS` (default true, kill switch for attaching log snapshots to new tickets) / `TICKET_LOG_BUFFER_LEVEL` (in-process WARN+ ring buffer level). For the tab-authorization matrix: `TAB_ACCESS_REFRESH_SECS` (default 60 — how often the in-memory `TabAccessCache` reconverges with the DB; a PUT to the matrix also triggers a synchronous reload on the process that served it). For HTTPS (`USE_HTTPS=true`): `TLS_CERT_PATH` / `TLS_KEY_PATH` (optional overrides; if unset, falls back to locating `localhost+2*.pem` relative to cwd, tried at both `src-rust/` and the `webrtc/` root — fails loud via `process::exit(1)` if nothing resolves). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these. For the chat-attachment lifecycle sweeper (`services/attachment_lifecycle.rs`, AD-101 Phase 6): `ATTACHMENT_LIFECYCLE_POLL_MS` (default 3,600,000 — one hour), `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (default 604,800 — 7 days unaccessed), `ATTACHMENT_ERASURE_AFTER_SECS` (default ~15,724,800 — 182 days withdrawn). All three are env-tunable specifically so a full withdraw → restore → erase cycle can be exercised in one sitting during testing (set them to a few seconds/minutes locally) — never lower them in a deployed environment's config, since the defaults are the real intended durations.
-+4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `MAINTAINER_NPUB` (public npub of MoreInLaw's maintainer; `/organizations` shows only its signed entries), `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](screening/ai-screening-workers.md). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). **First boot** — `BOOTSTRAP_SUPER_ADMIN_NPUB`: a database created from `webrtc/db/schema.sql` has no accounts, and Super Admin is the only role that can invite paralegals or configure the instance. Set it to the host's own npub before the first `up`; it is ignored once any super admin exists, so it is not an escalation path. **PAYMENT_GATE** — `PAYMENTS_ENABLED` (paywall crate, default **off**): while unset, `generate_invoice` and `generate_onchain_payment` refuse with 503 `PAYMENTS_DISABLED` and a pro bono code is the only route to a booking. Check/confirm/refund stay open so payments taken earlier still settle. The frontend half is `VITE_PAYMENTS_ENABLED`; `grep -rn PAYMENT_GATE` lists every call site. For the GitHub issue outbox (see [Escalation & Ticketing](tickets-and-audit-log.md)): `HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL` (optional — the worker self-disables if unset; `MAINTAINER_GITHUB_TOKEN` still read as a deprecated fallback for one release), `GITHUB_OUTBOX_POLL_MS` / `GITHUB_OUTBOX_BATCH` / `GITHUB_OUTBOX_MAX_ATTEMPTS`, `ESCALATION_INCLUDE_LOGS` (default true, kill switch for attaching log snapshots to new tickets) / `TICKET_LOG_BUFFER_LEVEL` (in-process WARN+ ring buffer level). For the tab-authorization matrix: `TAB_ACCESS_REFRESH_SECS` (default 60 — how often the in-memory `TabAccessCache` reconverges with the DB; a PUT to the matrix also triggers a synchronous reload on the process that served it). For HTTPS (`USE_HTTPS=true`): `TLS_CERT_PATH` / `TLS_KEY_PATH` (optional overrides; if unset, falls back to locating `localhost+2*.pem` relative to cwd, tried at both `src-rust/` and the `webrtc/` root — fails loud via `process::exit(1)` if nothing resolves). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these. For the chat-attachment lifecycle sweeper (`services/attachment_lifecycle.rs`, AD-101 Phase 6): `ATTACHMENT_LIFECYCLE_POLL_MS` (default 3,600,000 — one hour), `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (default 604,800 — 7 days unaccessed), `ATTACHMENT_ERASURE_AFTER_SECS` (default ~15,724,800 — 182 days withdrawn). All three are env-tunable specifically so a full withdraw → restore → erase cycle can be exercised in one sitting during testing (set them to a few seconds/minutes locally) — never lower them in a deployed environment's config, since the defaults are the real intended durations.
+-4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `MAINTAINER_NPUB` (public npub of the maintainer, set on every instance; `/organizations` shows only its signed entries, default is the key of `AUTODRAFTER_SECRET`), `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](screening/ai-screening-workers.md). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). **First boot** — `BOOTSTRAP_SUPER_ADMIN_NPUB`: a database created from `webrtc/db/schema.sql` has no accounts, and Super Admin is the only role that can invite paralegals or configure the instance. Set it to the host's own npub before the first `up`; it is ignored once any super admin exists, so it is not an escalation path. **PAYMENT_GATE** — `PAYMENTS_ENABLED` (paywall crate, default **off**): while unset, `generate_invoice` and `generate_onchain_payment` refuse with 503 `PAYMENTS_DISABLED` and a pro bono code is the only route to a booking. Check/confirm/refund stay open so payments taken earlier still settle. The frontend half is `VITE_PAYMENTS_ENABLED`; `grep -rn PAYMENT_GATE` lists every call site. For the GitHub issue outbox (see [Escalation & Ticketing](tickets-and-audit-log.md)): `HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL` (optional — the worker self-disables if unset; `MAINTAINER_GITHUB_TOKEN` still read as a deprecated fallback for one release), `GITHUB_OUTBOX_POLL_MS` / `GITHUB_OUTBOX_BATCH` / `GITHUB_OUTBOX_MAX_ATTEMPTS`, `ESCALATION_INCLUDE_LOGS` (default true, kill switch for attaching log snapshots to new tickets) / `TICKET_LOG_BUFFER_LEVEL` (in-process WARN+ ring buffer level). For the tab-authorization matrix: `TAB_ACCESS_REFRESH_SECS` (default 60 — how often the in-memory `TabAccessCache` reconverges with the DB; a PUT to the matrix also triggers a synchronous reload on the process that served it). For HTTPS (`USE_HTTPS=true`): `TLS_CERT_PATH` / `TLS_KEY_PATH` (optional overrides; if unset, falls back to locating `localhost+2*.pem` relative to cwd, tried at both `src-rust/` and the `webrtc/` root — fails loud via `process::exit(1)` if nothing resolves). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these. For the chat-attachment lifecycle sweeper (`services/attachment_lifecycle.rs`, AD-101 Phase 6): `ATTACHMENT_LIFECYCLE_POLL_MS` (default 3,600,000 — one hour), `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (default 604,800 — 7 days unaccessed), `ATTACHMENT_ERASURE_AFTER_SECS` (default ~15,724,800 — 182 days withdrawn). All three are env-tunable specifically so a full withdraw → restore → erase cycle can be exercised in one sitting during testing (set them to a few seconds/minutes locally) — never lower them in a deployed environment's config, since the defaults are the real intended durations. For the video relay (`api/turn.rs`): `TURN_URIS` (comma-separated; empty means no relay, calls fall back to direct and STUN only) and `TURN_SHARED_SECRET` (must equal coturn's `--static-auth-secret`), with `TURN_TTL_SECS` for credential lifetime. A `turns:` entry such as `turns:turn.example.com:443?transport=tcp` reaches the relay over TLS on 443, for guests on networks that allow nothing else; it needs a hostname matching the relay's certificate, not an IP. The video-call network lab ([netlab.md](testing/netlab.md)) sets all of these for you.
++4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `MAINTAINER_NPUB` (public npub of MoreInLaw's maintainer; `/organizations` shows only its signed entries), `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](screening/ai-screening-workers.md). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). **First boot** — `BOOTSTRAP_SUPER_ADMIN_NPUB`: a database created from `webrtc/db/schema.sql` has no accounts, and Super Admin is the only role that can invite paralegals or configure the instance. Set it to the host's own npub before the first `up`; it is ignored once any super admin exists, so it is not an escalation path. **PAYMENT_GATE** — `PAYMENTS_ENABLED` (paywall crate, default **off**): while unset, `generate_invoice` and `generate_onchain_payment` refuse with 503 `PAYMENTS_DISABLED` and a pro bono code is the only route to a booking. Check/confirm/refund stay open so payments taken earlier still settle. The frontend half is `VITE_PAYMENTS_ENABLED`; `grep -rn PAYMENT_GATE` lists every call site. For the GitHub issue outbox (see [Escalation & Ticketing](tickets-and-audit-log.md)): `HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL` (optional — the worker self-disables if unset; `MAINTAINER_GITHUB_TOKEN` still read as a deprecated fallback for one release), `GITHUB_OUTBOX_POLL_MS` / `GITHUB_OUTBOX_BATCH` / `GITHUB_OUTBOX_MAX_ATTEMPTS`, `ESCALATION_INCLUDE_LOGS` (default true, kill switch for attaching log snapshots to new tickets) / `TICKET_LOG_BUFFER_LEVEL` (in-process WARN+ ring buffer level). For the tab-authorization matrix: `TAB_ACCESS_REFRESH_SECS` (default 60 — how often the in-memory `TabAccessCache` reconverges with the DB; a PUT to the matrix also triggers a synchronous reload on the process that served it). For HTTPS (`USE_HTTPS=true`): `TLS_CERT_PATH` / `TLS_KEY_PATH` (optional overrides; if unset, falls back to locating `localhost+2*.pem` relative to cwd, tried at both `src-rust/` and the `webrtc/` root — fails loud via `process::exit(1)` if nothing resolves). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these. For the chat-attachment lifecycle sweeper (`services/attachment_lifecycle.rs`, AD-101 Phase 6): `ATTACHMENT_LIFECYCLE_POLL_MS` (default 3,600,000 — one hour), `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (default 604,800 — 7 days unaccessed), `ATTACHMENT_ERASURE_AFTER_SECS` (default ~15,724,800 — 182 days withdrawn). All three are env-tunable specifically so a full withdraw → restore → erase cycle can be exercised in one sitting during testing (set them to a few seconds/minutes locally) — never lower them in a deployed environment's config, since the defaults are the real intended durations. For the video relay (`api/turn.rs`): `TURN_URIS` (comma-separated; empty means no relay, calls fall back to direct and STUN only) and `TURN_SHARED_SECRET` (must equal coturn's `--static-auth-secret`), with `TURN_TTL_SECS` for credential lifetime. A `turns:` entry such as `turns:turn.example.com:443?transport=tcp` reaches the relay over TLS on 443, for guests on networks that allow nothing else; it needs a hostname matching the relay's certificate, not an IP. The video-call network lab ([netlab.md](testing/netlab.md)) sets all of these for you.
  
 diff --git a/webrtc/docs/host-setup.md b/webrtc/docs/host-setup.md
-index 9a118ee..035c770 100644
+index 9a118ee8c..035c770a4 100644
 --- a/webrtc/docs/host-setup.md
 +++ b/webrtc/docs/host-setup.md
 @@ -12,7 +12,7 @@ services):
@@ -815,7 +815,7 @@ index 9a118ee..035c770 100644
  - [ ] First Super Admin account seeded via `BOOTSTRAP_SUPER_ADMIN_NPUB`, logged in, and able to
        reach every dashboard tab
 diff --git a/webrtc/docs/networking/LAN_TESTING_VIDEO_CONFERENCE.md b/webrtc/docs/networking/LAN_TESTING_VIDEO_CONFERENCE.md
-index 5fc0404..934b520 100644
+index 5fc04049d..934b5200b 100644
 --- a/webrtc/docs/networking/LAN_TESTING_VIDEO_CONFERENCE.md
 +++ b/webrtc/docs/networking/LAN_TESTING_VIDEO_CONFERENCE.md
 @@ -25,7 +25,6 @@ the self-signed cert that already covers `localhost`.
@@ -835,7 +835,7 @@ index 5fc0404..934b520 100644
  
  VITE_API_URL=https://<your-machine-ip>:6969
 diff --git a/webrtc/docs/org-federation.md b/webrtc/docs/org-federation.md
-index 3bc7bad..061b81d 100644
+index fc08acd41..5d73a9dd4 100644
 --- a/webrtc/docs/org-federation.md
 +++ b/webrtc/docs/org-federation.md
 @@ -69,5 +69,5 @@ it changed. The Federation panel shows the last sync, last error and last publis
@@ -847,7 +847,7 @@ index 3bc7bad..061b81d 100644
 +The maintainer registry (kind 30778) runs on MoreInLaw's maintainer instance only, from
 +MoreInLaw's own repository; this copy applies to it and reads it, but does not include it.
 diff --git a/webrtc/scripts/README.md b/webrtc/scripts/README.md
-index c3122fb..f26eac4 100644
+index 171d241b4..ffc212995 100644
 --- a/webrtc/scripts/README.md
 +++ b/webrtc/scripts/README.md
 @@ -10,7 +10,7 @@ One-time local setup so a new machine can run the integration test suite
@@ -860,7 +860,7 @@ index c3122fb..f26eac4 100644
  5. Builds the backend Docker image once, so the first real test run isn't also
     paying for that build time
 diff --git a/webrtc/scripts/setup-docker.sh b/webrtc/scripts/setup-docker.sh
-index 3c67915..015fc2f 100644
+index 3c67915fb..015fc2f49 100644
 --- a/webrtc/scripts/setup-docker.sh
 +++ b/webrtc/scripts/setup-docker.sh
 @@ -40,7 +40,6 @@ else
@@ -880,7 +880,7 @@ index 3c67915..015fc2f 100644
  PROBONO_CODE_HMAC_KEY=${probono_code_hmac_key}
  EOF
 diff --git a/webrtc/src-rust/src/components/api/host_org_directory.rs b/webrtc/src-rust/src/components/api/host_org_directory.rs
-index a5aa63c..771dd2a 100644
+index a5aa63ce7..771dd2a57 100644
 --- a/webrtc/src-rust/src/components/api/host_org_directory.rs
 +++ b/webrtc/src-rust/src/components/api/host_org_directory.rs
 @@ -5,21 +5,14 @@
@@ -932,18 +932,18 @@ index a5aa63c..771dd2a 100644
          event_id: event.id.to_hex(),
      }))
 diff --git a/webrtc/src-rust/src/components/api/mod.rs b/webrtc/src-rust/src/components/api/mod.rs
-index a900eb2..4079a5d 100644
+index 0f65a641f..d6e16c2b7 100644
 --- a/webrtc/src-rust/src/components/api/mod.rs
 +++ b/webrtc/src-rust/src/components/api/mod.rs
-@@ -5,7 +5,6 @@ pub mod account_country;
- pub mod account_sessions;
- pub mod account_tour;
+@@ -7,7 +7,6 @@ pub mod account_tour;
  pub mod affidavit_screening;
+ #[cfg(test)]
+ mod affidavit_screening_db_tests;
 -pub mod app_download;
  pub mod approval_status;
  pub mod audit_logs;
  pub mod aws;
-@@ -21,7 +20,6 @@ pub mod host_branding;
+@@ -23,7 +22,6 @@ pub mod host_branding;
  pub mod host_group_roster;
  pub mod host_identity;
  pub mod host_org_directory;
@@ -951,24 +951,8 @@ index a900eb2..4079a5d 100644
  pub mod lawyer_cleanup_settings;
  pub mod lawyer_onboarding;
  pub mod lawyer_previous_account;
-diff --git a/webrtc/src-rust/src/components/services/host_registration.rs b/webrtc/src-rust/src/components/services/host_registration.rs
-index 416f26c..61eebaf 100644
---- a/webrtc/src-rust/src/components/services/host_registration.rs
-+++ b/webrtc/src-rust/src/components/services/host_registration.rs
-@@ -5,9 +5,8 @@
- //! trailing slash, a relay that is not `wss://`, or an event whose signature does not verify.
- //!
- //! This runs when a Host presses "republish" on its own instance (build) and when the maintainer
--//! instance ingests registrations from relays (parse). The rules mirror the CHECK constraints on
--//! `host_organizations` (migration 109) so a value that passes here can never be refused by the
--//! database halfway through an ingest.
-+//! instance ingests registrations from relays (parse). The rules mirror the maintainer's registry
-+//! constraints, so a registration built here is never refused there.
- //!
- //! Kind 30779 is proprietary and addressable, like the 30777 badge and the maintainer-signed
- //! 30778 directory entry it leads to. It is signed by the Host, never by the maintainer: it is a
 diff --git a/webrtc/src-rust/src/components/services/mod.rs b/webrtc/src-rust/src/components/services/mod.rs
-index 14650ad..3eff818 100644
+index 14650ad72..3eff8185c 100644
 --- a/webrtc/src-rust/src/components/services/mod.rs
 +++ b/webrtc/src-rust/src/components/services/mod.rs
 @@ -17,8 +17,6 @@ pub mod evidence_keys;
@@ -989,7 +973,7 @@ index 14650ad..3eff818 100644
  pub mod notifications;
  pub mod org_federation;
 diff --git a/webrtc/src-rust/src/components/services/nostr_badge.rs b/webrtc/src-rust/src/components/services/nostr_badge.rs
-index ef79dfb..cffb110 100644
+index 551d5b5e4..452c893e9 100644
 --- a/webrtc/src-rust/src/components/services/nostr_badge.rs
 +++ b/webrtc/src-rust/src/components/services/nostr_badge.rs
 @@ -9,8 +9,8 @@
@@ -1004,7 +988,7 @@ index ef79dfb..cffb110 100644
  //! Proprietary kind, closed federation (decided 2026-07-27): the Global Server
  //! Directory and lawyer multi-homing are designed to work only between
 diff --git a/webrtc/src-rust/src/components/services/nostr_keys.rs b/webrtc/src-rust/src/components/services/nostr_keys.rs
-index 5dfc8d9..2c9dfa5 100644
+index 5dfc8d939..2c9dfa5fa 100644
 --- a/webrtc/src-rust/src/components/services/nostr_keys.rs
 +++ b/webrtc/src-rust/src/components/services/nostr_keys.rs
 @@ -3,11 +3,8 @@
@@ -1101,7 +1085,7 @@ index 5dfc8d9..2c9dfa5 100644
 +    None
  }
 diff --git a/webrtc/src-rust/src/components/structs/mod.rs b/webrtc/src-rust/src/components/structs/mod.rs
-index 09baa27..223738f 100644
+index 09baa27f9..223738f26 100644
 --- a/webrtc/src-rust/src/components/structs/mod.rs
 +++ b/webrtc/src-rust/src/components/structs/mod.rs
 @@ -10,7 +10,6 @@ pub mod host_branding;
@@ -1113,7 +1097,7 @@ index 09baa27..223738f 100644
  pub mod notifications;
  pub mod org_federation;
 diff --git a/webrtc/src-rust/src/main.rs b/webrtc/src-rust/src/main.rs
-index a6b5aec..7cab93b 100644
+index 44dc9ff55..513aae132 100644
 --- a/webrtc/src-rust/src/main.rs
 +++ b/webrtc/src-rust/src/main.rs
 @@ -139,11 +139,6 @@ use crate::components::api::host_group_roster::{
@@ -1141,7 +1125,7 @@ index a6b5aec..7cab93b 100644
  use crate::components::services::org_federation::start_federation_worker;
  use crate::components::services::screening_retention::start_screening_retention_worker;
  use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
-@@ -277,16 +270,6 @@ async fn main() -> std::io::Result<()> {
+@@ -292,16 +285,6 @@ async fn main() -> std::io::Result<()> {
      // Determine if HTTPS should be used
      let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
  
@@ -1158,7 +1142,7 @@ index a6b5aec..7cab93b 100644
      crate::components::authentication::global_auth::validate_login_server_policy()
          .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
  
-@@ -385,12 +368,6 @@ async fn main() -> std::io::Result<()> {
+@@ -400,12 +383,6 @@ async fn main() -> std::io::Result<()> {
      // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
      start_nostr_badge_outbox_worker(pool.clone());
  
@@ -1171,7 +1155,7 @@ index a6b5aec..7cab93b 100644
      // Org federation: every instance reads the other organizations' registrations from relays
      // and publishes its own set. Idles until the operator key and relays are configured.
      start_federation_worker(pool.clone());
-@@ -569,7 +546,6 @@ async fn main() -> std::io::Result<()> {
+@@ -584,7 +561,6 @@ async fn main() -> std::io::Result<()> {
              .app_data(web::Data::new(probono_key.clone()))
              .app_data(web::Data::new(pool.clone()))
              .app_data(web::Data::new(event_hub.clone()))
@@ -1179,8 +1163,8 @@ index a6b5aec..7cab93b 100644
              .app_data(tab_access_cache.clone())
              .app_data(approval_cache.clone())
              // 10 MB, not the 2 MB default. Its original reason, inline ticket screenshots, is gone;
-@@ -613,12 +589,6 @@ async fn main() -> std::io::Result<()> {
-                     .route("/version", web::get().to(version))
+@@ -630,12 +606,6 @@ async fn main() -> std::io::Result<()> {
+                     .route("/relays", web::get().to(relays))
                      // Open: the status page must load when sign-in is what is down.
                      .configure(crate::components::api::status::configure)
 -                    // Open: visitors download the app before they have an account. The
@@ -1192,7 +1176,7 @@ index a6b5aec..7cab93b 100644
                      // Open by necessity: both are reached during signup, before a token
                      // exists. Handler docs state what that leaves exposed.
                      .route("/upload", web::post().to(get_upload_url))
-@@ -854,33 +824,6 @@ async fn main() -> std::io::Result<()> {
+@@ -871,33 +841,6 @@ async fn main() -> std::io::Result<()> {
                                  web::post().to(republish_host_org_directory),
                              ),
                      )
@@ -1226,7 +1210,7 @@ index a6b5aec..7cab93b 100644
                      // Org federation. Host side: the Federation panel's list, verifications and peers.
                      .service(
                          web::scope("/host/federation")
-@@ -924,15 +867,10 @@ async fn main() -> std::io::Result<()> {
+@@ -941,15 +884,10 @@ async fn main() -> std::io::Result<()> {
                          web::resource("/federation/verifications")
                              .route(web::get().to(org_federation_api::get_verifications)),
                      )
@@ -1244,7 +1228,7 @@ index a6b5aec..7cab93b 100644
                      // registered unauthenticated below, since the login page is branded too.
                      .service(
 diff --git a/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx b/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
-index c39f556..8132095 100644
+index c39f556ab..8132095a1 100644
 --- a/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
 +++ b/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
 @@ -18,7 +18,6 @@ jest.mock("../../components/Utils/AlertContext", () => ({
@@ -1265,7 +1249,7 @@ index c39f556..8132095 100644
          return Promise.resolve({
            data: { current_member_count: 65, last_event_id: null, last_published_at: null, member_count: 0 },
 diff --git a/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx b/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
-index 4113d4c..81257ab 100644
+index 4113d4c5b..81257abec 100644
 --- a/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
 +++ b/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
 @@ -5,7 +5,6 @@ import AccountRosterPanel from "./AccountRosterPanel";
