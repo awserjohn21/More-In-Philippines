@@ -199,9 +199,19 @@ async fn version() -> actix_web::HttpResponse {
         .json(serde_json::json!({ "version": release_label(std::env::var("APP_VERSION").ok()) }))
 }
 
-/// `GET /api/relays` — the kernel's default relays, so the web app follows kernel releases.
+/// The relays the web app's chat starts from. This instance's own choice: the kernel's
+/// `DEFAULT_RELAYS` are for organizations reaching each other, never chat.
+pub const CHAT_RELAYS: &[&str] = &[
+    "wss://relay.damus.io",
+    "wss://relay.snort.social",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://relay.nostr.band",
+];
+
+/// `GET /api/relays` — the chat relays (`CHAT_RELAYS`), so the web app follows this server.
 async fn relays() -> actix_web::HttpResponse {
-    actix_web::HttpResponse::Ok().json(moreinlaw_kernel::params::DEFAULT_RELAYS)
+    actix_web::HttpResponse::Ok().json(CHAT_RELAYS)
 }
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns

@@ -8,6 +8,7 @@ use tracing::error;
 
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
+use moreinlaw_kernel::api::lawyer_verification::public_approval_status;
 
 #[derive(serde::Deserialize)]
 pub struct ApprovalStatusQuery {
@@ -96,17 +97,6 @@ pub async fn get_my_approval_status(
             error!(error = ?e, user_id = claims.user_id, "DB error fetching own approval status");
             Err(ApiError::Db(e))
         }
-    }
-}
-
-/// What the public check says for an account. Anyone who is not a lawyer reads "rejected": the
-/// view's 'approved' default for clients made a deleted lawyer, re-created as a client by the
-/// phone's next sign-in, read as approved and unlocked the phone as a verified lawyer.
-fn public_approval_status<'a>(role: &str, approval: &'a str) -> &'a str {
-    if role == "lawyer" {
-        approval
-    } else {
-        "rejected"
     }
 }
 

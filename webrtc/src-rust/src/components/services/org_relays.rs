@@ -12,28 +12,12 @@ use nostr_sdk::prelude::*;
 /// addressable (30000-39999); see `webrtc/docs/nostr/nostr-nips-and-kinds.md`.
 pub use moreinlaw_kernel::params::ORG_DIRECTORY_KIND;
 
-fn parse_list(raw: Option<String>) -> Vec<String> {
+pub(super) fn parse_list(raw: Option<String>) -> Vec<String> {
     raw.unwrap_or_default()
         .split(',')
         .map(|r| r.trim().to_string())
         .filter(|r| !r.is_empty())
         .collect()
-}
-
-/// The kernel's defaults always come first: organizations only find each other on relays they
-/// share, so a configured list that replaced them would make this one unfindable. Callers that
-/// must cap the list (a registration lists at most `MAX_RELAYS`) keep the defaults by truncating.
-fn with_defaults(extra: Vec<String>) -> Vec<String> {
-    let mut relays: Vec<String> = moreinlaw_kernel::params::DEFAULT_RELAYS
-        .iter()
-        .map(|r| r.to_string())
-        .collect();
-    for relay in extra {
-        if !relays.contains(&relay) {
-            relays.push(relay);
-        }
-    }
-    relays
 }
 
 /// Relays this Host publishes its badges, roster and registration to: the kernel's defaults
@@ -42,7 +26,7 @@ pub fn host_relays_from<F>(get: F) -> Vec<String>
 where
     F: Fn(&str) -> Option<String>,
 {
-    with_defaults(parse_list(get("HOST_BADGE_RELAYS")))
+    moreinlaw_kernel::registration::with_default_relays(&parse_list(get("HOST_BADGE_RELAYS")))
 }
 
 pub fn host_relays() -> Vec<String> {
@@ -61,7 +45,7 @@ where
     } else {
         registry
     };
-    with_defaults(extra)
+    moreinlaw_kernel::registration::with_default_relays(&extra)
 }
 
 pub fn registry_relays() -> Vec<String> {

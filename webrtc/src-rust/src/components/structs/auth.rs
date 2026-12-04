@@ -26,56 +26,12 @@ pub struct SignupRequest {
     pub login: Option<VerifyLoginRequest>,
 }
 
-/// Who is signing in. Anything but these two is refused with 400, so a typo in the phone app
-/// fails loudly instead of quietly falling back to the web (cookie-only) behaviour.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum LoginClient {
-    #[default]
-    Web,
-    Native,
-}
-
-/// Request payload for verifying a login signature.
-#[derive(Deserialize)]
-pub struct VerifyLoginRequest {
-    /// Nostr public key (npub) of the user.
-    pub npub: String,
-    /// Digital signature of the challenge.
-    pub signature: String,
-    /// The event payload associated with the login.
-    pub event: NostrEventPayload,
-    /// `"native"` from the phone app, which cannot read the refresh cookie and so asks for the
-    /// token in the response body. Absent from the web login.
-    #[serde(default)]
-    pub client: LoginClient,
-    /// The user was shown that this key has no account and chose to register it as a client.
-    /// Absent means an unknown key is refused with `USER_NOT_FOUND`, so pasting a mistyped key
-    /// can never create an account by itself.
-    #[serde(default)]
-    pub register_if_new: bool,
-}
-
-/// Body of `POST /api/login/refresh` for a caller that cannot send the refresh cookie.
-#[derive(Deserialize)]
-pub struct RefreshBody {
-    #[serde(default)]
-    pub refresh_token: Option<String>,
-}
-
-/// Query parameters for requesting a login challenge.
-#[derive(Deserialize)]
-pub struct ChallengeQuery {
-    /// Nostr public key (npub) for which to generate a challenge.
-    pub npub: String,
-}
-
-/// How long an issued challenge is allowed to sit unclaimed before the sweeper purges it.
-/// Bounds how long a `GET /login/challenge` request (which requires no proof of identity)
-/// can occupy memory if the caller never follows up with a verify call — see the
-/// login-challenge DoS write-up. Verification itself is untouched by this: a challenge is
-/// still consumed and checked exactly as before, this only governs cleanup of abandoned ones.
-pub const CHALLENGE_TTL_SECS: i64 = 300;
+// The login request, its event and the challenge's lifetime are the kernel's: the phone app is built
+// once against them for every organization.
+pub use moreinlaw_kernel::api::auth::{
+    ChallengeQuery, LoginClient, NostrEventPayload, RefreshBody, VerifyLoginRequest,
+    CHALLENGE_TTL_SECS,
+};
 
 /// Thread-safe in-memory store for login challenges.
 #[derive(Deserialize)]
@@ -98,21 +54,6 @@ impl ChallengeStore {
             created_at: Mutex::new(HashMap::new()),
         }
     }
-}
-
-/// Simplified Nostr event used for authentication and metadata exchange.
-#[derive(Serialize, Deserialize, Debug)]
-pub struct NostrEventPayload {
-    /// The event kind (e.g., 0 for metadata, 1 for short text note).
-    pub kind: u32,
-    /// Unix timestamp of when the event was created.
-    pub created_at: u64,
-    /// List of tags for additional context (e.g., p-tags, e-tags, custom attributes).
-    pub tags: Vec<Vec<String>>,
-    /// The main content area of the event.
-    pub content: String,
-    /// The public key of the event creator.
-    pub pubkey: String,
 }
 
 /// Default for `Claims.approval_status` when decoding a token minted before the field

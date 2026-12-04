@@ -37,6 +37,7 @@ use crate::components::services::badge_issuance::{
 };
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
 use crate::components::structs::roles::{is_host_role, HOST_ROLE};
+use moreinlaw_kernel::api::auth::canonical_npub;
 
 use actix_web::cookie::Cookie;
 
@@ -345,16 +346,6 @@ async fn log_login_failure(pool: &sqlx::PgPool, user: &LoginUserRow, role: &str,
 ///
 /// Response keys are always present, `null` where inapplicable, so the frontend branches on
 /// `(status, role)` and never has to feature-detect a missing field across the legacy shapes.
-/// The lowercase bech32 npub for a key written as hex, uppercase or `nostr:` text. `verify_challenge`
-/// accepts all of those, but `users.npub` is matched by string, so registering the raw text would
-/// give one key a second account next to its canonical npub.
-fn canonical_npub(raw: &str) -> String {
-    PublicKey::parse(raw)
-        .ok()
-        .and_then(|key| key.to_bech32().ok())
-        .unwrap_or_else(|| raw.to_string())
-}
-
 pub async fn verify_unified_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,

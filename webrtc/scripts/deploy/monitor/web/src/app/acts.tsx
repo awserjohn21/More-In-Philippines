@@ -62,9 +62,12 @@ export function useActs() {
       const cmds = sha ? prodCommands(sha) : null
       const copy = (id: string, btn: HTMLButtonElement) => {
         const input = document.getElementById(id) as HTMLInputElement
-        input.select()
-        // navigator.clipboard is HTTPS-only, and this page is plain http on the LAN.
-        btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it'
+        const fallback = () => { input.select(); btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it' }
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(input.value).then(() => { btn.textContent = 'Copied' }, fallback)
+        } else {
+          fallback()
+        }
       }
       open({ title: 'Deploy to production',
         body: () => <>
