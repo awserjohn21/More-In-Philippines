@@ -174,26 +174,11 @@ pub async fn leave_room(
     }
 }
 
-#[derive(serde::Deserialize)]
-pub struct LawyersFilterQuery {
-    /// Comma-separated practice areas, e.g. "Litigation,Immigration".
-    pub specialization: Option<String>,
-    /// Any one of `limit`, `offset`, `q` or `exclude` switches the answer to one page
-    /// (`LawyerDirectoryPage`). Read leniently, like the Host's lawyer list: junk falls back to
-    /// the default rather than failing the whole directory.
-    pub limit: Option<String>,
-    pub offset: Option<String>,
-    /// Matches the legal name, the saved Nostr display name or the npub.
-    pub q: Option<String>,
-    /// One npub to leave out. The endpoint is public, so the Counsel tab names its own lawyer.
-    pub exclude: Option<String>,
-}
-
-const LAWYER_PAGE_DEFAULT: i64 = 9;
-const LAWYER_PAGE_MAX: i64 = 50;
-/// Far past any real directory; stops a crafted offset making Postgres walk the whole table.
-const LAWYER_PAGE_OFFSET_MAX: i64 = 100_000;
-const LAWYER_SEARCH_MAX: usize = 100;
+use moreinlaw_kernel::api::bookings::may_book_role;
+use moreinlaw_kernel::api::lawyers::{
+    parse_lawyer_page as kernel_parse_lawyer_page, parse_specialization_filter, LawyersFilterQuery,
+    LAWYER_PAGE_OFFSET_MAX,
+};
 
 #[derive(Debug)]
 struct LawyerPageParams {
@@ -207,33 +192,12 @@ struct LawyerPageParams {
 /// `None` unless a paging option is present: the client Dashboard, the landing showcase and the
 /// screening picker never send one and keep getting the whole array they expect.
 fn parse_lawyer_page(query: &LawyersFilterQuery) -> Option<LawyerPageParams> {
-    if query.limit.is_none()
-        && query.offset.is_none()
-        && query.q.is_none()
-        && query.exclude.is_none()
-    {
-        return None;
-    }
-    let number = |v: &Option<String>| v.as_deref().and_then(|s| s.trim().parse::<i64>().ok());
+    let page = kernel_parse_lawyer_page(query)?;
     Some(LawyerPageParams {
-        limit: number(&query.limit)
-            .unwrap_or(LAWYER_PAGE_DEFAULT)
-            .clamp(1, LAWYER_PAGE_MAX),
-        offset: number(&query.offset)
-            .unwrap_or(0)
-            .clamp(0, LAWYER_PAGE_OFFSET_MAX),
-        search: query
-            .q
-            .as_deref()
-            .map(|q| q.trim().chars().take(LAWYER_SEARCH_MAX).collect::<String>())
-            .filter(|q| !q.is_empty())
-            .map(|q| contains_pattern(&q)),
-        exclude: query
-            .exclude
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+        limit: page.limit,
+        offset: page.offset,
+        search: page.query.map(|q| contains_pattern(&q)),
+        exclude: page.exclude,
     })
 }
 
@@ -279,15 +243,7 @@ pub async fn get_lawyers(
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<LawyersFilterQuery>,
 ) -> Result<HttpResponse, ApiError> {
-    let areas: Vec<String> = query
-        .specialization
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect();
+    let areas = parse_specialization_filter(query.specialization.as_deref());
 
     if let Some(page) = parse_lawyer_page(&query) {
         return lawyer_page(pool.get_ref(), &areas, &page).await;
@@ -896,17 +852,17 @@ pub async fn add_booked_slot(
 
     // Lawyers book colleagues from the Counsel tab. Approval is read from the database, since a
     // lawyer token is minted before approval and says nothing about it.
-    let may_book = match claims.role.as_str() {
-        "client" => true,
-        "lawyer" => is_approved_lawyer(pool.get_ref(), claims.user_id)
+    let approved_lawyer = if claims.role == "lawyer" {
+        is_approved_lawyer(pool.get_ref(), claims.user_id)
             .await
             .map_err(|e| {
                 error!(error = ?e, "failed to check lawyer approval for booking");
                 ApiError::Db(e)
-            })?,
-        _ => false,
+            })?
+    } else {
+        false
     };
-    if !may_book {
+    if !may_book_role(&claims.role, approved_lawyer) {
         return Err(ApiError::Forbidden(
             "Only clients and approved lawyers can book a consultation.".into(),
         ));
