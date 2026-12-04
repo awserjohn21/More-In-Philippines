@@ -120,10 +120,11 @@ export default function BridgePage() {
     if (!request || started.current === request) return;
     started.current = request;
     const key = request.payload.event.pubkey;
-    /* The question guards against signing in to someone else's account. An account this browser
-       already holds was confirmed before, and asking again on every menu tap read as the app
-       having lost the sign-in. */
-    if (holdsAccount(key) || confirmedKey.current === key) {
+    /* Framed sign-ins from the MoreInLaw app already happened when the user picked the
+       organization there; sign in directly so the iframe stays on the app's active account
+       without an extra prompt. External system-browser links (`via === "link"`) still confirm
+       unless this browser already holds the account. */
+    if (request.via === "app" || holdsAccount(key) || confirmedKey.current === key) {
       void signIn(request);
       return;
     }
