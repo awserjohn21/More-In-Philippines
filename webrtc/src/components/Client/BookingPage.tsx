@@ -51,6 +51,7 @@ import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/Nostr
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
 import { usePageTitle } from '../Chat/unreadTitle';
 import {
+  formatSlotRange,
   getAllSlotsForDate,
   getAvailabilityIndicator,
   type TimeSlot,
@@ -194,7 +195,28 @@ export default function BookingPage() {
     };
   }, [arrivedFromApproval, lawyerId]);
 
-  const [step, setStep] = useState<Step>('schedule');
+  // When the mobile app hands off an already-picked slot (`?start=...&end=...`), jump straight
+  // into the payment step instead of asking the user to pick the date and time a second time.
+  const urlSlot = useMemo<TimeSlot | null>(() => {
+    const sp = new URLSearchParams(location.search);
+    const rawStart = sp.get('start');
+    const rawEnd = sp.get('end');
+    if (!rawStart || !rawEnd) return null;
+    const startTime = new Date(rawStart);
+    const endTime = new Date(rawEnd);
+    if (Number.isNaN(startTime.getTime()) || Number.isNaN(endTime.getTime()) || endTime <= startTime) {
+      return null;
+    }
+    return {
+      id: `${startTime.toISOString()}-${endTime.toISOString()}`,
+      startTime,
+      endTime,
+      display: formatSlotRange(startTime, endTime),
+      available: true,
+    };
+  }, [location.search]);
+
+  const [step, setStep] = useState<Step>(() => (urlSlot ? 'payment' : 'schedule'));
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(true);
   const [slotsError, setSlotsError] = useState<string | null>(null);
@@ -203,11 +225,11 @@ export default function BookingPage() {
   // Defaults to today so the time-slot list is populated immediately
   // alongside the calendar, rather than staying empty until a date is
   // clicked — unavailable slots still show, just struck through.
-  const [selectedDate, setSelectedDate] = useState<Date | null>(() => new Date());
-  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
+  const [selectedDate, setSelectedDate] = useState<Date | null>(() => (urlSlot ? urlSlot.startTime : new Date()));
+  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(() => urlSlot);
   const [notes, setNotes] = useState('');
 
-  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(() => Boolean(urlSlot));
   // PaymentModal runs inline as this page's step 2, so the page header — not the
   // modal — shows which payment sub-step is open. Fed by its onStepChange.
   const [paymentEyebrow, setPaymentEyebrow] = useState<string | null>(null);
