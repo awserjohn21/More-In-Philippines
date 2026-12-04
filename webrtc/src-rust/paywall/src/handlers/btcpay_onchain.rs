@@ -31,20 +31,10 @@ fn bip21(address: &str, amount_sats: i64) -> String {
     format!("bitcoin:{}?amount={}", address, btc_amount(amount_sats))
 }
 
-fn qr_svg(uri: &str) -> String {
+pub(crate) fn qr_svg(uri: &str) -> String {
     QrCode::new(uri.as_bytes())
         .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
         .unwrap_or_default()
-}
-
-fn lightning_uri(bolt11: &str) -> String {
-    format!("lightning:{bolt11}")
-}
-
-/// Upper case lets the QR use its compact alphanumeric mode, so the long invoice scans from a
-/// phone screen; wallets read a BOLT11 in either case.
-fn lightning_qr_svg(bolt11: &str) -> String {
-    qr_svg(&lightning_uri(bolt11).to_uppercase())
 }
 
 fn static_error(status: actix_web::http::StatusCode, code: &str, error: &str) -> HttpResponse {
@@ -425,6 +415,7 @@ pub(crate) async fn lawyer_btcpay_client(
 pub(crate) enum OnchainMethod {
     Static,
     Store,
+    Bolt12,
 }
 
 /// The client's pick on the payment screen. Older clients send none and get the server's
@@ -438,6 +429,7 @@ pub(crate) fn choose_method(
         None => Ok(OnchainMethod::Store),
         Some("static") => Ok(OnchainMethod::Static),
         Some("xbtpay") => Ok(OnchainMethod::Store),
+        Some("bolt12") => Ok(OnchainMethod::Bolt12),
         Some(_) => Err(()),
     }
 }
@@ -542,10 +534,10 @@ pub async fn get_onchain_options(
         return e.error_response();
     }
     if !crate::payments_gate::payments_enabled() {
-        return HttpResponse::Ok().json(json!({"xbtpay": false, "static": false}));
+        return HttpResponse::Ok().json(json!({"xbtpay": false, "static": false, "bolt12": false}));
     }
     let row = match sqlx::query(
-        "SELECT btcpay_store_id, btcpay_api_key_enc, onchain_address \
+        "SELECT btcpay_store_id, btcpay_api_key_enc, onchain_address, bolt12_offer \
          FROM lawyer_payment_methods WHERE user_id = $1",
     )
     .bind(path.into_inner())
@@ -578,7 +570,8 @@ pub async fn get_onchain_options(
         has_text("onchain_address"),
         config.onchain.is_some(),
     );
-    HttpResponse::Ok().json(json!({"xbtpay": xbtpay, "static": static_address}))
+    let bolt12 = config.ln_node.is_some() && has_text("bolt12_offer");
+    HttpResponse::Ok().json(json!({"xbtpay": xbtpay, "static": static_address, "bolt12": bolt12}))
 }
 
 #[post("/generate-onchain-payment")]
@@ -586,6 +579,7 @@ pub async fn generate_onchain_payment(
     req: HttpRequest,
     db: web::Data<Database>,
     config: web::Data<Config>,
+    ln_node: web::Data<Option<crate::services::ln_node::LnNodeClient>>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
     // PAYMENT_GATE
@@ -617,6 +611,10 @@ pub async fn generate_onchain_payment(
             }))
         }
     };
+    let slot_id = query
+        .get("slot_id")
+        .and_then(|v| v.as_i64())
+        .filter(|id| *id > 0);
     if method == OnchainMethod::Static {
         let Some(onchain) = &config.onchain else {
             return HttpResponse::Conflict().json(json!({
@@ -625,11 +623,20 @@ pub async fn generate_onchain_payment(
                 "details": null
             }));
         };
-        let slot_id = query
-            .get("slot_id")
-            .and_then(|v| v.as_i64())
-            .filter(|id| *id > 0);
         return generate_static_payment(&db, onchain, client_id, lawyer_id, slot_id).await;
+    }
+    if method == OnchainMethod::Bolt12 {
+        let Some(client) = ln_node.get_ref().as_ref() else {
+            return HttpResponse::Conflict().json(json!({
+                "error": "Lightning offers are not enabled on this server.",
+                "code": "BOLT12_OFF",
+                "details": null
+            }));
+        };
+        return crate::handlers::bolt12::generate_bolt12_payment(
+            &db, client, client_id, lawyer_id, slot_id,
+        )
+        .await;
     }
 
     // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
@@ -667,12 +674,12 @@ pub async fn generate_onchain_payment(
         Err(resp) => return resp,
     };
 
-    let (btcpay_invoice_id, address, bolt11, checkout_link) = if btcpay.asset == StoreAsset::Xbt {
+    let (btcpay_invoice_id, address, checkout_link) = if btcpay.asset == StoreAsset::Xbt {
         match btcpay
             .create_xbt_invoice(consultation_fee_sats, return_url.as_deref())
             .await
         {
-            Ok(inv) => (inv.invoice_id, inv.address, inv.bolt11, inv.checkout_link),
+            Ok(inv) => (inv.invoice_id, inv.address, inv.checkout_link),
             Err(e) => {
                 tracing::error!(code = e.code, message = %e.message, lawyer_id, "XBTPay invoice creation failed");
                 let mut response = if e.code == "UPSTREAM_ERROR" {
@@ -689,7 +696,7 @@ pub async fn generate_onchain_payment(
             .create_onchain_invoice(consultation_fee_sats, return_url.as_deref())
             .await
         {
-            Ok((id, address, link)) => (id, Some(address), None, link),
+            Ok((id, address, link)) => (id, Some(address), link),
             Err(e) => {
                 eprintln!("❌ BTCPay invoice creation failed: {}", e);
                 return HttpResponse::InternalServerError().json(json!({
@@ -707,7 +714,6 @@ pub async fn generate_onchain_payment(
         lawyer_id as i32,
         client_id,
         btcpay_invoice_id.clone(),
-        // A Lightning-only store has no address; the column is NOT NULL, so it holds "".
         address.clone().unwrap_or_default(),
         expires_at,
     )
@@ -744,9 +750,6 @@ pub async fn generate_onchain_payment(
         "fee_sats": consultation_fee_sats,
         "bip21": uri,
         "qr_svg": qr_svg,
-        "bolt11": bolt11,
-        "lightning_uri": bolt11.as_deref().map(lightning_uri),
-        "lightning_qr_svg": bolt11.as_deref().map(lightning_qr_svg),
         "checkout_url": checkout_link,
         "message": "Complete your payment in the secure checkout.",
         "expires_at": expires_at,
@@ -794,6 +797,14 @@ pub async fn check_onchain_payment(
     // payment started before a switch back to btcpay still completes.
     if payment.watch_status.is_some() {
         return check_static_payment(&db, &payment).await;
+    }
+
+    // BOLT12 offer rows are answered directly from the database (paid via receipt submission).
+    if payment.bolt12_invoice.is_some() {
+        return HttpResponse::Ok().json(crate::handlers::bolt12::bolt12_status_json(
+            &payment,
+            chrono::Utc::now(),
+        ));
     }
 
     let now = chrono::Utc::now();
@@ -1114,8 +1125,8 @@ pub async fn probe_btcpay(
 }
 
 /// The Wallet page's check of a lawyer's XBTPay store: the key works, can do no more than
-/// MoreInLaw needs, and the store takes XBT on-chain, over Lightning or both; the answer says
-/// which. A submitted URL is ignored.
+/// MoreInLaw needs, and the store takes XBT on-chain. Lightning is not asked about: clients pay
+/// it to the lawyer's own BOLT12 offer. A submitted URL is ignored.
 async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String) -> HttpResponse {
     if store_id.is_empty() || api_key.is_empty() {
         return HttpResponse::Ok().json(json!({
@@ -1137,7 +1148,7 @@ async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String)
     };
     match checks.await {
         Ok(methods) => HttpResponse::Ok().json(json!({
-            "reachable": true, "onchain": methods.onchain, "lightning": methods.lightning
+            "reachable": true, "onchain": methods.onchain
         })),
         Err(e) => HttpResponse::Ok().json(json!({
             "reachable": false, "reason": e.message, "code": e.code
@@ -1269,12 +1280,6 @@ mod xbtpay_choice_tests {
     }
 
     #[test]
-    fn lightning_uri_and_qr_follow_the_bolt11() {
-        assert_eq!(lightning_uri("lnxbt1invoice"), "lightning:lnxbt1invoice");
-        assert!(lightning_qr_svg("lnxbt1invoice").contains("<svg"));
-    }
-
-    #[test]
     fn method_choice_falls_back_to_mode_when_missing() {
         assert_eq!(choose_method(None, true), Ok(OnchainMethod::Static));
         assert_eq!(choose_method(None, false), Ok(OnchainMethod::Store));
@@ -1287,6 +1292,18 @@ mod xbtpay_choice_tests {
             Ok(OnchainMethod::Store)
         );
         assert!(choose_method(Some("lightning"), true).is_err());
+    }
+
+    #[test]
+    fn choose_method_accepts_bolt12() {
+        assert_eq!(
+            choose_method(Some("bolt12"), false),
+            Ok(OnchainMethod::Bolt12)
+        );
+        assert_eq!(
+            choose_method(Some("bolt12"), true),
+            Ok(OnchainMethod::Bolt12)
+        );
     }
 
     #[test]

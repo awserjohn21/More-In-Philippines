@@ -24,8 +24,9 @@ use config::Config;
 use database::Database;
 use handlers::*;
 
-use crate::handlers::btcpay_onchain;
+use crate::handlers::{bolt12, btcpay_onchain};
 use crate::services::btcpay::init_btcpay_onchain_table;
+use crate::services::ln_node::LnNodeClient;
 
 fn init_logging() {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -58,6 +59,10 @@ async fn main() -> std::io::Result<()> {
     init_logging();
 
     let config = Config::from_env().expect("Failed to load configuration");
+    let ln_node = config
+        .ln_node
+        .as_ref()
+        .map(|cfg| LnNodeClient::new(cfg).expect("Failed to initialize Lightning node client"));
     let db = Database::init(&config.database_url)
         .await
         .expect("Failed to initialize database");
@@ -117,6 +122,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors)
             .app_data(web::Data::new(config.clone()))
+            .app_data(web::Data::new(ln_node.clone()))
             .app_data(web::Data::new(db.clone()))
             .configure(configure_routes)
             .service(Files::new("/", "./frontend").index_file("index.html"))
@@ -169,6 +175,8 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(btcpay_onchain::get_client_payments)
         .service(btcpay_onchain::probe_btcpay)
         .service(btcpay_onchain::get_onchain_options)
+        .service(bolt12::probe_bolt12_offer)
+        .service(bolt12::submit_bolt12_receipt)
         .service(xbtpay_account::get_xbtpay_account)
         .service(xbtpay_account::create_xbtpay_account)
         // Refund endpoints (cancelled paid bookings)

@@ -18,9 +18,6 @@ export const XBTPAY_INVOICE = {
   fee_sats: 50000,
   bip21: "bitcoin:xbt1qlawyeraddress?amount=0.00050000",
   qr_svg: '<svg data-testid="chain-qr"><rect/><path/></svg>',
-  bolt11: "lnxbt1bolt11invoice",
-  lightning_uri: "lightning:lnxbt1bolt11invoice",
-  lightning_qr_svg: '<svg data-testid="ln-qr"><rect/><path/></svg>',
   checkout_url: "https://xbtpay.example/i/abc",
   expires_at: "2026-10-02T09:00:00Z",
 };

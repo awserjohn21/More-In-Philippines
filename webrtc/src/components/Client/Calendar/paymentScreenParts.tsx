@@ -2,18 +2,14 @@
 // When one fails the client sees no code to scan or can't copy the address. This runs when
 // the user reaches the screen that shows where to send their payment.
 import type { ReactNode } from "react";
-import { Box, Typography, IconButton, Button, ButtonBase, InputBase } from "@mui/material";
+import { Box, Typography, IconButton, Button, InputBase } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import type { Theme } from "@mui/material/styles";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import BoltIcon from "@mui/icons-material/Bolt";
-import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import { QR_INK, QR_PAPER } from "./paymentQrStyle";
-
-export type PayWay = "lightning" | "onchain";
 
 const MONO = '"DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const fieldLine = (t: Theme) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.35 : 0.5);
@@ -128,32 +124,6 @@ export function OpenInWalletButton({ href, fullWidth = false }: { href: string; 
     <Button component="a" href={href} variant="contained" fullWidth={fullWidth} startIcon={<OpenInNewIcon sx={{ fontSize: 18 }} />} sx={{ minHeight: 48 }}>
       Open in wallet
     </Button>
-  );
-}
-
-export function MethodTabs({ value, onChange }: { value: PayWay; onChange: (v: PayWay) => void }) {
-  const tab = (way: PayWay, label: string, icon: ReactNode) => {
-    const on = value === way;
-    return (
-      <ButtonBase
-        aria-pressed={on}
-        onClick={() => onChange(way)}
-        sx={{
-          flex: "1 1 0", minHeight: 44, gap: 1, borderRadius: "6px", fontSize: 14, fontWeight: 600, fontFamily: "inherit",
-          color: on ? "text.primary" : "text.secondary",
-          bgcolor: on ? "background.paper" : "transparent",
-          boxShadow: on ? "0 1px 3px rgba(0,0,0,.12)" : "none",
-        }}
-      >
-        {icon}{label}
-      </ButtonBase>
-    );
-  };
-  return (
-    <Box role="group" aria-label="Payment method" sx={{ display: "flex", gap: 0.5, p: 0.5, borderRadius: "8px", bgcolor: "action.hover" }}>
-      {tab("lightning", "Lightning", <BoltIcon aria-hidden sx={{ fontSize: 16 }} />)}
-      {tab("onchain", "On-chain", <CurrencyBitcoinIcon aria-hidden sx={{ fontSize: 16 }} />)}
-    </Box>
   );
 }
 

@@ -1,19 +1,16 @@
 # XBTPay: clients paying lawyers through the lawyer's own store
 
-Clients can pay a consultation through the lawyer's store on the platform's XBTPay server,
-on-chain or over Lightning. The money goes straight to the lawyer, into their own wallet or
-their own Lightning node: MoreInLaw never holds it, and nothing in MoreInLaw can spend it. This sits next to the other on-chain option, paying the
+Clients can pay a consultation on-chain through the lawyer's store on the platform's XBTPay
+server. The money goes straight to the lawyer, into their own wallet: MoreInLaw never holds it, and nothing in MoreInLaw can spend it. This sits next to the other on-chain option, paying the
 lawyer's static Bitcoin address (`ONCHAIN_PAYMENT_MODE`, migrations 125 and 127).
 
 XBTPay is BTCPay Server patched for the BLAKE2b chain (XBT). Upstream:
 <https://github.com/connorslab/paperclip-btcpay-xbt>. It only **receives**: it cannot send,
 refund or pay out, so refunds are handled outside it.
 
-A store's Lightning payments land on whichever node the store is connected to. So each lawyer
-who wants Lightning connects **their own** Lightning Fork node
-(<https://github.com/paulscode/lightning-fork>, LND for the BLAKE2b chain). XBTPay's built-in
-Lightning gateway is the operator's node: using it would make the platform hold lawyers'
-money, so it is never used for lawyers' stores.
+XBTPay invoices are **on-chain only** (since 2026-12). Lightning is paid to the lawyer's own
+reusable BOLT12 offer instead, without XBTPay: see [payments/BOLT12.md](payments/BOLT12.md).
+An XBTPay invoice never lists `XBT-LN`, even on a store that has Lightning switched on.
 
 ## For lawyers: connecting a store
 
@@ -23,8 +20,8 @@ money, so it is never used for lawyers' stores.
 3. **Wallet → Set up a wallet → Create a new wallet**, in XBTPay's own page. Write down the
    recovery words it shows, once, and keep them safe. XBTPay keeps only a watch-only copy:
    **if the words are lost, so is the money**, and nobody can recover it.
-4. **Integrations → XBTPay**: turn **on-chain on**. Leave Lightning off unless you connect
-   your own node (see "Lightning (optional)" below).
+4. **Integrations → XBTPay**: turn **on-chain on**. Lightning is not used here; it goes to
+   the lawyer's own offer ([payments/BOLT12.md](payments/BOLT12.md)).
 5. **Store Settings → General**: copy the **Store ID**.
 6. **Account → Manage Account → API Keys → Generate key**, for this store only, with exactly:
    - Create invoice (`btcpay.store.cancreateinvoice`)
@@ -33,26 +30,8 @@ money, so it is never used for lawyers' stores.
 
    Copy the key; it is shown once.
 7. In MoreInLaw, **Profile → Wallet**: paste the store ID and key, then save. The check that
-   runs on save refuses a key with any other permission, and refuses a store with neither
-   on-chain nor Lightning turned on.
-
-### Lightning (optional)
-
-A store can take Lightning as well as on-chain, or Lightning alone. The API key needs no extra
-permission.
-
-1. Install **Lightning Fork** on your own machine (it is in the Umbrel and StartOS app stores)
-   and let it sync.
-2. Run XBTPay's `scripts/lnd-connection.sh` (in the XBTPay repository) against your node. It
-   checks the node is a synced BLAKE2b node (feature bit 512) and creates an **invoice-only**
-   macaroon (`info:read`, `invoices:read`, `invoices:write`): it can create and read
-   invoices, and cannot pay, open channels or move funds.
-3. Paste the connection string it prints into your store's **Lightning** settings in XBTPay,
-   and turn Lightning on under **Integrations → XBTPay**.
-4. You need **inbound liquidity** (a channel with funds on the other side) to receive.
-
-Never pick XBTPay's internal node or built-in gateway for your store: that node belongs to the
-operator, not to you. MoreInLaw never sees your macaroon; it stays between your node and XBTPay.
+   runs on save refuses a key with any other permission, and refuses a store without
+   on-chain turned on (`XBTPAY_NO_PAYMENT_METHOD`).
 
 Never generate the wallet through XBTPay's API or through MoreInLaw: the API returns the
 recovery words in its response, so whoever runs the call could spend the lawyer's money.
@@ -95,22 +74,15 @@ recovery words in its response, so whoever runs the call could spend the lawyer'
 | Settled (confirmed) | paid | booked |
 | Expired or Invalid | expired | released |
 
-A Lightning payment has no Processing step: the invoice goes from New straight to Settled.
-
-One invoice offers every method the store has on at that moment. The payment screen gets the
-on-chain address (`address`, `bip21`) and the Lightning invoice (`bolt11`, `lightning_uri`);
-whichever the store doesn't offer is `null`. If the lawyer's node can't produce a Lightning
-invoice, the payment is still created with on-chain only. Once paid, `paid_via` says
-`onchain` or `lightning`, and for Lightning the recorded `txid` is the payment hash.
+The invoice offers `XBT-CHAIN` only, and the payment screen gets the on-chain address
+(`address`, `bip21`). Once paid, `paid_via` says `onchain`. Invoices paid over Lightning before
+2026-12 still read `lightning`, with the payment hash as `txid`.
 
 An invoice lasts 24 hours, matching the slot hold. A payment that arrives after it expires is
-not matched to the booking; the lawyer and client settle it between them. BTCPay gives the
-Lightning invoice (BOLT11) the same expiry as the invoice it belongs to, so both ways to pay
-lapse together; this is XBTPay's behaviour, not ours, and is still to be confirmed on a live
-server.
+not matched to the booking; the lawyer and client settle it between them.
 
-The check on save (`POST /probe-btcpay`) answers `{reachable, onchain, lightning}` so the
-Wallet page can show what the store takes.
+The check on save (`POST /probe-btcpay`) answers `{reachable, onchain}` so the Wallet page can
+show the store is connected.
 
 ## Refunds
 

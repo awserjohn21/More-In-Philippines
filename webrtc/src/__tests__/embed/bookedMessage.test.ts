@@ -32,4 +32,9 @@ describe("bookedState after a Bitcoin payment", () => {
     expect(state.message).toBe("Your consultation is on the calendar. Your payment is still confirming.");
     expect(state.rows).toContainEqual({ label: "Paid", value: "1,000 sats · On-chain, confirming" });
   });
+
+  it("names a Lightning offer payment the way the booking dialog does", () => {
+    const state = bookedState(date, "2:00 PM", "Reyes", null, { amountSats: 50000, paidVia: "bolt12" });
+    expect(state.rows).toContainEqual({ label: "Paid", value: "50,000 sats · Lightning offer, to the lawyer's node" });
+  });
 });
