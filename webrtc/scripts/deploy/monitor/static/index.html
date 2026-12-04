@@ -688,19 +688,27 @@ const ACTIONS = {
   prod(el) {
     const sha = el.dataset.sha;
     const cmd = sha ? `webrtc/scripts/deploy/deploy-production.sh ${sha}` : "";
+    const cachedCmd = sha ? `GITWORKSHOP_CACHE=$HOME/.cache/gitworkshop-mirror ${cmd}` : "";
     openConfirm({title: "Deploy to production",
       body: `<p>Production is deployed by hand from a maintainer's own computer, never from the mini PC, which holds no production key.</p>
-        ${sha ? `<p>Run this from the repository, signed in to Google Cloud (<code>gcloud auth login</code>). It deploys the commit the test server runs now,
+        ${sha ? `<p>Run one of these from the repository, signed in to Google Cloud (<code>gcloud auth login</code>). It deploys the commit the test server runs now,
         <span class="mono">${esc(sha.slice(0, 8))}</span>, asks you to type the production server's name, then backs up, migrates and rolls.</p>
-        <div class="cmd"><input id="prod-cmd" readonly value="${esc(cmd)}" aria-label="Command"><button class="btn" type="button" id="prod-copy">Copy</button></div>`
+        <label for="prod-cmd-cached">With local mirror cache (faster after first run)</label>
+        <div class="cmd"><input id="prod-cmd-cached" readonly value="${esc(cachedCmd)}" aria-label="Cached deploy command"><button class="btn" type="button" id="prod-copy-cached">Copy</button></div>
+        <label for="prod-cmd">Without cache (fresh clone)</label>
+        <div class="cmd"><input id="prod-cmd" readonly value="${esc(cmd)}" aria-label="Uncached deploy command"><button class="btn" type="button" id="prod-copy">Copy</button></div>`
         : "<p>The test server's commit is not known right now, so there is no command to give.</p>"}`});
-    const copy = $("prod-copy");
-    if (copy) copy.onclick = () => {
-      const input = $("prod-cmd");
-      input.select();
-      // navigator.clipboard is HTTPS-only too.
-      copy.textContent = document.execCommand("copy") ? "Copied" : "Select and copy it";
+    const bindCopy = (btnId, inputId) => {
+      const btn = $(btnId);
+      if (btn) btn.onclick = () => {
+        const input = $(inputId);
+        input.select();
+        // navigator.clipboard is HTTPS-only too.
+        btn.textContent = document.execCommand("copy") ? "Copied" : "Select and copy it";
+      };
     };
+    bindCopy("prod-copy-cached", "prod-cmd-cached");
+    bindCopy("prod-copy", "prod-cmd");
   },
 };
 document.addEventListener("click", (e) => {

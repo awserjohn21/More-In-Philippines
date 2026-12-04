@@ -154,6 +154,10 @@ class Repo:
         except subprocess.CalledProcessError:
             return False
 
+    def fetch_tags(self):
+        if (self.path / ".git").is_dir():
+            self.git("fetch", "-q", self.https_url, "+refs/tags/*:refs/tags/*", timeout=120)
+
     def resolve(self, short):
         try:
             return self.git("rev-parse", "-q", "--verify", f"{short}^{{commit}}").strip()
