@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the team repositories to GitHub every 15 minutes
+
+[Timer]
+# The same three as autodeploy.timer, for the same reasons.
+OnActiveSec=1min
+OnBootSec=3min
+OnUnitInactiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
