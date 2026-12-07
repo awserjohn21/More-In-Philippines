@@ -122,6 +122,20 @@ class Labels(unittest.TestCase):
         self.assertIsNone(sha_from_label(None))
 
 
+class PlainVersionTag(Base):
+    def test_resolves_plain_version_tag_to_commit_and_subject(self):
+        snap = self.snap([], ci("ci-success.json"), test_version="v0.9.7", prod_version="v0.9.7")
+        snap.tag_shas = {"v0.9.7": HEAD}
+        state = self.state(snap)
+        prod = state["servers"]["production"]
+        test = state["servers"]["test"]
+        self.assertEqual(prod["sha"], HEAD)
+        self.assertEqual(prod["short"], HEAD[:8])
+        self.assertIsNotNone(prod["subject"])
+        self.assertTrue(prod["same_as_test"])
+        self.assertEqual(test["sha"], HEAD)
+
+
 class TestServer(Base):
     def test_up_to_date_after_an_auto_deploy(self):
         snap = self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00") + idle_run("2026-10-30T09:46:00+08:00"),

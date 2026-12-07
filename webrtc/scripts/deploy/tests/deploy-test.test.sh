@@ -96,6 +96,7 @@ setup_test() {
   git config --global init.defaultBranch main
   git config --global user.name tester
   git config --global user.email tester@example.invalid
+  git config --global nostr.npub npub1maintainerforthetests
   make_fakes
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
@@ -317,9 +318,42 @@ t_builds_each_image_from_the_commit_being_deployed() {
 t_the_release_label_is_the_last_release_tag() {
   git -C "$T/work" tag v1.2.0 "$OLD"
   git -C "$T/work" push -q "$T/gw.git" v1.2.0
-  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  deploy --no-chunks --no-tag "$MAIN" || { fail "$(cat "$T/out")"; return; }
   called "deploy-roll.sh $MAIN v1.2.0-1-g${MAIN:0:7} " || { fail "$(calls)"; return; }
   called "^docker build .*--build-arg VITE_APP_VERSION=v1.2.0-1-g${MAIN:0:7} " || fail "$(calls)"
+}
+
+t_forward_test_deploy_bumps_test_version_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.1 " || { fail "roll label not bumped: $(calls)"; return; }
+  called "^docker build .*--build-arg VITE_APP_VERSION=v1.2.1 " || { fail "vite version not bumped: $(calls)"; return; }
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/test-v1.2.1^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || { fail "test-v1.2.1 points to '$tagged', expected $MAIN"; return; }
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "test deploy must not push prod tag v1.2.1"
+  fi
+}
+
+t_test_deploy_reuses_existing_test_tag_without_bumping() {
+  git -C "$T/work" tag -a test-v1.2.1 -m "MoreInLaw 1.2.1 (test)" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" test-v1.2.1
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.1 " || { fail "$(calls)"; return; }
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/test-v1.2.2 >/dev/null 2>&1; then
+    fail "bumped already-tagged commit to test-v1.2.2"
+  fi
+}
+
+t_failed_test_roll_does_not_push_test_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  FAKE_ROLL_EXITS="1" deploy "$MAIN"
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/test-v1.2.1 >/dev/null 2>&1; then
+    fail "pushed test-v1.2.1 after failed roll"
+  fi
 }
 
 t_a_failed_build_pushes_nothing() {

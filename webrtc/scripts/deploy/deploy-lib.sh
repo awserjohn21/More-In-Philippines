@@ -124,6 +124,28 @@ release_label() {
   echo "$label"
 }
 
+# In the clone: highest vMAJOR.MINOR.PATCH across production (vX.Y.Z) and test
+# (test-vX.Y.Z) tags, or empty if none exist.
+highest_version_tag() {
+  local raw
+  raw=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' 'test-v[0-9]*.[0-9]*.[0-9]*')
+  [[ -n "$raw" ]] || return 0
+  printf '%s\n' "$raw" \
+    | sed 's/^test-//' \
+    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+    | sort -V \
+    | tail -n1 || true
+}
+
+# In the clone: true if $1 is an ancestor of either vX.Y.Z or test-vX.Y.Z ($2).
+is_older_than_version() {
+  local sha="$1" ver="$2"
+  [[ -n "$ver" ]] || return 1
+  git merge-base --is-ancestor "$sha" "refs/tags/$ver^{commit}" 2>/dev/null && return 0
+  git merge-base --is-ancestor "$sha" "refs/tags/test-$ver^{commit}" 2>/dev/null && return 0
+  return 1
+}
+
 # Exported inside the calling script only, so it ends with it: from then on
 # gcloud, and the docker credential helper that calls it, act as cd-deployer,
 # and Google logs who borrowed it.

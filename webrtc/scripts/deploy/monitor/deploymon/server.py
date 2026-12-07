@@ -467,8 +467,45 @@ class Monitor:
             errors.append(f"journal: {e}")
 
         shas = {self.head, *(r.sha for r in self.runs[-60:]), *(r.sha for r in self.manual_runs[-30:])}
+        tag_labels = set()
         for srv in servers.values():
-            shas.add(sha_from_label(srv["version"]))
+            ver = srv["version"]
+            short = sha_from_label(ver)
+            if short:
+                shas.add(short)
+            elif ver and ver.startswith("v"):
+                tag_labels.add(ver)
+        for env in ("test", "production"):
+            for c in self.history.changes(env):
+                ver = c["version"]
+                short = sha_from_label(ver)
+                if short:
+                    shas.add(short)
+                elif ver and ver.startswith("v"):
+                    tag_labels.add(ver)
+
+        tag_shas = {}
+        fetched_tags = False
+        for tag in tag_labels:
+            resolved = None
+            for ref in (f"refs/tags/{tag}", f"refs/tags/test-{tag}"):
+                resolved = self.repo.resolve(ref)
+                if resolved:
+                    break
+            if not resolved and not fetched_tags:
+                try:
+                    self.repo.fetch_tags()
+                except Exception:
+                    pass
+                fetched_tags = True
+                for ref in (f"refs/tags/{tag}", f"refs/tags/test-{tag}"):
+                    resolved = self.repo.resolve(ref)
+                    if resolved:
+                        break
+            if resolved:
+                tag_shas[tag] = resolved
+                shas.add(resolved)
+
         commits = {}
         for short in filter(None, shas):
             try:
@@ -489,7 +526,8 @@ class Monitor:
         self.authors = {**self.authors, **authors}
 
         def full_of(env):
-            short = sha_from_label(servers[env]["version"])
+            ver = servers[env]["version"]
+            short = sha_from_label(ver) or tag_shas.get(ver)
             return next((s for s in commits if short and s.startswith(short)), None)
 
         test_sha, prod_sha = full_of("test"), full_of("production")
@@ -514,7 +552,7 @@ class Monitor:
             now=now, main_sha=self.head, commits=commits, ci=ci, runs=self.runs, manual_runs=self.manual_runs,
             servers=servers,
             history=self.history, counts=counts, audit=audit, shutdown_at=cfg.shutdown_at, tz=cfg.tz,
-            repo_web=cfg.repo_web, ci_trigger=trigger, names=dict(self.names),
+            repo_web=cfg.repo_web, ci_trigger=trigger, names=dict(self.names), tag_shas=tag_shas,
             meta={"errors": errors, "audit_log": self.audit is not None, "poll_secs": cfg.poll_secs,
                   "shutdown_at": cfg.shutdown_at.strftime("%H:%M") if cfg.shutdown_at else None},
         )

@@ -112,6 +112,15 @@ describe("payment choice step", () => {
     expect(await proBono()).toBeChecked();
   });
 
+  it("keeps Bitcoin open when the lawyer has only a Lightning offer", async () => {
+    mockPaywallFetch.mockImplementation((url: string) =>
+      url.startsWith("/onchain-options/") ? json({ xbtpay: false, static: false, bolt12: true }) : json({}),
+    );
+    renderModal({ lawyerBadged: true });
+    await waitFor(() => expect(mockPaywallFetch).toHaveBeenCalledWith("/onchain-options/7"));
+    expect(screen.getByRole("radio", { name: /Payment Mode in Bitcoin/i })).toBeEnabled();
+  });
+
   it("disables pro bono when logged out and preselects Bitcoin", async () => {
     loggedIn(false);
     renderModal({ lawyerBadged: true });

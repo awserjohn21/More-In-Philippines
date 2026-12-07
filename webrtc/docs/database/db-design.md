@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-12-02, after `db/migrations/142_room_admissions_session_epoch.sql`.
+2026-12-03, after `db/migrations/144_bolt12_payments.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -1398,6 +1398,9 @@ a fact about any individual invoice.
 | slot_id | bigint | | |
 | watch_status | text | | |
 | paid_via | text | | |
+| bolt12_invoice | text | | |
+| payment_hash | text | | |
+| receipt_preimage | text | | |
 
 - PRIMARY KEY (id)
 - UNIQUE (btcpay_invoice_id)
@@ -1407,9 +1410,13 @@ a fact about any individual invoice.
 - CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning')
 - CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
   expected_amount_sats and created_height, and forwarded = TRUE
+- CHECK `btcpay_onchain_payments_payment_hash_check`: payment_hash IS NULL OR payment_hash ~
+  '^[0-9a-f]{64}$'
 - UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
 - UNIQUE INDEX `ux_btcpay_onchain_payments_open_address_amount` on (address,
   expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
+- UNIQUE INDEX `btcpay_onchain_payments_payment_hash_key` on (payment_hash) WHERE payment_hash IS
+  NOT NULL
 
 > Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
 > (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
@@ -1418,7 +1425,10 @@ a fact about any individual invoice.
 > forwarder from paying them out, since the money already went to the lawyer. Migration 127
 > adds 'cancelled': a client releasing their hold frees the amount at once. Migration 134 adds
 > paid_via, which rail actually paid an XBTPay invoice that offered both (static rows are
-> 'onchain'), so a refund knows whether to ask the client for an address or an invoice.
+> 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
+> 144 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
+> NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
+> receipt_preimage is recorded once the client's receipt matches.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.

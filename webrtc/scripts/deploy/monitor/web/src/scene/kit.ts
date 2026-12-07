@@ -98,8 +98,9 @@ export function star(outer: number, inner: number, points = 5): THREE.Shape {
   const s = new THREE.Shape()
   for (let i = 0; i < points * 2; i++) {
     const r = i % 2 ? inner : outer, a = Math.PI / 2 + (i * Math.PI) / points
-    if (i) s.lineTo(Math.cos(a) * r, Math.sin(a) * r)
-    else s.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+    const x = Math.cos(a) * r, y = Math.sin(a) * r
+    if (i) s.lineTo(x, y)
+    else s.moveTo(x, y)
   }
   return s
 }

@@ -24,7 +24,7 @@ export function bookedState(
   slot: string,
   lawyerName: string,
   start: Date | null,
-  paid?: { amountSats: number | null; paidVia: "onchain" | "lightning" | null; confirming?: boolean },
+  paid?: { amountSats: number | null; paidVia: "onchain" | "lightning" | "bolt12" | null; confirming?: boolean },
 ) {
   const notice = "You're booked.";
   const deadline = cancelBy(start);
@@ -32,7 +32,8 @@ export function bookedState(
     return { title: "You're booked", message: date ? bookedMessage(date, slot, lawyerName) : undefined, cancelBy: deadline, notice };
   }
   const day = date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  const how = paid.paidVia === "lightning" ? "Lightning" : paid.confirming ? "On-chain, confirming" : "On-chain";
+  const how = paid.paidVia === "bolt12" ? "Lightning offer, to the lawyer's node"
+    : paid.paidVia === "lightning" ? "Lightning" : paid.confirming ? "On-chain, confirming" : "On-chain";
   return {
     title: "You're booked",
     message: paid.confirming

@@ -105,44 +105,26 @@ describe('BridgePage inside the app', () => {
     return { request, reply };
   };
 
-  it('tells the app it is asking, then answers ok after Continue', async () => {
+  it('signs in automatically without asking, then opens the page it was given', async () => {
     const { request, reply } = fromApp('client');
     show(request);
-    await screen.findByText(/The MoreInLaw app is signing you in/);
-    expect(reply).toHaveBeenCalledWith('confirm');
-
-    await userEvent.click(screen.getByRole('button', { name: /Continue/ }));
     expect(await screen.findByText('LAWYERS PAGE')).toBeInTheDocument();
+    expect(completeBridgeLogin).toHaveBeenCalledTimes(1);
+    expect(reply).not.toHaveBeenCalledWith('confirm');
     expect(reply).toHaveBeenLastCalledWith('ok');
   });
 
   it('opens under the organization header, as every app page does', async () => {
+    (completeBridgeLogin as jest.Mock).mockRejectedValue(codedError('SOMETHING'));
     show(fromApp('client').request);
-    await screen.findByText(/The MoreInLaw app is signing you in/);
+    await screen.findByText('MoreInLaw couldn’t sign you in');
     expect(screen.getByText('org-header')).toBeInTheDocument();
-  });
-
-  it('answers cancelled on Cancel', async () => {
-    const { request, reply } = fromApp('client');
-    show(request);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(reply).toHaveBeenLastCalledWith('cancelled');
-    expect(completeBridgeLogin).not.toHaveBeenCalled();
-  });
-
-  it('does not ask again for an account this browser already holds', async () => {
-    localStorage.setItem('accountInfo.client', JSON.stringify({ pubkey: PUBKEY }));
-    const { request } = fromApp('client');
-    show(request);
-    expect(await screen.findByText('LAWYERS PAGE')).toBeInTheDocument();
-    expect(completeBridgeLogin).toHaveBeenCalledTimes(1);
   });
 
   it('asks the app for a fresh sign-in on Try again', async () => {
     (completeBridgeLogin as jest.Mock).mockRejectedValue(codedError('SOMETHING'));
     const { request, reply } = fromApp('client');
     show(request);
-    await userEvent.click(await screen.findByRole('button', { name: /Continue/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(reply).toHaveBeenCalledWith('error', 'refused', 'SOMETHING');
     expect(requestFreshLogin).toHaveBeenCalledWith(false);
@@ -151,7 +133,6 @@ describe('BridgePage inside the app', () => {
   it('lets a client sign up a key with no account', async () => {
     (completeBridgeLogin as jest.Mock).mockRejectedValue(codedError('USER_NOT_FOUND'));
     show(fromApp('client').request);
-    await userEvent.click(await screen.findByRole('button', { name: /Continue/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'Sign up' }));
     expect(requestFreshLogin).toHaveBeenCalledWith(true);
   });
@@ -159,7 +140,6 @@ describe('BridgePage inside the app', () => {
   it('never offers a lawyer the client sign-up', async () => {
     (completeBridgeLogin as jest.Mock).mockRejectedValue(codedError('USER_NOT_FOUND'));
     show(fromApp('lawyer').request);
-    await userEvent.click(await screen.findByRole('button', { name: /Continue/ }));
     expect(await screen.findByText(/Finish verification in the MoreInLaw app/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign up' })).not.toBeInTheDocument();
   });
@@ -167,7 +147,6 @@ describe('BridgePage inside the app', () => {
   it('offers no retry to an older app that cannot answer one', async () => {
     (completeBridgeLogin as jest.Mock).mockRejectedValue(codedError('SOMETHING'));
     show(fromApp(undefined).request);
-    await userEvent.click(await screen.findByRole('button', { name: /Continue/ }));
     await screen.findByText('MoreInLaw couldn’t sign you in');
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
