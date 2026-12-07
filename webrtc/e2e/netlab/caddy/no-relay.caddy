@@ -1,0 +1,3 @@
+# Stands in for caddy/turn-relay.caddy in the before-the-fix run (up.sh --no-turn-tls): Caddy on
+# 443 serves only the website, as deployments did before the relay rule, so a guest on a 443-only
+# network has no way to the relay.

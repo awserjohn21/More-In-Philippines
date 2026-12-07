@@ -1,5 +1,5 @@
 # A pretend internet for video-call tests: five "homes", each behind its own router, plus our app
-# (Caddy with the production routes) and our TURN server on a shared "internet" network.
+# (Caddy with the production routes and relay rule) and our TURN server on a shared "internet" network.
 # Started by e2e/netlab/up.sh; see docs/testing/netlab.md.
 #
 # Two rules keep the results honest, and every service below is shaped by them:
@@ -29,9 +29,10 @@ x-bot: &bot
   shm_size: 1gb
   volumes:
     - ${NETLAB_CAROOT}/rootCA.pem:/lab/rootCA.pem:ro
+  # turn.lab.test is Caddy, not coturn: as in deployments, the relay's TLS on 443 is Caddy's.
   extra_hosts:
     - "app.lab.test:203.0.113.10"
-    - "turn.lab.test:203.0.113.20"
+    - "turn.lab.test:203.0.113.10"
 
 networks:
   inet:
@@ -57,12 +58,20 @@ networks:
 
 services:
   caddy:
-    image: caddy:2-alpine
+    # The deployments' own Caddy build (with caddy-l4), so the relay rule is tested on the binary
+    # that runs it.
+    build: { context: ../.., dockerfile: Dockerfile.frontend, target: caddy-l4 }
+    image: netlab-caddy
     container_name: netlab-caddy
     command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      DEPLOY_DOMAIN: lab.test
+      TURN_INTERNAL_IP: 203.0.113.20
+    # NETLAB_RELAY_RULE is caddy/no-relay.caddy for the before-the-fix run (up.sh --no-turn-tls).
     volumes:
       - ./caddy/Caddyfile.netlab:/etc/caddy/Caddyfile:ro
       - ../../caddy/routes.caddy:/etc/caddy/routes.caddy:ro
+      - ${NETLAB_RELAY_RULE:-../../caddy/turn-relay.caddy}:/etc/caddy/turn-relay.caddy:ro
       - ../../dist-netlab:/usr/share/caddy:ro
       - ./.certs:/certs:ro
     # routes.caddy names its upstreams `backend`, `yjs`, `peerjs`, `paywall`. Here they are the
@@ -81,18 +90,13 @@ services:
     container_name: netlab-coturn
     volumes:
       - ../../coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-      - ./.certs:/etc/coturn/tls:ro
-    # NETLAB_COTURN_EXTRA is "--no-tls" for the before-the-fix run (up.sh --no-turn-tls).
     command: >-
       -c /etc/coturn/turnserver.conf
       --listening-ip=203.0.113.20
       --relay-ip=203.0.113.20
       --realm=lab.test
       --static-auth-secret=${NETLAB_TURN_SECRET}
-      --cert=/etc/coturn/tls/turn.pem
-      --pkey=/etc/coturn/tls/turn-key.pem
       --pidfile=/var/tmp/turnserver.pid
-      ${NETLAB_COTURN_EXTRA:-}
     networks:
       inet: { ipv4_address: 203.0.113.20 }
 

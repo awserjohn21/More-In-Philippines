@@ -24,8 +24,24 @@
 # older bundle, or a rollback to a pre-path commit, working. Remove them (and their port
 # mappings and firewall rules) once the path layout is confirmed on the test server.
 
+{
+	import /etc/caddy/turn-relay.caddy
+}
+
 {$DEPLOY_DOMAIN} {
 	import /etc/caddy/routes.caddy
+}
+
+# Exists only so Caddy obtains and renews the relay's certificate; connections for this name are
+# handed to coturn by turn-relay.caddy before they reach any site. TLS-ALPN only, the same as
+# production (Caddyfile.lb), so this server proves the renewal path production depends on.
+turn.{$DEPLOY_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	respond 404
 }
 
 {$DEPLOY_DOMAIN}:6969 {

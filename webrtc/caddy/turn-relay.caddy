@@ -1,0 +1,29 @@
+# The video relay on 443. Imported inside the global options block of every Caddyfile (test
+# server, production, network lab), so all three route it the same way.
+#
+# A guest on a network that lets only web traffic out (office, hotel, court Wi-Fi) reaches
+# nothing but port 443, and Caddy already owns 443. So connections that ask for
+# turn.<domain> by name are taken here, before Caddy's own HTTPS sees them: Caddy decrypts them
+# with the certificate it keeps for that name (the turn.{$DEPLOY_DOMAIN} site block next to the
+# import) and passes plain TCP to coturn on 3478. Every other name falls through to the website.
+#
+# Let's Encrypt's TLS-ALPN check for that certificate also arrives as turn.<domain> on 443. It
+# must not be sent to coturn, or the certificate never renews; production has no other way in,
+# since port 80 is open only to Google's load balancer.
+#
+# TURN_INTERNAL_IP: coturn runs on the host network and listens only on the VM's internal address.
+servers :443 {
+	listener_wrappers {
+		layer4 {
+			@turn {
+				tls sni turn.{$DEPLOY_DOMAIN}
+				not tls alpn acme-tls/1
+			}
+			route @turn {
+				tls
+				proxy {$TURN_INTERNAL_IP}:3478
+			}
+		}
+		tls
+	}
+}

@@ -577,6 +577,10 @@ export interface UnwrapCache {
 /** OpenMLS's text when a Welcome carries no secrets for any of this device's keys. */
 const NOT_OUR_INVITATION = "No matching key package";
 
+/** mls-wasm's `INVITER_NOT_IN_ROOM`: the sender built a room naming people other than
+ * themselves, i.e. posed as one of them (H-06). Anyone can send one, so it is no join error. */
+const INVITER_NOT_IN_ROOM = "the person who sent it is not in the room";
+
 /**
  * Subscribe to this user's inbox:
  *  - kind 1059 `#p:[own]` gift wraps → unwrap → if kind 444, join the group and
@@ -697,6 +701,14 @@ export function openInbox(
         welcomeFrom: typeof rumor.pubkey === "string" ? rumor.pubkey : undefined,
       });
     } catch (err) {
+      if (String(err).includes(INVITER_NOT_IN_ROOM)) {
+        console.warn(
+          "[mls] refused an invitation from someone who is not in the room",
+          e.id,
+          typeof rumor.pubkey === "string" ? rumor.pubkey.slice(0, 8) : "unknown sender",
+        );
+        return;
+      }
       // An invitation reaches every device of the account it is addressed to, including the
       // device that built the room. One whose room holds none of this device's keys is not ours.
       if (String(err).includes(NOT_OUR_INVITATION)) {
