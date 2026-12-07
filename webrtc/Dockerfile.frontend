@@ -71,14 +71,29 @@ ENV VITE_APP_VERSION=$VITE_APP_VERSION
 
 RUN npm run build
 
+# ---------- Caddy with caddy-l4 ----------
+# Stock Caddy cannot hand a connection on 443 to anything but its own HTTPS. caddy-l4 lets it pass
+# the relay's name (caddy/turn-relay.caddy) to coturn, so guests on networks that allow only 443
+# can still reach the relay. Both pins move together: caddy-l4 at this commit requires Caddy
+# v2.11.7 or newer, and Go would quietly upgrade an older one. Never pin below what the servers
+# already run: these pins replaced the floating caddy:2-alpine, which had reached 2.11.9 (with
+# 2.11.8's security fixes), and a lower pin would quietly downgrade every server on the next
+# deploy. The network lab runs this same stage.
+FROM caddy:2.11.9-builder-alpine AS caddy-build
+RUN xcaddy build v2.11.9 --with github.com/mholt/caddy-l4@1353123db5e20715b645f93874218821b42630a9
+
+FROM caddy:2.11.9-alpine AS caddy-l4
+COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
+
 # ---------- Final stage: Caddy serves the static build + proxies everything else ----------
 # One combined image so the deploy VM only ever runs it, never builds anything. Caddy here
 # does double duty as the static file server AND the reverse-proxy/TLS-terminator described
 # in the deployment proposal (section 3) — avoids needing a shared volume just to hand a
 # separately-built Caddy container the static files.
-FROM caddy:2-alpine
+FROM caddy-l4
 COPY --from=build /app/dist /usr/share/caddy
 # Both configs ship in every image; CADDYFILE in .env.deploy picks one (docker-compose.deploy.yaml).
 # Caddyfile = test server (Caddy's own HTTPS), Caddyfile.lb = production behind the load balancer.
 COPY Caddyfile Caddyfile.lb /etc/caddy/
 COPY caddy/routes.caddy /etc/caddy/routes.caddy
+COPY caddy/turn-relay.caddy /etc/caddy/turn-relay.caddy

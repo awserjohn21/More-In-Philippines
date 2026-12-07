@@ -2,8 +2,8 @@
 # One command for the video-call network lab: starts the dev servers in lab mode, starts the lab,
 # runs the tests, stops everything it started, then opens the report. See docs/testing/netlab.md.
 #
-#   bash e2e/netlab/run.sh                      every test, relay with TLS on 443
-#   bash e2e/netlab/run.sh --no-turn-tls        as production runs today (443-only guest fails)
+#   bash e2e/netlab/run.sh                      every test, relay also on 443 through Caddy
+#   bash e2e/netlab/run.sh --no-turn-tls        Caddy without the relay rule (443-only guest fails)
 #   bash e2e/netlab/run.sh --grep mixed         any other option goes to Playwright
 #   --no-build   reuse the last app build      --keep      leave the lab running afterwards
 #   --no-report  do not open the report at the end
