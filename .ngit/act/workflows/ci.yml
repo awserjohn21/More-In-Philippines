@@ -191,7 +191,9 @@ jobs:
           base="$RUNNER_TEMP/base"
           if [ "${{ steps.main-base.outputs.cache-hit }}" != "true" ]; then
             [ -d "$base/.git" ] || git init -q -b ci "$base"
-            git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
+            # The + is required: restore-keys can bring back an older main, and a depth-1 fetch
+            # cannot prove the new main descends from it, so git rejects it as non-fast-forward.
+            git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" +main:refs/remotes/origin/main
             git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
           fi
           echo "GIT_DIR=$base/.git" >> "$GITHUB_ENV"
