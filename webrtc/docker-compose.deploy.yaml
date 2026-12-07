@@ -266,6 +266,10 @@ services:
       # Test only: lets XBTPAY_URL use plain http to these hosts (services/btcpay.rs).
       BTCPAY_SSRF_ALLOW_HOSTS: ${BTCPAY_SSRF_ALLOW_HOSTS:-}
       ELECTRUM_URL: ${ELECTRUM_URL:-}
+      # Lightning offers (BOLT12). Unset URL = offers off. docs/payments/BOLT12.md
+      LN_NODE_REST_URL: ${LN_NODE_REST_URL:-}
+      LN_NODE_MACAROON_PATH: ${LN_NODE_MACAROON_PATH:-}
+      LN_NODE_TLS_CERT_PATH: ${LN_NODE_TLS_CERT_PATH:-}
       ONCHAIN_NETWORK: ${ONCHAIN_NETWORK:-}
       ELECTRUM_TLS_VALIDATE: ${ELECTRUM_TLS_VALIDATE:-}
       ONCHAIN_REQUIRED_CONFIRMATIONS: ${ONCHAIN_REQUIRED_CONFIRMATIONS:-}
@@ -275,6 +279,8 @@ services:
       PLATFORM_FEE_PERCENTAGE: ${PLATFORM_FEE_PERCENTAGE:-}
       NO_COLOR: "1" # same reason as the backend
     logging: *logging
+    volumes:
+      - ./secrets/ln-node:/run/secrets/ln-node:ro
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
