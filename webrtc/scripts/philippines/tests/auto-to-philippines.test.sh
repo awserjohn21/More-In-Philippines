@@ -143,6 +143,21 @@ t_an_unreachable_repository_fails_and_records_nothing() {
   [[ ! -s "$T/state/released" ]] || fail "recorded: $(cat "$T/state/released")"
 }
 
+# git runs git-remote-hang for a hang:: address; it never answers, like the stuck relay of
+# 2026-12-04 that held every run until systemd killed it at 30 minutes.
+t_a_hung_mirror_fetch_times_out_and_records_nothing() {
+  watch || { fail "first run: $(cat "$T/out")"; return; }
+  release v0.1.0 >/dev/null
+  mkdir -p "$T/bin"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$T/bin/git-remote-hang"
+  chmod +x "$T/bin/git-remote-hang"
+  local start=$SECONDS
+  PATH="$T/bin:$PATH" PH_NET_TIMEOUT=2 TEAM_REPO_URL="hang::x" watch && { fail "succeeded: $(cat "$T/out")"; return; }
+  (( SECONDS - start < 20 )) || { fail "took $((SECONDS - start))s"; return; }
+  [[ $(count '^ph') == 0 ]] || { fail "$(calls)"; return; }
+  [[ ! -e "$T/state/released" && ! -e "$T/state/tries" ]] || fail "recorded: $(ls "$T/state")"
+}
+
 run_tests() {
   local t
   for t in $(declare -F | awk '{print $3}' | grep '^t_'); do

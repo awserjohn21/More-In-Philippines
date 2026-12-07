@@ -163,6 +163,32 @@ t_an_unreachable_ph_is_worth_trying_again() {
   [[ $s == 4 ]] || fail "exit $s: $(cat "$T/out")"
 }
 
+# git runs git-remote-hang for a hang:: address; it never answers, like the stuck relay of
+# 2026-12-04 that held every run until systemd killed it at 30 minutes.
+hang_helper() {
+  mkdir -p "$T/bin"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$T/bin/git-remote-hang"
+  chmod +x "$T/bin/git-remote-hang"
+  export PATH="$T/bin:$PATH" PH_NET_TIMEOUT=2
+}
+
+t_a_hung_ph_clone_times_out_worth_trying_again() {
+  hang_helper
+  local start=$SECONDS
+  PH_URL="hang::x" ph --push --restart main; local s=$?
+  [[ $s == 4 ]] || { fail "exit $s: $(cat "$T/out")"; return; }
+  (( SECONDS - start < 20 )) || fail "took $((SECONDS - start))s"
+}
+
+t_a_hung_team_fetch_times_out_worth_trying_again() {
+  hang_helper
+  local start=$SECONDS
+  TEAM_REPO_URL="hang::x" ph --push --restart main; local s=$?
+  [[ $s == 4 ]] || { fail "exit $s: $(cat "$T/out")"; return; }
+  (( SECONDS - start < 20 )) || fail "took $((SECONDS - start))s"
+  [[ $(ph_main) == "$OLD_PH" ]] || fail "main moved"
+}
+
 t_without_push_nothing_is_sent() {
   ph --restart main || { fail "$(cat "$T/out")"; return; }
   [[ $(ph_main) == "$OLD_PH" ]] || fail "main moved"
