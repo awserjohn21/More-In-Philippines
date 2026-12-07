@@ -11,7 +11,7 @@ Local only. There is no CI job, because it needs Docker and the whole dev stack.
 ```bash
 cd webrtc
 npm run netlab:run                          # everything; opens the report at the end
-npm run netlab:run -- --no-turn-tls         # relay as production runs today (no TLS on 443)
+npm run netlab:run -- --no-turn-tls         # Caddy without the relay rule (no relay on 443)
 npm run netlab:run -- --grep mixed          # one scenario; any Playwright option works
 npm run netlab:run -- --no-build --keep     # reuse the last app build; leave the lab running
 ```
@@ -28,7 +28,7 @@ every call, and the other participants join through a guest link, so no other ac
 ## What is in the lab
 
 ```
-                 "internet" 203.0.113.0/24: app (Caddy + production routes), TURN relay, 2nd STUN
+         "internet" 203.0.113.0/24: app (Caddy + production routes + relay rule), TURN relay, 2nd STUN
                        |              |               |               |               |
                   router h1      router h2       router h3       router h4       router h5
                   normal NAT     normal NAT      strict NAT      UDP blocked     443 only
@@ -53,6 +53,10 @@ every call, and the other participants join through a guest link, so no other ac
   machine's real address.
 - **The relay** runs the repo's own `coturn/turnserver.conf` unchanged. The lab's "public" range is
   not in its `denied-peer-ip` list, so production's settings work here as they do live.
+- **The relay on 443** is Caddy's, as in deployments: the lab's Caddy is the deployments' own build
+  (`Dockerfile.frontend`, stage `caddy-l4`) and imports the real `caddy/turn-relay.caddy`, so
+  `turn.lab.test` on 443 reaches coturn on 3478. `--no-turn-tls` swaps that rule for an empty stub
+  (`caddy/no-relay.caddy`), which is how deployments ran before it.
 
 ### Lab limits, on purpose
 
@@ -71,7 +75,7 @@ every call, and the other participants join through a guest link, so no other ac
 | `verdict.spec.ts` | Grade boundaries | yes |
 | `calibrate.spec.ts` | Each router behaves as labelled (probe: `bot/natprobe.mjs`). If not, no call test runs. | yes |
 | `mixed-mesh.spec.ts` | 5 people across h1–h4: every pair connects on the path its networks allow, audio and video flow, the shared screen reaches everyone, and `__videoDiag()` agrees with the browser | yes |
-| `strict-443.spec.ts` | A guest on a 443-only network connects through the relay over TLS | yes (fails with `--no-turn-tls`, by design) |
+| `strict-443.spec.ts` | A guest on a 443-only network connects through the relay over TLS, by way of Caddy | yes (fails with `--no-turn-tls`, by design) |
 | `impairment.spec.ts` | One person on a bad connection: delay, 2/5/10% loss, 500 kbit/s, then a 10 s outage and how long recovery takes | no, report only |
 | `size.spec.ts` | 3 and 5 people (a room holds at most 5), every router strict (all relayed), with a shared screen; relay quota refusals | no, report only |
 

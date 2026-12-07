@@ -90,6 +90,36 @@ gcloud compute firewall-rules create allow-turn-relay-range \
 Both rules apply to every instance in the network by default. Add `--target-tags` and tag the
 instance if you would rather scope them to this VM alone.
 
+### The relay on 443, for guests on networks that allow only web traffic
+
+The backend also hands out `turns:turn.<DEPLOY_DOMAIN>:443`. Caddy takes that name on 443,
+decrypts it with a certificate of its own for that name and passes it to coturn on 3478
+(`caddy/turn-relay.caddy`). Two things must hold on every server:
+
+- `turn.<DEPLOY_DOMAIN>` resolves to the VM's own public IP. The test server's sslip.io name does
+  this by itself. Production's domain points at the load balancer, so it needs its own record:
+  ```bash
+  gcloud dns record-sets create turn.morein.ph. --zone=morein-ph --type=A --ttl=300 \
+    --rrdatas=<the VM's external IP>
+  ```
+- TCP 443 reaches the VM. The test server's rule already allows it. On production,
+  `block-direct-web-to-prod` (priority 950) denies it, so an allow at a lower number is needed:
+  ```bash
+  gcloud compute firewall-rules create allow-turn-443-prod --direction=INGRESS --priority=940 \
+    --allow=tcp:443 --source-ranges=0.0.0.0/0 --target-tags=moreinlaw-prod \
+    --description="Caddy on 443 -> coturn, for turns: (the website is not served on 443 here)"
+  ```
+  This does not expose the website: Caddyfile.lb serves the site on `:80` only, and 443 holds
+  nothing but the relay's name.
+
+Check it after a deploy (expect a Let's Encrypt certificate for the relay's name; the certificate
+comes from the TLS-ALPN challenge on 443, so it can take a minute after the port first opens):
+
+```bash
+openssl s_client -connect <VM IP>:443 -servername turn.<DEPLOY_DOMAIN> </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -dates
+```
+
 ### So is the paywall port — 8084 was never deployed before
 
 The existing rules were created when the paywall service did not run in the deployment at all,

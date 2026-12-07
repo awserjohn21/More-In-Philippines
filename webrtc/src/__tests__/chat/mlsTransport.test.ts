@@ -456,6 +456,18 @@ describe("an invitation that holds none of this device's keys", () => {
 		expect(handlers.onError).toHaveBeenCalledWith("MLS_JOIN_FAILED");
 	});
 
+	test("an invitation from someone outside the room is refused quietly", async () => {
+		const handlers = await deliver(
+			async () => {
+				throw new Error("invitation refused: the person who sent it is not in the room");
+			},
+			{ pubkey: "peerhex", created_at: Math.floor(Date.now() / 1000) },
+		);
+		expect(handlers.onError).not.toHaveBeenCalled();
+		expect(handlers.onGroupJoined).not.toHaveBeenCalled();
+		expect(handlers.onInvitationForOtherDevice).not.toHaveBeenCalled();
+	});
+
 	const notOurs = async () => {
 		throw new Error('Error previewing welcome: Welcome("No matching key package was found in the key store.")');
 	};
