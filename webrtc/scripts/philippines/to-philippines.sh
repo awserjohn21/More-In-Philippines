@@ -31,8 +31,9 @@
 # refused, worth trying again; 5 the strip or check-ph.sh failed, which needs a person; 1 any
 # other refusal. auto-to-philippines.sh retries only 4.
 #
-# Settings: TEAM_REPO_URL and PH_URL name the two repositories. PH_STRIP_DIR, PH_REGEN_CMD and
-# PH_CHECK_CMD replace the strip, the Docker regeneration and check-ph.sh, for the tests.
+# Settings: TEAM_REPO_URL and PH_URL name the two repositories. PH_NET_TIMEOUT (seconds, default
+# 300) bounds each read of them. PH_STRIP_DIR, PH_REGEN_CMD and PH_CHECK_CMD replace the strip,
+# the Docker regeneration and check-ph.sh, for the tests.
 #
 # Needs Docker (make-prod-schema.sh) and push access to More-In-Philippines as a maintainer.
 
@@ -42,6 +43,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEAM_REPO_URL="${TEAM_REPO_URL:-nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online}"
 PH_URL="${PH_URL:-nostr://npub1aq73egkudsuqap0vr3fpqmk776dwknxvtuttszhuhy7hxeffsxastym0jc/relay.ngit.dev/More-In-Philippines}"
 STRIP="${PH_STRIP_DIR:-$HERE/strip}"
+NET_TIMEOUT="${PH_NET_TIMEOUT:-300}"
 # The same author identity to-gitworkshop.sh gives MoreInLaw's one commit.
 TEAM_NPUB="npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v"
 die() { echo "to-philippines: $*" >&2; exit 1; }
@@ -73,12 +75,17 @@ else
   ph="$work/ph"
 fi
 
+# A relay that accepts the connection and never answers held every run on 2026-12-04 until
+# systemd killed it, which recorded nothing; a timeout turns that into a retry. The push is not
+# bounded: cut off midway it may have landed, and retrying that needs its own design.
+net() { timeout --kill-after=10 "$NET_TIMEOUT" "$@"; }
+
 echo "Reading More-In-Philippines' main"
-git clone -q "$PH_URL" "$ph" 2>/dev/null || { [[ -n "$out" ]] && rm -rf "$ph"; retry "could not clone $PH_URL"; }
+net git clone -q "$PH_URL" "$ph" 2>/dev/null || { [[ -n "$out" ]] && rm -rf "$ph"; retry "could not clone $PH_URL within ${NET_TIMEOUT}s"; }
 ph_main="$(git -C "$ph" rev-parse -q --verify HEAD || true)"
 
 echo "Reading MoreInLaw's main"
-git -C "$ph" fetch -q "$TEAM_REPO_URL" main || retry "could not read main of $TEAM_REPO_URL"
+net git -C "$ph" fetch -q "$TEAM_REPO_URL" main || retry "could not read main of $TEAM_REPO_URL within ${NET_TIMEOUT}s"
 team_main="$(git -C "$ph" rev-parse FETCH_HEAD)"
 if ! git -C "$ph" cat-file -e "$source_commit^{commit}" 2>/dev/null \
    || ! git -C "$ph" merge-base --is-ancestor "$source_commit" "$team_main"; then

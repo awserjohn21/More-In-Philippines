@@ -15,14 +15,16 @@
 #   webrtc/scripts/philippines/auto-to-philippines.sh
 #
 # Settings: TEAM_REPO_URL (default the team repository), PH_SYNC_STATE (default
-# ~/.local/state/ph-sync), PH_SYNC_MAX_TRIES (default 3), and PH_SYNC_CMD, which replaces the
-# release's to-philippines.sh for the tests.
+# ~/.local/state/ph-sync), PH_SYNC_MAX_TRIES (default 3), PH_NET_TIMEOUT (seconds, default 300,
+# for each read of the team repository), and PH_SYNC_CMD, which replaces the release's
+# to-philippines.sh for the tests.
 
 set -euo pipefail
 
 TEAM_REPO_URL="${TEAM_REPO_URL:-nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online}"
 STATE="${PH_SYNC_STATE:-$HOME/.local/state/ph-sync}"
 MAX_TRIES="${PH_SYNC_MAX_TRIES:-3}"
+NET_TIMEOUT="${PH_NET_TIMEOUT:-300}"
 die() { echo "auto-to-philippines: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 
@@ -39,10 +41,14 @@ flock -n 9 || { say "a run is still going; skipped"; exit 0; }
 mirror="$STATE/mirror"
 if [[ -d "$mirror/objects" ]]; then
   git -C "$mirror" remote set-url origin "$url"
-  git -C "$mirror" fetch -q --prune --prune-tags origin || die "could not read $TEAM_REPO_URL"
+  # Bounded so a relay that never answers fails this tick, recording nothing, instead of holding
+  # the run until systemd kills it at TimeoutStartSec.
+  timeout --kill-after=10 "$NET_TIMEOUT" git -C "$mirror" fetch -q --prune --prune-tags origin \
+    || die "could not read $TEAM_REPO_URL within ${NET_TIMEOUT}s"
 else
   # A half-made mirror would fail every later run.
-  git clone -q --mirror "$url" "$mirror" 2>/dev/null || { rm -rf -- "$mirror"; die "could not read $TEAM_REPO_URL"; }
+  timeout --kill-after=10 "$NET_TIMEOUT" git clone -q --mirror "$url" "$mirror" 2>/dev/null \
+    || { rm -rf -- "$mirror"; die "could not read $TEAM_REPO_URL within ${NET_TIMEOUT}s"; }
 fi
 
 tag="$(git -C "$mirror" for-each-ref --sort=-creatordate --count=1 --format='%(refname:short)' 'refs/tags/v*')"
