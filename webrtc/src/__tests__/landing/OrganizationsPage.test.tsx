@@ -1,4 +1,4 @@
-/** /organizations lists the directory as a grid; the public nav links there instead of /lawyers. */
+/** /organizations lists the organizations this firm verified; the public nav links there instead of /lawyers. */
 
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -20,12 +20,12 @@ function Where() {
 }
 
 describe('organizations page', () => {
-  it('shows organizations from the federation summary', async () => {
+  it('shows the organizations this firm verified from the federation summary', async () => {
     mockedApi.get.mockResolvedValue({
       data: {
         host: { name: 'main-dev Law', url: null, picture: null, coord: null },
         orgs: [
-          { coord: 'c', slug: 'main-dev', name: 'main-dev Law', url: 'https://main-org.com', picture: null, verified_by_count: 0, verified_by_us: false, is_self: true },
+          { coord: 'c', slug: 'main-dev', name: 'main-dev Law', url: 'https://main-org.com', picture: null, verified_by_count: 0, verified_by_us: true, is_self: true },
         ],
       },
     });
@@ -37,7 +37,7 @@ describe('organizations page', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Organizations' })).toBeInTheDocument();
-    const list = await screen.findByRole('list', { name: 'All organizations' });
+    const list = await screen.findByRole('list', { name: 'Verified by main-dev Law' });
     expect(await within(list).findByText('main-dev Law')).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith('/api/federation/summary');
   });

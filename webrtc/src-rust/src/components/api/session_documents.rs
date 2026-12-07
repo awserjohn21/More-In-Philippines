@@ -3,8 +3,8 @@
 //! Bytes stream through this backend rather than a presigned PUT, which lets the magic-byte
 //! check run before anything is stored and works in CI/dev where `STORAGE_*` is unset.
 //!
-//! Upload and list are open to any room participant — a client needs to be able to hand a
-//! document over. Fetching the bytes and deleting are the lawyer's alone: `rooms.room_id` IS
+//! Upload and list are open to anyone admitted into the session running now — a client needs to
+//! be able to hand a document over. Fetching the bytes and deleting are the lawyer's alone: `rooms.room_id` IS
 //! the owning lawyer's `users.id` (see `room_auth`), so that is one equality, no lookup.
 
 use actix_web::{web, HttpRequest, HttpResponse};
@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use tracing::error;
 use uuid::Uuid;
 
-use crate::components::authentication::room_auth::room_access;
+use crate::components::authentication::room_auth::{current_session_epoch, session_member_access};
 use crate::components::errors::ApiError;
 use crate::components::services::session_doc_store;
 use crate::components::structs::auth::Claims;
@@ -155,8 +155,13 @@ pub struct SessionDocumentRow {
 const COLUMNS: &str = "id, room_id, session_epoch, uploader_user_id, file_key, filename, \
                        mime_type, size_bytes, created_at";
 
+/// Someone admitted into the session running now, not merely booked: the next client's booking
+/// opens before the previous client's session ends (audit H-04).
 async fn require_participant(pool: &PgPool, claims: &Claims, room_id: i32) -> Result<(), ApiError> {
-    if room_access(pool, claims, room_id).await?.allowed() {
+    if session_member_access(pool, claims, room_id)
+        .await?
+        .allowed()
+    {
         return Ok(());
     }
     Err(ApiError::Forbidden(
@@ -176,11 +181,8 @@ fn require_owning_lawyer(claims: &Claims, room_id: i32) -> Result<(), ApiError> 
 
 /// Read server-side: a client-supplied epoch could seed the next consultation's list.
 async fn current_epoch(pool: &PgPool, room_id: i32) -> Result<i32, ApiError> {
-    sqlx::query_scalar::<_, i32>("SELECT session_epoch FROM public.rooms WHERE room_id = $1")
-        .bind(room_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(ApiError::Db)?
+    current_session_epoch(pool, room_id)
+        .await?
         .ok_or_else(|| ApiError::NotFound("No such room.".into()))
 }
 

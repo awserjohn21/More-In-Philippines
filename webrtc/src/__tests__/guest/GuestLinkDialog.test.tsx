@@ -36,7 +36,8 @@ describe('GuestLinkDialog', () => {
     expect(await screen.findByDisplayValue(link)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Copy link' }));
     expect(writeText).toHaveBeenCalledWith(link);
-    expect(screen.getByText(/one person/i)).toBeInTheDocument();
+    expect(screen.getByText(/anyone you want to meet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/one person/i)).not.toBeInTheDocument();
   });
 
   it('defaults to 24 hours', async () => {
@@ -46,16 +47,31 @@ describe('GuestLinkDialog', () => {
     expect(mockedApi.post).toHaveBeenCalledWith('/api/guest_links', { expires_in_hours: 24 });
   });
 
-  it('lists open links and cancels one', async () => {
+  it('lists open links with how many guests are in the room, and cancels one', async () => {
     mockedApi.get.mockResolvedValue({
-      data: { links: [{ id: 9, created_at: '2026-11-05T08:00:00Z', expires_at: '2026-11-06T08:00:00Z', status: 'unused' }] },
+      data: {
+        links: [
+          { id: 9, created_at: '2026-11-05T08:00:00Z', expires_at: '2026-11-06T08:00:00Z', guests_inside: 0 },
+          { id: 10, created_at: '2026-11-05T09:00:00Z', expires_at: '2026-11-06T09:00:00Z', guests_inside: 2 },
+        ],
+      },
     });
     mockedApi.delete.mockResolvedValue({});
     render(<GuestLinkDialog open onClose={() => {}} />);
 
-    const row = (await screen.findByText('Not used yet')).closest('li') as HTMLElement;
+    expect(await screen.findByText('2 guests in the room')).toBeInTheDocument();
+    const row = screen.getByText('No one has used it yet').closest('li') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: 'Cancel link' }));
 
     expect(mockedApi.delete).toHaveBeenCalledWith('/api/guest_links/9');
+  });
+
+  it('says one guest in the singular', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: { links: [{ id: 9, created_at: '2026-11-05T08:00:00Z', expires_at: '2026-11-06T08:00:00Z', guests_inside: 1 }] },
+    });
+    render(<GuestLinkDialog open onClose={() => {}} />);
+
+    expect(await screen.findByText('1 guest in the room')).toBeInTheDocument();
   });
 });

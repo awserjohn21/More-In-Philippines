@@ -15,11 +15,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 /// Relay set used both to request the zap receipt (embedded in the zap request's
-/// `relays` tag) and to read it back. Matches the frontend's own default relay list
-/// (`src/components/States/NostrStates.tsx` `DEFAULT_RELAYS`) so publish and read sets
-/// overlap — the same relay-consistency caveat that already applies to Nostr profile
-/// publishing elsewhere in this codebase.
-pub const DEFAULT_RELAYS: &[&str] = &[
+/// `relays` tag) and to read it back. Matches `CHAT_RELAYS` in `main.rs` (`GET /api/relays`),
+/// so publish and read sets overlap.
+pub const ZAP_RELAYS: &[&str] = &[
     "wss://relay.damus.io",
     "wss://relay.snort.social",
     "wss://relay.primal.net",
@@ -30,7 +28,7 @@ pub const DEFAULT_RELAYS: &[&str] = &[
 /// Fetches a pubkey's NIP-65 (kind 10002, "Relay List Metadata") event and extracts its
 /// `r`-tag relay URLs. Mirrors the frontend's own discovery pattern
 /// (`fetchRTagsForKind` in `NostrUtilsGlobal.ts`), just via nostr-sdk instead of a browser
-/// Nostr client. Connects only to a single bootstrap relay (`DEFAULT_RELAYS[0]`) — kind
+/// Nostr client. Connects only to a single bootstrap relay (`ZAP_RELAYS[0]`) — kind
 /// 10002 events are widely mirrored, so one well-connected relay is normally enough to
 /// discover them without paying the cost of connecting to the whole set just to look one
 /// event up.
@@ -41,11 +39,11 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     // This is a best-effort hedge (see resolve_relays doc comment below), not a hard
     // requirement — it runs synchronously inside invoice generation, so keep its
     // worst case bounded well under the old 5s+5s (10s) rather than making every
-    // client wait that long just to fall back to DEFAULT_RELAYS anyway.
+    // client wait that long just to fall back to ZAP_RELAYS anyway.
     let opts = Options::new().connection_timeout(Some(Duration::from_secs(2)));
     let client = Client::with_opts(Keys::generate(), opts);
     client
-        .add_relay(DEFAULT_RELAYS[0])
+        .add_relay(ZAP_RELAYS[0])
         .await
         .map_err(|e| format!("Failed to add bootstrap relay: {}", e))?;
     client.connect().await;
@@ -72,14 +70,14 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     Ok(relays)
 }
 
-/// Resolves the relay set for a lawyer's zap request/receipt: `DEFAULT_RELAYS` unioned
+/// Resolves the relay set for a lawyer's zap request/receipt: `ZAP_RELAYS` unioned
 /// with their own NIP-65 relay list (if published). This hedges against a wallet's LNURL
 /// server ignoring the zap request's `relays` tag and publishing the receipt to whatever
-/// relays its owner (the lawyer) already uses instead. Falls back to `DEFAULT_RELAYS`
+/// relays its owner (the lawyer) already uses instead. Falls back to `ZAP_RELAYS`
 /// alone if the lawyer hasn't published a relay list, or the fetch fails/times out — this
 /// is a best-effort hedge, never a hard requirement.
 pub async fn resolve_relays(lawyer_pubkey_hex: &str) -> Vec<String> {
-    let mut relays: Vec<String> = DEFAULT_RELAYS.iter().map(|r| r.to_string()).collect();
+    let mut relays: Vec<String> = ZAP_RELAYS.iter().map(|r| r.to_string()).collect();
 
     match fetch_relay_list(lawyer_pubkey_hex).await {
         Ok(their_relays) => {

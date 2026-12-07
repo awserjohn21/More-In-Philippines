@@ -3,12 +3,17 @@ import "fake-indexeddb/auto";
 import {
 	clearMlsStateCache,
 	getCachedCreatedGroup,
+	getLeftOut,
 	getCachedMlsSnapshot,
+	getRoomDevices,
 	getCachedUnwrap,
 	pruneCachedUnwraps,
 	putCachedCreatedGroup,
 	putCachedMlsSnapshot,
 	putCachedUnwrap,
+	markLeftOutAnswered,
+	putLeftOut,
+	putRoomDevices,
 } from "../../components/Utils/mlsStateCache";
 
 describe("mlsStateCache", () => {
@@ -91,5 +96,80 @@ describe("the record of opened gift wraps", () => {
 		await putCachedUnwrap("npubL", "wrap-1", 1_000, rumor);
 		await clearMlsStateCache("npubL");
 		expect(await getCachedUnwrap("npubL", "wrap-1")).toBeUndefined();
+	});
+});
+
+// The newest invitation that left this device out, and whether it has been answered with a room
+// that includes this device. Relays and the unwrap cache replay invitations on every reload, so
+// without it each reload would build another room.
+describe("the record of a left-out invitation", () => {
+	it("is empty until one is recorded", async () => {
+		expect(await getLeftOut("npubL0", "peerhex")).toBeNull();
+	});
+
+	it("starts unanswered and is kept per peer", async () => {
+		await putLeftOut("npubL1", "peerA", 100);
+		await putLeftOut("npubL1", "peerB", 200);
+		expect(await getLeftOut("npubL1", "peerA")).toEqual({ at: 100, answered: false });
+		expect(await getLeftOut("npubL1", "peerB")).toEqual({ at: 200, answered: false });
+	});
+
+	it("never moves backwards, so a replayed older invitation changes nothing", async () => {
+		await putLeftOut("npubL2", "peerhex", 200);
+		await markLeftOutAnswered("npubL2", "peerhex", 200);
+		await putLeftOut("npubL2", "peerhex", 100);
+		await putLeftOut("npubL2", "peerhex", 200);
+		expect(await getLeftOut("npubL2", "peerhex")).toEqual({ at: 200, answered: true });
+	});
+
+	it("a newer invitation after an answer is unanswered again", async () => {
+		await putLeftOut("npubL3", "peerhex", 100);
+		await markLeftOutAnswered("npubL3", "peerhex", 100);
+		await putLeftOut("npubL3", "peerhex", 300);
+		expect(await getLeftOut("npubL3", "peerhex")).toEqual({ at: 300, answered: false });
+	});
+
+	it("an answer does not cover an invitation newer than it", async () => {
+		await putLeftOut("npubL4", "peerhex", 300);
+		await markLeftOutAnswered("npubL4", "peerhex", 200);
+		expect(await getLeftOut("npubL4", "peerhex")).toEqual({ at: 300, answered: false });
+	});
+
+	it("is wiped at logout", async () => {
+		await putLeftOut("npubL5", "peerhex", 100);
+		await clearMlsStateCache("npubL5");
+		expect(await getLeftOut("npubL5", "peerhex")).toBeNull();
+	});
+});
+
+// Which of the other person's devices the current room holds. A device missing from it, such as a
+// reinstalled phone, makes the web build a room that phone can read.
+describe("the record of a room's devices", () => {
+	it("is empty until one is recorded", async () => {
+		expect(await getRoomDevices("npubR0", "peerhex")).toBeNull();
+	});
+
+	it("is kept per peer", async () => {
+		await putRoomDevices("npubR1", "peerA", { groupId: "room-a", deviceIds: ["pc"] });
+		await putRoomDevices("npubR1", "peerB", { groupId: "room-b", deviceIds: ["phone", "pc"] });
+		expect(await getRoomDevices("npubR1", "peerA")).toEqual({ groupId: "room-a", deviceIds: ["pc"] });
+		expect(await getRoomDevices("npubR1", "peerB")).toEqual({ groupId: "room-b", deviceIds: ["phone", "pc"] });
+	});
+
+	it("a later record replaces the earlier one", async () => {
+		await putRoomDevices("npubR2", "peerhex", { groupId: "room-1", deviceIds: ["pc"] });
+		await putRoomDevices("npubR2", "peerhex", { groupId: "room-2", deviceIds: ["pc", "phone2"] });
+		expect(await getRoomDevices("npubR2", "peerhex")).toEqual({ groupId: "room-2", deviceIds: ["pc", "phone2"] });
+	});
+
+	it("a malformed record reads as none", async () => {
+		await putRoomDevices("npubR3", "peerhex", { groupId: "room-1", deviceIds: [7 as unknown as string] });
+		expect(await getRoomDevices("npubR3", "peerhex")).toBeNull();
+	});
+
+	it("is wiped at logout", async () => {
+		await putRoomDevices("npubR4", "peerhex", { groupId: "room-1", deviceIds: ["pc"] });
+		await clearMlsStateCache("npubR4");
+		expect(await getRoomDevices("npubR4", "peerhex")).toBeNull();
 	});
 });

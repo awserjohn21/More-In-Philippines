@@ -1,29 +1,27 @@
 # XBTPay: clients paying lawyers through the lawyer's own store
 
-Clients can pay a consultation through the lawyer's store on the platform's XBTPay server,
-on-chain or over Lightning. The money goes straight to the lawyer, into their own wallet or
-their own Lightning node: MoreInLaw never holds it, and nothing in MoreInLaw can spend it. This sits next to the other on-chain option, paying the
+Clients can pay a consultation on-chain through the lawyer's store on the platform's XBTPay
+server. The money goes straight to the lawyer, into their own wallet: MoreInLaw never holds it, and nothing in MoreInLaw can spend it. This sits next to the other on-chain option, paying the
 lawyer's static Bitcoin address (`ONCHAIN_PAYMENT_MODE`, migrations 125 and 127).
 
 XBTPay is BTCPay Server patched for the BLAKE2b chain (XBT). Upstream:
 <https://github.com/connorslab/paperclip-btcpay-xbt>. It only **receives**: it cannot send,
 refund or pay out, so refunds are handled outside it.
 
-A store's Lightning payments land on whichever node the store is connected to. So each lawyer
-who wants Lightning connects **their own** Lightning Fork node
-(<https://github.com/paulscode/lightning-fork>, LND for the BLAKE2b chain). XBTPay's built-in
-Lightning gateway is the operator's node: using it would make the platform hold lawyers'
-money, so it is never used for lawyers' stores.
+XBTPay invoices are **on-chain only** (since 2026-12). Lightning is paid to the lawyer's own
+reusable BOLT12 offer instead, without XBTPay: see [payments/BOLT12.md](payments/BOLT12.md).
+An XBTPay invoice never lists `XBT-LN`, even on a store that has Lightning switched on.
 
 ## For lawyers: connecting a store
 
-1. Sign in to the platform's XBTPay with the account the operator created for you.
+1. Sign in to the platform's XBTPay with the account the operator created for you, or make it
+   yourself in Profile → Wallet with **Create my XBTPay account** (see below for operators).
 2. **Create a store.**
 3. **Wallet → Set up a wallet → Create a new wallet**, in XBTPay's own page. Write down the
    recovery words it shows, once, and keep them safe. XBTPay keeps only a watch-only copy:
    **if the words are lost, so is the money**, and nobody can recover it.
-4. **Integrations → XBTPay**: turn **on-chain on**. Leave Lightning off unless you connect
-   your own node (see "Lightning (optional)" below).
+4. **Integrations → XBTPay**: turn **on-chain on**. Lightning is not used here; it goes to
+   the lawyer's own offer ([payments/BOLT12.md](payments/BOLT12.md)).
 5. **Store Settings → General**: copy the **Store ID**.
 6. **Account → Manage Account → API Keys → Generate key**, for this store only, with exactly:
    - Create invoice (`btcpay.store.cancreateinvoice`)
@@ -32,26 +30,8 @@ money, so it is never used for lawyers' stores.
 
    Copy the key; it is shown once.
 7. In MoreInLaw, **Profile → Wallet**: paste the store ID and key, then save. The check that
-   runs on save refuses a key with any other permission, and refuses a store with neither
-   on-chain nor Lightning turned on.
-
-### Lightning (optional)
-
-A store can take Lightning as well as on-chain, or Lightning alone. The API key needs no extra
-permission.
-
-1. Install **Lightning Fork** on your own machine (it is in the Umbrel and StartOS app stores)
-   and let it sync.
-2. Run XBTPay's `scripts/lnd-connection.sh` (in the XBTPay repository) against your node. It
-   checks the node is a synced BLAKE2b node (feature bit 512) and creates an **invoice-only**
-   macaroon (`info:read`, `invoices:read`, `invoices:write`): it can create and read
-   invoices, and cannot pay, open channels or move funds.
-3. Paste the connection string it prints into your store's **Lightning** settings in XBTPay,
-   and turn Lightning on under **Integrations → XBTPay**.
-4. You need **inbound liquidity** (a channel with funds on the other side) to receive.
-
-Never pick XBTPay's internal node or built-in gateway for your store: that node belongs to the
-operator, not to you. MoreInLaw never sees your macaroon; it stays between your node and XBTPay.
+   runs on save refuses a key with any other permission, and refuses a store without
+   on-chain turned on (`XBTPAY_NO_PAYMENT_METHOD`).
 
 Never generate the wallet through XBTPay's API or through MoreInLaw: the API returns the
 recovery words in its response, so whoever runs the call could spend the lawyer's money.
@@ -61,6 +41,21 @@ recovery words in its response, so whoever runs the call could spend the lawyer'
 - `XBTPAY_URL` (paywall): the server's address, `https://`. When set, every lawyer's store is
   on it, and any store URL a lawyer saved earlier is ignored. Plain `http://` is refused
   unless the host is in `BTCPAY_SSRF_ALLOW_HOSTS`, which is for a LAN test server only.
+- `XBTPAY_CREATE_USER_KEY` (paywall, optional): an XBTPay admin's API key with **only** "Create
+  new users". It turns on **Create my XBTPay account** in Profile → Wallet: an approved lawyer
+  types an email and the paywall asks XBTPay to make that user with no password (one per
+  lawyer, recorded in `lawyer_xbtpay_accounts`). Unset, the box is hidden. Users made this way
+  are unapproved in XBTPay, so keep "new users need admin approval" **off** in XBTPay's server
+  policies, or each one waits for an admin.
+- `XBTPAY_INVITE_DELIVERY` (paywall): how the lawyer gets XBTPay's set-password link.
+  `email` (default) has XBTPay email it, for a server with email set up; `screen` shows it once
+  on the lawyer's screen and never stores it, for a test server without email. Any other value
+  stops the paywall starting. The link's address is whatever address the paywall reached
+  XBTPay on, so on a test server set XBTPay's external URL to the address lawyers open it at.
+  With `screen`, XBTPay can't email password resets either: a lawyer who lost the link needs
+  the operator to send a new one from XBTPay's admin Users page. If XBTPay made the user but the
+  paywall couldn't record it, the lawyer still gets the link, and the paywall log names the
+  XBTPay user id; a second account from two tabs at once is logged the same way, to delete.
 - The platform's own `PLATFORM_WALLET` and `BTCPAY_*` settings are now optional. They only let
   the paywall read old platform-custodial invoices; the forwarders that used them are retired.
 - Publish XBTPay only through an HTTPS reverse proxy; its database, indexer and gateway need
@@ -79,22 +74,15 @@ recovery words in its response, so whoever runs the call could spend the lawyer'
 | Settled (confirmed) | paid | booked |
 | Expired or Invalid | expired | released |
 
-A Lightning payment has no Processing step: the invoice goes from New straight to Settled.
-
-One invoice offers every method the store has on at that moment. The payment screen gets the
-on-chain address (`address`, `bip21`) and the Lightning invoice (`bolt11`, `lightning_uri`);
-whichever the store doesn't offer is `null`. If the lawyer's node can't produce a Lightning
-invoice, the payment is still created with on-chain only. Once paid, `paid_via` says
-`onchain` or `lightning`, and for Lightning the recorded `txid` is the payment hash.
+The invoice offers `XBT-CHAIN` only, and the payment screen gets the on-chain address
+(`address`, `bip21`). Once paid, `paid_via` says `onchain`. Invoices paid over Lightning before
+2026-12 still read `lightning`, with the payment hash as `txid`.
 
 An invoice lasts 24 hours, matching the slot hold. A payment that arrives after it expires is
-not matched to the booking; the lawyer and client settle it between them. BTCPay gives the
-Lightning invoice (BOLT11) the same expiry as the invoice it belongs to, so both ways to pay
-lapse together; this is XBTPay's behaviour, not ours, and is still to be confirmed on a live
-server.
+not matched to the booking; the lawyer and client settle it between them.
 
-The check on save (`POST /probe-btcpay`) answers `{reachable, onchain, lightning}` so the
-Wallet page can show what the store takes.
+The check on save (`POST /probe-btcpay`) answers `{reachable, onchain}` so the Wallet page can
+show the store is connected.
 
 ## Refunds
 
@@ -109,25 +97,18 @@ the payment as seen by XBTPay (a `txid`, or `paid`).
 | How the client paid | What the client gives | How it is settled |
 |---|---|---|
 | Old Lightning invoice (`invoices` row) | nothing: their Lightning address on file | the lawyer pays a minted invoice; MoreInLaw verifies it (LUD-21, zap receipt or preimage) |
-| XBTPay on-chain, or a static address | an XBT address, pasted | the lawyer pays it and says so; the paywall watcher follows the payment to that address and closes the refund when it confirms |
-| XBTPay Lightning | a Lightning invoice for the full amount, pasted | the lawyer pays it and says so; that closes the refund, because an invoice cannot be followed |
+| XBTPay on-chain, or a static address | an XBT address, pasted | the lawyer pays it and says so; that closes the refund |
+| XBTPay Lightning | a Lightning invoice for the full amount, pasted | the lawyer pays it and says so; that closes the refund |
 
 For the two pasted rails MoreInLaw stores the destination exactly as typed (the main backend never
 parses it, so an XBT invoice needs no decoder) and tells the lawyer the client asked for the refund.
-A Lightning refund closes when the lawyer says it was paid; MoreInLaw never looks at the invoice and
-asks the client nothing afterwards.
-
-An on-chain refund is followed instead (migration 136, `paywall/src/services/refund_watcher.rs`,
-run by the on-chain watcher on the same Electrum snapshot). The watcher stamps the chain height when
-it first sees the destination (`refund_watch_from_height`), so a payment the lawyer made before
-pressing the button still counts. After the lawyer says it was paid, the first transaction paying
-that address, in the mempool or mined above that height, becomes the refund: any amount, summed over
-its outputs, recorded in `refund_received_sats` so the screens can say "Received X of Y sats". It
-settles at `ONCHAIN_REQUIRED_CONFIRMATIONS` confirmations. A destination the watcher cannot read as an
-address for this network settles on the lawyer's word, as before. A refund nothing arrives for stays
-on `marked_paid` for ever; the screens say "Not seen on the network yet" after 24 hours from
-`marked_paid_at`, and nothing closes it by itself. A lawyer who says "paid" without paying shows up
-there, and a wrong address the watcher can read is a matter for the two of them in chat.
+Either refund closes when the lawyer says it was paid; MoreInLaw never looks at the payment and
+asks the client nothing afterwards. From migration 136 until 139 an on-chain refund was instead
+followed on the chain by a paywall watcher (`marked_paid` → `confirming` → `settled`). That was
+removed so the lawyer's word is final on both rails; migration 139 settled any refund left on those
+two statuses. Their columns (`refund_watch_from_height`, `refund_txid`, `refund_received_sats`,
+`refund_confirmations*`) are no longer written and are kept only for the rows that used them, until a
+later migration drops them.
 
 Routes, main backend, bearer auth. Each answers the refund as it now stands:
 `{ id, slot_id, status, original_rail, amount_sats, refund_destination, settled_at,
@@ -137,22 +118,21 @@ refund_confirmations_required, relayed }`.
 `original_rail = lightning`).
 
 - `POST /db_api/refund/{id}/destination` `{ destination }` — the row's client. Allowed while
-  `needs_client_destination`, `pending` or `awaiting_original_confirmation`; from `marked_paid` on, 409
+  `needs_client_destination`, `pending` or `awaiting_original_confirmation`; once `settled`, 409
   `REFUND_DESTINATION_LOCKED`. Empty, over 512 characters or containing whitespace: 400
   `INVALID_DESTINATION`. The lawyer gets `refund_requested`.
 - `POST /db_api/refund/{id}/mark-paid` — the row's lawyer, approved. Allowed only in `pending`
-  with a destination; otherwise 409 `REFUND_NOT_PAYABLE` with `details.status`. An on-chain refund
-  becomes `marked_paid` (sets `marked_paid_at`) and the client gets `refund_marked_paid`; a Lightning
-  one becomes `settled` and the client gets `refund_settled`, the same notification the old rail sends.
+  with a destination; otherwise 409 `REFUND_NOT_PAYABLE` with `details.status`. Any rail becomes
+  `settled` (sets `marked_paid_at` and `settled_at`) and the client gets `refund_settled`, the same
+  notification the old rail sends.
 - `GET /db_api/refunds/for-booking/{slot_id}` — an approved lawyer, for one of their own
   bookings; any rail. 404 when the booking has no refund.
 - A refund on the old Lightning rail answers 422 `REFUND_WRONG_RAIL` on the two POST routes; the
   paywall's `POST /refund/{id}/mint` answers the same for the pasted rails.
 
-Statuses: `needs_client_destination` → `pending` → `marked_paid` → `confirming` → `settled`
-(Lightning skips `marked_paid` and `confirming`; a vanished transaction sends `confirming` back to
-`marked_paid`). The watcher also sends `refund_seen` to the client when it finds the payment and
-`refund_confirmed` to both when it confirms. A booking cancelled while its
+Statuses: `needs_client_destination` → `pending` → `settled`. The old `refund_marked_paid`,
+`refund_seen` and `refund_confirmed` notifications are no longer sent; the bells still show ones
+already written. A booking cancelled while its
 static-address payment was seen but not confirmed opens the refund as
 `awaiting_original_confirmation`; the watcher moves it on when the payment confirms and cancels it
 if the payment request expires unpaid. The amount is the full payment; the lawyer pays the fee.

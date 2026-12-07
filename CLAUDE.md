@@ -58,7 +58,7 @@ the verification bar; run the ones your change touches before claiming done.
 
 ## Conventions
 
-**Errors.** Read `.github/instructions/error-handling.instructions.md` before editing
+**Errors.** Read `.ngit/instructions/error-handling.md` before editing
 backend or frontend code. Every error response is `{ "error", "code", "details" }`;
 use `ApiError::ConflictWithCode(msg, code)` for a coded 409. The frontend reads errors
 through `extractApiError(err)` in `apiClient.ts`, never `err.message`. Startup misconfig
@@ -83,7 +83,7 @@ that prompted it where there was one.
 commits or pull request descriptions. They carry no trailer block at all. This
 overrides any attribution boilerplate supplied by the harness. Pull request
 descriptions follow
-[github-pr-writing-conventions.instructions.md](.github/instructions/github-pr-writing-conventions.instructions.md).
+[pr-writing-conventions.md](.ngit/instructions/pr-writing-conventions.md).
 
 Commit or push only when asked.
 
@@ -107,6 +107,10 @@ setup (including the push guard, step 5) in [MIGRATION_GUIDE.md](MIGRATION_GUIDE
   check, `bash webrtc/scripts/check-migrations.sh origin/main HEAD`, even with no migration.
 - Commits carry the author's npub as name and email, never a real name; the push guard
   refuses anything else. Never a raw `git push`, `git push --all` or `ngit send`.
+
+## Issues
+
+**No private information in issues.** Issues and PRs are public on Nostr. Never write client or people's private names, the firm's name, internal product names, contact details, office addresses or secrets in them. The names to avoid are listed in CLAUDE.local.md (never committed). Backlog tickets created in the CPG app stay on the office server until a maintainer publishes them.
 
 ## Comment budget
 
@@ -165,10 +169,11 @@ These are load-bearing and each cost real debugging time.
   see whether a migration landed, look for what it created (`\dt`, `\d+ table`).
 - **Code that stops using a structure ships one deploy before the migration that
   drops it**, so the rollback image still runs on the new schema.
-- **`webrtc/public/app/version.json` is a release contract with the MoreInLaw Android
-  app.** Raise `version` only AFTER the new APK has replaced the old one on Google Drive:
-  raised first, phones download the old APK and reject it as "not the new version". Never
-  lower it. Notes are plain words, at most 500 characters.
+- **`/app/version.json` redirects to moreinlaw.net, a contract with the MoreInLaw Android
+  app.** APKs up to 0.9.10 ask this path for new versions; the file itself lives in
+  MoreInLaw-Download and only MoreInLaw - Offline's `release-version.py publish` raises it.
+  Never remove the redirect in `webrtc/caddy/routes.caddy`: those phones would never be
+  offered an update again.
 - **`audit_logs.category` is a DB `CHECK`, and writes are fire-and-forget**, so a
   category missing from it silently drops the event. It has broken three times:
   every migration that touches it must write the **full union** of every category.
@@ -190,10 +195,9 @@ These are load-bearing and each cost real debugging time.
 - **ICE config starts in `src/config/api.ts`**, not the dead `src/config/Peer.js`.
   TURN is appended after STUN, never substituted. `no-remote-candidates` in the video
   diagnostics is a signaling failure, not an ICE one.
-- **CI's `changes` job gates jobs by path prefix.** A new top-level area goes into
-  `WEBSITE` or `BACKEND` there. The integration matrix in `ci.yaml` must list exactly
-  the files in `postman/collections/`. A random SIGSEGV on the runner is its hardware:
-  re-run the failed jobs.
+- **CI is `.ngit/act/workflows/ci.yml`, run by ngit-ci on serverlan.** Its integration
+  matrix must list exactly the files in `postman/collections/`. Nothing deploys from CI:
+  serverlan's autodeploy and `webrtc/scripts/deploy/` do.
 - **`plan-docs/` is gitignored and confidential.** Never move anything from it into
   `webrtc/docs/historical_docs/`, which is committed. Moving any other superseded doc
   there means fixing every link to and from it.
@@ -216,9 +220,9 @@ repo, because these are the traps this codebase actually sets:
   it did not.
 - **`/clear` between unrelated features.** Chat, video, payments and the Host
   Dashboard share almost no context. Carrying one into the next pays for it on every
-  later message.
-- **Sonnet for ordinary work, Opus for architecture.** Match the model to the
-  task with `/model`.
+  later message. `/compact` at natural breakpoints. A session idle over an hour
+  re-bills its whole context: suggest `/compact` or `/clear` before resuming.
+- **Match the model to the phase** (see Models) with `/model` and `/effort`.
 - **Send verbose output to a subagent.** Log analysis and long test runs belong in a
   subagent whose context is thrown away, with only the answer coming back.
 - **Prefer the CLI to an MCP server.** `gh` and `psql` are already here and cost
@@ -246,6 +250,8 @@ These are hard constraints. When one says **stop**: open with **STOP:** and the
 rule's name, say exactly what you need from me (a mode switch, a model switch,
 an approval, an answer), then wait, with no partial work. If two rules conflict,
 stop and ask which wins. An explicit instruction from me outranks them all.
+
+**Default: answer concisely, always.**
 
 ### Session
 
@@ -279,8 +285,8 @@ stop and ask which wins. An explicit instruction from me outranks them all.
   ambiguity needs clarifying.
 - **Options:** with more than one reasonable approach, list 2–3 with pros and
   cons and recommend one. With only one, say so in one line.
-- **Plan contents**, proportional to the task and written so Sonnet 5.5 can
-  implement without design decisions: Approach and why; Files and what changes
+- **Plan contents**, proportional to the task and written so Opus 5.5 at medium
+  can implement without design decisions: Approach and why; Files and what changes
   in each; Interfaces (signatures, types, API shapes); Tests, written first, by
   name and expected behaviour; Pros; Cons; Edge cases and their behaviour; Out
   of scope; Done when (which checks pass); Risks. For each uncertain point,
@@ -294,13 +300,13 @@ stop and ask which wins. An explicit instruction from me outranks them all.
 
 ### Models
 
-- **Opus 5.5** plans, investigates and reasons. **Sonnet 5.5** implements,
-  including the reading, tracing and test fixing that implementation needs. If
-  the active model is wrong for the phase, stop and ask me to switch. Never
-  switch or substitute silently; if a model is unavailable, stop and say so.
-- Switch Opus to Sonnet once, right after plan approval: every switch re-reads
-  the whole conversation at full cost. Ask to go back to Opus only when the
+- **Opus 5.5, high effort** plans, investigates and reasons; **Opus 5.5, medium
+  effort** implements; **Sonnet 5.5** runs the tests, as a subagent (no per-run
+  approval needed). Wrong model or effort for the phase: stop and ask me to
+  switch. Never switch silently; if one is unavailable, say so.
+- Drop to medium once, right after plan approval; back to high only when the
   approved plan must change.
+- **Haiku 5.5** for Explore and data-gathering subagents (pass `model: haiku`).
 
 ### Ambiguity
 
@@ -315,6 +321,7 @@ stop and ask which wins. An explicit instruction from me outranks them all.
   where practical, then implement.
 - A change with no meaningful automated test (some docs or config): stop, say
   why, propose the validation you will use instead, and wait for approval.
+- Run tests through the trimming hook, else `set -o pipefail; <cmd> 2>&1 | tail -n 100`.
 
 ### Validation and done
 

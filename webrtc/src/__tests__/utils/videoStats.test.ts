@@ -32,6 +32,7 @@ const report = (over: {
   limit?: string;
   localType?: string;
   remoteType?: string;
+  relayProtocol?: string;
 } = {}) =>
   makeReport([
     {
@@ -61,7 +62,10 @@ const report = (over: {
       localCandidateId: "lc1", remoteCandidateId: "rc1",
       availableOutgoingBitrate: 1_500_000, currentRoundTripTime: 0.05,
     },
-    { id: "lc1", type: "local-candidate", candidateType: over.localType ?? "host", protocol: "udp" },
+    {
+      id: "lc1", type: "local-candidate", candidateType: over.localType ?? "host", protocol: "udp",
+      ...(over.relayProtocol ? { relayProtocol: over.relayProtocol } : {}),
+    },
     { id: "rc1", type: "remote-candidate", candidateType: over.remoteType ?? "host" },
   ]);
 
@@ -134,6 +138,23 @@ describe("sampleFromReport", () => {
     const s = sampleFromReport("p1", report({ localType: "relay", remoteType: "srflx" }), baselines, 2000);
     expect(s!.candType).toBe("relay/srflx");
     expect(s!.availOutKbps).toBe(1500);
+  });
+
+  // The relay candidate's own `protocol` is the relay-to-peer leg, always udp. Only
+  // relayProtocol says whether this browser reached the relay over udp, tcp or tls, which is
+  // the difference between a normal relayed call and one rescued by the 443-only path.
+  it("reports the browser-to-relay protocol for a relayed pair", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    const r = () => report({ localType: "relay", remoteType: "srflx", relayProtocol: "tls" });
+    sampleFromReport("p1", r(), baselines, 0);
+    expect(sampleFromReport("p1", r(), baselines, 2000)!.candProto).toBe("tls");
+  });
+
+  it("keeps the candidate's own protocol for a pair that is not relayed", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    const r = () => report({ localType: "srflx", remoteType: "srflx", relayProtocol: "tls" });
+    sampleFromReport("p1", r(), baselines, 0);
+    expect(sampleFromReport("p1", r(), baselines, 2000)!.candProto).toBe("udp");
   });
 
   // P10 regression: after any ICE restart/re-route it is normal for BOTH the stale

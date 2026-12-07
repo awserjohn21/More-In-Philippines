@@ -62,6 +62,10 @@ ENV VITE_PAYWALL_SERVER_URL=$VITE_PAYWALL_SERVER_URL
 # plain build reports "unknown", which is what the app already shows when it isn't set.
 ARG VITE_WEB_LAWYER_SIGNUP=
 ENV VITE_WEB_LAWYER_SIGNUP=$VITE_WEB_LAWYER_SIGNUP
+# PAYMENT_GATE, frontend half. Without this ARG the value CI passes was dropped and every image
+# had paid booking off. Empty keeps it hidden, matching api.ts.
+ARG VITE_PAYMENTS_ENABLED=
+ENV VITE_PAYMENTS_ENABLED=$VITE_PAYMENTS_ENABLED
 ARG VITE_APP_VERSION=unknown
 ENV VITE_APP_VERSION=$VITE_APP_VERSION
 

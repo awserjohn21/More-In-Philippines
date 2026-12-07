@@ -2,6 +2,8 @@
  * The desktop "Pro Bono Code / Payment Mode in Bitcoin" step: radio cards like the Bitcoin
  * method step after it, where a click selects and Continue advances. A card starts selected
  * only when it is the one route the client can take, so pro bono is never picked for them.
+ * Continue stays on screen, greyed out until something is chosen, and Bitcoin is greyed out
+ * when the lawyer has set up no way to be paid.
  */
 import { screen, waitFor, fireEvent } from "@testing-library/react";
 
@@ -60,7 +62,7 @@ describe("payment choice step", () => {
     await waitFor(async () => expect(await proBono()).toBeEnabled());
     expect(await proBono()).not.toBeChecked();
     expect(await bitcoin()).not.toBeChecked();
-    expect(continueButton()).not.toBeInTheDocument();
+    expect(continueButton()).toBeDisabled();
   });
 
   it("clicking a card selects it without leaving the step", async () => {
@@ -89,7 +91,34 @@ describe("payment choice step", () => {
     renderModal({ lawyerBadged: false });
     expect(await bitcoin()).toBeChecked();
     expect(screen.queryByRole("radio", { name: /Pro Bono Code/i })).not.toBeInTheDocument();
-    expect(continueButton()).toBeInTheDocument();
+    expect(continueButton()).toBeEnabled();
+  });
+
+  it("greys out Bitcoin when the lawyer has set up no way to be paid", async () => {
+    mockPaywallFetch.mockImplementation((url: string) =>
+      url.startsWith("/onchain-options/") ? json({ xbtpay: false, static: false }) : json({}),
+    );
+    renderModal({ lawyerBadged: true });
+    await waitFor(async () => expect(await bitcoin()).toBeDisabled());
+    const warning = screen.getByText("This lawyer hasn't set up Bitcoin payments yet.");
+    // Outside the greyed-out card, so it isn't faded with it.
+    expect((await bitcoin()).closest("label")).not.toContainElement(warning);
+    expect(warning.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByText("Payment Mode in Bitcoin")).toHaveStyle({ textDecoration: "line-through" });
+    expect(screen.getByText("Self-hosted, no middleman")).toHaveStyle({ textDecoration: "line-through" });
+    fireEvent.click(await bitcoin());
+    expect(await bitcoin()).not.toBeChecked();
+    // Pro bono is then the only route left, so it is chosen, as when Bitcoin is off.
+    expect(await proBono()).toBeChecked();
+  });
+
+  it("keeps Bitcoin open when the lawyer has only a Lightning offer", async () => {
+    mockPaywallFetch.mockImplementation((url: string) =>
+      url.startsWith("/onchain-options/") ? json({ xbtpay: false, static: false, bolt12: true }) : json({}),
+    );
+    renderModal({ lawyerBadged: true });
+    await waitFor(() => expect(mockPaywallFetch).toHaveBeenCalledWith("/onchain-options/7"));
+    expect(screen.getByRole("radio", { name: /Payment Mode in Bitcoin/i })).toBeEnabled();
   });
 
   it("disables pro bono when logged out and preselects Bitcoin", async () => {
@@ -97,7 +126,10 @@ describe("payment choice step", () => {
     renderModal({ lawyerBadged: true });
     expect(await proBono()).toBeDisabled();
     expect(screen.getByText("Log in to use a pro bono code.")).toBeInTheDocument();
+    // Greyed out but not crossed out: logging in makes it available.
+    expect(screen.getByText("Pro Bono Code")).not.toHaveStyle({ textDecoration: "line-through" });
     expect(await bitcoin()).toBeChecked();
+    expect(screen.getByText("Payment Mode in Bitcoin")).not.toHaveStyle({ textDecoration: "line-through" });
     expect(continueButton()).toBeInTheDocument();
   });
 });

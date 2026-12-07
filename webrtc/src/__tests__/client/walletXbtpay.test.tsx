@@ -60,8 +60,6 @@ const renderWallet = (path = "/profile") =>
         setBtcpayStoreId={() => {}}
         btcpayConfigured={false}
         nwcConfigured={false}
-        bolt12Offer=""
-        setBolt12Offer={() => {}}
       />
     </ThemeProvider>
     </MemoryRouter>,
@@ -93,10 +91,10 @@ describe("Wallet tab · XBTPay", () => {
     expect(getComputedStyle(screen.getByText("Create invoice").closest("ul")!).flexDirection).toBe("row");
   });
 
-  it("explains the optional Lightning set-up", () => {
+  it("has no Lightning set-up under XBTPay", () => {
     renderWallet();
-    expect(screen.getByText(/connect your own Lightning Fork node to your store in XBTPay/i)).toBeInTheDocument();
-    expect(screen.getByText(/inbound liquidity to receive/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connect your own Lightning Fork node to your store in XBTPay/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "How to connect your node" })).not.toBeInTheDocument();
   });
 
   it("shows the store check's reason as returned when the key is refused", async () => {
@@ -109,7 +107,9 @@ describe("Wallet tab · XBTPay", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This key can do more than it should: canmodifystoresettings.",
     );
-    const probeBody = JSON.parse((mockPaywallFetch.mock.calls[0][1] as { body: string }).body);
+    const probeBody = JSON.parse(
+      (mockPaywallFetch.mock.calls.find(([path]) => path === "/probe-btcpay")![1] as { body: string }).body,
+    );
     expect(probeBody.btcpay_url).toBeUndefined();
   });
 
@@ -120,6 +120,6 @@ describe("Wallet tab · XBTPay", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save payment settings/i }));
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("On-chain");
-    expect(status).toHaveTextContent("Lightning");
+    expect(status).not.toHaveTextContent("Lightning");
   });
 });

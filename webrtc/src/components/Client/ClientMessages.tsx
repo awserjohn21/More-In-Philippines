@@ -30,6 +30,7 @@ import { ciphertextHashFromUrl } from "../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
+import { chatSurfaces, composerFieldSx } from "../Chat/chatSurfaces";
 import MessageMeta from "../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
 import { ChatSignerNotice } from "../Chat/ChatSignerNotice";
@@ -122,6 +123,7 @@ export default function ClientMessages() {
   // folder opens the Files drawer there instead.
   const panelDocked = useMediaQuery(theme.breakpoints.up("lg"));
   const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
+  const surfaces = useMemo(() => chatSurfaces(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -395,7 +397,7 @@ export default function ClientMessages() {
     }
   }, [selectedNpub, hasUnsent]);
 
-  // ── deep-link from a notification (e.g. "refund pending" → this lawyer's thread) ──────
+  // ── deep-link to a lawyer's thread (?peer=), e.g. Message from My Consultations ──────
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -440,23 +442,23 @@ export default function ClientMessages() {
       sx={{
         width: { xs: "100%", md: 320 },
         flexShrink: 0,
-        borderRight: { md: "1px solid" },
-        borderColor: { md: "divider" },
         display: "flex",
         flexDirection: "column",
-        bgcolor: "background.paper",
+        bgcolor: surfaces.sidebar,
       }}
+      data-testid="chat-sidebar"
     >
       <Box
+        data-testid="chat-list-header"
         sx={{
           minHeight: CHAT_HEADER_MIN_HEIGHT, boxSizing: "border-box",
-          px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
+          px: 2.5, py: 2,
           display: "flex", alignItems: "center", gap: 1,
         }}
       >
         <Typography
-          variant="caption"
-          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1 }}
+          component="h2"
+          sx={{ fontSize: 16, fontWeight: 600, color: "text.primary", flex: 1 }}
         >
           Lawyer Conversations
         </Typography>
@@ -538,16 +540,16 @@ export default function ClientMessages() {
                   py: 1.5,
                   borderRadius: "10px",
                   cursor: "pointer",
-                  bgcolor: isActive ? "action.selected" : "transparent",
+                  bgcolor: isActive ? surfaces.selected : "transparent",
                   transition: "background-color 180ms ease",
-                  "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
+                  "&:hover": { bgcolor: isActive ? surfaces.selected : surfaces.hover },
                 }}
               >
                 <Avatar
                   src={conv.peerProfilePic ?? undefined}
                   sx={{
-                    width: 44,
-                    height: 44,
+                    width: 48,
+                    height: 48,
                     bgcolor: avatarColorKey(conv.peerNpub),
                     fontFamily: '"Cormorant Garamond", serif',
                     fontSize: "1.1rem",
@@ -602,14 +604,11 @@ export default function ClientMessages() {
               maxWidth: "min(72%, 720px)",
               px: 2,
               py: 1.25,
-              // Champagne bubble for own messages and a tail on the sender's
+              // Solid accent bubble for own messages and a tail on the sender's
               // side — same treatment as the Lawyer View's Messages tab.
               borderRadius: isMine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-              border: "1px solid",
-              borderColor: isMine ? ownBubble.borderColor : "transparent",
-              bgcolor: isMine ? ownBubble.bgcolor : "background.paper",
-              color: "text.primary",
-              boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+              bgcolor: isMine ? ownBubble.bgcolor : surfaces.theirBubble,
+              color: isMine ? ownBubble.color : "text.primary",
               wordBreak: "break-word",
             }}
           >
@@ -628,6 +627,7 @@ export default function ClientMessages() {
             )}
             {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
             <MessageMeta
+              color={isMine ? ownBubble.color : undefined}
               time={formatTimestamp(msg.created_at)}
               status={msg.status}
               onRetry={() => msg.clientId && retryMessage(msg.clientId)}
@@ -635,7 +635,7 @@ export default function ClientMessages() {
           </Box>
         );
       }),
-    [messages, resolvedPeerId, ownBubble, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
+    [messages, resolvedPeerId, ownBubble, surfaces, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
   );
 
   const renderThread = () => {
@@ -650,16 +650,19 @@ export default function ClientMessages() {
     const isLoading = status === "connecting";
 
     return (
-      <Box sx={{ display: "flex", flexDirection: "column", flex: 1, bgcolor: "background.default" }}>
+      <Box sx={{ display: "flex", flexDirection: "column", flex: 1, bgcolor: surfaces.thread }}>
         <Box
+          data-testid="chat-thread-header"
           sx={{
             minHeight: CHAT_HEADER_MIN_HEIGHT,
             boxSizing: "border-box",
             px: 2,
             py: 0.75,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
+            bgcolor: surfaces.thread,
+            boxShadow: surfaces.headerShadow,
+            // Above the messages, or they paint over the shadow that replaces the divider.
+            position: "relative",
+            zIndex: 1,
             display: "flex",
             alignItems: "center",
             gap: 2,
@@ -743,7 +746,7 @@ export default function ClientMessages() {
             display: "flex",
             flexDirection: "column",
             gap: 1,
-            bgcolor: "background.default",
+            bgcolor: surfaces.thread,
           }}
         >
           <ChatDiagPanel
@@ -754,7 +757,7 @@ export default function ClientMessages() {
           {bubbles}
         </Box>
 
-        <Box sx={{ p: 2, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
+        <Box sx={{ p: 2, bgcolor: surfaces.thread }}>
           <Stack direction="row" spacing={1} sx={{ alignItems: "flex-end" }}>
             <AttachmentPicker
               ref={attachmentPickerRef}
@@ -769,7 +772,7 @@ export default function ClientMessages() {
               placeholder="Type a message..."
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
-              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "action.hover" } }}
+              sx={composerFieldSx(surfaces.field)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();

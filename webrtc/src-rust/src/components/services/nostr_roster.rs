@@ -7,7 +7,7 @@
 //! 2026-09-25 (was originally every non-deactivated account, any role).
 //!
 //! Signing and relay model exactly mirror the kind-30777 lawyer badge (`nostr_badge.rs`):
-//! signed with `HOST_OPERATOR_NSEC`, published to `HOST_BADGE_RELAYS`. No new env vars.
+//! signed with `HOST_OPERATOR_NSEC`, published to the shared default relays plus `HOST_BADGE_RELAYS`. No new env vars.
 //!
 //! Two ways to trigger a republish:
 //! - **Automatic**, via `sync_host_group_roster()` — fire-and-forget, called from the same
@@ -28,20 +28,15 @@
 //! See `webrtc/docs/nostr/nostr-nips-and-kinds.md` for the full kind/NIP inventory, including
 //! the note on kind 30000 already being (mis)used by the experimental WebRTC-signaling path.
 
+use moreinlaw_kernel::roster::build_roster;
 use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, warn};
 
 use super::nostr_keys::host_operator_keys;
+use super::org_relays::host_relays;
 use crate::components::errors::ApiError;
 use crate::components::structs::host_group_roster::HostGroupRosterMember;
-
-/// NIP-51 Follow Set. Addressable (30000-39999) — see the module doc.
-const ROSTER_KIND: u16 = 30000;
-
-/// Fixed `d` tag: the Host operator's own pubkey already scopes this roster to "this
-/// instance," so there is no need for a per-roster identifier here.
-const ROSTER_D_TAG: &str = "host-group";
 
 /// Every non-deactivated staff/lawyer account on this Host — clients excluded (see module
 /// doc). `npub` is `NOT NULL` on every row, so no filter beyond role + `deactivated_at` is
@@ -104,36 +99,24 @@ pub async fn publish_host_group_roster(
         )
     })?;
 
-    let relays: Vec<String> = std::env::var("HOST_BADGE_RELAYS")
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if relays.is_empty() {
-        return Err(ApiError::Internal(
-            "HOST_BADGE_RELAYS is not configured — nowhere to publish the roster.".to_string(),
-        ));
-    }
+    let relays = host_relays();
 
     let members = fetch_roster_members(pool).await?;
 
-    let mut tags = vec![Tag::identifier(ROSTER_D_TAG)];
+    let mut pubkeys = Vec::with_capacity(members.len());
     for member in &members {
         match PublicKey::from_bech32(&member.npub) {
-            Ok(pk) => tags.push(Tag::public_key(pk)),
+            Ok(pk) => pubkeys.push(pk),
             Err(e) => {
                 warn!(error = %e, npub = %member.npub, "[HOST_GROUP_ROSTER] skipping invalid npub");
             }
         }
     }
 
-    let event = EventBuilder::new(Kind::Custom(ROSTER_KIND), "", tags)
-        .to_event(&keys)
-        .map_err(|e| {
-            error!(error = %e, "[HOST_GROUP_ROSTER] failed to build/sign roster event");
-            ApiError::Internal("Failed to build the roster event.".to_string())
-        })?;
+    let event = build_roster(&keys, &pubkeys).map_err(|e| {
+        error!(error = %e, "[HOST_GROUP_ROSTER] failed to build/sign roster event");
+        ApiError::Internal("Failed to build the roster event.".to_string())
+    })?;
     let event_id_hex = event.id.to_hex();
 
     let client = Client::new(keys.clone());

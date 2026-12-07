@@ -5,6 +5,12 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import { ossNotices } from './vite-plugins/ossNotices'
 
+// index.html's canonical and og:url read this. Vite leaves an undefined %VAR% in the HTML as
+// literal text, so a build without it would publish "%VITE_SITE_URL%/" to Google. One image
+// serves the test server and production, so this is not set per deployment: it is always the
+// public address unless a build overrides it.
+process.env.VITE_SITE_URL ||= 'https://morein.ph'
+
 /**
  * Stops a file-watcher error from taking the dev server down with it.
  *
@@ -88,6 +94,13 @@ export default defineConfig(({ command }) => {
       host: true,
       https,
       port: 5173,
+    },
+    build: {
+      // Never inline a script as a data: URL. The site's Content-Security-Policy
+      // (caddy/routes.caddy) refuses data: scripts, and the noise-suppression worklets, being
+      // small, were inlined: in production noise cancellation silently fell back to the
+      // browser's own. Other small assets may still inline as before.
+      assetsInlineLimit: (filePath: string) => (/\.[cm]?js$/.test(filePath) ? false : undefined),
     },
   }
 })

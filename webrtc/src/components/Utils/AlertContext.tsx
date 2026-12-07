@@ -22,6 +22,14 @@ let externalShowAlert: AlertHandler = (message) => {
 
 let externalShowConfirm: ConfirmHandler = async () => false;
 
+type AlertAnchor = "top" | "bottom";
+let externalSetAnchor: (anchor: AlertAnchor) => void = () => {};
+
+/** Where toasts appear. A call sets "top" while on screen, because its buttons fill the bottom. */
+export function setAlertAnchor(anchor: AlertAnchor) {
+    externalSetAnchor(anchor);
+}
+
 /** Shows a Material UI alert with the given message and variant. */
 export function showAlert(message: string, variant: AlertVariant = "info") {
     externalShowAlert(message, variant);
@@ -67,6 +75,8 @@ export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
         variant: "info",
     });
 
+    const [anchor, setAnchor] = useState<AlertAnchor>("bottom");
+
     const [confirmState, setConfirmState] = useState<ConfirmState>({
         open: false,
         title: "",
@@ -95,8 +105,10 @@ export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
     useEffect(() => {
         externalShowAlert = showAlertImpl;
         externalShowConfirm = showConfirmImpl;
+        externalSetAnchor = setAnchor;
 
         return () => {
+            externalSetAnchor = () => {};
             externalShowAlert = (message) => {
                 console.warn("AlertProvider not mounted yet. Dropping alert message:", message);
             };
@@ -131,7 +143,9 @@ export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
                     open={toast.open}
                     autoHideDuration={4000}
                     onClose={closeToast}
-                    anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+                    anchorOrigin={{ vertical: anchor, horizontal: "center" }}
+                    // On a phone the call's timer chip sits at the very top; start just below it.
+                    sx={anchor === "top" ? { top: { xs: 52, sm: 24 } } : undefined}
                 >
                     <MuiAlert onClose={closeToast} severity={variantSeverityMap[toast.variant]} variant="filled" sx={{ width: "100%" }}>
                         {toast.message}

@@ -5,6 +5,8 @@ pub mod account_country;
 pub mod account_sessions;
 pub mod account_tour;
 pub mod affidavit_screening;
+#[cfg(test)]
+mod affidavit_screening_db_tests;
 pub mod approval_status;
 pub mod audit_logs;
 pub mod aws;

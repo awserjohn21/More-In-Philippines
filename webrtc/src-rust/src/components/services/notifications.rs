@@ -22,18 +22,14 @@
 /// both crates: here when a lawyer says a hand-paid refund was sent, and as a literal in
 /// `paywall/src/handlers/refund.rs` when an old Lightning refund is verified. Keep them in the
 /// frontend's `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
-/// `refund_requested` (migration 134) is not in that union yet: it joins it, and the lawyer's
-/// bell, with the refund UI.
+/// `manual_verified` and `manual_rejected` are no longer written (lawyers stopped verifying
+/// bookings) but old rows keep them, so the frontend still renders both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifType {
     ProBonoApproved,
     ProBonoRejected,
-    /// Server-side auto-verified payment (the Lightning/zap tiers on the `auto_confirmed`
-    /// allowlist in `add_booked_slot`) -- no lawyer action involved. Distinct from
-    /// `ManualVerified`, which is a lawyer reviewing proof by hand.
+    /// A booking's payment was checked by the server and the booking is confirmed.
     PaymentVerified,
-    ManualVerified,
-    ManualRejected,
     /// A client proposed a new time for an existing booking.
     RescheduleRequested,
     /// The lawyer accepted a pending reschedule request; the booking's actual time changed.
@@ -47,18 +43,18 @@ pub enum NotifType {
     /// The client asked for an on-chain or XBTPay Lightning refund by pasting where it should
     /// go (or changed that); sent to the lawyer, who pays it from their own wallet.
     RefundRequested,
-    /// The lawyer said an on-chain refund was paid and MoreInLaw is now waiting to see it on the
-    /// network; sent to the client.
-    RefundMarkedPaid,
-    /// A refund is closed: a Lightning refund on the lawyer's word, or an on-chain one once the
-    /// network confirmed it; sent to the client.
+    /// A refund is closed: a hand-paid one on the lawyer's word, any rail, or an old Lightning
+    /// one once verified; sent to the client.
     RefundSettled,
     /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
     /// payment cleared; this tells the LAWYER a new booking exists at all.
     BookingCreated,
-    /// A booked consultation starts within the hour; sent to both parties.
+    /// A booked consultation starts in 31 to 60 minutes; sent to both parties.
     BookingReminder,
+    /// A booked consultation starts within 30 minutes; sent to both parties. Marks that
+    /// booking's `BookingReminder` read, so the bell shows one live reminder.
+    BookingReminderSoon,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
     /// A lawyer reported a lost key; sent to the Host and paralegals for review.
@@ -83,18 +79,16 @@ impl NotifType {
             Self::ProBonoApproved => "probono_approved",
             Self::ProBonoRejected => "probono_rejected",
             Self::PaymentVerified => "payment_verified",
-            Self::ManualVerified => "manual_verified",
-            Self::ManualRejected => "manual_rejected",
             Self::RescheduleRequested => "reschedule_requested",
             Self::RescheduleAccepted => "reschedule_accepted",
             Self::RescheduleDeclined => "reschedule_declined",
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
             Self::RefundRequested => "refund_requested",
-            Self::RefundMarkedPaid => "refund_marked_paid",
             Self::RefundSettled => "refund_settled",
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
+            Self::BookingReminderSoon => "booking_reminder_soon",
             Self::BookingRescheduled => "booking_rescheduled",
             Self::LostKeyReported => "lost_key_reported",
             Self::LostKeyDecided => "lost_key_decided",
@@ -113,18 +107,17 @@ impl NotifType {
         match self {
             Self::ProBonoApproved => "Pro bono request approved",
             Self::ProBonoRejected => "Pro bono request declined",
-            Self::PaymentVerified | Self::ManualVerified => "Payment verified",
-            Self::ManualRejected => "Payment could not be verified",
+            Self::PaymentVerified => "Payment verified",
             Self::RescheduleRequested => "Reschedule requested",
             Self::RescheduleAccepted => "Reschedule accepted",
             Self::RescheduleDeclined => "Reschedule declined",
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
             Self::RefundRequested => "Refund requested",
-            Self::RefundMarkedPaid => "Refund marked paid",
             Self::RefundSettled => "Refund sent",
             Self::BookingCreated => "New booking",
-            Self::BookingReminder => "Consultation starts within the hour",
+            Self::BookingReminder => "Consultation in 1 hour",
+            Self::BookingReminderSoon => "Consultation in 30 minutes",
             Self::BookingRescheduled => "Booking rescheduled",
             Self::LostKeyReported => "Lawyer reported a lost key",
             Self::LostKeyDecided => "Your lost-key report was reviewed",

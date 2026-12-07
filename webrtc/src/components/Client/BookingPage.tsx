@@ -30,6 +30,7 @@ import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { CHAT_TRANSPORT } from '../../config/api';
 import { chatEncryptionLabel } from '../Utils/chatEncryptionLabel';
 import PaymentModal from './Calendar/PaymentModal';
+import { paymentEyebrow as eyebrowFor } from "./paymentEyebrow";
 import {
   readPendingPayment,
   clearPendingPayment,
@@ -50,6 +51,7 @@ import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/Nostr
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
 import { usePageTitle } from '../Chat/unreadTitle';
 import {
+  formatSlotRange,
   getAllSlotsForDate,
   getAvailabilityIndicator,
   type TimeSlot,
@@ -193,7 +195,28 @@ export default function BookingPage() {
     };
   }, [arrivedFromApproval, lawyerId]);
 
-  const [step, setStep] = useState<Step>('schedule');
+  // When the mobile app hands off an already-picked slot (`?start=...&end=...`), jump straight
+  // into the payment step instead of asking the user to pick the date and time a second time.
+  const urlSlot = useMemo<TimeSlot | null>(() => {
+    const sp = new URLSearchParams(location.search);
+    const rawStart = sp.get('start');
+    const rawEnd = sp.get('end');
+    if (!rawStart || !rawEnd) return null;
+    const startTime = new Date(rawStart);
+    const endTime = new Date(rawEnd);
+    if (Number.isNaN(startTime.getTime()) || Number.isNaN(endTime.getTime()) || endTime <= startTime) {
+      return null;
+    }
+    return {
+      id: `${startTime.toISOString()}-${endTime.toISOString()}`,
+      startTime,
+      endTime,
+      display: formatSlotRange(startTime, endTime),
+      available: true,
+    };
+  }, [location.search]);
+
+  const [step, setStep] = useState<Step>(() => (urlSlot ? 'payment' : 'schedule'));
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(true);
   const [slotsError, setSlotsError] = useState<string | null>(null);
@@ -202,11 +225,11 @@ export default function BookingPage() {
   // Defaults to today so the time-slot list is populated immediately
   // alongside the calendar, rather than staying empty until a date is
   // clicked — unavailable slots still show, just struck through.
-  const [selectedDate, setSelectedDate] = useState<Date | null>(() => new Date());
-  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
+  const [selectedDate, setSelectedDate] = useState<Date | null>(() => (urlSlot ? urlSlot.startTime : new Date()));
+  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(() => urlSlot);
   const [notes, setNotes] = useState('');
 
-  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(() => Boolean(urlSlot));
   // PaymentModal runs inline as this page's step 2, so the page header — not the
   // modal — shows which payment sub-step is open. Fed by its onStepChange.
   const [paymentEyebrow, setPaymentEyebrow] = useState<string | null>(null);
@@ -224,20 +247,19 @@ export default function BookingPage() {
       return;
     }
 
-    // No booking attempt in flight yet (no proof/hash submitted, not yet booked) —
-    // nothing could have been declined server-side, so resume without a round trip.
-    if (!rec.booked && !rec.paymentProofKey && !rec.lightningPaymentHash) {
+    // No booking attempt in flight yet (no payment hash, not yet booked) —
+    // nothing could have been cancelled server-side, so resume without a round trip.
+    if (!rec.booked && !rec.lightningPaymentHash) {
       setResumePayment(rec);
       setStep('payment');
       setPaymentOpen(true);
       return;
     }
 
-    // A booking attempt was made (e.g. manual-verification proof submitted) — the
-    // lawyer may have since declined it, which frees the slot and never revisits this
-    // localStorage record. Confirm against the server before trusting it, otherwise a
-    // declined booking's stale record permanently reopens the "awaiting confirmation"
-    // screen instead of the calendar.
+    // A booking attempt was made — it may since have been cancelled, which frees the slot
+    // and never revisits this localStorage record. Confirm against the server before
+    // trusting it, otherwise a stale record permanently reopens the payment screen instead
+    // of the calendar.
     let cancelled = false;
     (async () => {
       try {
@@ -769,19 +791,8 @@ export default function BookingPage() {
               setPaymentEyebrow(null);
               setStep('schedule');
             }}
-            onStepChange={(s) => {
-              setPaymentEyebrow(
-                s === 'payment-choice' ? 'Step 2 of 2 · Choose booking method'
-                : s === 'btcpay-method' ? 'Pay in Bitcoin · Choose method'
-                : s === 'terms' ? 'Pay in Bitcoin · Review terms'
-                : s === 'probono-entry' ? 'Redeem Pro Bono Code'
-                : s === 'lightning' ? 'Pay in Bitcoin · Lightning'
-                : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
-                : s === 'slot-unavailable' ? 'Slot no longer available'
-                : s === 'error' ? 'Something went wrong'
-                : s === 'return' ? 'Pay in Bitcoin · Confirming payment'
-                : 'Booking Confirmed'
-              );
+            onStepChange={(s, method) => {
+              setPaymentEyebrow(eyebrowFor(s, method ?? null));
               const enteringProBono = s === 'probono-entry';
               // onStepChange re-fires on every BookingPage re-render (its identity
               // changes each render, and PaymentModal's effect depends on it) even
@@ -808,7 +819,7 @@ export default function BookingPage() {
               // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
               if (embedded) {
                 navigate('/booking-done', {
-                  state: bookedState(selectedDate && selectedSlot ? selectedDate : null, selectedSlot?.display ?? '', lawyer.name, paid),
+                  state: bookedState(selectedDate && selectedSlot ? selectedDate : null, selectedSlot?.display ?? '', lawyer.name, selectedSlot?.startTime ?? null, paid),
                 });
                 return;
               }

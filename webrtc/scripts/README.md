@@ -52,10 +52,10 @@ fixtures, CI wiring, etc.) if you're adding new tests rather than just running t
 
 # `deploy-roll.sh` and `deploy-migrate.sh`
 
-These two run on the **GCP test VM**, not on your machine. The CD `deploy` job in
-`.github/workflows/ci.yaml` copies them to `/opt/autodrafter/scripts/` and runs
-`deploy-roll.sh <commit-sha> <release-label>` over an IAP tunnel after every merge to `main`;
-`.github/workflows/rollback.yaml` runs it with an earlier SHA. The release label is
+These two run on the **GCP test VM**, not on your machine. `deploy/deploy-test.sh` (and
+`deploy/deploy-production.sh` for production) copies them to `/opt/autodrafter/scripts/` and runs
+`deploy-roll.sh <commit-sha> <release-label>` over an IAP tunnel; `deploy/rollback.sh` runs it
+with an earlier SHA. The release label is
 `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
 at `GET /api/version` and the page puts in bug reports.
 
@@ -141,11 +141,67 @@ This is why commit messages matter: a `fix(video): ...` subject is exactly the l
 - Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MoreInLaw - Offline app's use of
   the API → MAJOR.
 
+# More-In-Philippines
+
+More-In-Philippines is the copy of MoreInLaw that organizations fork to run their own instance:
+MoreInLaw without the maintainer-only parts (`philippines/strip/`). Each release reaches it by
+itself: on serverlan, `ph-sync.timer` runs `philippines/auto-to-philippines.sh` every 15 minutes,
+which sends the newest `v*` tag through that release's own `philippines/to-philippines.sh`. Its
+commit is a merge of More-In-Philippines' `main` and the release, so a fork merges each release
+without force. Check what it did with `journalctl -u ph-sync`.
+
+When a release fails with "refresh strip/online-to-ph.patch", the release changed a stripped
+file. Refresh the patch (see the top of `to-philippines.sh`), merge it to `main`, and cut a new
+release; the failed one is not tried again.
+
+By hand, to test a copy before anything is sent, or once more after MoreInLaw's history is
+rewritten:
+
+```bash
+webrtc/scripts/philippines/to-philippines.sh --out /tmp/ph v0.9.6      # build and check only
+webrtc/scripts/philippines/to-philippines.sh --push --restart v0.9.6   # replace main by force
+```
+
+Setting it up on serverlan, once: as `autodeploy`, `ngit account login` with a More-In-Philippines
+co-maintainer's key; copy `philippines/auto-to-philippines.sh` to `/home/autodeploy/deploy/`
+(each release brings its own `to-philippines.sh`) and `deploy/systemd/ph-sync.*` to `/etc/systemd/system/`;
+write the release More-In-Philippines already holds to `~/.local/state/ph-sync/released` (its
+commit id), then `sudo systemctl daemon-reload && sudo systemctl enable --now ph-sync.timer`.
+Tests: `bash webrtc/scripts/philippines/tests/to-philippines.test.sh` and
+`auto-to-philippines.test.sh` beside it.
+
+# Deploy settings: `deploy.env`
+
+Every script in `deploy/` reads its settings from one file, `deploy/deploy.env` beside them, which git
+ignores (or the file `DEPLOY_ENV_FILE` names). None has a built-in default. A fork that kept
+MoreInLaw's project, registry or repository would otherwise build and deploy into ours, so a
+missing setting stops the script, naming it, before anything is touched. A value set in your
+shell wins over the file.
+
+Set it up once per machine: copy `deploy/deploy.env.example` to `deploy/deploy.env` and
+fill it in. The example lists every setting and which script needs it: `TEAM_REPO`,
+`GCP_PROJECT`, `AR_HOST`, `GCP_DEPLOY_SA`, `VM_NAME`, `VM_ZONE`, `PROD_VM_NAME`,
+`PROD_VM_ZONE` and `CHUNK_BUCKET`. MoreInLaw's own values are in `docs/deployment/DEPLOYMENT.md`,
+"Deploy settings: MoreInLaw's `deploy.env`"; never commit a filled-in copy.
+
+**serverlan** keeps the same file beside its copy of the scripts, `/home/autodeploy/deploy/deploy.env`. The
+`autodeploy` units load it too, so it also holds the key-file sign-in
+(`CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, `CLOUDSDK_CORE_PROJECT`, `CLOUDSDK_CORE_ACCOUNT`)
+that used to sit in the units, and `TEAM_REPO` replaces the old `AUTODEPLOY_REPO`. When
+updating serverlan's copy of these scripts and units, in this order:
+
+1. Write `deploy.env` there from the old `autodeploy.env` and the three `CLOUDSDK_*`/`GCP_DEPLOY_SA`
+   lines the units had, with `AUTODEPLOY_REPO` renamed `TEAM_REPO`.
+2. Copy the scripts to `/home/autodeploy/deploy/` and the units to `/etc/systemd/system/`, then
+   `sudo systemctl daemon-reload`.
+3. Press *Deploy to test* on the deploy monitor once and check it reaches the test server.
+
+Until step 2, serverlan runs its old copy unchanged.
+
 # `deploy/deploy-test.sh`
 
-For after the move to gitworkshop, when nothing deploys from GitHub: a maintainer deploys one
-commit of gitworkshop's `main` to the test server from their own machine, doing what the `deploy`
-and `chunk-sync` jobs in `.github/workflows/ci.yaml` do today.
+Nothing deploys from CI: a maintainer deploys one commit of gitworkshop's `main` to the test
+server from their own machine, building the images, rolling the VM and uploading the code chunks.
 
 ```bash
 webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>

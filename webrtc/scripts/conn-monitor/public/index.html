@@ -1,0 +1,314 @@
+<!doctype html>
+<!-- The call monitor page: a live 3D and 2D picture of who in a video call can reach whom, from
+     the server log. Served only on 127.0.0.1 by conn-monitor.mjs; see ../README.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call monitor</title>
+<style>
+:root{
+  --ground:#ebe9e5; --panel:#ffffff; --ink:#1c2430; --muted:#566170; --line:#d9dce1; --soft:#f4f3f0;
+  --good:#1d7f52; --warn:#975f0d; --bad:#c02f2f; --direct:#2f6fde;
+  --display:system-ui,-apple-system,'Segoe UI',sans-serif; --body:system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+/* Panels set their own display, which would otherwise beat the hidden attribute. */
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--ground);color:var(--ink);font:14px/1.4 var(--body);overflow:hidden}
+button,select{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,summary:focus-visible,tr:focus-visible{outline:2px solid var(--direct);outline-offset:2px}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;touch-action:none;cursor:grab}
+#stage canvas.dragging{cursor:grabbing}
+#stage canvas.hovering{cursor:pointer}
+#tags{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;white-space:nowrap;font:500 12px/16px var(--body);background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:999px;padding:3px 10px;box-shadow:0 2px 10px rgba(28,36,48,.08);will-change:transform;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.tag b{font-weight:600}
+.tag .role{color:var(--muted)}
+.tag .sdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:currentColor}
+.tag.home{background:transparent;border:0;box-shadow:none;padding:0;text-align:center;line-height:15px}
+.tag.home b{font-size:14px}
+.tag.home span{display:block;color:var(--muted);font-size:12px}
+.tag.box{border-radius:10px;padding:6px 10px}
+.tag.box small{display:block;color:var(--muted);font:11px var(--mono)}
+.tag.chip{font:600 10px/14px var(--mono);letter-spacing:.06em;padding:2px 7px;border-width:1.5px}
+.tag.tip{border-radius:8px;padding:5px 10px;z-index:2;max-width:320px}
+.tag.tip small{color:var(--muted);font:500 11px var(--mono)}
+.good{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)} .idle{color:var(--muted)}
+.kind{display:inline-block;font:600 11px/16px var(--mono);letter-spacing:.04em;padding:1px 7px;border:1.5px solid;border-radius:999px;background:var(--panel)}
+.kind.lan,.tag.chip.lan{color:#0b7a70;border-color:#7cc9c1}
+.kind.stun,.tag.chip.stun{color:#2456b8;border-color:#9bb8ec}
+.kind.relay,.tag.chip.relay{color:#8a5a00;border-color:#e3c27a}
+.kind.failed,.tag.chip.failed{color:var(--bad);border-color:#ec9a9a}
+.kind.connecting,.kind.unknown,.tag.chip.connecting{color:var(--muted);border-color:var(--line)}
+.kinds{display:inline-flex;gap:6px;flex-wrap:wrap;vertical-align:middle}
+
+.ui{position:fixed;inset:0;pointer-events:none;display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;padding:16px}
+.ui > *{pointer-events:auto}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(28,36,48,.07)}
+.topbar{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px;pointer-events:none}
+.topbar > *{pointer-events:auto}
+.title{padding:12px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.title h1{margin:0;font:600 22px/28px var(--display);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.title p{margin:0;color:var(--muted);font-size:13px;line-height:18px}
+.chip{display:inline-flex;align-items:center;gap:6px;font:600 12px/16px var(--body);padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--soft)}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+.chip.live .dot{animation:pulse 1.4s ease-in-out infinite}
+.chip.ended .dot{background:#8a929c}
+.chip.down .dot{background:var(--bad)}
+@keyframes pulse{50%{opacity:.25}}
+.controls{padding:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.controls label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.controls select{min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:0 10px;max-width:260px}
+.seg{display:flex;gap:4px;background:var(--soft);border-radius:10px;padding:4px}
+.seg button{border:0;background:transparent;border-radius:8px;padding:8px 12px;min-height:36px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 4px rgba(28,36,48,.12)}
+.seg button:disabled{cursor:not-allowed;opacity:.5}
+.seg.sm{padding:3px} .seg.sm button{min-height:30px;padding:4px 10px;font-size:12px}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:0 12px;border:1px solid var(--line);background:var(--panel);border-radius:10px;cursor:pointer;font-size:13px;font-weight:500}
+.iconbtn.sm{min-height:36px;min-width:36px;font-size:12px;padding:0 10px}
+.iconbtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.clock{font:500 12px/16px var(--mono);color:var(--muted);padding:0 6px;font-variant-numeric:tabular-nums}
+
+.dock{grid-column:1 / -1;grid-row:3;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
+.dock > *{pointer-events:auto}
+.hint{margin:0;font-size:12px;color:var(--muted);background:rgba(255,255,255,.85);padding:6px 12px;border-radius:999px}
+.view{display:flex;gap:6px}
+
+.empty-state{grid-column:1;grid-row:2;align-self:center;justify-self:center;padding:24px 28px;text-align:center;max-width:460px}
+.empty-state h2{margin:0 0 6px;font:600 18px var(--display)}
+.empty-state p{margin:0;color:var(--muted);font-size:13px}
+.empty-state code{font:12px var(--mono);background:var(--soft);padding:2px 6px;border-radius:4px;display:inline-block;margin-top:8px}
+
+.side{grid-column:2;grid-row:2;align-self:start;max-height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tabs{flex:none;display:flex;gap:4px;padding:6px;border-bottom:1px solid var(--line)}
+.tabs button{flex:1 1 auto;padding:0 8px;white-space:nowrap;border:0;background:transparent;border-radius:8px;min-height:36px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.tabs button[aria-selected="true"]{background:var(--soft);color:var(--ink);font-weight:600}
+.tcount{display:inline-block;min-width:16px;padding:0 5px;margin-left:5px;border-radius:8px;background:#fdf3e1;color:var(--warn);border:1px solid #f0d49c;font:600 10px/14px var(--mono)}
+.pane{padding:12px 14px;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:10px}
+.note{font-size:12px;color:var(--muted);line-height:16px;margin:0}
+.note code{font:11px var(--mono)}
+.feedlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.feedlist li{display:grid;grid-template-columns:62px 1fr;gap:8px;font-size:13px;line-height:18px}
+.feedlist time{font:500 11px/18px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.feedlist li.bad span{color:var(--bad)} .feedlist li.good span{color:var(--good)}
+.key{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:13px}
+.key li{display:flex;align-items:center;gap:10px}
+.sw{flex:none;width:22px;height:4px;border-radius:2px;background:var(--c)}
+.sw.grad{background:linear-gradient(90deg,#2f62c4 0 45%,#36a25f 55%)}
+.sw.dash{background:repeating-linear-gradient(90deg,var(--c) 0 6px,transparent 6px 10px)}
+.shape{flex:none;width:22px;height:12px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+.phead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.phead h2{margin:0;font:600 15px/20px var(--display);overflow-wrap:anywhere}
+.phead p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.pane table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.pane th{text-align:left;color:var(--muted);font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line)}
+.pane td{padding:6px;border-bottom:1px solid #eceef1;vertical-align:top}
+.pane td.m{font-family:var(--mono)}
+.pathdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);margin-right:6px}
+.tablewrap{overflow-x:auto}
+.psub{margin:6px 0 0;font:600 13px/18px var(--display)}
+.sides tbody th{font:500 11px var(--mono);color:var(--muted);border-bottom:1px solid #eceef1}
+.sides td{font:11px/15px var(--mono);overflow-wrap:anywhere}
+.sides td.w{color:var(--warn);font-weight:600}
+.linkbtn{border:0;background:none;padding:0;color:var(--direct);font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+
+.diagtools{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dscope{font-size:12px;color:var(--muted);margin:0}
+.dscope b{color:var(--ink);font-weight:600}
+.exp{position:relative}
+.expmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:230px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(28,36,48,.14);padding:6px;display:flex;flex-direction:column;gap:2px}
+.expmenu button{border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:6px;font-size:13px;cursor:pointer;min-height:36px}
+.expmenu button:hover{background:var(--soft)}
+.expmenu button small{display:block;color:var(--muted);font:11px var(--mono)}
+.expmenu .note{padding:4px 10px 2px}
+.dlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.dlist li{border-bottom:1px solid #eceef1}
+.dlist li.empty{border:0;color:var(--muted);font-size:13px;padding:6px 0}
+.dlist summary{display:grid;grid-template-columns:58px minmax(0,1fr);gap:1px 8px;padding:7px 2px;cursor:pointer;list-style:none;font-size:13px;line-height:18px}
+.dlist summary::-webkit-details-marker{display:none}
+.dlist time{grid-row:span 2;font:500 11px/18px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.dwho b{font-weight:600}
+.dwhat{grid-column:2;color:var(--muted);font-size:12px;line-height:16px}
+.dlist li.warn .dwhat{color:var(--warn)}
+.lvl{display:inline-block;font:600 10px/14px var(--mono);padding:0 5px;border-radius:4px;margin-right:6px;letter-spacing:.04em;border:1px solid transparent}
+.lvl.i{color:var(--muted);background:var(--soft)}
+.lvl.w{color:var(--warn);background:#fdf3e1;border-color:#f0d49c}
+.dlist code{display:block;font:11px/16px var(--mono);background:var(--soft);border-radius:6px;padding:8px;margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.flat{grid-column:1;grid-row:2 / span 2;overflow:auto;min-height:0;padding:16px;display:flex;flex-direction:column;gap:18px}
+body.is2d #stage,body.is2d #tags,body.is2d .dock{visibility:hidden}
+body.is2d{background:var(--soft)}
+.fsec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.fsec h2{margin:0;font:600 15px/20px var(--display)}
+.verdict{display:flex;align-items:center;gap:12px;font:600 18px/24px var(--display);border-bottom:1px solid var(--line);padding:4px 0 14px}
+.verdict svg{flex:none;width:22px;height:22px}
+.verdict small{display:block;font:400 13px/18px var(--body);color:var(--muted)}
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.pcard{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.pcard .who{display:flex;align-items:center;gap:8px;font-weight:600;min-width:0}
+.pcard .who i{flex:none;width:8px;height:8px;border-radius:50%}
+.pcard .who .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard .sub{font-size:12px;color:var(--muted)}
+.pcard .q{font:600 15px/20px var(--display)}
+.pcard .q.good{color:var(--ink)} .pcard .q.idle{color:var(--muted)}
+.pcard .reach{font-size:12px;color:var(--muted)}
+.blocks{display:flex;gap:3px}
+.blocks b{flex:1;height:8px;border-radius:3px;background:var(--line)}
+.blocks b.good{background:#8a929c} .blocks b.warn{background:#d99a00} .blocks b.bad{background:var(--bad)}
+.conns{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.conns button{width:100%;display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 4px;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;font-size:14px}
+.conns button:hover{background:var(--soft)}
+.conns svg{width:16px;height:16px}
+.conns .pair i{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 4px 0 0}
+.conns .how{color:var(--muted)}
+.conns .ms{font:500 12px var(--mono);color:var(--muted)}
+.conns b.good{color:var(--ink)} .conns b.idle{color:var(--muted)}
+.flat .kind{color:var(--muted);border-color:var(--line);background:transparent;font-weight:500}
+.tech summary{cursor:pointer;color:var(--muted);font-weight:500;padding:6px 0}
+.ptable{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;min-width:560px}
+.ptable th{text-align:left;color:var(--muted);font-weight:500;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.ptable td{padding:7px 6px;border-bottom:1px solid #eceef1;vertical-align:top}
+.ptable .r{text-align:right} .ptable .m{font-family:var(--mono);font-size:11px}
+.ptable tbody tr{cursor:pointer} .ptable tbody tr:hover td{background:var(--soft)}
+
+@media (max-width:820px){
+  .ui{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+  .side{grid-column:1;grid-row:3;max-height:38vh}
+  .dock{grid-row:4}
+  .flat{grid-row:2}
+  .empty-state{grid-row:2}
+  .title h1{font-size:19px;line-height:24px}
+}
+@media (prefers-reduced-motion:reduce){ .chip.live .dot{animation:none} }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="tags" aria-hidden="true"></div>
+
+<div class="ui">
+  <header class="topbar">
+    <div class="panel title">
+      <h1>Call monitor <span class="chip live" id="chip"><span class="dot"></span><span id="chipText">Connecting…</span></span></h1>
+      <p id="summary">Waiting for call lines…</p>
+    </div>
+    <div class="panel controls">
+      <label for="callPick">Call
+        <select id="callPick" disabled><option>No calls yet</option></select>
+      </label>
+      <div class="seg" role="group" aria-label="View">
+        <button type="button" data-view="3d" aria-pressed="true">3D</button>
+        <button type="button" data-view="2d" aria-pressed="false">2D</button>
+      </div>
+      <span class="clock" id="clock" title="How long this call has been running">00:00</span>
+    </div>
+  </header>
+
+  <section class="panel empty-state" id="empty">
+    <h2>Waiting for call lines</h2>
+    <p>Calls appear here as soon as the server logs someone joining or a connection report.</p>
+    <code>scripts/audio-health-logs.sh live --raw | npm run conn-monitor</code>
+  </section>
+
+  <main class="panel flat" id="flat" hidden aria-label="Call health">
+    <div class="verdict" id="fVerdict"></div>
+    <section class="fsec"><h2>People</h2><div class="pcards" id="fPeople"></div></section>
+    <section class="fsec"><h2>Connections</h2><ul class="conns" id="fConns"></ul></section>
+    <details class="tech">
+      <summary>Show technical details</summary>
+      <div class="tablewrap"><table class="ptable">
+        <thead><tr><th>Pair</th><th>Path</th><th>Verdict (each side)</th><th class="r">Delay</th><th class="r">Loss</th></tr></thead>
+        <tbody id="fRows"></tbody>
+      </table></div>
+      <p class="note">Delay and loss come from each person's sound report, sent about once a minute.</p>
+    </details>
+  </main>
+
+  <aside class="panel side" id="side" aria-label="Details" hidden>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-activity" aria-controls="pane-activity" aria-selected="true">Activity</button>
+      <button type="button" role="tab" id="tab-diag" aria-controls="pane-diag" aria-selected="false">Diagnostics<span class="tcount" id="diagCount" hidden></span></button>
+      <button type="button" role="tab" id="tab-key" aria-controls="pane-key" aria-selected="false">Key</button>
+      <button type="button" role="tab" id="tab-person" aria-controls="pane-person" aria-selected="false" hidden>Person</button>
+      <button type="button" role="tab" id="tab-pair" aria-controls="pane-pair" aria-selected="false" hidden>Line</button>
+    </div>
+    <section class="pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity">
+      <ol id="feed" class="feedlist" aria-live="polite"></ol>
+    </section>
+    <section class="pane" id="pane-diag" role="tabpanel" aria-labelledby="tab-diag" hidden>
+      <div class="diagtools">
+        <div class="seg sm" role="group" aria-label="Show lines">
+          <button type="button" data-lvl="all" aria-pressed="true">All</button>
+          <button type="button" data-lvl="warn" aria-pressed="false">Warnings</button>
+        </div>
+        <div class="exp">
+          <button type="button" class="iconbtn sm" id="expBtn" aria-haspopup="true" aria-expanded="false" aria-controls="expMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Export</button>
+          <div class="expmenu" id="expMenu" hidden>
+            <button type="button" data-fmt="txt">Text file<small id="expTxt">conn-room.txt</small></button>
+            <button type="button" data-fmt="json">JSON file<small id="expJson">conn-room.json</small></button>
+            <p class="note">Exports the lines shown, so the filter and any person or pair apply. Names are left out.</p>
+          </div>
+        </div>
+      </div>
+      <p class="dscope" id="diagScope">Everyone in the call</p>
+      <ol id="diagList" class="dlist"></ol>
+      <p class="note">Each browser's <code>[conn]</code> lines as the server logged them. A line is sent when a link changes, every 5 minutes, and on leaving. Click one for the raw line.</p>
+    </section>
+    <section class="pane" id="pane-key" role="tabpanel" aria-labelledby="tab-key" hidden>
+      <ul class="key">
+        <li><span class="sw grad"></span>Line colours = the two people</li>
+        <li><span class="sw" style="--c:#b4bcc6"></span>Faint: not the person or line you hover</li>
+        <li><svg class="shape" viewBox="0 0 28 14" aria-hidden="true"><path d="M3 12 Q14 2 25 12"/></svg>LAN: same network</li>
+        <li><svg class="shape" viewBox="0 0 28 14" aria-hidden="true"><path d="M2 10 Q14 6 26 10"/></svg>STUN: direct between homes</li>
+        <li><svg class="shape" viewBox="0 0 28 14" aria-hidden="true"><path d="M2 13 Q8 1 14 2 Q20 1 26 13"/></svg>RELAY: through the tower</li>
+        <li><span class="sw dash" style="--c:#8a929c"></span>Still connecting</li>
+        <li><span class="sw dash" style="--c:#d23a3a"></span>Failed</li>
+      </ul>
+      <p class="note">Homes are a guess: people whose link is LAN share one; everyone else gets their own. Names come from the server log and stay on this computer.</p>
+    </section>
+    <section class="pane" id="pane-person" role="tabpanel" aria-labelledby="tab-person" hidden>
+      <header class="phead">
+        <div><h2 id="dName"></h2><p id="dSub"></p></div>
+        <button type="button" class="iconbtn" id="dClose" aria-label="Close person"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <div class="tablewrap"><table>
+        <thead><tr><th>With</th><th>Path</th><th>Delay</th><th>Loss</th></tr></thead>
+        <tbody id="dRows"></tbody>
+      </table></div>
+      <p class="note">As this person's browser sees each link. <button type="button" class="linkbtn" id="dLog">See this person's diagnostics</button></p>
+    </section>
+    <section class="pane" id="pane-pair" role="tabpanel" aria-labelledby="tab-pair" hidden>
+      <header class="phead">
+        <div><h2 id="cName"></h2><p id="cKind"></p></div>
+        <button type="button" class="iconbtn" id="cClose" aria-label="Close line"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <p class="note" id="cHow"></p>
+      <h3 class="psub">What each side reports</h3>
+      <div class="tablewrap"><table class="sides">
+        <thead><tr><th scope="col">Field</th><th scope="col" id="cA"></th><th scope="col" id="cB"></th></tr></thead>
+        <tbody id="cConn"></tbody>
+      </table></div>
+      <p class="note">Each browser's latest <code>[conn]</code> line for the other, plus delay and loss from its sound report. No addresses: <code>cand</code> is counts only. <button type="button" class="linkbtn" id="cLog">See every line for this pair</button></p>
+    </section>
+  </aside>
+
+  <div class="dock">
+    <p class="hint" id="hint">Drag to turn · hover a person or line to light it up · click for details</p>
+    <div class="view">
+      <button type="button" class="iconbtn" id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="iconbtn" id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button type="button" class="iconbtn" id="rview" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg></button>
+    </div>
+  </div>
+</div>
+
+<!-- Same build the design artifact uses. If it cannot load, the page runs in 2D only. -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -60,7 +60,8 @@ use crate::components::api::badge::{
     get_lawyer_badge,
 };
 use crate::components::api::guest_links::{
-    create_guest_link, list_guest_links, redeem_guest_link, renew_guest_session, revoke_guest_link,
+    create_guest_link, leave_guest_session, list_guest_links, redeem_guest_link,
+    renew_guest_session, revoke_guest_link,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
@@ -109,14 +110,13 @@ use crate::components::database::database_admin::{
     reject_request, update_lightning_contact, update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
-    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
-    create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
-    get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
-    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
-    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, join_room, leave_room,
-    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
-    update_task_status, update_unavailable_slot,
+    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot,
+    create_admin_calendar_event, delete_admin_calendar_event, get_admin_calendar_events,
+    get_all_unavailable_slots, get_approved_lawyers_resources, get_booking_by_id,
+    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_client_bookings,
+    get_my_client_bookings_summary, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
+    get_user_bookings_from_a_lawyer, join_room, leave_room, release_slot, reserve_slot,
+    store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 use crate::components::database::refund_actions::{
     give_destination, mark_paid, refund_for_booking,
@@ -125,15 +125,14 @@ use crate::components::database::refund_actions::{
 use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
-    get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
-    get_pro_bono_upload_url, get_upload_url, sign_url,
+    get_geocode_address, get_identity_upload_url, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
     upload_blob, verify_nominated_server,
 };
 use crate::components::api::host_branding::{
-    get_host_branding, get_host_branding_logo, update_host_branding,
+    get_host_branding, get_host_branding_logo, get_host_branding_org_icon, update_host_branding,
 };
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
@@ -193,9 +192,24 @@ async fn version() -> actix_web::HttpResponse {
         .json(serde_json::json!({ "version": release_label(std::env::var("APP_VERSION").ok()) }))
 }
 
+/// The relays the web app's chat starts from. This instance's own choice: the kernel's
+/// `DEFAULT_RELAYS` are for organizations reaching each other, never chat.
+pub const CHAT_RELAYS: &[&str] = &[
+    "wss://relay.damus.io",
+    "wss://relay.snort.social",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://relay.nostr.band",
+];
+
+/// `GET /api/relays` — the chat relays (`CHAT_RELAYS`), so the web app follows this server.
+async fn relays() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok().json(CHAT_RELAYS)
+}
+
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
 /// actix's plain-text default response instead of the `{ "error", "code" }` shape every other
-/// error path in this codebase uses (see `.github/instructions/error-handling.instructions.md`).
+/// error path in this codebase uses (see `.ngit/instructions/error-handling.md`).
 /// The parse error text itself is safe to surface — it describes the caller's own malformed
 /// input, not internal state.
 fn json_error_handler(
@@ -365,7 +379,7 @@ async fn main() -> std::io::Result<()> {
     start_slot_hold_sweeper(pool.clone());
     // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
     // background with retry/backoff. Runs
-    // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
+    // unconditionally -- resolves whether HOST_OPERATOR_NSEC is configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
 
@@ -588,6 +602,8 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     // Open: which release is running, and nothing else.
                     .route("/version", web::get().to(version))
+                    // Open: the web app reads its default Nostr relays before sign-in.
+                    .route("/relays", web::get().to(relays))
                     // Open: the status page must load when sign-in is what is down.
                     .configure(crate::components::api::status::configure)
                     // Open by necessity: both are reached during signup, before a token
@@ -603,11 +619,6 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/pro_bono_upload")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(get_pro_bono_upload_url)),
-                    )
-                    .service(
-                        web::resource("/payment_proof_upload")
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::post().to(get_payment_proof_upload_url)),
                     )
                     // Presigns a GET for a caller-supplied key, but only one a table tracks and
                     // the caller may read: `resolve_document_access` in `api/aws.rs` denies an
@@ -897,6 +908,10 @@ async fn main() -> std::io::Result<()> {
                             .route(web::get().to(get_host_branding_logo)),
                     )
                     .service(
+                        web::resource("/host_branding/org_icon")
+                            .route(web::get().to(get_host_branding_org_icon)),
+                    )
+                    .service(
                         web::resource("/tab_permissions/me")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_my_tab_permissions)),
@@ -975,7 +990,7 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_matters)),
                     )
-                    // A lawyer's one-person links into their own room (services::guest_link).
+                    // A lawyer's shared links into their own room (services::guest_link).
                     .service(
                         web::scope("/guest_links")
                             .wrap(from_fn(require_approved_lawyer_role))
@@ -985,7 +1000,8 @@ async fn main() -> std::io::Result<()> {
                             .route("/{id}", web::delete().to(revoke_guest_link)),
                     )
                     // Opening a guest link needs no account: the signed challenge proves the
-                    // throwaway key and the token proves the link. Renew is the guest's ping.
+                    // throwaway key and the token proves the link. Renew is the guest's
+                    // ping, leave their sign-out.
                     .service(
                         web::scope("/guest")
                             .wrap(from_fn({
@@ -997,6 +1013,11 @@ async fn main() -> std::io::Result<()> {
                                 web::resource("/renew")
                                     .wrap(from_fn(bearer_auth_middleware))
                                     .route(web::post().to(renew_guest_session)),
+                            )
+                            .service(
+                                web::resource("/leave")
+                                    .wrap(from_fn(bearer_auth_middleware))
+                                    .route(web::post().to(leave_guest_session)),
                             ),
                     )
                     // The lawyer app's presence ping. Approval guard, not just a lawyer role: a
@@ -1220,12 +1241,11 @@ async fn main() -> std::io::Result<()> {
                                     ),
                             )
                             // Bookings — full route inventory (recorded per review request):
-                            //   add_booked_slot             any authenticated user — a client books
-                            //                                 a lawyer's open slot.
+                            //   add_booked_slot             a client, or an approved lawyer booking
+                            //                                 a colleague; checked in the handler,
+                            //                                 which also needs a payment or code.
                             //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
-                            //   confirm_booking/{id}         approved lawyer only — accept a request.
-                            //   decline_booking/{id}         approved lawyer only — decline a request.
                             //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:
                             //                                 binds client_id = claims.user_id inside
                             //                                 the query itself (calendar.tsx:358), so
@@ -1248,16 +1268,6 @@ async fn main() -> std::io::Result<()> {
                                         web::get().to(list_reschedule_requests),
                                     )
                                     .route("/{id}", web::get().to(get_booking_by_id)),
-                            )
-                            .service(
-                                web::scope("/confirm_booking/{id}")
-                                    .wrap(from_fn(require_approved_lawyer_role))
-                                    .route("", web::post().to(confirm_booking)),
-                            )
-                            .service(
-                                web::scope("/decline_booking/{id}")
-                                    .wrap(from_fn(require_approved_lawyer_role))
-                                    .route("", web::post().to(decline_booking)),
                             )
                             // Reschedule/cancel: client requests a new time for their own
                             // booking (does NOT move it), can withdraw that request, and can
@@ -1437,20 +1447,10 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("/{lawyer_id}", web::get().to(check_pro_bono_availability)),
             )
-            // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
-            // check_auth_bearer in the handler) rather than middleware, because each one has
-            // to treat "linked to an account" vs. "anonymous signup" as a per-request branch:
-            //   create submissions (POST)        auth optional — required only when linking to
-            //                                      an existing account (npub supplied); a true
-            //                                      anonymous signup needs none.
-            //   list submissions (GET)           auth required — scoped to the bearer token's
-            //                                      own user id.
-            //   get submission/{id} (GET)        auth optional — required only for linked
-            //                                      submissions; unlinked ones return a redacted
-            //                                      AffidavitStatusView instead.
-            //   update selfie/{id} (PATCH)       auth optional — same linked/unlinked split,
-            //                                      with a time window standing in for auth on
-            //                                      the unlinked path.
+            // Affidavit of Lawyer Screening — every route needs the owner's bearer token, checked
+            // inline (check_auth_bearer in the handler). A submission belongs to whoever sent it
+            // and to nobody else; one with no owner is answered as not found, because the ids are
+            // sequential and anything looser makes it claimable by anyone.
             .route(
                 "/affidavit_screening/submissions",
                 web::post().to(create_affidavit_submission),

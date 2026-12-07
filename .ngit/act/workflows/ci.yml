@@ -1,5 +1,5 @@
 # CI for pull requests on gitworkshop, run by ngit-ci on MoreInLaw - Offline's coordinator on serverlan.
-# Written from .github/workflows/ci.yaml, which no longer runs. What differs from it, and why, is AD.2 in
+# Written from GitHub's .github/workflows/ci.yaml, since removed. What differs from it, and why, is AD.2 in
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md: no `changes` job (no .git to diff), no
 # CD (deploys run by hand, AD.1), no secrets (a stranger's pull request gets none), no `services:`, no
 # folder mounts, and the jobs run one at a time.
@@ -135,7 +135,7 @@ jobs:
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
           NEWMAN_DELAY_MS: '1'
-          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
+          COMPOSE_PROFILES: ${{ (matrix.collection == 'pro_bono.json' || matrix.collection == 'booking.json' || matrix.collection == 'booking_payments.json') && 'paywall' || '' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
@@ -147,7 +147,7 @@ jobs:
         env:
           # Must match the up step: `down` skips services whose profile is off, so the paywall
           # container would outlive its network and a re-run would reuse it.
-          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
+          COMPOSE_PROFILES: ${{ (matrix.collection == 'pro_bono.json' || matrix.collection == 'booking.json' || matrix.collection == 'booking_payments.json') && 'paywall' || '' }}
         # The leg's own images by name: nothing prunes dind, and --rmi all would also remove the
         # backend image the other legs are still running.
         run: |
@@ -165,6 +165,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Resolve main commit
+        id: main-sha
+        run: |
+          sha=$(git ls-remote "$BASE_REPO_URL" refs/heads/main | awk '{print $1}')
+          [ -n "$sha" ] || { echo "failed to resolve main on $BASE_REPO_URL" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached main base
+        id: main-base
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/base
+          key: migrations-base-main-${{ steps.main-sha.outputs.sha }}
+          restore-keys: migrations-base-main-
+
       # The script reads the base from git. main is fetched into a repository of its own whose
       # work tree is the checkout, leaving alone whatever .git ngit-ci's checkout carries (it
       # had one on 2026-10-21, with an origin), so the script checks the files against main.
@@ -173,9 +188,11 @@ jobs:
       - name: Make main the base of the checked-out files
         run: |
           base="$RUNNER_TEMP/base"
-          git init -q -b ci "$base"
-          git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
-          git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
+          if [ "${{ steps.main-base.outputs.cache-hit }}" != "true" ]; then
+            [ -d "$base/.git" ] || git init -q -b ci "$base"
+            git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
+            git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
+          fi
           echo "GIT_DIR=$base/.git" >> "$GITHUB_ENV"
           echo "GIT_WORK_TREE=$PWD" >> "$GITHUB_ENV"
 
@@ -414,7 +431,13 @@ jobs:
 
       - name: Install Node dependencies
         working-directory: webrtc
-        run: npm ci
+        # npm ci drops an optional package whose download fails without failing itself. rolldown's
+        # native binding is one, and vite build then stops with "Cannot find native binding"
+        # (run f8a5cf3e added 1010 packages instead of 1011). Reinstall once, then fail here.
+        run: |
+          npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu || npm ci
+          test -d node_modules/@rolldown/binding-linux-x64-gnu
 
       - name: Build (same command as the deploy)
         working-directory: webrtc

@@ -1,12 +1,11 @@
 # Chunk sync runbook
 
-After every pull request merged into `main`, once deploy succeeds, the `chunk-sync` job of the CI
-workflow (`.github/workflows/ci.yaml`) cuts MoreInLaw - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
+After a maintainer deploys a commit of `main` to production with `webrtc/scripts/deploy/deploy-production.sh` (unless `--no-chunks` is passed), the script cuts MoreInLaw - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
 (`chunk.bin`, about 5 minutes, so phones don't have to) and publishes both to a private bucket,
 where MoreInLaw - Offline picks them up. It does nothing when the chunked source (`webrtc/src-rust/src`,
 `webrtc/src`, `webrtc/code-chunker`, `webrtc/scripts/chunker.sh`) is unchanged since the published commit. The chunker is `webrtc/code-chunker`; the script that runs it
 and checks its output is `webrtc/scripts/chunker.sh`. The first run downloads a ~90 MB embedding
-model into `~/.cache/code-chunker` on the runner (override with `CHUNKER_MODEL_CACHE`).
+model into `~/.cache/code-chunker` on the deploying machine (override with `CHUNKER_MODEL_CACHE`).
 
 This page is the one-time setup. It needs project owner rights on `white-list-504802-c8`.
 
@@ -35,7 +34,7 @@ gcloud storage buckets update gs://moreinlaw-chunk --lifecycle-file=lifecycle.js
 
 ## 3. Let the deploy account write
 
-The workflow signs in as `cd-deployer`, the same account CD uses. It can add new objects freely,
+`deploy-production.sh` acts as `cd-deployer`, the same account it deploys with. It can add new objects freely,
 but may overwrite only `latest.json`, because overwriting needs delete rights.
 
 ```bash
@@ -49,7 +48,7 @@ gcloud storage buckets add-iam-policy-binding gs://moreinlaw-chunk \
 
 If the first run fails with a 403 on `storage.objects.get` during the chunk upload
 (`--no-clobber` checks whether the object exists), also grant `roles/storage.objectViewer` to
-`cd-deployer` on the bucket. It is read access to this app's own code, which the job already has.
+`cd-deployer` on the bucket. It is read access to this app's own code, which the deploy already has.
 
 ## 4. The reader account
 
@@ -69,16 +68,17 @@ gcloud iam service-accounts add-iam-policy-binding $SA \
 Then set `CHUNK_SIGNING_SA=$SA` in `.env.deploy` on the VM. With it unset the backend falls back
 to the `STORAGE_*` key, which is what local development and CI use.
 
-## 5. Optional repository variable
+## 5. The bucket setting
 
-The workflow falls back to `moreinlaw-chunk`. Set the `CHUNK_BUCKET` repository variable
-only if you used a different bucket name. Once the backend serves the chunks to phones (Phase C), it reads the
+`deploy-production.sh` reads the bucket name from `CHUNK_BUCKET` in `webrtc/scripts/deploy/deploy.env`;
+it has no default. Once the backend serves the chunks to phones (Phase C), it reads the
 same name from `CHUNK_BUCKET` in `.env.deploy`.
 
 ## Running it by hand
 
-It runs only on pushes to `main`. To publish again, re-run the `chunk-sync` job from that commit's CI
-run (it skips itself if the chunked source is unchanged since the published commit).
+It runs with each `deploy-production.sh` deploy from a maintainer's machine. To publish again, deploy
+that commit again (the chunk step skips itself if the chunked source is unchanged since the
+published commit).
 
 To check the result:
 
@@ -95,11 +95,11 @@ To cut it locally without uploading: `bash webrtc/scripts/chunker.sh /tmp/chunk`
 
 ## If the run fails
 
-- **During "Cut the chunks"**: the chunker's tests, the embedding step, or the chunk self-check failed. Nothing was uploaded.
+- **While cutting the chunks**: the chunker's tests, the embedding step, or the chunk self-check failed. Nothing was uploaded.
   The self-check fails on test files in the chunks, on a size outside 1–20 MB, or on a missing `src/main.rs` or `ui/` file.
 - **During upload**: `latest.json` isn't written (it is written last, after both files), so the helper keeps the previous chunks.
 - **A re-run** stops early when the chunked source is unchanged since the commit `latest.json` names.
-- **A corrupt toolchain or build**, or wanting a newer Rust: delete `~/.cache/autodrafter-chunk-sync` on the runner. The next run reinstalls and rebuilds (about 5 minutes longer once). The Rust version is otherwise frozen at whatever the first run installed.
+- **A corrupt embedding model**: delete `~/.cache/code-chunker` (or `$CHUNKER_MODEL_CACHE`) on the deploying machine. The next run downloads it again.
 
 ## Keeping in step with MoreInLaw - Offline
 

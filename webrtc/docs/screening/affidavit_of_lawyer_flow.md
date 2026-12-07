@@ -99,7 +99,12 @@ The wizard is a single standardized flow in signup.tsx:
     Generate Nostr nsec/npub via nostr-tools.
     Upload extracted headshot as profile photo to S3 via presigned URL
     (POST /api/upload).
-    Register via POST /api/signup with { npub, is_lawyer: true }.
+    Register via POST /api/signup with { npub, is_lawyer: true, login }, where
+    `login` is the key's signed login challenge (the body a login posts: npub,
+    signature, event). The server creates an account, or makes a client an
+    applicant, only with it; without it a post for an account that already
+    exists is answered but changes nothing, because older phone builds resend
+    their signup on every verification submission.
     Publish Nostr kind:0 metadata to relays.
     Display nsec/npub with copy button + ⚠️ save warning.
 

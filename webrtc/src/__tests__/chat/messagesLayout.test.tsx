@@ -6,6 +6,9 @@
 import type { ComponentType } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { buildTheme } from "../../theme";
+import { chatSurfaces } from "../../components/Chat/chatSurfaces";
 import type { ChatMessage } from "../../components/Utils/chatSocket";
 import ClientMessages from "../../components/Client/ClientMessages";
 import LawyerMessages from "../../components/Admin/Messages/LawyerMessages";
@@ -107,7 +110,6 @@ jest.mock("../../components/Chat/ConversationDetailsPanel", () => ({
 jest.mock("../../components/Chat/ChatSignerNotice", () => ({ __esModule: true, ChatSignerNotice: () => <div>EXTENSION TIP</div> }));
 jest.mock("../../components/Chat/ChatElsewhereNotice", () => ({ __esModule: true, ChatElsewhereNotice: () => null }));
 jest.mock("../../components/Chat/ChatDiagPanel", () => ({ __esModule: true, default: () => null }));
-jest.mock("../../components/Admin/Messages/RefundModal", () => ({ __esModule: true, default: () => null }));
 
 const threeMessages = (): ChatMessage[] =>
 	Array.from({ length: 3 }, (_, i) => ({
@@ -142,11 +144,13 @@ describe.each([
 		}));
 	});
 
-	const openThread = async () => {
+	const openThread = async (theme = buildTheme("light")) => {
 		render(
-			<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
-				<Page />
-			</MemoryRouter>,
+			<ThemeProvider theme={theme}>
+				<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
+					<Page />
+				</MemoryRouter>
+			</ThemeProvider>,
 		);
 		await screen.findByText("message 0");
 	};
@@ -179,13 +183,42 @@ describe.each([
 		expect(current[0]).toHaveTextContent(/npub1peer/);
 	});
 
+	test.each(["light", "dark"] as const)("the conversation list sits on the sidebar tint (%s)", async (mode) => {
+		const theme = buildTheme(mode);
+		await openThread(theme);
+		const sidebar = screen.getByTestId("chat-sidebar");
+		expect(sidebar).toHaveStyle({ backgroundColor: chatSurfaces(theme).sidebar });
+	});
+
+	test.each(["light", "dark"] as const)("the chat header is set apart by a shadow, not a line (%s)", async (mode) => {
+		const theme = buildTheme(mode);
+		await openThread(theme);
+		const header = screen.getByTestId("chat-thread-header");
+		expect(getComputedStyle(header).borderBottomStyle).not.toBe("solid");
+		expect(getComputedStyle(screen.getByTestId("chat-list-header")).borderBottomStyle).not.toBe("solid");
+		expect(header).toHaveStyle({ boxShadow: chatSurfaces(theme).headerShadow });
+	});
+
+	test("the open conversation is shaded with the selected tint", async () => {
+		const theme = buildTheme("light");
+		await openThread(theme);
+		expect(document.querySelector('[aria-current="true"]')).toHaveStyle({ backgroundColor: chatSurfaces(theme).selected });
+	});
+
+	test("the encryption label reads in sentence case", async () => {
+		await openThread();
+		expect(screen.getByText("End-to-end encrypted")).toBeInTheDocument();
+		expect(screen.queryByText("END-TO-END ENCRYPTED")).not.toBeInTheDocument();
+	});
+
 	test("the extension tip sits at the top of the chat, above the messages", async () => {
 		await openThread();
 		expect(follows(screen.getByText("EXTENSION TIP"), screen.getByText("message 0"))).toBe(true);
 	});
 });
 
-test("the lawyer page keeps its own extras: live status and the Invoice, Contract and Refund buttons", async () => {
+// Refunds moved to the bell and the booking page, so the thread has no Refund button.
+test("the lawyer page keeps its own extras: live status and the Invoice and Contract buttons", async () => {
 	mockMessages = threeMessages();
 	render(
 		<MemoryRouter initialEntries={[`/messages?peer=${PEER_NPUB}`]}>
@@ -194,7 +227,8 @@ test("the lawyer page keeps its own extras: live status and the Invoice, Contrac
 	);
 	await screen.findByText("message 0");
 	expect(screen.getByText("Encrypted")).toBeInTheDocument();
-	for (const label of ["Invoice", "Contract", "Refund"]) {
+	for (const label of ["Invoice", "Contract"]) {
 		expect(screen.getByText(label)).toBeInTheDocument();
 	}
+	expect(screen.queryByText("Refund")).not.toBeInTheDocument();
 });

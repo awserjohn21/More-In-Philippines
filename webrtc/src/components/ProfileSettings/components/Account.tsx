@@ -1,3 +1,7 @@
+// The Account tab of Profile: photo, banner, name, bio, address, country and, for lawyers, practice
+// areas and year admitted, all saved by one Update Profile button. This runs when the user edits and
+// saves their profile. They would report "Error updating profile!", a country that will not stay
+// picked, changes gone after reload, or being stuck on "Saving your changes".
 import { useState, useRef, useEffect, ChangeEvent, FormEvent } from "react";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -13,9 +17,10 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
-import CountryChooser from "../../Screening/CountryChooser";
-import { getAccountCountry } from "../../Utils/accountCountry";
-import { countryWithFlag } from "../../Utils/countryChoice";
+import { getAccountCountry, setAccountCountry } from "../../Utils/accountCountry";
+import { COUNTRIES, type CountryOption } from "../../Utils/countries";
+import SaveProgress from "./SaveProgress";
+import { planSaveSteps, type SaveStep, type SaveStepId } from "./saveSteps";
 import axios from "axios";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -101,15 +106,23 @@ export default function AccountSettings({
   const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
   /* The account's country (users.country), which Pro Bono uses. The profile's own "country" above is
-     a separate name saved at sign-up, and showing it here once disagreed with what Pro Bono used. */
-  const [accountCountry, setAccountCountryState] = useState<string | null | undefined>(undefined);
-  const [changingCountry, setChangingCountry] = useState(false);
+     a separate name saved at sign-up, and showing it here once disagreed with what Pro Bono used.
+     It is saved by Update Profile: a separate Continue button for it was missed, and picks were lost. */
+  const [savedCountry, setSavedCountry] = useState<string | null | undefined>(undefined);
+  const [countryChoice, setCountryChoice] = useState<string | null>(null);
   useEffect(() => {
     getAccountCountry()
-      .then(setAccountCountryState)
-      .catch(() => setAccountCountryState(null));
+      .catch(() => null)
+      .then((loaded) => {
+        setSavedCountry(loaded);
+        setCountryChoice(loaded);
+      });
   }, []);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<{ steps: SaveStep[]; current: number } | null>(null);
+  const savingRef = useRef(false);
+  const closeProgressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(closeProgressTimer.current), []);
   const yearError = isLawyer ? practicingSinceError(practicingSince, new Date().getFullYear()) : null;
   const [npubCopied, setNpubCopied] = useState(false);
 
@@ -176,12 +189,34 @@ export default function AccountSettings({
   /** Uploads profile/banner (S3 or Blossom), then publishes kind-0 metadata. */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    // A ref, not the progress state: two quick presses both run before React re-renders.
+    if (savingRef.current) return;
     // Before any upload or publish: a half-typed year must not save the profile and wipe the stored year.
     if (yearError) {
       showAlert(yearError, "danger");
       return;
     }
+    const countryChanged = Boolean(countryChoice && countryChoice !== savedCountry);
+    savingRef.current = true;
+    setProgress({
+      steps: planSaveSteps({ countryChanged, photo: Boolean(file), banner: Boolean(bannerFile), address: Boolean(address), isLawyer }),
+      current: 0,
+    });
+    const reach = (id: SaveStepId) =>
+      setProgress((p) => p && { ...p, current: p.steps.findIndex((s) => s.id === id) });
+    let succeeded = false;
     try {
+      // Before the relay publish, the step that fails more often: a publish error then still keeps the country.
+      if (countryChanged && countryChoice) {
+        reach("country");
+        try {
+          setSavedCountry(await setAccountCountry(countryChoice));
+        } catch (countryErr) {
+          showAlert(`Your country could not be saved: ${extractApiError(countryErr)}`, "danger");
+          return;
+        }
+      }
+
       let uploadedUrl = picture;
       let uploadedBanner = banner;
 
@@ -189,10 +224,12 @@ export default function AccountSettings({
       const signerType = accountInfo.signerType;
 
       if (file) {
+        reach("photo");
         uploadedUrl = serverType === "s3" ? await uploadS3(file) : await uploadMedia(file);
       }
 
       if (bannerFile) {
+        reach("banner");
         uploadedBanner = serverType === "s3" ? await uploadS3(bannerFile) : await uploadMedia(bannerFile);
       }
 
@@ -200,6 +237,7 @@ export default function AccountSettings({
 
       let geocode;
       if (address) {
+        reach("address");
         geocode = await axios.post(`${API_URL}/api/geocode`, { address }).catch((geocodeErr) => {
           // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
           // only — it must never block the rest of the profile from saving, so failures
@@ -207,10 +245,14 @@ export default function AccountSettings({
           console.warn("[AccountSettings] geocoding address failed, continuing without geohash:", geocodeErr);
           return null;
         });
+        if (!geocode?.data?.geohash) {
+          setProgress((p) => p && { ...p, steps: p.steps.map((s) => (s.id === "address" ? { ...s, missed: true } : s)) });
+        }
       } else {
         geocode = null;
       }
 
+      reach("profile");
       if (signerType === "nip-07") {
         await publishMetadataExtension({
           displayName: name,
@@ -247,6 +289,7 @@ export default function AccountSettings({
         });
       }
 
+      if (isLawyer) reach("lawyerCard");
       // Stored as the directory's fallback name when relays are down; the kind-0 publish above
       // is already done, so a failure here must not fail the save.
       if (isLawyer && name.trim()) {
@@ -284,14 +327,28 @@ export default function AccountSettings({
       setPicture(uploadedUrl || null);
       useOwnPictureState.getState().setPicture(uploadedUrl || null);
       setBanner(uploadedBanner || null);
+      succeeded = true;
+      setProgress((p) => p && { ...p, current: p.steps.length });
+      // "All saved" stays a moment so the last tick is seen; the toast is already showing.
+      closeProgressTimer.current = setTimeout(() => {
+        savingRef.current = false;
+        setProgress(null);
+      }, 700);
     } catch (err) {
       console.error(err);
       showAlert("Error updating profile!", "danger");
+    } finally {
+      // Every early return and error lands here, so none can leave the form locked.
+      if (!succeeded) {
+        savingRef.current = false;
+        setProgress(null);
+      }
     }
   };
 
   return (
-    <Box component="form" onSubmit={handleSubmit}>
+    <Box component="form" onSubmit={handleSubmit} aria-busy={Boolean(progress)} sx={{ position: "relative" }}>
+      {progress && <SaveProgress steps={progress.steps} current={progress.current} />}
       <Stack spacing={3}>
         {/* Image editors */}
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
@@ -374,32 +431,25 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
-        <TextField
-          label="Country"
-          value={accountCountry === undefined ? "Loading…" : countryWithFlag(accountCountry)}
-          fullWidth
-          size="small"
-          slotProps={{
-            input: {
-              readOnly: true,
-              endAdornment: (
-                <Button size="small" onClick={() => setChangingCountry((v) => !v)} sx={{ textTransform: "none" }}>
-                  {changingCountry ? "Close" : "Change"}
-                </Button>
-              ),
-            },
-          }}
-          helperText="Where you are based. It decides what a Pro Bono request asks for."
+        {/* Not clearable: the server cannot unset a country, so an emptied field would come back on reload. */}
+        <Autocomplete<CountryOption, false, boolean>
+          options={COUNTRIES}
+          value={COUNTRIES.find((c) => c.code === countryChoice) ?? null}
+          onChange={(_, option) => setCountryChoice(option?.code ?? null)}
+          getOptionLabel={(c) => `${c.flag} ${c.label}`}
+          isOptionEqualToValue={(a, b) => a.code === b.code}
+          disableClearable={Boolean(countryChoice)}
+          disabled={savedCountry === undefined}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              label="Country"
+              size="small"
+              placeholder={savedCountry === undefined ? "Loading…" : "Choose your country"}
+              helperText="Where you are based. It decides what a Pro Bono request asks for."
+            />
+          )}
         />
-        {changingCountry && (
-          <CountryChooser
-            initial={accountCountry ?? null}
-            onChosen={(chosen) => {
-              setAccountCountryState(chosen);
-              setChangingCountry(false);
-            }}
-          />
-        )}
         {isLawyer && (
           <Autocomplete
             multiple
@@ -479,6 +529,7 @@ export default function AccountSettings({
           variant="contained"
           size="large"
           fullWidth
+          disabled={Boolean(progress)}
           sx={{ textTransform: "none", fontWeight: 600 }}
         >
           Update Profile

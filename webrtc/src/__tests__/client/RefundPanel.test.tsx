@@ -1,7 +1,7 @@
 // Checks the client's refund panel: the named step for each refund status, giving and changing
-// where the refund goes, waiting to see the payment on the network, the confirmations and the
-// "seen" toast, the Okay that hides a sent refund for good in this browser, and that a refund the
-// app verifies itself (the old Lightning flow) shows no panel at all.
+// where the refund goes, that a refund the lawyer marked paid is shown as sent with no network
+// steps, the Okay that hides a sent refund for good in this browser, and that a refund the app
+// verifies itself (the old Lightning flow) shows no panel at all.
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -43,7 +43,6 @@ const panel = (overrides: Partial<Refund> = {}, onChanged = jest.fn()) => (
 const renderPanel = (overrides: Partial<Refund> = {}, onChanged = jest.fn()) => render(panel(overrides, onChanged));
 
 const FORBIDDEN = /confirmed|verified|received/i;
-const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 const TXID = '3f9a1cdeadbeef00112233445566778899aabbccddeeff00112233445566c21e';
 const ADDRESS = 'xbt1q7k2m8v4n9p3r5t7w0y2a4c6e8g0j2l4n6q8s9f2m';
 
@@ -149,69 +148,24 @@ describe('RefundPanel', () => {
     expect(screen.getByText(/Check it carefully\. MoreInLaw passes this to your lawyer exactly as typed/)).toBeInTheDocument();
   });
 
-  it('says an on-chain refund is watched, and a Lightning one is not', () => {
-    const first = renderPanel();
-    expect(screen.getByText(/MoreInLaw watches for the payment and tells you when it confirms/)).toBeInTheDocument();
-    first.unmount();
-    renderPanel({ originalRail: 'lightning' });
-    expect(screen.queryByText(/MoreInLaw watches for the payment/)).not.toBeInTheDocument();
+  it.each(['onchain', 'lightning'])('says a %s refund is not watched, with no network steps', (rail) => {
+    renderPanel({ originalRail: rail });
     expect(screen.getByText(/doesn't watch the payment/)).toBeInTheDocument();
+    expect(screen.getByText(`You are told when Atty. Reyes has sent it.`)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/network|confirms/i);
   });
 
-  it('waits to see a marked-paid refund on the network, with the destination and no Change', () => {
-    renderPanel({ status: 'marked_paid', refundDestination: ADDRESS, markedPaidAt: hoursAgo(1) });
-    expect(screen.getByText(/Atty\. Reyes has marked your refund as paid\. Waiting to see it on the network\./)).toBeInTheDocument();
-    expect(screen.getByText(ADDRESS)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Not seen on the network yet.')).not.toBeInTheDocument();
+  it('shows an on-chain refund the lawyer marked paid as sent, with Okay and no network wording', () => {
+    renderPanel({ status: 'settled', originalRail: 'onchain', refundDestination: ADDRESS, settledAt: '2026-11-12T10:00:00Z' });
+    expect(screen.getByText('Refund sent').closest('[aria-current="step"]')).not.toBeNull();
+    expect(screen.getByText(/Atty\. Reyes marked your refund of 50,000 sats as sent/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Okay' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/network|confirmations/i);
   });
 
-  it('says it was not seen after 24 hours, and offers Message', () => {
-    renderPanel({ status: 'marked_paid', refundDestination: ADDRESS, markedPaidAt: hoursAgo(25) });
-    expect(screen.getByText('Not seen on the network yet.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Message' })).toBeInTheDocument();
-  });
-
-  it('shows the confirmations, the transaction and where it went', () => {
-    renderPanel({
-      status: 'confirming',
-      refundDestination: ADDRESS,
-      refundTxid: TXID,
-      receivedSats: 50_000,
-      confirmations: 1,
-      confirmationsRequired: 3,
-    });
-    expect(screen.getByText(/Sent by Atty\. Reyes/)).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: '1 of 3 confirmations' })).toBeInTheDocument();
-    expect(screen.getByText(/1 of 3\. Usually done within an hour; you will get an alert\./)).toBeInTheDocument();
-    expect(screen.getByText('3f9a1c…c21e')).toBeInTheDocument();
-    expect(screen.getByText('Going to xbt1q7k2…9f2m')).toBeInTheDocument();
-    expect(screen.queryByText(/Received/)).not.toBeInTheDocument();
-  });
-
-  it('says how much arrived when it is less than owed', () => {
-    renderPanel({
-      status: 'confirming',
-      refundDestination: ADDRESS,
-      refundTxid: TXID,
-      receivedSats: 49_000,
-      confirmations: 0,
-      confirmationsRequired: 3,
-    });
-    expect(screen.getByText('Received 49,000 of 50,000 sats.')).toBeInTheDocument();
-  });
-
-  it('tells the client, once, when a marked-paid refund is seen on the network', () => {
-    const { rerender } = renderPanel({ status: 'marked_paid', refundDestination: ADDRESS, markedPaidAt: hoursAgo(1) });
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-
-    rerender(panel({ status: 'confirming', refundDestination: ADDRESS, refundTxid: TXID, confirmations: 0, confirmationsRequired: 3 }));
-    expect(screen.getByRole('status')).toHaveTextContent("Atty. Reyes's refund payment has been seen on the network. It is confirming.");
-  });
-
-  it('shows no toast for a refund that was already confirming when it opened', () => {
-    renderPanel({ status: 'confirming', refundDestination: ADDRESS, refundTxid: TXID, confirmations: 1, confirmationsRequired: 3 });
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  it('shows nothing for a refund still on a retired network-watch status', () => {
+    const { container } = renderPanel({ status: 'marked_paid', refundDestination: ADDRESS });
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('says a watched refund has confirmed, with its transaction', () => {
@@ -219,5 +173,10 @@ describe('RefundPanel', () => {
     expect(screen.getByText("Atty. Reyes's refund of 50,000 sats has confirmed.")).toBeInTheDocument();
     expect(screen.getByText('3f9a1c…c21e')).toBeInTheDocument();
     expect(screen.queryByText(/does not check the payment/)).not.toBeInTheDocument();
+  });
+
+  it('says how much arrived on an old watched refund when it was less than owed', () => {
+    renderPanel({ status: 'settled', refundDestination: ADDRESS, refundTxid: TXID, receivedSats: 49_000, settledAt: '2026-11-12T10:00:00Z' });
+    expect(screen.getByText('Received 49,000 of 50,000 sats.')).toBeInTheDocument();
   });
 });

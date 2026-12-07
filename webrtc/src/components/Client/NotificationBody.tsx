@@ -1,5 +1,7 @@
 import { Box, Typography } from '@mui/material';
 import { NotificationItem, parseNotificationBody } from '../Utils/notificationsApi';
+import { READY_WINDOW_MS } from './consultationCardTime';
+import { reminderWhen } from './notificationPresentation';
 import { useLawyerDisplayName } from './useLawyerDisplayName';
 import ProBonoNotificationBody from './ProBonoNotificationBody';
 
@@ -179,12 +181,18 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Caption>
       );
 
-    case 'booking_reminder': {
-      const at = parsed.start_time ? new Date(parsed.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+    case 'booking_reminder':
+    case 'booking_reminder_soon': {
+      const start = parsed.start_time ? new Date(parsed.start_time) : null;
       const who = clientName ?? (lawyerName ? `Atty. ${lawyerName}` : null);
+      if (!start || Number.isNaN(start.getTime())) {
+        return <Caption>{`Your consultation${who ? ` with ${who}` : ''} starts soon.`}</Caption>;
+      }
+      const opens = new Date(start.getTime() - READY_WINDOW_MS).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const when = reminderWhen(start);
       return (
         <Caption>
-          {`Your consultation${who ? ` with ${who}` : ''} starts${at ? ` at ${at}` : ' within the hour'}.`}
+          {`${who ? `With ${who}, ${when}` : `${when[0].toUpperCase()}${when.slice(1)}`}. The room opens at ${opens}.`}
         </Caption>
       );
     }
@@ -221,7 +229,7 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
     case 'refund_marked_paid':
       return (
         <Caption>
-          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid. Waiting to see it on the network.`}
+          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} marked your refund as paid.`}
         </Caption>
       );
 

@@ -17,7 +17,7 @@ one branch; its pull request twin is the dated `pr/<branch>-<YYYYMMDD>`.
   your branch is pushed but the twin is not, tell the user; rerunning `push` finishes it.
   **A push that opens a pull request needs its title and description**
   (a new dated twin, or a twin whose first push failed). Draft them following
-  `.github/instructions/github-pr-writing-conventions.instructions.md`, show them to the user,
+  `.ngit/instructions/pr-writing-conventions.md`, show them to the user,
   write the body as plain Markdown (no four-backtick fence) to a scratchpad file, then run
   `pr.sh push --title "…" --body FILE`. A push to a pull request that is already open takes no
   text; `ngit pr set-subject <id> --subject …` and `ngit pr set-cover-note <id> --body …`

@@ -25,23 +25,26 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
-import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
-import { PendingPayment, type XbtpayInvoice, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
+import { isProBonoCodeFormat, normaliseProBonoCode } from "../../Utils/proBonoCode";
+import ProBonoCodeBoxes from "./ProBonoCodeBoxes";
+import { PendingPayment, type XbtpayInvoice, type Bolt12Invoice, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 import PhoneMethodChoice from "./PhoneMethodChoice";
 import XbtpayPaymentView from "./XbtpayPaymentView";
+import Bolt12PaymentView from "./Bolt12PaymentView";
 import StaticPaymentView, { type OnchainStaticInfo } from "./StaticPaymentView";
-import { PaymentDetectedView, PaymentPaidView } from "./PaymentOutcomeViews";
+import { PaymentPaidView } from "./PaymentOutcomeViews";
 import { THICK_BAR } from "./paymentQrStyle";
-import { PinnedFooter } from "./paymentScreenParts";
+import { Notice, PinnedFooter } from "./paymentScreenParts";
 import { useEmbedSheetTitle } from "../../Routes/embedSheetTitle";
 
 
 interface PaymentModalProps {
 	isOpen: boolean;
 	onClose: () => void;
-    onStepChange?: (step: PaymentStep) => void; //track changes in step
+    /** `method` is "bolt12" while paying a Lightning offer, so the page can label it. */
+    onStepChange?: (step: PaymentStep, method?: string | null) => void;
     onSlotReleased?: () => void;
 	lawyerId: string;
 	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
@@ -87,29 +90,29 @@ interface PaymentModalProps {
 	onProBonoCodeRefused?: () => void;
 }
 
-export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | null };
+/** `confirming`: an on-chain payment seen but not yet in a block; the booking already stands. */
+export type PaidSummary = { amountSats: number | null; paidVia: "onchain" | "lightning" | "bolt12" | null; confirming?: boolean };
 
 interface GenerateResponse {
 	id: number;
 	checkout_url: string;
 	/** "static" when the paywall runs ONCHAIN_PAYMENT_MODE=static: pay the lawyer's own address
 	 * the exact amount below, inline, instead of opening a BTCPay checkout. */
-	mode?: "static" | "xbtpay" | "btcpay";
+	mode?: "static" | "xbtpay" | "btcpay" | "bolt12";
 	address?: string | null;
 	amount_sats?: number;
 	fee_sats?: number;
 	amount_btc?: string;
 	bip21?: string | null;
 	qr_svg?: string | null;
-	/** XBTPay: the Lightning side of the same invoice; null when the store has no Lightning. */
-	bolt11?: string | null;
-	lightning_uri?: string | null;
-	lightning_qr_svg?: string | null;
+	/** Lightning offer: the lni1 invoice fetched from the lawyer's offer (`qr_svg` is its QR). */
+	invoice?: string;
+	payment_hash?: string;
 	expires_at?: string;
 }
 
 /** GET /onchain-options: which routes work for this lawyer. */
-interface OnchainOptions { xbtpay: boolean; static: boolean }
+interface OnchainOptions { xbtpay: boolean; static: boolean; bolt12: boolean }
 
 
 // REMOVED: InvoiceResponse - handled in BTCPay Server or the repurposed LightningPaymentModal
@@ -170,8 +173,10 @@ interface OnchainStatusResponse {
 	message: string;
 	expires_at: string;
 	expired: boolean;
-	// Static-address payments only (see GenerateResponse.mode).
-	mode?: "static";
+	// Static-address payments only (see GenerateResponse.mode), plus "bolt12" for a resume.
+	mode?: "static" | "bolt12";
+	invoice?: string;
+	payment_hash?: string;
 	amount_sats?: number;
 	fee_sats?: number;
 	amount_btc?: string;
@@ -181,38 +186,49 @@ interface OnchainStatusResponse {
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 /** One radio card on the pro bono / Bitcoin step and the "Choose how to pay" step. */
-function MethodCard({ name, checked, onPick, icon, title, about, points, disabled, note, compact = false }: {
+function MethodCard({ name, checked, onPick, icon, title, about, points, disabled, notSetUp = false, note, outsideNote, compact = false }: {
 	name: string; checked: boolean; onPick: () => void; icon: ReactNode; title: string; about: string; points: string[];
-	disabled?: boolean; note?: ReactNode; compact?: boolean;
+	/** The lawyer hasn't set this route up: greyed out and its words struck through. A route that is only
+	 * closed for now (pro bono while logged out) is `disabled` alone, since the client can still open it. */
+	disabled?: boolean; notSetUp?: boolean; note?: ReactNode; outsideNote?: ReactNode; compact?: boolean;
 }) {
-	return (
+	const struck = notSetUp ? { textDecoration: "line-through" } : undefined;
+	const card = (
 		<Box
 			component="label"
 			sx={{
 				display: "flex", alignItems: "flex-start", gap: 1.75, p: 2.5, borderRadius: 1,
-				cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
+				cursor: disabled || notSetUp ? "not-allowed" : "pointer", opacity: disabled || notSetUp ? 0.6 : 1,
 				border: 1, borderColor: checked ? "primary.main" : (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.35 : 0.5),
 				boxShadow: checked ? (t) => `0 0 0 1px ${t.palette.primary.main}` : "none",
 				bgcolor: checked ? (t) => alpha(t.palette.primary.main, 0.06) : "background.paper",
 			}}
 		>
-			<Radio checked={checked} onChange={onPick} name={name} disabled={disabled} sx={{ p: 0, mt: "2px", flex: "none" }} />
+			<Radio checked={checked} onChange={onPick} name={name} disabled={disabled || notSetUp} sx={{ p: 0, mt: "2px", flex: "none" }} />
 			<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
 				<Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 					{icon}
-					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600 }}>{title}</Typography>
+					<Typography component="span" sx={{ fontSize: 17, fontWeight: 600, ...struck }}>{title}</Typography>
 				</Box>
-				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>{about}</Typography>
+				<Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5, ...struck }}>{about}</Typography>
 				{!compact && <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, pt: 0.25 }}>
 					{points.map((point) => (
 						<Box key={point} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
 							<CheckCircleOutlineIcon aria-hidden color="success" sx={{ fontSize: 18 }} />
-							<Typography variant="body2">{point}</Typography>
+							<Typography variant="body2" sx={struck}>{point}</Typography>
 						</Box>
 					))}
 				</Box>}
 				{note}
 			</Box>
+		</Box>
+	);
+	if (!outsideNote) return card;
+	// Below the border rather than inside, where the card's fading made the reason easy to miss.
+	return (
+		<Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+			{card}
+			{outsideNote}
 		</Box>
 	);
 }
@@ -282,9 +298,11 @@ export default function PaymentModal({
 	// XBTPay: the invoice shown inline, how it was paid, and which card was picked (null on a
 	// resume or a retry that never saw the choice, so no `method` is sent and the paywall decides).
 	const [xbtpayInvoice, setXbtpayInvoice] = useState<XbtpayInvoice | null>(null);
-	const [onchainPaidVia, setOnchainPaidVia] = useState<'onchain' | 'lightning' | null>(null);
+	const [bolt12Invoice, setBolt12Invoice] = useState<Bolt12Invoice | null>(null);
+	const [bolt12Expired, setBolt12Expired] = useState(false);
+	const [onchainPaidVia, setOnchainPaidVia] = useState<'onchain' | 'lightning' | 'bolt12' | null>(null);
 	const settledHandedOffRef = useRef(false);
-	const [onchainMethod, setOnchainMethod] = useState<'xbtpay' | 'static' | null>(null);
+	const [onchainMethod, setOnchainMethod] = useState<'xbtpay' | 'static' | 'bolt12' | null>(null);
 	const [coverChoice, setCoverChoice] = useState<'probono' | 'bitcoin' | null>(null);
 	const [onchainOptions, setOnchainOptions] = useState<OnchainOptions | null>(null);
 	const [optionsFailed, setOptionsFailed] = useState(false);
@@ -292,7 +310,7 @@ export default function PaymentModal({
 	const onchainPaymentIdRef = useRef<number | null>(null);
 	// The hold reserve_slot returned, so the paywall can keep it once the payment is seen.
 	const holdIdRef = useRef<number | null>(null);
-    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string; paymentProofKey?: string }>({});
+    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string }>({});
 
     // Once payment confirms we must NOT release the hold on close.
     const confirmedRef = useRef(false);
@@ -304,6 +322,11 @@ export default function PaymentModal({
     const ctxTimeSlot = resume?.timeSlotDisplay ?? timeSlotDisplay;
     const ctxStartISO = resume?.slotStartISO ?? (slotStartTime ? slotStartTime.toISOString() : null);
     const ctxEndISO   = resume?.slotEndISO   ?? (slotEndTime   ? slotEndTime.toISOString()   : null);
+    // The calendar finds the time among the free slots, which a just-booked slot leaves, so keep
+    // the last time we were given for the summary and the "You're booked" screen.
+    const [lastTimeSlot, setLastTimeSlot] = useState(ctxTimeSlot);
+    if (ctxTimeSlot && ctxTimeSlot !== lastTimeSlot) setLastTimeSlot(ctxTimeSlot);
+    const bookingTime = ctxTimeSlot || lastTimeSlot;
 
     const releaseHold = () => {
         if (confirmedRef.current) return;        // paid — the hold is now a real booking
@@ -317,7 +340,9 @@ export default function PaymentModal({
     };
 
 
-    useEffect(() => { onStepChange?.(step); }, [step, onStepChange]);
+    // A resume has the invoice but not the choice, so either one means a Lightning offer.
+    const payingByOffer = onchainMethod === 'bolt12' || bolt12Invoice !== null;
+    useEffect(() => { onStepChange?.(step, payingByOffer ? 'bolt12' : onchainMethod); }, [step, payingByOffer, onchainMethod, onStepChange]);
 
     // The paywall says which Bitcoin routes this lawyer has; a card for one that doesn't work
     // would send the client into a payment that fails.
@@ -326,7 +351,7 @@ export default function PaymentModal({
         try {
             const r = await paywallFetch(`/onchain-options/${lawyerId}`);
             const o = await r.json();
-            setOnchainOptions({ xbtpay: o?.xbtpay === true, static: o?.static === true });
+            setOnchainOptions({ xbtpay: o?.xbtpay === true, static: o?.static === true, bolt12: o?.bolt12 === true });
         } catch {
             setOptionsFailed(true);
         }
@@ -336,20 +361,26 @@ export default function PaymentModal({
     // Preselect only when one route is open: with both, pre-ticking either would choose for
     // the client whether they pay.
     const canUseProBono = lawyerBadged && Boolean(userId);
+    // Known only once the options load; until then (or if the check fails) Bitcoin stays open
+    // and the next step says what is wrong.
+    const noBitcoinRoute = onchainOptions !== null && !onchainOptions.xbtpay && !onchainOptions.static && !onchainOptions.bolt12;
+    const bitcoinOpen = PAYMENTS_ENABLED && !noBitcoinRoute;
     const chosenCover: 'probono' | 'bitcoin' | null =
         coverChoice === 'probono' && canUseProBono ? 'probono'
-        : coverChoice === 'bitcoin' && PAYMENTS_ENABLED ? 'bitcoin'
-        : canUseProBono && !PAYMENTS_ENABLED ? 'probono'
-        : PAYMENTS_ENABLED && !canUseProBono ? 'bitcoin'
+        : coverChoice === 'bitcoin' && bitcoinOpen ? 'bitcoin'
+        : canUseProBono && !bitcoinOpen ? 'probono'
+        : bitcoinOpen && !canUseProBono ? 'bitcoin'
         : null;
-    const chosenMethod: 'xbtpay' | 'static' | null =
+    const chosenMethod: 'xbtpay' | 'static' | 'bolt12' | null =
         !onchainOptions ? null
         : onchainMethod && onchainOptions[onchainMethod] ? onchainMethod
+        : onchainOptions.bolt12 ? 'bolt12'
         : onchainOptions.xbtpay ? 'xbtpay'
         : onchainOptions.static ? 'static'
         : null;
+    // Loaded on the first step too, so a route the lawyer never set up is greyed out there.
     useEffect(() => {
-        if (isOpen && step === 'btcpay-method') void loadOnchainOptions();
+        if (isOpen && PAYMENTS_ENABLED && (step === 'btcpay-method' || step === 'payment-choice')) void loadOnchainOptions();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, step, lawyerId]);
 
@@ -381,21 +412,21 @@ export default function PaymentModal({
             setOnchainTxid(null); setOnchainAmountSats(null); setOnchainForwardError(null);
             setOnchainStatus("waiting"); setStep("onchain-wait");
             setXbtpayInvoice(resume.xbtpayInvoice ?? null);
+            setBolt12Invoice(resume.bolt12Invoice ?? null);
             onchainBookedRef.current = resume.booked === true;
             startOnchainPoll(resume.invoiceId);   // re-watch the same payment; no new one, no new tab
             return () => stopOnchainPoll();
         }
         // Lightning with a cached invoice: reopen straight into it, same as onchain above
         // — reusing the already-cached invoice, never calling reserve_slot/generate-invoice
-        // again. Applies to every sub-tier (bolt11/bolt12/zap/manual-confirm), not just the
-        // ones that can never auto-resolve — a dropped record leaves the hold intact but no
-        // UI left to finish paying or manually re-check a BOLT12-offer match.
+        // again. Applies to every sub-tier (bolt11/manual-confirm), not just the ones that can
+        // never auto-resolve — a dropped record leaves the hold intact but no UI left to finish
+        // paying.
         if (resume.method === "lightning" && isLightningResumable(resume)) {
             setIsProBono(false); setIsOnchain(false);
             lightningMetaRef.current = {
                 paymentTier: resume.paymentTier,
                 lightningPaymentHash: resume.lightningPaymentHash,
-                paymentProofKey: resume.paymentProofKey,
             };
             setStep("lightning");
             return;
@@ -480,7 +511,7 @@ export default function PaymentModal({
 
     const bookSlotWithMonthlyProBono = async (code: string) => {
         try {
-        const bookingId = await bookSlot();
+        const bookingId = await bookSlot(code);
 
         // The booking id lets the paywall confirm this booking as it redeems the code.
         const res = await paywallFetch(`/use-monthly-probono-code`, {
@@ -560,7 +591,7 @@ export default function PaymentModal({
 
     // Book the slot (used only by the in-modal Pro Bono flow now; BTCPay booking
     // happens on the /payment/return page after redirect).
-    const bookSlot = async () => {
+    const bookSlot = async (probonoCode: string) => {
         //REMOVED: resume invoice -> now handled by the return page and calendar banner
         if (!ctxStartISO || !ctxEndISO) {
         console.error('Missing slot start or end time');
@@ -571,6 +602,8 @@ export default function PaymentModal({
         start_time: ctxStartISO,
         end_time: ctxEndISO,
         lawyer_id: parseInt(lawyerId),
+        // The server books an unpaid slot only against a code it checks itself.
+        probono_code: probonoCode,
         });
         return data?.id ?? null;
     };
@@ -597,6 +630,8 @@ export default function PaymentModal({
         onchainBookedRef.current = false;
         setOnchainStatic(null);
         setXbtpayInvoice(null);
+        setBolt12Invoice(null);
+        setBolt12Expired(false);
         setOnchainPaidVia(null);
         setOnchainMethod(null);
         onchainStaticRef.current = false;
@@ -660,41 +695,7 @@ export default function PaymentModal({
         persistPendingPayment({ ...buildCtx('lightning', invoiceId), lightningInvoice: invoice });
     };
 
-    // Cache which sub-view (invoice vs. external zap page) the client is on, so a reload
-    // resumes into the same one — e.g. switching back via "Pay with invoice payment
-    // instead" means the next reload resumes into the invoice view again, not zap.
-    const onLightningViewModeChange = (mode: "bolt12" | "bolt11" | "zap") => {
-        updatePendingPayment(lawyerId, { viewMode: mode });
-    };
-
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
-
-    // Alternative to onLightningPaid for a client who paid via the lawyer's BOLT12
-    // offer instead of the invoice's own BOLT11. This is a heuristic (amount + time
-    // window) match, not an exact payment_hash one, so it must be recorded as its own
-    // tier — overriding whatever tier the original invoice had — rather than reusing
-    // lightningMetaRef.current.paymentTier as-is, which would misreport the weaker
-    // guarantee as the original (possibly auto-confirming) tier.
-    const onLightningOfferPaid = (invoiceId: number) => {
-        lightningMetaRef.current = { ...lightningMetaRef.current, paymentTier: "nwc_offer_match" };
-        onLightningPaid(invoiceId);
-    };
-
-    // Alternative to onLightningPaid for lud16_manual_confirm: a payment-proof screenshot
-    // was uploaded instead of a preimage. The booking still lands awaiting lawyer review
-    // (same as the preimage path), so this reuses the exact same 'return' transition.
-    const onLightningProofSubmitted = (invoiceId: number, proofKey: string) => {
-        lightningMetaRef.current = { ...lightningMetaRef.current, paymentProofKey: proofKey };
-        confirmedRef.current = true;
-        const ctx = buildCtx('lightning', invoiceId);
-        // Re-persist with the proof key included — onLightningInvoice's earlier persist
-        // predates the upload, so without this a reload before add_booked_slot fires would
-        // resume a record missing paymentProofKey and fall back into the dead-end
-        // check-payment poll (nothing ever sets invoices.paid for this sub-path).
-        persistPendingPayment(ctx);
-        setReturnCtx(ctx);
-        setStep('return');
-    };
 
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
     // waiting → detected → confirmed progress view (no bare, endless spinner).
@@ -755,10 +756,18 @@ export default function PaymentModal({
                     setOnchainStatic((prev) => prev ?? info);
                 }
             }
+            if (s.mode === 'bolt12' && s.invoice && s.qr_svg && typeof s.amount_sats === 'number') {
+                const restored: Bolt12Invoice = {
+                    invoice: s.invoice, qrSvg: s.qr_svg, amountSats: s.amount_sats,
+                    paymentHash: s.payment_hash ?? "", expiresAt: s.expires_at,
+                };
+                setBolt12Invoice((prev) => prev ?? restored);
+            }
             if (s.txid) {
                 // Transaction detected — BTCPay has seen it (may still be 0-conf).
                 setOnchainTxid(s.txid);
-                setOnchainPaidVia(s.paid_via ?? null);
+                // A receipt-checked offer payment reads "lightning" on the server, like XBTPay's.
+                setOnchainPaidVia(s.mode === 'bolt12' ? 'bolt12' : s.paid_via ?? null);
                 if (typeof s.amount_received_sats === 'number') setOnchainAmountSats(s.amount_received_sats);
                 await completeOnchainBooking();
                 if (s.paid === true) {
@@ -767,6 +776,10 @@ export default function PaymentModal({
                     clearPendingPayment(lawyerId);   // settled → must never resume again
                 }
                 else setOnchainStatus('confirming');
+            } else if (s.expired === true && s.mode === 'bolt12') {
+                // A receipt still proves payment after expiry (the paywall accepts it), and only
+                // the client can bring it, so the receipt box stays and the record is kept.
+                setBolt12Expired(true);
             } else if (s.expired === true) {
                 stopOnchainPoll();
                 clearPendingPayment(lawyerId);
@@ -783,7 +796,7 @@ export default function PaymentModal({
     setStep('onchain-wait'); setErrorMessage("");
     setOnchainStatus('waiting'); setOnchainTxid(null); setOnchainAmountSats(null);
     setOnchainForwardError(null); onchainBookedRef.current = false;
-    setOnchainPaidVia(null); setXbtpayInvoice(null);
+    setOnchainPaidVia(null); setXbtpayInvoice(null); setBolt12Invoice(null); setBolt12Expired(false);
     try {
         // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
         // tab is the single source of truth for booking, avoiding a cross-tab double-book.
@@ -819,19 +832,34 @@ export default function PaymentModal({
         // XBTPay: paid right here, by QR or invoice from the client's own wallet. No checkout
         // page and no second tab, so the poll below is the only thing watching it.
         if (data.mode === "xbtpay") {
-            const hasChain = Boolean(data.address && data.qr_svg);
-            const hasLightning = Boolean(data.bolt11 && data.lightning_qr_svg);
-            if ((!hasChain && !hasLightning) || typeof data.amount_sats !== "number") {
+            if (!data.address || !data.qr_svg || typeof data.amount_sats !== "number") {
                 throw new Error("The payment details are incomplete. Please try again.");
             }
             const invoice: XbtpayInvoice = {
                 address: data.address ?? null, bip21: data.bip21 ?? null, qrSvg: data.qr_svg ?? null,
                 amountSats: data.amount_sats, amountBtc: data.amount_btc ?? "", feeSats: data.fee_sats ?? data.amount_sats,
-                bolt11: data.bolt11 ?? null, lightningUri: data.lightning_uri ?? null,
-                lightningQrSvg: data.lightning_qr_svg ?? null, expiresAt: data.expires_at ?? "",
+                expiresAt: data.expires_at ?? "",
             };
             setXbtpayInvoice(invoice);
             persistPendingPayment({ ...buildCtx('onchain', data.id), xbtpayInvoice: invoice });
+            paymentStartedRef.current = true;
+            startOnchainPoll(data.id);
+            return;
+        }
+
+        // Lightning offer: the client pays the lawyer's node and pastes the receipt here; the
+        // poll still runs so a reload, or a second tab, sees the row once it is paid.
+        if (data.mode === "bolt12") {
+            if (!data.invoice || !data.qr_svg || typeof data.amount_sats !== "number") {
+                throw new Error("The payment details are incomplete. Please try again.");
+            }
+            const invoice: Bolt12Invoice = {
+                invoice: data.invoice, qrSvg: data.qr_svg, amountSats: data.amount_sats,
+                paymentHash: data.payment_hash ?? "", expiresAt: data.expires_at ?? "",
+            };
+            onchainPaymentIdRef.current = data.id;
+            setBolt12Invoice(invoice);
+            persistPendingPayment({ ...buildCtx('onchain', data.id), bolt12Invoice: invoice });
             paymentStartedRef.current = true;
             startOnchainPoll(data.id);
             return;
@@ -849,6 +877,16 @@ export default function PaymentModal({
     }
     };
 
+    const onBolt12Paid = async ({ paymentHash, amountSats }: { paymentHash: string; amountSats: number }) => {
+        setOnchainTxid(paymentHash);
+        setOnchainPaidVia('bolt12');
+        setOnchainAmountSats(amountSats);
+        await completeOnchainBooking();
+        setOnchainStatus('settled');
+        stopOnchainPoll();
+        clearPendingPayment(lawyerId);
+    };
+
     const stopOnchainPoll = () => {
         if (onchainPollRef.current) { clearInterval(onchainPollRef.current); onchainPollRef.current = null; }
         };
@@ -862,9 +900,10 @@ export default function PaymentModal({
     const title =
         step === "payment-choice" ? "Choose booking method"
         : step === "btcpay-method" ? "Choose how to pay"
-        : awaitingPayment && xbtpayInvoice ? (xbtpayInvoice.address ? "Pay with XBTPay" : "Pay with Lightning")
+        : awaitingPayment && payingByOffer ? "Pay with Lightning"
+        : awaitingPayment && xbtpayInvoice ? "Pay with XBTPay"
         : awaitingPayment && onchainStatic ? "Send from your wallet"
-        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment detected"
+        : step === "onchain-wait" && onchainStatus === "confirming" ? "Payment sent"
         : step === "slot-unavailable" ? "Time slot unavailable"
         : step === "terms" ? "Consultation agreement"
         : isProBono ? "Pro bono booking"
@@ -894,6 +933,7 @@ export default function PaymentModal({
     const stepEyebrow =
         step === "payment-choice" ? "Step 2 of 2 · Choose booking method"
         : step === "btcpay-method" ? "Pay in Bitcoin"
+        : step === "onchain-wait" && payingByOffer ? "Pay in Bitcoin · Lightning offer"
         : awaitingPayment && xbtpayInvoice ? "Pay in Bitcoin · XBTPay"
         : awaitingPayment && onchainStatic ? "Pay in Bitcoin · Your wallet"
         : step === "terms" ? "Pay in Bitcoin · Review terms"
@@ -905,13 +945,14 @@ export default function PaymentModal({
         : step === "error" ? "Something went wrong"
         : "Booking Confirmed";
 
-    const maxWidth = step === "onchain-wait" && (onchainStatic || xbtpayInvoice) ? "md"
+    const maxWidth = step === "onchain-wait" && (onchainStatic || xbtpayInvoice || bolt12Invoice) ? "md"
         : step === "lightning" || step === "onchain-wait" || step === "return" ? "sm" : "md";
 
     const finishOnchain = async () => {
         stopOnchainPoll();
         if (onPaymentSuccess) {
-            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia }); } catch (e) { console.error(e); }
+            const confirming = onchainStatus === "confirming";
+            try { await onPaymentSuccess({ amountSats: onchainAmountSats, paidVia: onchainPaidVia, ...(confirming && { confirming }) }); } catch (e) { console.error(e); }
         }
         handleClose();
     };
@@ -921,7 +962,7 @@ export default function PaymentModal({
             {/* Booking summary — same quiet strip the booking page uses. */}
             <Box sx={{ p: 2, bgcolor: "action.hover", borderRadius: 1, mb: 3, ...(phoneChoice && { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }) }}>
             <Typography variant="body2">
-                {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                {[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
             </Typography>
             {phoneChoice && (step === "payment-choice" || step === "btcpay-method") && (
                 <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0, textTransform: "none" }}>Change</Button>
@@ -937,6 +978,7 @@ export default function PaymentModal({
             <PhoneMethodChoice
                 lawyerBadged={lawyerBadged}
                 canUseCode={Boolean(userId)}
+                payUnavailable={noBitcoinRoute}
                 method={phoneMethod}
                 onMethod={setPhoneMethod}
                 onContinue={() => {
@@ -974,9 +1016,13 @@ export default function PaymentModal({
                 <MethodCard
                     name="cover-method"
                     checked={chosenCover === "bitcoin"} onPick={() => setCoverChoice("bitcoin")}
+                    notSetUp={noBitcoinRoute}
                     icon={<CurrencyBitcoinIcon aria-hidden color="warning" sx={{ fontSize: 20 }} />}
                     title="Payment Mode in Bitcoin" about="Pay in Bitcoin — settled securely on BTC Pay Server."
                     points={["Self-hosted, no middleman", "Secure hosted checkout", "No processing fees"]}
+                    outsideNote={noBitcoinRoute && (
+                        <Notice tone="warning" info>This lawyer hasn&apos;t set up Bitcoin payments yet.</Notice>
+                    )}
                 />
                 ) : (
                 <Alert severity="info">
@@ -987,20 +1033,19 @@ export default function PaymentModal({
                 </Box>
                 </Box>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3 }}>
-                <Button onClick={handleClose} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                <Button onClick={handleClose} sx={{ flex: "1 1 0", minHeight: 48 }}>
                 Cancel
                 </Button>
-                {chosenCover && (
                 <Button
-                    variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
+                    variant="contained" sx={{ flex: "1 1 0", minHeight: 48 }}
+                    disabled={!chosenCover}
                     onClick={() => {
                         if (chosenCover === "probono") { setIsProBono(true); setStep("probono-entry"); }
-                        else setStep("btcpay-method");
+                        else if (chosenCover === "bitcoin") setStep("btcpay-method");
                     }}
                 >
                     Continue
                 </Button>
-                )}
                 </Box>
             </>
             )}
@@ -1016,32 +1061,41 @@ export default function PaymentModal({
                     We couldn&apos;t check how this lawyer takes Bitcoin payments.
                 </Alert>
                 )}
-                {onchainOptions && !onchainOptions.xbtpay && !onchainOptions.static && (
+                {onchainOptions && noBitcoinRoute && (
                 <Alert severity="info">This lawyer hasn&apos;t set up a way to receive Bitcoin payments yet.</Alert>
                 )}
-                {onchainOptions && chosenMethod && (
+                {onchainOptions && (
                 <Box component="fieldset" sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
                 <Typography component="legend" sx={{ p: 0, mb: 1.5, fontSize: 13, fontWeight: 600, color: "text.secondary" }}>
                     How do you want to pay?
                 </Typography>
-                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: onchainOptions.xbtpay && onchainOptions.static ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" } }}>
-                {onchainOptions.xbtpay && (
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "repeat(3, minmax(0, 1fr))" } }}>
+                <MethodCard
+                    name="bitcoin-method"
+                    checked={chosenMethod === "bolt12"} onPick={() => setOnchainMethod("bolt12")}
+                    notSetUp={!onchainOptions.bolt12}
+                    icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
+                    compact={compact}
+                    title="Lightning offer"
+                    about={phoneChoice ? "Straight to the lawyer's node. Your wallet gives you a receipt."
+                        : "Pay straight to the lawyer's own node from a Lightning Fork wallet."}
+                    points={["Confirmed in seconds", "Your wallet gives you a receipt"]}
+                />
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "xbtpay"} onPick={() => setOnchainMethod("xbtpay")}
-                    icon={<BoltIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
+                    notSetUp={!onchainOptions.xbtpay}
+                    icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="XBTPay"
-                    about={phoneChoice ? "Lightning in seconds, or on-chain from any wallet."
-                        : compact ? "Through the lawyer's own XBTPay store: Lightning in seconds, or on-chain from any wallet."
-                        : "Pay through the lawyer's own XBTPay store."}
-                    points={["Lightning, confirmed in seconds", "Or on-chain from any wallet"]}
+                    about={phoneChoice ? "On-chain through the lawyer's XBTPay store."
+                        : "Pay on-chain through the lawyer's own XBTPay store."}
+                    points={["A wallet that holds XBT", "An address made for your booking"]}
                 />
-                )}
-                {onchainOptions.static && (
                 <MethodCard
                     name="bitcoin-method"
                     checked={chosenMethod === "static"} onPick={() => setOnchainMethod("static")}
+                    notSetUp={!onchainOptions.static}
                     icon={<CurrencyBitcoinIcon aria-hidden color="primary" sx={{ fontSize: 20 }} />}
                     compact={compact}
                     title="Your own Bitcoin wallet"
@@ -1050,27 +1104,25 @@ export default function PaymentModal({
                         : "Send on-chain straight to the lawyer's address."}
                     points={["Scan a QR code or copy the address", "24 hours to pay"]}
                 />
-                )}
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, lineHeight: 1.5 }}>
-                    An option only appears if the lawyer has set it up.
+                    An option is greyed out and crossed out if the lawyer hasn&apos;t set it up.
                 </Typography>
                 </Box>
                 )}
                 {(() => {
                     const buttons = (
                     <>
-                    <Button onClick={() => setStep("payment-choice")} sx={{ flex: "none", minHeight: 48, px: 2.5 }}>
+                    <Button onClick={() => setStep("payment-choice")} sx={{ flex: "1 1 0", minHeight: 48 }}>
                     Back
                     </Button>
-                    {chosenMethod && (
                     <Button
-                        variant="contained" sx={{ flex: "1 1 auto", minHeight: 48 }}
-                        onClick={() => { setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
+                        variant="contained" sx={{ flex: "1 1 0", minHeight: 48 }}
+                        disabled={!chosenMethod}
+                        onClick={() => { if (!chosenMethod) return; setIsProBono(false); setIsOnchain(true); setOnchainMethod(chosenMethod); setStep("terms"); }}
                     >
                         Continue
                     </Button>
-                    )}
                     </>
                     );
                     return compact
@@ -1089,7 +1141,9 @@ export default function PaymentModal({
                 <Card variant="outlined" sx={{ p: 3, mb: 2 }}>
                 <Typography variant="body2" sx={{ mb: 1.25 }}>
                     {isOnchain
-                        ? <>· You&apos;ll be shown where to send the payment and the exact amount, and you&apos;ll pay from your own Bitcoin wallet.{onchainMethod === "xbtpay" && <> Lightning wallets must support XBT Lightning.</>}</>
+                        ? onchainMethod === "bolt12"
+                            ? <>· You&apos;ll pay from a Lightning Fork wallet and paste the receipt it gives you.</>
+                            : <>· You&apos;ll be shown where to send the payment and the exact amount, and you&apos;ll pay from your own Bitcoin wallet.</>
                         : <>· You&apos;ll be redirected to BTCPay&apos;s secure checkout to complete payment.</>}
                 </Typography>
                 <Typography variant="body2" sx={{ mb: 1.25 }}>
@@ -1150,6 +1204,14 @@ export default function PaymentModal({
                 Enter your pro bono code (XXXX-XXXX-XXXX-XXXX). Valid for the current month,
                 for one booking with this lawyer.
                 </Typography>
+                {/* Boxes in the app only; a legacy 64-character code cannot fit them, so it keeps the field. */}
+                {embedded && normaliseProBonoCode(proBonoCode).length <= 16 ? (
+                <ProBonoCodeBoxes
+                    code={proBonoCode}
+                    disabled={verifying}
+                    onChange={(code) => { setProBonoCode(code); setErrorMessage(""); }}
+                />
+                ) : (
                 <TextField
                 fullWidth
                 label="Pro Bono Code"
@@ -1161,6 +1223,7 @@ export default function PaymentModal({
                 helperText="16 letters and digits, with or without dashes"
                 sx={{ mb: 2 }}
                 />
+                )}
                 {errorMessage && <Alert severity="error" sx={{ mb: 2, whiteSpace: "pre-line" }}>{errorMessage}</Alert>}
                 <Stack spacing={1}>
                 <Button
@@ -1187,14 +1250,11 @@ export default function PaymentModal({
                 lawyerId={lawyerId}
                 resumeInvoice={
                     resume?.method === "lightning" && isLightningResumable(resume) && resume.lightningInvoice
-                        ? { invoice: resume.lightningInvoice, viewMode: resume.viewMode }
+                        ? { invoice: resume.lightningInvoice }
                         : undefined
                 }
-                onViewModeChange={onLightningViewModeChange}
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
-                onProofSubmitted={onLightningProofSubmitted}
-                onOfferPaid={onLightningOfferPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
                 onBack={() => {
                     paymentStartedRef.current = false;
@@ -1208,9 +1268,21 @@ export default function PaymentModal({
             <Box sx={{ textAlign: "center", py: 1 }}>
                 {onchainStatus === "waiting" && onchainStatic && !xbtpayInvoice && <StaticPaymentView info={onchainStatic} compact={compact} footerBg={pinBg} />}
 
+                {onchainStatus === "waiting" && bolt12Invoice && onchainPaymentIdRef.current != null && (
+                    <Bolt12PaymentView invoice={bolt12Invoice} paymentId={onchainPaymentIdRef.current} expired={bolt12Expired} compact={compact} footerBg={pinBg} onPaid={(r) => void onBolt12Paid(r)} />
+                )}
+
                 {onchainStatus === "waiting" && xbtpayInvoice && <XbtpayPaymentView invoice={xbtpayInvoice} compact={compact} footerBg={pinBg} />}
 
-                {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && (
+                {onchainStatus === "waiting" && !bolt12Invoice && payingByOffer && (
+                <>
+                    <CircularProgress sx={{ mb: 2 }} />
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>Asking the lawyer&apos;s node for an invoice…</Typography>
+                    <Typography variant="body2" color="text.secondary">This usually takes a few seconds.</Typography>
+                </>
+                )}
+
+                {onchainStatus === "waiting" && !onchainStatic && !xbtpayInvoice && !payingByOffer && (
                 <>
                     <CircularProgress sx={{ mb: 2 }} />
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Waiting for your payment…</Typography>
@@ -1231,14 +1303,16 @@ export default function PaymentModal({
                 )}
 
                 {onchainStatus === "confirming" && (
-                <PaymentDetectedView
-                    amountSats={onchainAmountSats} txid={onchainTxid} oneBlock={Boolean(xbtpayInvoice)}
-                    forwardError={onchainForwardError} onClose={finishOnchain}
+                <PaymentPaidView
+                    confirming
+                    when={[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
+                    amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
+                    forwardError={onchainForwardError} onDone={finishOnchain}
                 />
                 )}
                 {onchainStatus === "settled" && (
                 <PaymentPaidView
-                    when={[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+                    when={[bookingWhen, bookingTime].filter(Boolean).join(" · ")}
                     amountSats={onchainAmountSats} paidVia={onchainPaidVia} reference={onchainTxid}
                     forwardError={onchainForwardError} onDone={finishOnchain}
                 />

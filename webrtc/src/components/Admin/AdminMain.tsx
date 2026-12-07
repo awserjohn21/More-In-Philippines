@@ -1,7 +1,6 @@
 // The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room
-// (with a Guest link button to bring one person in without an account),
-// "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
-// "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
+// (with a Guest link button to bring people in without an account),
+// "Needs your decision" (reschedule requests; a paid booking is final and never waits here),
 // and a Today / Coming up agenda beside it. The session running now, or else the next booked one
 // (later today or on another day), becomes a highlighted "Next session" card with an "Open booking"
 // button; the rest of today sits under "Also today", ended ones greyed. The phone's Schedule tab
@@ -11,9 +10,10 @@
 // This runs when a lawyer opens the home dashboard, and again whenever a client books, reschedules
 // or cancels while it stays open.
 // It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
-// client booked (the booking list failed to load and the failure was only logged), a request that
-// stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
-// empty" or "A client is in Room N" that does not match who is in the room, a client shown as a
+// client asked to reschedule (the list failed to load and the failure was only logged), a request that
+// stays in the list after the lawyer answered it, a reschedule request that is missing, a room card
+// whose "Empty", "A client is here" or "Full" (inside the app: "Room N is empty" or "A client is in
+// Room N") does not match who is in the room, a client shown as a
 // short key instead of a name, no room assigned ("No room assigned yet."), or the notice "Your
 // account isn't verified as a lawyer yet, so the dashboard isn't available." for an account that is
 // still pending approval.
@@ -21,11 +21,12 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, ButtonBase, Skeleton, Alert, Snackbar, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, Skeleton, Alert, Container, Avatar, useMediaQuery, useTheme,
 } from "@mui/material"
-import CloseIcon from "@mui/icons-material/Close"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
-import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded"
+import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded"
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
 import { embedCardSx, embedEmptySx, embedFilterSx, embedMedallionSx, embedPillSx, embedRowSx, embedRowsSx, embedSectionSx, embedSubSx, embedTitleSx } from "../Routes/embedPatterns"
@@ -40,7 +41,6 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
 import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
-import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 import SlotMove from "./SlotMove"
 import NextSessionCard from "./NextSessionCard"
@@ -48,7 +48,7 @@ import NextSessionCard from "./NextSessionCard"
 const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
   clientLabel, groupRequests, roomState, shortNpub, slotWhen,
-  type LawyerBooking, type RequestFilter, type RequestItem, type RescheduleRequest,
+  type RequestItem, type RescheduleRequest,
 } from "./dashboardRequests"
 // Type-only imports (erased at compile time, no runtime dependency added). Both endpoints below
 // are already modelled elsewhere, and this payload is copied in four files as it is — reusing
@@ -116,7 +116,6 @@ const AdminMain = () => {
     const [dataLoading, setDataLoading] = useState(true)
     const [weekEvents, setWeekEvents] = useState<BookingResponse[]>([])
     const [now, setNow] = useState(() => new Date())
-    const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
     const [rescheduleRequests, setRescheduleRequests] = useState<RescheduleRequest[]>([])
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
@@ -130,13 +129,10 @@ const AdminMain = () => {
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
     const [previewOpen, setPreviewOpen] = useState(false)
-    const [filter, setFilter] = useState<RequestFilter>("all")
     const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
     const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
-    const { waiting } = useLawyerPresenceHeartbeat(isLawyer === true)
-    // Keyed on who is waiting, so a dismissed notice comes back when someone else knocks.
-    const waitingKey = waiting.join("|")
-    const [dismissedWaitingKey, setDismissedWaitingKey] = useState("")
+    // A knock is announced once, by the saved notification; the heartbeat only keeps the lawyer online.
+    useLawyerPresenceHeartbeat(isLawyer === true)
     const [guestLinkOpen, setGuestLinkOpen] = useState(false)
 
     useEffect(() => {
@@ -151,7 +147,7 @@ const AdminMain = () => {
         if (bookingRevision > 0) reloadBookingsRef.current()
     }, [bookingRevision])
 
-    /** Fetches user, user room, data, week events, and pending booking requests; booking data reloads on live changes. */
+    /** Fetches user, user room, data, week events, and reschedule requests; booking data reloads on live changes. */
     useEffect(() => {
         let mounted = true
 
@@ -203,20 +199,6 @@ const AdminMain = () => {
                 .catch(() => {})
         }
 
-        const fetchRequests = async () => {
-            try {
-                const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings', { params: { pending: true } })
-                const pending = Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : []
-                if (mounted) {
-                    setRequests(pending)
-                    setRequestsLoading(false)
-                }
-                resolveClientNames(pending)
-            } catch (err) {
-                console.warn("Could not fetch booking requests", err)
-                if (mounted) setRequestsLoading(false)
-            }
-        }
         const fetchRescheduleRequests = async () => {
             try {
                 const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
@@ -224,10 +206,11 @@ const AdminMain = () => {
                 resolveClientNames(Array.isArray(list) ? list : [])
             } catch (err) {
                 console.warn("Could not fetch reschedule requests", err)
+            } finally {
+                if (mounted) setRequestsLoading(false)
             }
         }
 
-        fetchRequests()
         fetchRescheduleRequests()
 
         const fetchUser = async () => {
@@ -303,7 +286,6 @@ const AdminMain = () => {
         // A booking the client cancels after this tab loaded must leave "Upcoming"; the
         // week events once loaded only on mount and stayed stale forever.
         reloadBookingsRef.current = () => {
-            fetchRequests()
             fetchRescheduleRequests()
             fetchWeekEvents()
         }
@@ -335,10 +317,10 @@ const AdminMain = () => {
         .filter((e) => e !== nextSession)
         .sort((a, b) => Number(isOver(a)) - Number(isOver(b)))
     const laterUpcoming = comingUp.filter((e) => e !== nextSession)
-    const { groups, counts } = groupRequests(requests, rescheduleRequests, now, filter)
+    const { groups, counts } = groupRequests([], rescheduleRequests, now, "all")
     const roomMode = roomState(room, MAX_USERS)
     // The calendar rows carry a client id but no npub, so a name exists only once the same client
-    // also has a pending request; otherwise the row cannot say who it is with.
+    // also has a reschedule request; otherwise the row cannot say who it is with.
     const sessionName = (e: BookingResponse) =>
         e.client_id != null && clientNames[e.client_id] ? clientLabel(clientNames[e.client_id], null) : 'Client consultation'
     const todayRow = (e: BookingResponse, i: number) => {
@@ -403,64 +385,101 @@ const AdminMain = () => {
     // Inside the app the room is a row under its heading, like the phone app's lists; the website
     // keeps its tinted card.
     const roomCard = (flat = false) => {
-        if (roomLoading) return flat ? <EmbedRowSkeletons count={1} /> : <Skeleton variant="rounded" height={76} sx={{ borderRadius: "12px" }} />
+        if (roomLoading) return flat ? <EmbedRowSkeletons count={1} /> : <Skeleton variant="rounded" height={100} sx={{ borderRadius: "12px" }} />
         if (!room || roomMode === "none") return null
         const occupied = roomMode === "occupied"
-        const title = roomMode === "full" ? `Room ${room.room_id} is full`
-            : occupied ? `A client is in Room ${room.room_id}`
-            : `Room ${room.room_id} is empty`
-        const dot = (
-                <Box sx={(t) => ({
-                    width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
-                    bgcolor: occupied ? "success.main" : "text.secondary",
-                    ...(occupied && {
-                        "@keyframes livePulse": {
-                            "0%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0.45)}` },
-                            "70%": { boxShadow: `0 0 0 9px ${alpha(t.palette.success.main, 0)}` },
-                            "100%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0)}` },
-                        },
-                        animation: "livePulse 1.8s ease-out infinite",
-                    }),
-                })} />
+        const full = roomMode === "full"
+        const guestLink = (
+            <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
         )
-        return (
-            <Box sx={flat
-                ? { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, minHeight: 56, py: 1 }
-                : (t) => ({
-                    display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, px: 2, py: 1.75, borderRadius: "12px",
-                    border: "1px solid",
-                    bgcolor: occupied ? alpha(t.palette.success.main, 0.12) : "background.paper",
-                    borderColor: occupied ? alpha(t.palette.success.main, 0.5) : "divider",
-                })}>
-                {flat ? <Box sx={embedMedallionSx}>{dot}</Box> : dot}
-                <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
-                    <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
-                </Box>
-                {/* Inside the app the room opens from its Dashboard: this frame has no camera, and the
-                    app's own room screen keeps the call going in the background. */}
-                {flat ? (
+        if (flat) {
+            const title = full ? `Room ${room.room_id} is full`
+                : occupied ? `A client is in Room ${room.room_id}`
+                : `Room ${room.room_id} is empty`
+            return (
+                <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, minHeight: 56, py: 1 }}>
+                    <Box sx={embedMedallionSx}>
+                        <Box sx={(t) => ({
+                            width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
+                            bgcolor: occupied ? "success.main" : "text.secondary",
+                            ...(occupied && {
+                                "@keyframes livePulse": {
+                                    "0%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0.45)}` },
+                                    "70%": { boxShadow: `0 0 0 9px ${alpha(t.palette.success.main, 0)}` },
+                                    "100%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0)}` },
+                                },
+                                animation: "livePulse 1.8s ease-out infinite",
+                            }),
+                        })} />
+                    </Box>
+                    <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+                        <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
+                    </Box>
+                    {/* Inside the app the room opens from its Dashboard: this frame has no camera, and the
+                        app's own room screen keeps the call going in the background. */}
                     <Typography variant="body2" sx={{ flexBasis: "100%", fontWeight: 600 }}>Open your room from your Dashboard.</Typography>
-                ) : roomMode === "full" ? (
-                    <Button variant="outlined" disabled sx={{ minHeight: 44 }}>Full</Button>
-                ) : (
-                    <Button
-                        variant={occupied ? "contained" : "outlined"}
-                        color={occupied ? "primary" : "inherit"}
-                        onClick={joinSession}
-                        sx={{ minHeight: 44, textTransform: "none", fontWeight: 600 }}
-                    >
-                        {occupied ? "Join session" : "Open room"}
+                    <Button variant="text" onClick={() => setGuestLinkOpen(true)} sx={{ minHeight: 44, textTransform: "none" }}>
+                        Guest link
                     </Button>
-                )}
-                <Button
-                    variant="text"
-                    onClick={() => setGuestLinkOpen(true)}
-                    sx={{ minHeight: 44, textTransform: "none" }}
-                >
-                    Guest link
-                </Button>
-                <GuestLinkDialog open={guestLinkOpen} onClose={() => setGuestLinkOpen(false)} />
+                    {guestLink}
+                </Box>
+            )
+        }
+        const seatColor = full ? "warning.main" : "success.main"
+        const status = full ? "Full" : occupied ? "A client is here" : "Empty"
+        return (
+            <Box sx={(t) => ({
+                display: "flex", flexDirection: "column", gap: 0.75, px: 2.25, py: 2, borderRadius: "12px",
+                border: "1px solid",
+                bgcolor: occupied ? alpha(t.palette.success.main, 0.08) : "background.paper",
+                borderColor: occupied ? alpha(t.palette.success.main, 0.45) : "divider",
+            })}>
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: 20 }}>
+                    <Typography sx={{ ...overline, fontSize: 11, letterSpacing: "0.12em" }}>Your room</Typography>
+                    {/* Negative margins keep the 44px touch target without making the header row taller. */}
+                    <Button
+                        variant="text"
+                        onClick={() => setGuestLinkOpen(true)}
+                        startIcon={<LinkRoundedIcon sx={{ fontSize: "16px !important" }} />}
+                        sx={(t) => ({
+                            minHeight: 44, my: -1.5, mr: -1.25, px: 1.25, textTransform: "none", fontSize: 13, fontWeight: 500,
+                            color: alpha(t.palette.text.primary, 0.85),
+                            "& .MuiButton-startIcon": { mr: 0.75 },
+                        })}
+                    >
+                        Guest link
+                    </Button>
+                </Box>
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+                    <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
+                        <Typography noWrap sx={{ fontFamily: sectionHeading.fontFamily, fontSize: 30, fontWeight: 600, lineHeight: 1 }}>
+                            Room {room.room_id}
+                        </Typography>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                            <Box role="img" aria-label={`${room.user_count} of ${MAX_USERS} people`} sx={{ display: "flex", gap: 0.25 }}>
+                                {Array.from({ length: MAX_USERS }, (_, i) => i < room.user_count
+                                    ? <PersonRoundedIcon key={i} sx={{ fontSize: 16, color: seatColor }} />
+                                    : <PersonOutlineRoundedIcon key={i} sx={{ fontSize: 16, color: "text.disabled" }} />)}
+                            </Box>
+                            <Typography variant="body2" sx={{ fontSize: 13, color: full ? "warning.main" : occupied ? "success.main" : "text.secondary" }}>
+                                {status}
+                            </Typography>
+                        </Box>
+                    </Box>
+                    {full ? (
+                        <Button variant="outlined" disabled sx={{ minHeight: 44, px: 2.75, flexShrink: 0, textTransform: "none", fontWeight: 600 }}>Full</Button>
+                    ) : (
+                        <Button
+                            variant="contained"
+                            onClick={joinSession}
+                            sx={{ minHeight: 44, px: 2.75, flexShrink: 0, textTransform: "none", fontWeight: 600 }}
+                        >
+                            {occupied ? "Join session" : "Open room"}
+                        </Button>
+                    )}
+                </Box>
+                {guestLink}
             </Box>
         )
     }
@@ -520,23 +539,7 @@ const AdminMain = () => {
                     )}
                 </Box>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: { xs: "1 1 100%", md: "0 0 auto" } }}>
-                    {item.kind === "booking" ? (
-                        <>
-                            <BookingActionButtons
-                                bookingId={item.data.id}
-                                showProofHint={false}
-                                stretch={isMobile}
-                                onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                            />
-                            <IconButton
-                                aria-label="View submission"
-                                onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                                sx={{ width: 44, height: 44, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
-                            >
-                                <VisibilityOutlinedIcon fontSize="small" />
-                            </IconButton>
-                        </>
-                    ) : (
+                    {item.kind === "reschedule" && (
                         <RescheduleActionButtons
                             requestId={item.data.id}
                             quiet
@@ -569,7 +572,7 @@ const AdminMain = () => {
                             {isBooking ? "" : "Move to "}{when.day} · {when.time}
                         </Typography>
                     </Box>
-                    {passed ? embedPill("Date passed", "error.main") : isBooking ? embedPill("Pending", "warning.main") : embedPill("Reschedule", "info.main")}
+                    {passed ? embedPill("Date passed", "error.main") : embedPill("Reschedule", "info.main")}
                 </Box>
                 {d.reason && (
                     <Typography sx={{ fontSize: 14, textAlign: "left", overflowWrap: "anywhere" }}>{d.reason}</Typography>
@@ -582,23 +585,8 @@ const AdminMain = () => {
                 data-testid="request-card"
                 sx={[embedCardSx, { display: "grid", gap: 1.5 }]}
             >
-                {item.kind === "booking" ? (
-                    <ButtonBase
-                        onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                        sx={{ display: "grid", gap: 1.25, width: "100%", justifyContent: "stretch", justifyItems: "stretch", textAlign: "left" }}
-                    >
-                        {head}
-                    </ButtonBase>
-                ) : head}
-                {item.kind === "booking" ? (
-                    <BookingActionButtons
-                        bookingId={item.data.id}
-                        showProofHint={false}
-                        stretch
-                        acceptDecline
-                        onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                    />
-                ) : (
+                {head}
+                {item.kind === "reschedule" && (
                     <RescheduleActionButtons
                         requestId={item.data.id}
                         stretch
@@ -639,7 +627,11 @@ const AdminMain = () => {
 
                     {embedTab === "calendar" ? (
                         <Suspense fallback={<Skeleton variant="rounded" height={320} />}>
-                            <EmbedWeekCalendar weekEvents={weekEvents} requests={requests} clientNames={clientNames} />
+                            <EmbedWeekCalendar
+                                weekEvents={weekEvents}
+                                clientNames={clientNames}
+                                onOpenBooking={(slotId, reschedule) => sheet.open(`/admin/bookings/${slotId}`, reschedule ? { openReschedule: true } : undefined)}
+                            />
                         </Suspense>
                     ) : requestsLoading ? (
                         <EmbedCardSkeletons count={2} height={152} />
@@ -679,13 +671,6 @@ const AdminMain = () => {
             </Box>
         )
     }
-
-    const filterButtons: { key: RequestFilter; label: string; count: number }[] = [
-        { key: "all", label: "All", count: counts.all },
-        { key: "bookings", label: "Bookings", count: counts.bookings },
-        { key: "reschedules", label: "Reschedules", count: counts.reschedules },
-        { key: "passed", label: "Date passed", count: counts.passed },
-    ]
 
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
@@ -776,26 +761,6 @@ const AdminMain = () => {
                                 <Typography component="h2" sx={sectionHeading}>Needs your decision</Typography>
                                 <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
                             </Box>
-                            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, mb: 1.75 }}>
-                                {PROOF_HINT}
-                            </Typography>
-
-                            <Box sx={{ display: { xs: "grid", md: "flex" }, gridTemplateColumns: "repeat(2, minmax(0, 1fr))", flexWrap: "wrap", gap: 1 }}>
-                                {filterButtons.map((f) => (
-                                    <Button
-                                        key={f.key}
-                                        aria-pressed={filter === f.key}
-                                        variant={filter === f.key ? "contained" : "outlined"}
-                                        color={filter === f.key ? "primary" : "inherit"}
-                                        onClick={() => setFilter(f.key)}
-                                        sx={{ borderRadius: 999, textTransform: "none", fontWeight: 600, gap: 1, minHeight: { xs: 44, md: 40 }, justifyContent: "center", whiteSpace: "nowrap", ...(filter !== f.key && { borderColor: "divider" }) }}
-                                    >
-                                        {f.label}
-                                        <Box component="span" sx={{ minWidth: 22, px: 0.9, borderRadius: 999, fontSize: 12, bgcolor: "action.selected" }}>{f.count}</Box>
-                                    </Button>
-                                ))}
-                            </Box>
-
                             {requestsLoading ? (
                                 <Skeleton variant="rounded" height={120} sx={{ mt: 1.75, borderRadius: "12px" }} />
                             ) : groups.length === 0 ? (
@@ -847,6 +812,7 @@ const AdminMain = () => {
                                     clientName={sessionName(nextSession)}
                                     now={now}
                                     onOpen={() => sheet.open(`/admin/bookings/${nextSession.id}`)}
+                                    onReschedule={() => sheet.open(`/admin/bookings/${nextSession.id}`, { openReschedule: true })}
                                 />
                             )}
 
@@ -909,24 +875,6 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
-            <Snackbar
-                open={waiting.length > 0 && waitingKey !== dismissedWaitingKey}
-                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-            >
-                <Alert
-                    severity="info"
-                    action={
-                        <>
-                            <Button color="inherit" size="small" onClick={joinSession}>Join room</Button>
-                            <IconButton size="small" color="inherit" aria-label="Dismiss" onClick={() => setDismissedWaitingKey(waitingKey)}><CloseIcon fontSize="small" /></IconButton>
-                        </>
-                    }
-                >
-                    {waiting.length === 1
-                        ? `${waiting[0]} is waiting in your room`
-                        : `${waiting.length} clients are waiting in your room`}
-                </Alert>
-            </Snackbar>
             {sheet.element}
         </Box>
     )

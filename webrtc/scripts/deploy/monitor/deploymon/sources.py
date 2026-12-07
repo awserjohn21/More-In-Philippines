@@ -7,6 +7,7 @@ page stale or empty, never the whole page.
 import json
 import re
 import subprocess
+import time
 import urllib.request
 from pathlib import Path
 
@@ -82,6 +83,45 @@ def read_server(base_url):
     return out
 
 
+def _clear_git_locks(repo_path, max_age=0):
+    """Remove leftover git lock files from an interrupted container stop/crash."""
+    git_dir = Path(repo_path) / ".git"
+    if not git_dir.is_dir():
+        return
+    now = time.time()
+    for name in ("shallow.lock", "index.lock", "HEAD.lock", "config.lock"):
+        lock = git_dir / name
+        try:
+            if lock.is_file() and (max_age <= 0 or now - lock.stat().st_mtime >= max_age):
+                lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+class Shallow:
+    """Files at single commits, fetched one commit deep without the other files' contents. A run's
+    workflow then takes seconds; a full clone of Offline took many minutes over this link."""
+
+    def __init__(self, path, https_url):
+        self.path = Path(path)
+        self.https_url = https_url
+        _clear_git_locks(self.path, max_age=0)
+
+    def git(self, *args, timeout=60):
+        return _run(["git", "-C", str(self.path), *args], timeout=timeout)
+
+    def show(self, sha, file):
+        if not (self.path / ".git").is_dir():
+            self.path.mkdir(parents=True, exist_ok=True)
+            self.git("init", "-q")
+            self.git("remote", "add", "origin", self.https_url)
+        # Always fetch: in a partial clone, asking for a missing commit makes git fetch it on demand, and
+        # that hung here. The caller keeps what it read, so each commit is fetched once per start.
+        _clear_git_locks(self.path, max_age=300)
+        self.git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha, timeout=120)
+        return self.git("show", f"{sha}:{file}", timeout=120)
+
+
 class Repo:
     """A no-checkout clone of gitworkshop's main, for commit details and for
     `ngit ci status`, which finds the repository through origin's nostr URL."""
@@ -90,6 +130,7 @@ class Repo:
         self.path = Path(path)
         self.nostr_url = nostr_url
         self.https_url = https_url_of(nostr_url)
+        _clear_git_locks(self.path, max_age=0)
 
     def git(self, *args, timeout=60):
         return _run(["git", "-C", str(self.path), *args], timeout=timeout)
@@ -112,6 +153,10 @@ class Repo:
             return True
         except subprocess.CalledProcessError:
             return False
+
+    def fetch_tags(self):
+        if (self.path / ".git").is_dir():
+            self.git("fetch", "-q", self.https_url, "+refs/tags/*:refs/tags/*", timeout=120)
 
     def resolve(self, short):
         try:

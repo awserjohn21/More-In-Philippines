@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Puts the test server back on an earlier commit of gitworkshop's main, from a
-# maintainer's own machine: what .github/workflows/rollback.yaml does, for
-# after the move to gitworkshop (AD.1 in
+# maintainer's own machine, in place of GitHub's former Rollback workflow
+# (AD.1 in
 # webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md). For anything
 # deploy-roll.sh's own health check did not catch. Production has no separate
 # rollback: deploy-production.sh with an older commit is one.
@@ -10,7 +10,7 @@
 # Usage:
 #   webrtc/scripts/deploy/rollback.sh [--repo <nostr-url|folder>] <commit-id>
 #
-#   --repo  the gitworkshop repository, the team's by default
+#   --repo  the gitworkshop repository, TEAM_REPO by default
 #
 # Nothing is built: it refuses a commit that is not on gitworkshop's main, or
 # whose four images are gone from Artifact Registry (its cleanup keeps the 10
@@ -34,6 +34,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $# -eq 1 ]] || die "usage: rollback.sh [--repo <nostr-url|folder>] <commit-id>"
 require_commit_id "$1"
+require_repo "$repo"
+require_settings AR_HOST GCP_DEPLOY_SA GCP_PROJECT VM_NAME VM_ZONE
 require_tools git gcloud
 require_sign_in
 
@@ -55,7 +57,7 @@ for image in backend web yjs peerjs; do
 done
 say "all four images for $sha are in the registry"
 
-# No deploy files are sent, as in rollback.yaml: the roll runs with the ones
+# No deploy files are sent: the roll runs with the ones
 # the newest deploy left on the VM.
 check_vm_login
 roll_vm "$sha" "$label"

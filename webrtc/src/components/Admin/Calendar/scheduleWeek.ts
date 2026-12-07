@@ -1,17 +1,15 @@
-// The lawyer's Schedule tab, week and day views: where each consultation, request to verify,
-// unavailable block and note lands on the hour grid, what the week's tiles count, and the
-// words the page uses for times and dates. When a booking sits at the wrong hour, a block
-// overlaps another one, a request does not show as "To verify", or the tiles count the wrong
-// number of consultations or blocked hours, the cause is in here.
+// The lawyer's Schedule tab, week and day views: where each consultation, unavailable block and
+// note lands on the hour grid, what the week's tiles count, and the words the page uses for
+// times and dates. When a booking sits at the wrong hour, a block overlaps another one, or the
+// tiles count the wrong number of consultations or blocked hours, the cause is in here.
 
 import type { CalendarEvent } from './NostrCalendar';
 import type { PublicHoliday } from '../../Calendar/holidays';
 
-export type ScheduleKind = 'booked' | 'toVerify' | 'unavailable' | 'note';
+export type ScheduleKind = 'booked' | 'unavailable' | 'note';
 
 export const KIND_LABEL: Record<ScheduleKind, string> = {
   booked: 'Booked',
-  toVerify: 'To verify',
   unavailable: 'Unavailable',
   note: 'Note',
 };
@@ -55,13 +53,9 @@ export function eventKey(e: CalendarEvent): string {
   return `${e.source ?? 'api'}:${e.id}`;
 }
 
-/**
- * The same rule the Dashboard uses for its requests list: a booked slot whose booking row
- * says the lawyer has not confirmed it yet. No row at all means "unknown", which reads as booked
- * rather than inventing a request.
- */
-export function kindOf(e: CalendarEvent, booking?: { attorney_confirmed: boolean } | null): ScheduleKind {
-  if (e.status === 'booked') return booking && booking.attorney_confirmed === false ? 'toVerify' : 'booked';
+/** A paid booking is final, so a booked slot is never a request waiting on the lawyer. */
+export function kindOf(e: CalendarEvent): ScheduleKind {
+  if (e.status === 'booked') return 'booked';
   return e.event_type === 'note' ? 'note' : 'unavailable';
 }
 
@@ -193,18 +187,17 @@ export function layoutDay(timed: CalendarEvent[], startHour: number, endHour: nu
 
 export interface WeekTiles {
   booked: number;
-  toVerify: number;
   blockedHours: number;
 }
 
 /** Counts what starts in [from, to); blocked hours are clipped to that range. */
 export function weekTiles(events: CalendarEvent[], kindFor: (e: CalendarEvent) => ScheduleKind, from: Date, to: Date): WeekTiles {
-  const tiles: WeekTiles = { booked: 0, toVerify: 0, blockedHours: 0 };
+  const tiles: WeekTiles = { booked: 0, blockedHours: 0 };
   for (const e of events) {
     const kind = kindFor(e);
     const s = startOf(e);
-    if (kind === 'booked' || kind === 'toVerify') {
-      if (s >= from && s < to) tiles[kind] += 1;
+    if (kind === 'booked') {
+      if (s >= from && s < to) tiles.booked += 1;
     } else if (kind === 'unavailable') {
       const overlap = Math.min(endOf(e).getTime(), to.getTime()) - Math.max(s.getTime(), from.getTime());
       if (overlap > 0) tiles.blockedHours += overlap / HOUR_MS;
@@ -217,7 +210,6 @@ export function daySummary(events: CalendarEvent[], kindFor: (e: CalendarEvent) 
   const n = (k: ScheduleKind) => events.filter((e) => kindFor(e) === k).length;
   const parts: string[] = [];
   if (n('booked')) parts.push(`${n('booked')} booked`);
-  if (n('toVerify')) parts.push(`${n('toVerify')} to verify`);
   if (n('unavailable')) parts.push(`${n('unavailable')} blocked`);
   if (n('note')) parts.push(`${n('note')} ${n('note') === 1 ? 'note' : 'notes'}`);
   if (holiday) parts.push('holiday');
@@ -226,10 +218,9 @@ export function daySummary(events: CalendarEvent[], kindFor: (e: CalendarEvent) 
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A request waiting on the lawyer first, then whatever is next, else nothing. */
+/** Whatever is next in view, else nothing. */
 export function defaultSelection(
   events: CalendarEvent[],
-  kindFor: (e: CalendarEvent) => ScheduleKind,
   from: Date,
   to: Date,
   now: Date,
@@ -237,8 +228,6 @@ export function defaultSelection(
   const inView = events
     .filter((e) => startOf(e) >= from && startOf(e) < to)
     .sort((a, b) => startOf(a).getTime() - startOf(b).getTime());
-  const request = inView.find((e) => kindFor(e) === 'toVerify');
-  if (request) return eventKey(request);
   const next = inView.find((e) => endOf(e) > now);
   return next ? eventKey(next) : null;
 }

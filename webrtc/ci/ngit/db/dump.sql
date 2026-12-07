@@ -4178,6 +4178,8 @@ CREATE TABLE IF NOT EXISTS public.room_admissions (
     user_id     INTEGER     NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     admitted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at  TIMESTAMPTZ NOT NULL,
+    -- 142: the rooms.session_epoch this admission was given in; NULL never matches a session.
+    session_epoch INTEGER,
     CONSTRAINT room_admissions_pk PRIMARY KEY (room_id, user_id)
 );
 
@@ -5555,14 +5557,16 @@ CREATE TRIGGER trg_slot_payments_sync_lawyer_time_slots
     EXECUTE FUNCTION public.slot_payments_sync_lawyer_time_slots();
 
 -- ============================================================
--- Postman/Newman fixtures for postman/collections/booking_payments.json: four invoices that belong to
--- the booking-client fixture (id 27) and the fixture lawyer 24. add_booked_slot only accepts an invoice
--- that is paid (or comes with a payment proof) AND belongs to the caller and to the lawyer, so these have
--- to exist before a booking can carry a payment. High ids keep clear of the sequence.
+-- Postman/Newman fixtures for the booking collections. add_booked_slot only accepts an invoice that is
+-- paid AND belongs to the caller and to the lawyer, and a paid invoice is what confirms a booking now that
+-- lawyers no longer confirm by hand, so these have to exist first. High ids keep clear of the sequences.
+-- booking_payments.json, booking client 27 with fixture lawyer 24:
 --   9001  paid, nip57_zap_verify          auto-verified rail          -> refundable
 --   9002  paid, lud21_direct              auto-verified rail          -> refundable
---   9003  unpaid, lud16_manual_confirm    lawyer reviews the proof    -> never refundable
---   9004  unpaid, lud21_direct            relabelled external_zap_only when booked with a proof -> never refundable
+--   9003  unpaid, lud16_manual_confirm    refused at booking (PAYMENT_NOT_RECEIVED)
+--   9004  unpaid, lud21_direct            unused since screenshot proofs were removed
+-- booking.json, the same pair: 9005 confirms the booking its 24-hour cancel cutoff test needs.
+-- rooms.json, client 2 with lawyer 139: 9006 confirms the booking that lets the client into the room.
 -- ============================================================
 INSERT INTO public.invoices
        (id, lawyer_id, lawyer_wallet, user_invoice, user_payment_hash, consultation_fee_sats,
@@ -5572,7 +5576,19 @@ VALUES
   (9001, 24, 'made-up-5@example.com', 'lnbc-fixture-9001', 'fixture-user-hash-9001', 1000, 100, 1000, 1100, true,  'fixture-hash-9001', 27, 'nip57_zap_verify'),
   (9002, 24, 'made-up-5@example.com', 'lnbc-fixture-9002', 'fixture-user-hash-9002', 1000, 100, 1000, 1100, true,  'fixture-hash-9002', 27, 'lud21_direct'),
   (9003, 24, 'made-up-5@example.com', 'lnbc-fixture-9003', 'fixture-user-hash-9003', 1000, 100, 1000, 1100, false, 'fixture-hash-9003', 27, 'lud16_manual_confirm'),
-  (9004, 24, 'made-up-5@example.com', 'lnbc-fixture-9004', 'fixture-user-hash-9004', 1000, 100, 1000, 1100, false, 'fixture-hash-9004', 27, 'lud21_direct')
+  (9004, 24, 'made-up-5@example.com', 'lnbc-fixture-9004', 'fixture-user-hash-9004', 1000, 100, 1000, 1100, false, 'fixture-hash-9004', 27, 'lud21_direct'),
+  (9005, 24, 'made-up-5@example.com', 'lnbc-fixture-9005', 'fixture-user-hash-9005', 1000, 100, 1000, 1100, true,  'fixture-hash-9005', 27, 'lud21_direct'),
+  (9006, 139, 'made-up-139@example.com', 'lnbc-fixture-9006', 'fixture-user-hash-9006', 1000, 100, 1000, 1100, true, 'fixture-hash-9006', 2, 'lud21_direct')
+ON CONFLICT (id) DO NOTHING;
+
+-- An older booking paid by screenshot, from before screenshots were removed, so booking_payments.json
+-- can still check who may open a stored proof. Cancelled, so it stays out of every booked-slot list.
+-- The insert trigger copies its payment columns into slot_payments, which is what get_document reads.
+INSERT INTO public.lawyer_time_slots
+       (id, lawyer_id, client_id, start_time, end_time, status, attorney_confirmed, payment_tier, payment_proof_key)
+VALUES
+  (9101, 24, 27, '2026-06-01 09:00:00+00', '2026-06-01 10:00:00+00', 'cancelled', false,
+   'lud16_manual_confirm', 'payment-proofs/fixture-proof-legacy.png')
 ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
@@ -6841,6 +6857,11 @@ EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
 
+-- Mirror of db/migrations/141_host_branding_org_icon.sql. A separate organization icon, shown in
+-- the organization list and, with org_icon_everywhere on, across the instance.
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS org_icon_data_url TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS org_icon_everywhere BOOLEAN NOT NULL DEFAULT false;
+
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/131_rejection_parts.sql. The parts a reviewer asks a rejected
 -- lawyer to change, so the phone app resumes the resubmission there.
@@ -7114,3 +7135,108 @@ ON CONFLICT (id) DO NOTHING;
 -- approved pro bono form's files, so the attorney portal can show which forms are still unsaved
 -- before the retention sweep clears form_data.
 ALTER TABLE public.screening_submissions ADD COLUMN IF NOT EXISTS form_downloaded_at timestamptz;
+
+-- ============================================================
+-- Postman/Newman test fixtures: accounts the collections used to create with an unsigned
+-- POST /api/signup. A signup now creates an account only with the key's own signed challenge,
+-- which Postman's sandbox cannot produce (it cannot do Schnorr), so these exist up front and the
+-- collections' signup requests are the unsigned repeat an older phone sends: answered, nothing
+-- changed. The lawyers are pending with a profile row and a room, as register_user leaves them.
+--   9401  auth.json "add user" (client)
+--   9402-9406  disposable lawyers for lawyer_verification.json and superadmin_lawyer.json
+-- ============================================================
+INSERT INTO public.users (id, npub, role)
+VALUES
+  (9401, 'npub1630rxjpfrw6cksxkdchcgqx6mtyqs6askpylap39lxq9p6mhq8esrntzc5', 'client'),
+  (9402, 'npub1disposablewithdraw0000000000000000000000000000000000000', 'lawyer'),
+  (9403, 'npub1disposableapprove00000000000000000000000000000000000000', 'lawyer'),
+  (9404, 'npub1disposablereject000000000000000000000000000000000000000', 'lawyer'),
+  (9405, 'npub1disposablerejafterapp0000000000000000000000000000000000', 'lawyer'),
+  (9406, 'npub1disposabledelete000000000000000000000000000000000000000', 'lawyer')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.lawyer_profiles (user_id)
+SELECT id FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.lawyer_approval_requests (user_id, approval_status)
+SELECT id, 'pending' FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.rooms (room_id, room_name, user_count, active)
+SELECT id, npub, 0, false FROM public.users WHERE id BETWEEN 9402 AND 9406
+ON CONFLICT (room_id) DO NOTHING;
+
+-- Mirror of db/migrations/138_room_guest_sessions.sql. A lawyer's guest link is shared by many
+-- guests, each with their own session row; the old single-guest columns stay, unwritten.
+CREATE TABLE IF NOT EXISTS public.room_guest_sessions (
+    id bigserial PRIMARY KEY,
+    link_id bigint NOT NULL REFERENCES public.room_guest_links(id) ON DELETE CASCADE,
+    guest_user_id integer REFERENCES public.users(id) ON DELETE SET NULL,
+    guest_npub text NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
+    last_seen_at timestamp with time zone NOT NULL DEFAULT now(),
+    closed_at timestamp with time zone,
+    closed_reason character varying(20),
+    CONSTRAINT room_guest_sessions_closed_reason_check
+        CHECK (closed_reason IS NULL OR closed_reason IN ('left', 'revoked', 'session_ended')),
+    CONSTRAINT room_guest_sessions_link_npub_key UNIQUE (link_id, guest_npub)
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_guest_sessions_guest_user
+    ON public.room_guest_sessions (guest_user_id) WHERE guest_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_room_guest_sessions_link_open
+    ON public.room_guest_sessions (link_id) WHERE closed_at IS NULL;
+
+-- Links already used keep working: their guest becomes a session.
+INSERT INTO public.room_guest_sessions (link_id, guest_user_id, guest_npub, created_at, last_seen_at)
+SELECT id, guest_user_id, guest_npub, COALESCE(used_at, created_at), COALESCE(last_seen_at, created_at)
+FROM public.room_guest_links
+WHERE guest_npub IS NOT NULL AND closed_at IS NULL
+ON CONFLICT (link_id, guest_npub) DO NOTHING;
+
+-- Mirror of db/migrations/139_refund_settle_on_mark_paid.sql. A hand-paid on-chain refund closes on
+-- the lawyer's word; any refund left on 136's marked_paid or confirming is settled.
+UPDATE public.refund_requests
+   SET status = 'settled',
+       settled_at = COALESCE(settled_at, marked_paid_at, now()),
+       updated_at = now()
+ WHERE status IN ('marked_paid', 'confirming');
+
+-- Postman/Newman fixture: a lawyer badge for lawyer 24, whom booking.json and
+-- booking_payments.json book. A booking with no payment must carry a pro bono code, and only a
+-- badged lawyer can issue one, so those collections issue lawyer 24's codes themselves.
+INSERT INTO public.account_badges (npub, badge_type, badge_image)
+SELECT 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9', 'lawyer', 'data:image/png;base64,'
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.account_badges
+     WHERE npub = 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9'
+       AND badge_type = 'lawyer' AND revoked_at IS NULL
+);
+
+-- Mirror of db/migrations/140_lawyer_xbtpay_accounts.sql. One XBTPay login per lawyer, made from
+-- the Wallet tab by the paywall; no password or set-password link is stored.
+CREATE TABLE IF NOT EXISTS public.lawyer_xbtpay_accounts (
+    lawyer_id integer PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+    email text NOT NULL,
+    xbtpay_user_id text NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+-- Mirror of db/migrations/144_bolt12_payments.sql. BOLT12 Lightning offer payment columns on
+-- btcpay_onchain_payments: bolt12_invoice (lni1...), payment_hash (64 lowercase hex, unique when
+-- set) and receipt_preimage (64 lowercase hex, set once the receipt matches).
+ALTER TABLE public.btcpay_onchain_payments
+    ADD COLUMN IF NOT EXISTS bolt12_invoice text,
+    ADD COLUMN IF NOT EXISTS payment_hash text,
+    ADD COLUMN IF NOT EXISTS receipt_preimage text;
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_payment_hash_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_payment_hash_check
+        CHECK (payment_hash IS NULL OR payment_hash ~ '^[0-9a-f]{64}$');
+
+CREATE UNIQUE INDEX IF NOT EXISTS btcpay_onchain_payments_payment_hash_key
+    ON public.btcpay_onchain_payments (payment_hash)
+    WHERE payment_hash IS NOT NULL;

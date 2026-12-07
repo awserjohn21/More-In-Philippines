@@ -25,8 +25,8 @@
 # file for what's required. No top-level `networks:` block, same convention as
 # docker-compose.yaml — every service reaches the others by name on the default bridge network.
 #
-# CD (the `deploy` job in .github/workflows/ci.yaml) runs this file on the VM from
-# /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
+# A deploy (webrtc/scripts/deploy/deploy-test.sh or deploy-production.sh) runs this file on the VM
+# from /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
 # Unset IMAGE_TAG means `latest`, so a manual run still works.
 
 # Pinned, not left to Compose's folder-name default: the project name decides the volume names,
@@ -141,7 +141,8 @@ services:
       # reader treats an empty value exactly like an unset one, so leaving them out keeps
       # today's behaviour:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
-      #     published to those public relays (services/nostr_badge.rs; skipped when unset).
+      #     published to the shared default relays plus those (services/nostr_badge.rs;
+      #     skipped while HOST_OPERATOR_NSEC is unset).
       #   HOST_BADGE_NAME/DESCRIPTION/IMAGE_URL/THUMB_URL: the extra NIP-58 badge other Nostr
       #     apps display; skipped unless all four are set. The in-app badge never needs them.
       #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's
@@ -186,6 +187,9 @@ services:
       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
       # "false"/"0" refuses the old web lawyer signup endpoints with 410 (VD does it now); unset = on.
       WEB_LAWYER_SIGNUP: ${WEB_LAWYER_SIGNUP:-}
+      # Checks a lawyer's static on-chain address is for this network (database_admin.rs).
+      # Unset only checks its length. Same value as the paywall's.
+      ONCHAIN_NETWORK: ${ONCHAIN_NETWORK:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
@@ -226,13 +230,34 @@ services:
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
-      # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them
-      # and serves pro bono codes); all four are required once it is on, or the paywall refuses
-      # to start. Set them in .env.deploy when a server starts taking payments.
+      # The platform's own BTCPay: optional, payments on or off. Only old platform-custodial
+      # invoices are read from it; XBTPay receives into lawyers' own stores (config.rs test
+      # payments_on_no_longer_requires_platform_btcpay).
       PLATFORM_WALLET: ${PLATFORM_WALLET:-}
       BTCPAY_URL: ${BTCPAY_URL:-}
       BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
       BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+      # The paywall decrypts each lawyer's stored XBTPay key with it (encrypt.rs); without it every
+      # XBTPay invoice fails 500 CRYPTO_KEY_UNAVAILABLE and NWC wallets can't connect. Must equal
+      # the backend's value, which encrypted them.
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
+      # On-chain and XBTPay (paywall/src/config.rs). Empty = unset for every one of them.
+      ONCHAIN_PAYMENT_MODE: ${ONCHAIN_PAYMENT_MODE:-}
+      XBTPAY_URL: ${XBTPAY_URL:-}
+      # "Create my XBTPay account" in Profile → Wallet: a key with only "Create new users", and
+      # how the set-password link reaches the lawyer (email | screen). Unset key = box hidden.
+      XBTPAY_CREATE_USER_KEY: ${XBTPAY_CREATE_USER_KEY:-}
+      XBTPAY_INVITE_DELIVERY: ${XBTPAY_INVITE_DELIVERY:-}
+      # Test only: lets XBTPAY_URL use plain http to these hosts (services/btcpay.rs).
+      BTCPAY_SSRF_ALLOW_HOSTS: ${BTCPAY_SSRF_ALLOW_HOSTS:-}
+      ELECTRUM_URL: ${ELECTRUM_URL:-}
+      ONCHAIN_NETWORK: ${ONCHAIN_NETWORK:-}
+      ELECTRUM_TLS_VALIDATE: ${ELECTRUM_TLS_VALIDATE:-}
+      ONCHAIN_REQUIRED_CONFIRMATIONS: ${ONCHAIN_REQUIRED_CONFIRMATIONS:-}
+      ONCHAIN_POLL_SECONDS: ${ONCHAIN_POLL_SECONDS:-}
+      ONCHAIN_MAX_AMOUNT_OFFSET_SATS: ${ONCHAIN_MAX_AMOUNT_OFFSET_SATS:-}
+      ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS: ${ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS:-}
+      PLATFORM_FEE_PERCENTAGE: ${PLATFORM_FEE_PERCENTAGE:-}
       NO_COLOR: "1" # same reason as the backend
     logging: *logging
     healthcheck:
@@ -326,6 +351,10 @@ services:
       --realm=${DEPLOY_DOMAIN}
       --static-auth-secret=${TURN_SHARED_SECRET}
       --pidfile=/var/tmp/turnserver.pid
+      --no-tls
+    # --no-tls holds turnserver.conf's TLS-on-443 back: this VM has no relay certificate yet and
+    # 443 is published for Caddy. Remove it only with both in place (docs/testing/netlab.md shows
+    # what it fixes), or coturn fails to bind 443 and runs without TLS.
 
   web:
     image: ${AR_HOST}/web:${IMAGE_TAG:-latest}
@@ -336,7 +365,7 @@ services:
         # Paths only, no domain: the browser resolves them against whatever site served it
         # (src/config/wsUrl.ts resolveAgainstPage), so the SAME web image runs on the test server
         # and on production -- production deploys the exact images the test server ran. Keep in
-        # sync with the "Build and push web" step in .github/workflows/ci.yaml.
+        # sync with the web image's --build-arg list in webrtc/scripts/deploy/deploy-test.sh.
         VITE_API_URL: /backend
         VITE_WS_URL_QUILL: /yjs
         VITE_WS_URL_PEER: /peerjs
@@ -355,6 +384,9 @@ services:
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
         # Mirror of WEB_LAWYER_SIGNUP; baked at build. "false"/"0" hides the web lawyer signup screens.
         VITE_WEB_LAWYER_SIGNUP: ${VITE_WEB_LAWYER_SIGNUP:-}
+        # PAYMENT_GATE, baked at build. Follows the paywall's switch for a local build; a deploy uses
+        # PAYMENTS_ENABLED instead (scripts/deploy/deploy-test.sh).
+        VITE_PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
     command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile

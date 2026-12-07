@@ -1,15 +1,13 @@
 // The card beside the lawyer's week that shows the block they clicked: who or what it is,
-// when, how long, and what they can do about it. A booked consultation offers Details, a
-// booking waiting on them offers Verify and Reject (the payment or pro bono code could not be
-// checked automatically), and their own unavailable time or note offers Edit and Delete.
-// When Verify or Reject does nothing, or Edit/Delete appear on a client's booking, look here.
+// when, how long, and what they can do about it. A booked consultation offers Details, plus
+// Reschedule until it starts, and their own unavailable time or note offers Edit and Delete. When
+// Details or Reschedule does nothing, or Edit/Delete appear on a client's booking, look here.
 
 import { Box, Button } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import type { CalendarEvent } from './NostrCalendar';
-import BookingActionButtons from './BookingActionButtons';
 import { KIND_LABEL, durationLabel, fullDayLabel, shortDayLabel, timeRange, type ScheduleKind } from './scheduleWeek';
 import { MONO_FONT, SERIF_FONT, kindLook } from './scheduleLook';
 
@@ -30,9 +28,9 @@ export default function ScheduleSidePanel({
   canModify,
   canDrag,
   onDetails,
+  onReschedule,
   onEdit,
   onDelete,
-  onActed,
   flat = false,
 }: {
   event: CalendarEvent | null;
@@ -43,9 +41,10 @@ export default function ScheduleSidePanel({
   /** Only the week view can drag; the hint is dropped where it would be a lie. */
   canDrag: boolean;
   onDetails: () => void;
+  /** Opens the booking with the reschedule picker up; offered on a booked block until it starts. */
+  onReschedule: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onActed: () => void | Promise<void>;
   flat?: boolean;
 }) {
   const theme = useTheme();
@@ -65,7 +64,7 @@ export default function ScheduleSidePanel({
   const start = new Date(event.start_time);
   const end = new Date(event.end_time);
   const look = kindLook(theme, kind);
-  const person = kind === 'booked' || kind === 'toVerify';
+  const person = kind === 'booked';
   const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
 
   const rows: { k: string; v: string }[] = [
@@ -123,10 +122,14 @@ export default function ScheduleSidePanel({
       )}
       {note && <Box component="p" sx={{ m: 0, fontSize: 13.5, color: 'text.secondary' }}>{note}</Box>}
 
-      {kind === 'booked' && (
+      {kind === 'booked' && (start > new Date() ? (
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
+          <Button variant="outlined" onClick={onDetails} sx={actionSx}>Details</Button>
+          <Button variant="outlined" onClick={onReschedule} sx={actionSx}>Reschedule</Button>
+        </Box>
+      ) : (
         <Button variant="outlined" onClick={onDetails} sx={actionSx}>Details</Button>
-      )}
-      {kind === 'toVerify' && <BookingActionButtons bookingId={event.id} onActed={onActed} stretch />}
+      ))}
       {canModify && (
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
           <Button variant="outlined" onClick={onEdit} sx={actionSx}>Edit</Button>

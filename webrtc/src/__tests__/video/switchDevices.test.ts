@@ -2,7 +2,7 @@
  * Picking another camera or microphone in the call's Settings must open exactly that device, keep
  * a camera that was off switched off, and leave the old device in place when the new one won't open.
  */
-import { changedDevices, openCamera, openMicrophone } from "../../components/Video/switchDevices";
+import { changedDevices, followsSystemDefault, openCamera, openMicrophone, realMicId } from "../../components/Video/switchDevices";
 
 const getUserMedia = jest.fn();
 
@@ -75,5 +75,33 @@ describe("changedDevices", () => {
   it("never switches to an empty pick", () => {
     expect(changedDevices({ cameraId: "cam-1", micId: "mic-1" }, { cameraId: "", micId: "" }))
       .toEqual({ camera: false, mic: false });
+  });
+});
+const device = (deviceId: string, groupId: string, kind: MediaDeviceKind = "audioinput") =>
+  ({ deviceId, groupId, kind, label: "" }) as MediaDeviceInfo;
+
+describe("followsSystemDefault", () => {
+  it("is true for the browser's moving default entries, false for a real device", () => {
+    expect(followsSystemDefault("default")).toBe(true);
+    expect(followsSystemDefault("communications")).toBe(true);
+    expect(followsSystemDefault(undefined)).toBe(true);
+    expect(followsSystemDefault("mic-2")).toBe(false);
+  });
+});
+
+describe("realMicId", () => {
+  it("finds the microphone behind the browser's default entry", () => {
+    const devices = [device("default", "g2"), device("mic-1", "g1"), device("mic-2", "g2")];
+    expect(realMicId(devices)).toBe("mic-2");
+  });
+
+  it("never picks the microphone that was just unplugged, even while it is still listed", () => {
+    const devices = [device("default", "g1"), device("mic-1", "g1"), device("mic-2", "g2")];
+    expect(realMicId(devices, "mic-1")).toBe("mic-2");
+  });
+
+  it("gives nothing back when no other microphone is left", () => {
+    const devices = [device("default", "g1"), device("mic-1", "g1"), device("spk", "g1", "audiooutput")];
+    expect(realMicId(devices, "mic-1")).toBeNull();
   });
 });

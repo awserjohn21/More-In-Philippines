@@ -29,10 +29,6 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
   convertToHex: jest.fn((npub: string) => npub),
   fetchMetadataMany: jest.fn(),
 }));
-jest.mock("../../components/Admin/Calendar/BookingActionButtons", () => ({
-  __esModule: true,
-  default: () => <div data-testid="booking-actions" />,
-}));
 jest.mock("../../components/Client/Calendar/RescheduleDialog", () => ({
   __esModule: true,
   default: ({ open }: { open: boolean }) => (open ? <div>Reschedule picker</div> : null),
@@ -188,7 +184,8 @@ describe("booking page opened from a reschedule notification", () => {
     expect(screen.getByText(/Was .*Nov 20/)).toBeInTheDocument();
   });
 
-  it('shows an unconfirmed booking as a "Booking request" with its payment review open', async () => {
+  // A paid booking is final: an unconfirmed one is only waiting on the network, not on the lawyer.
+  it("asks no decision about an unconfirmed booking and keeps its payment closed", async () => {
     requests = [];
     booking = makeBooking({
       attorney_confirmed: false,
@@ -197,10 +194,10 @@ describe("booking page opened from a reschedule notification", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Booking request")).toBeInTheDocument();
-    expect(screen.getByTestId("booking-actions")).toBeInTheDocument();
-    expect(screen.getByText(/Self-reported payment — verify before confirming/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hide proof/ })).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Waiting for payment to confirm")).toBeInTheDocument();
+    expect(screen.queryByText("Booking request")).not.toBeInTheDocument();
+    expect(screen.queryByText("Needs your decision")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /View proof/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("names the client from their profile and opens their file", async () => {
@@ -241,7 +238,7 @@ describe("booking page opened from a reschedule notification", () => {
     fireEvent.click(toggle);
 
     expect(await screen.findByRole("button", { name: /Hide proof/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/review the screenshot before confirming/)).toBeInTheDocument();
+    expect(screen.getByText(/Screenshot the client sent/)).toBeInTheDocument();
   });
 
   it("still shows the booking when the request list fails to load", async () => {
@@ -262,5 +259,51 @@ describe("booking page opened from a reschedule notification", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Pick a new time yourself/ }));
 
     expect(screen.getByText("Reschedule picker")).toBeInTheDocument();
+  });
+});
+
+// The dashboard card, the calendar panel and the phone calendar open this page with
+// `openReschedule` so the lawyer lands on the picker; it opens only where the row would offer it.
+describe("booking page opened from a Reschedule button", () => {
+  function renderWithReschedule() {
+    return render(
+      <MemoryRouter initialEntries={[{ pathname: "/admin/bookings/42", state: { openReschedule: true } }]}>
+        <Routes>
+          <Route path="/admin/bookings/:id" element={<BookingDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("opens the picker once the booking has loaded", async () => {
+    requests = [];
+    renderWithReschedule();
+
+    expect(await screen.findByText("Reschedule picker")).toBeInTheDocument();
+  });
+
+  it("keeps the picker closed while the client's own request waits, and says why", async () => {
+    renderWithReschedule();
+
+    expect(await screen.findByText(/Answer the request above first/)).toBeInTheDocument();
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
+  });
+
+  it("keeps the picker closed for a session that has already started", async () => {
+    requests = [];
+    booking = makeBooking({ start_time: "2000-01-01T04:00:00Z", end_time: "2000-01-01T04:50:00Z" });
+    renderWithReschedule();
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith("/db_api/lawyer_bookings/42"));
+    await screen.findByText("Open file");
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
+  });
+
+  it("does not open the picker when the page is opened the ordinary way", async () => {
+    requests = [];
+    renderPage();
+
+    expect(await screen.findByText("Pick a new time yourself")).toBeInTheDocument();
+    expect(screen.queryByText("Reschedule picker")).not.toBeInTheDocument();
   });
 });

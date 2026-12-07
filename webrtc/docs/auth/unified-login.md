@@ -228,7 +228,7 @@ different key" reset) or the form: nsec field with show/hide, submit, divider, *
 (NIP-07)"**, error `Alert`, and a `/signup` footer. `USER_NOT_FOUND` gets its own panel — "This key
 isn't registered on MoreInLaw - Online" plus a primary **Create an account** button and a "try a different
 key" reset. Narrow errors with `extractApiError` from `apiClient.ts` — mandated by
-`.github/instructions/error-handling.instructions.md`, which all five current pages violate with ad-hoc
+`.ngit/instructions/error-handling.md`, which all five current pages violate with ad-hoc
 `err.response?.data?.error`.
 
 Both entry points funnel through one `runLogin(makeSigner)`: build signer →
@@ -255,7 +255,8 @@ the zustand slot is easier to clear deterministically.
   `/admin/signup`. Without a pending key, it behaves exactly as today (straight into `CSignup`), so
   the ordinary signup entry point is unchanged.
 - **`CGenerateKey.tsx`** — when a pending key exists, skip `generateSecretKey()`, use its
-  `npub`/`nsec` for the `POST /api/signup` body and the `publishMetadata` call, and replace the
+  `npub`/`nsec` for the `POST /api/signup` body (with a `login` field: the key's signed challenge,
+  signed by the nsec or through the extension) and the `publishMetadata` call, and replace the
   "here is your new secret key, save it" panel with a confirmation that their existing key was
   registered.
 - **`accountCreation.tsx`** — same branch on the lawyer side; the wizard's later steps

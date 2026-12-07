@@ -1,3 +1,12 @@
+# The page is built here and only its output is copied on: the running image has no node.
+# The same node 22 major as the developers' machines; npm ci keeps package-lock's versions.
+FROM node:22-bookworm AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM debian:trixie-20261005-slim
 
 # journalctl comes from the systemd package; trixie's matches the mini PC's
@@ -26,7 +35,7 @@ RUN useradd --uid 10001 --home-dir /data/home --no-create-home monitor \
  && mkdir -p /data/home && chown -R 10001:10001 /data
 
 COPY deploymon /app/deploymon
-COPY static /app/static
+COPY --from=web /web/dist /app/static
 WORKDIR /app
 USER 10001
 ENV HOME=/data/home PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

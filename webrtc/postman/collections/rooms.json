@@ -46,7 +46,8 @@
               "const b = pm.response.json();",
               "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
               "pm.test('role is host', function () { pm.expect(b.role).to.eql('host'); });",
-              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
+              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });",
+              "pm.test('carries the current session_epoch', function () { pm.expect(b.session_epoch).to.be.a('number'); });"
             ],
             "type": "text/javascript"
           }
@@ -74,7 +75,7 @@
       "response": []
     },
     {
-      "name": "setup - book a slot starting in 5 minutes with lawyer 139",
+      "name": "setup - book and pay a slot starting in 5 minutes with lawyer 139",
       "event": [
         {
           "listen": "prerequest",
@@ -148,73 +149,13 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{roomsSlotStart}}\", \"end_time\": \"{{roomsSlotEnd}}\", \"lawyer_id\": 139}"
+          "raw": "{\"start_time\": \"{{roomsSlotStart}}\", \"end_time\": \"{{roomsSlotEnd}}\", \"lawyer_id\": 139, \"invoice_id\": 9006}"
         }
       },
       "response": []
     },
     {
-      "name": "setup - lawyer 139 confirms the booking",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1snxffxfp4ja8e9rf0060x23txp96yy3d3zzrx9tcausljj48l9pqjrcv2p',",
-              "        user_id: 139,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source)",
-              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
-              "    }",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
-              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
-              "})();"
-            ],
-            "type": "text/javascript"
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// Only a confirmed booking lets its client into the room; an unconfirmed one knocks.",
-              "pm.test('booking confirmed', function () { pm.response.to.have.status(200); });"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/confirm_booking/{{roomsSlotId}}",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "confirm_booking",
-            "{{roomsSlotId}}"
-          ]
-        }
-      }
-    },
-    {
-      "name": "200 - booked client is allowed on room access",
+      "name": "200 - a booked client the lawyer has not admitted is refused room access",
       "event": [
         {
           "listen": "prerequest",
@@ -252,8 +193,11 @@
             "exec": [
               "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
               "const b = pm.response.json();",
-              "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
-              "pm.test('role is participant', function () { pm.expect(b.role).to.eql('participant'); });",
+              "// A booking opens 15 minutes before its start, while the previous client's session may still",
+              "// run in the same room, so it lets the client knock, never into the session (audit H-04).",
+              "pm.test('allowed is false', function () { pm.expect(b.allowed).to.eql(false); });",
+              "pm.test('no role', function () { pm.expect(b).to.not.have.property('role'); });",
+              "pm.test('no session_epoch', function () { pm.expect(b).to.not.have.property('session_epoch'); });",
               "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
             ],
             "type": "text/javascript"

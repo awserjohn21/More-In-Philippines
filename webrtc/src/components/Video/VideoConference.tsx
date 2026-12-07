@@ -1,3 +1,7 @@
+// The video call: everyone's camera tiles, the call buttons, and the lawyer's waiting list. On a phone
+// the tiles fill the screen two across with your own camera in a corner. This runs when the user joins a
+// consultation. They would report "I can't see or hear the other person", "the buttons are missing" or
+// "my picture is frozen".
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
@@ -6,8 +10,6 @@ import { v4 as uuidv4 } from "uuid";
 import {
   Box,
   Typography,
-  Avatar,
-  Chip,
   IconButton,
   Button,
   Tooltip,
@@ -28,12 +30,10 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import type { SxProps, Theme } from "@mui/material/styles";
-import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
-import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
@@ -41,7 +41,6 @@ import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import StopCircleIcon from "@mui/icons-material/StopCircle";
-import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
@@ -58,10 +57,19 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import DockControl from "./DockControl";
 import LeaveSplitButton from "./LeaveSplitButton";
+import TileMenu from "./TileMenu";
+import CallToast from "./CallToast";
+import PhoneCallBar, { PHONE_BAR_DOCKED_H } from "./PhoneCallBar";
+import { PHONE_CHIP_SX, phoneTiles, pickSharePip, type PipCorner } from "./phoneLayout";
+import { pipDragHandlers } from "./pipDrag";
+import CallTimer from "./CallTimer";
+import { releasePeerVolume, setPeerVolume } from "./remoteVolume";
+import VolumeDownIcon from "@mui/icons-material/VolumeDown";
 import CameraOffAvatar from "./CameraOffAvatar";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import { mergeKnock, type KnockRequest } from "./knockRequests";
+import KnockPanel from "./KnockPanel";
 import SessionEndingWarning from "./SessionEndingWarning";
 import PresenceLinkBanner from "./PresenceLinkBanner";
 import { stateAfterDrop, type PresenceLinkState } from "./presenceLink";
@@ -113,23 +121,30 @@ import {
   downloadDiagnosticsFile,
   getPeerSummaries,
   classifyVerdict,
+  linkDiagnosis,
   type FailureVerdict,
   STUCK_PEER_USER_COPY,
   stuckPeerRoomToastText,
   recordTurnProvisioning,
   isTurnKnownProvisioned,
 } from "./sessionDiagnostics";
+import { sampleAudioFromReport, type AudioBaseline } from "../Utils/audioStats";
+import { startDspCutMonitor } from "../Utils/dspCutMonitor";
+import { createAudioEventTracker, type AudioEventKind, type AudioEventData } from "./audioEventTracker";
+import { createAudioHealthReporter, type AudioHealthReporter } from "./audioHealthReporter";
+import { createConnectionReporter, type ConnSnapshot, type LinkReport } from "./connectionReporter";
+import { mediaFlowFromReport, type FlowBaseline, type MediaFlow } from "../Utils/mediaFlow";
 import VideoDiagPanel from "./VideoDiagPanel";
 import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
 import { patchRecordingDuration } from "../Utils/recordingDuration";
-import { showAlert, showConfirm } from "../Utils/AlertContext";
+import { setAlertAnchor, showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
-import { changedDevices, openCamera, openMicrophone } from "./switchDevices";
+import { changedDevices, followsSystemDefault, openCamera, openMicrophone, realMicId } from "./switchDevices";
 import {
   buildVideoConstraint,
   buildScreenShareConstraint,
@@ -142,6 +157,7 @@ import {
   CAPTURE_FRAME_RATE,
 } from "../Utils/buildVideoConstraint";
 import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
+import { formatSignalCheck, measurePeak } from "../Utils/dspSignalCheck";
 import {
   dropNativeNoiseSuppression,
   enableNativeNoiseSuppressionFallback,
@@ -151,10 +167,9 @@ import { trySetSinkId } from "../Utils/audioOutput";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
-import { getInitials } from "./participantVisuals";
 // Tile geometry lives in its own module so it can be asserted directly — it is pure
 // arithmetic whose mistakes look like a slightly odd layout rather than an error.
-import { STAGE_GUTTER_PX, TILE_GAP_PX, fitTileGrid, fitPhoneTileHeight } from "./tileGeometry";
+import { STAGE_GUTTER_PX, TILE_GAP_PX, fitTileGrid } from "./tileGeometry";
 
 interface VideoChatProps {
   displayName: string;
@@ -227,7 +242,7 @@ interface VideoChatProps {
    *  start time cannot. */
   onSessionStartedAt?: (startedAt: number) => void;
   /** A peer started or stopped presenting a document. */
-  onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
+  onRemoteDocPresented?: (doc: PresentedDoc | null, fromPeerId?: string) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
   onOpenPanel?: (tab: "chat" | "people") => void;
   panelUnreadCount?: number;
@@ -238,6 +253,12 @@ interface VideoChatProps {
    *  the interface change the plan flagged as the expensive part. React context
    *  and event bubbling both follow portals, so behaviour is unchanged. */
   controlsContainer?: HTMLElement | null;
+  /** Wall-clock ms the call started, for the phone's elapsed-time chip. */
+  callStartedAt?: number | null;
+  /** The room panel is open: on a phone the call bar docks to the sheet's foot. */
+  panelOpen?: boolean;
+  /** On a phone a presented document covers the stage, so self shrinks to a corner and the bar docks. */
+  stageCovered?: boolean;
 }
 
 /** Renders the controls bar into the shell's control band when one exists, and
@@ -293,6 +314,9 @@ interface PresenceMessage {
   doc?: PresentedDoc | null;
   /** On "session-time-warning": how long the session has left, and its full length. */
   remainingSeconds?: number;
+  /** On "session-time-warning": how long until the booked time ends (0 once past). Absent from
+   *  older servers. */
+  bookedRemainingSeconds?: number;
   totalSeconds?: number;
   /** On "session-time": how long the room's session has already been running, server-measured. */
   elapsedSeconds?: number;
@@ -344,9 +368,9 @@ const DockDivider = () => (
 // A pill inset from the corners, not a full-width gradient: the gradient ran into the tile's
 // rounded corners and darkened the bottom edge of every camera feed. The pill is its own
 // backdrop, so the name stays legible over any video.
-const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
+const NameBar = ({ children, small, lift = 0 }: { children: React.ReactNode; small?: boolean; lift?: number }) => (
   <Box sx={{
-    position: "absolute", bottom: small ? 4 : 8, left: small ? 4 : 8, maxWidth: small ? "calc(100% - 8px)" : "calc(100% - 16px)",
+    position: "absolute", bottom: (small ? 4 : 8) + lift, left: small ? 4 : 8, maxWidth: small ? "calc(100% - 8px)" : "calc(100% - 16px)",
     px: small ? 0.75 : 1.25, py: small ? 0.125 : 0.5, borderRadius: 999, zIndex: 1,
     bgcolor: "rgba(8,14,17,0.72)", backdropFilter: "blur(6px)",
     display: "flex", alignItems: "center", gap: 0.5, minWidth: 0,
@@ -389,12 +413,17 @@ interface ThumbnailTileProps {
   stuck?: boolean;
   stuckReason?: string | null;
   tileWidth?: number | null;
-  /** Explicit fitted height in px (see fitPhoneTileHeight). Phones only — exactly one of
-   *  tileWidth/tileHeight is ever set. */
-  tileHeight?: number | null;
+  /** Raises the name clear of the phone's floating call bar on bottom-row tiles. */
+  nameLift?: number;
+  handRaised?: boolean;
   onTogglePin?: (id: string) => void;
   // role === "grid" local tile only — shown next to "You · {displayName}".
   isHost?: boolean;
+  /** The host's ⋮ on someone else's tile. */
+  hostMenu?: React.ReactNode;
+  pipDrag?: ReturnType<typeof pipDragHandlers>;
+  /** The host has turned this person down; shown on the host's screen only. */
+  volumeLowered?: boolean;
 }
 
 /**
@@ -466,7 +495,7 @@ const ThumbnailTile = React.memo(({
   attachVideoRef, displayName,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
   isCameraLoading, isPinned, onUnpin,
-  hasStream, stuck, stuckReason, tileWidth, tileHeight, onTogglePin, isHost,
+  hasStream, stuck, stuckReason, tileWidth, nameLift, handRaised, onTogglePin, isHost, hostMenu, volumeLowered, pipDrag,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
@@ -510,7 +539,7 @@ const ThumbnailTile = React.memo(({
   );
   const pinControl = isGrid ? gridPinButton : unpinButton;
   return (
-    <Box sx={{
+    <Box {...pipDrag} sx={{
       position: "relative",
       minWidth: 0,
       // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
@@ -519,18 +548,13 @@ const ThumbnailTile = React.memo(({
       // Grid role has its own fitted/full-width phone behavior (see tileWidth and
       // GRID MODE's flex fallback below), so it opts out of the thumbnail sizing.
       flex: isGrid
-        ? (tileHeight ? "0 0 auto" : tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
+        ? (tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
         : (isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)"),
       ...(!isFocused && !isGrid ? { "@media (max-width: 640px)": { flex: "0 0 96px" } } : {}),
       // A grid tile keeps its fitted width but yields to the row when the row is briefly narrower
       // than the fit (the panel opening), instead of overflowing it.
       ...(isGrid ? { maxWidth: "100%" } : {}),
-      // A fitted height is authoritative and replaces the aspect ratio, which would otherwise
-      // re-derive a height from the full-column width and undo the fit. `object-fit: cover`
-      // on the video absorbs the difference.
-      ...(isGrid && tileHeight
-        ? { width: "100%", height: `${tileHeight}px` }
-        : { aspectRatio: "16/9" }),
+      aspectRatio: "16/9",
       // No border of any kind. The tile stands off the stage by being a lighter surface with a
       // soft light pooled behind the middle; a camera feed simply covers it.
       bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2.5 : 1.5, overflow: "hidden",
@@ -556,7 +580,8 @@ const ThumbnailTile = React.memo(({
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }} />
           )}
           {isCameraOff && <CameraOffAvatar name={displayName ?? ""} large={isLargeTile} />}
-          <NameBar small={!isLargeTile}>
+          <NameBar small={!isLargeTile} lift={nameLift}>
+            {handRaised && <PanToolIcon aria-label="Hand raised" sx={{ color: "warning.main", fontSize: isLargeTile ? 14 : 12 }} />}
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isLargeTile ? 14 : 12 }} />}
             <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {isLargeTile ? `You · ${displayName}` : "You"}
@@ -597,13 +622,17 @@ const ThumbnailTile = React.memo(({
           {(isGrid ? hasStream && isCameraOff : isCameraOff) && (
             <CameraOffAvatar name={displayName ?? ""} large={isLargeTile} />
           )}
-          <NameBar small={!isLargeTile}>
+          <NameBar small={!isLargeTile} lift={nameLift}>
+            {handRaised && <PanToolIcon aria-label="Hand raised" sx={{ color: "warning.main", fontSize: isLargeTile ? 14 : 12 }} />}
+            {volumeLowered && <VolumeDownIcon aria-label="Turned down for you" sx={{ color: "text.secondary", fontSize: isLargeTile ? 14 : 12 }} />}
             <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
           <SpeakingRing peerId={id} />
           {pinControl}
+          {/* Left of the pin button, which owns the top-right corner. */}
+          {hostMenu && <Box sx={{ position: "absolute", top: 4, right: pinControl ? 52 : 4, zIndex: 3 }}>{hostMenu}</Box>}
         </>
       )}
     </Box>
@@ -641,6 +670,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   panelUnreadCount = 0,
   controlsContainer,
   sessionEpoch,
+  callStartedAt = null,
+  panelOpen = false,
+  stageCovered = false,
 }) => {
   const theme = useTheme();
   // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
@@ -648,6 +680,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const isPhone = useMediaQuery("(max-width:640px)");
   // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  const [soundToastDismissed, setSoundToastDismissed] = useState(false);
   const { room } = useParams();
 
   const {
@@ -730,7 +763,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Screen share state
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
-  const [showSharePreview, setShowSharePreview] = useState(true);
+  useEffect(() => {
+    setAlertAnchor("top");
+    return () => setAlertAnchor("bottom");
+  }, []);
+
+  const [pipCorner, setPipCorner] = useState<PipCorner>("tr");
+  const pipDrag = useMemo(() => pipDragHandlers(setPipCorner), []);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Gallery/speaker layout (design brief §3). Deliberately independent of
@@ -755,11 +794,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // camerasOff above -- without this, a muted participant looks identical to one whose
   // audio is silently broken.
   const [mutedPeers, setMutedPeers] = useState<Set<string>>(new Set());
-  // Remote video elements start muted so mobile browsers allow autoplay to render
-  // the picture at all (they block unmuted autoplay without a prior user gesture).
-  // Flipped to false by the "Tap to enable sound" banner below — moving an
-  // already-playing element from muted to unmuted does not require a fresh gesture.
-  const [remoteAudioMuted, setRemoteAudioMuted] = useState(true);
+  // Starts unmuted: everyone has tapped Join and is using their own mic by now, which is what
+  // Chrome and Safari need before they allow sound. If a browser still refuses, the attach
+  // falls back to muted playback and sets this, which brings back the "Enable sound" prompt.
+  const [remoteAudioMuted, setRemoteAudioMuted] = useState(false);
+  /** What the host hears of each person, 0 to 1. Missing means 100%. Lasts for this call only. */
+  const [peerVolumes, setPeerVolumes] = useState<Map<string, number>>(new Map());
+  const [mutedByHost, setMutedByHost] = useState(false);
+  const playMutedAndAskForSound = useCallback((el: HTMLVideoElement) => {
+    el.muted = true;
+    el.play().catch(console.warn);
+    setRemoteAudioMuted(true);
+  }, []);
   /** Someone else in the room is recording. Set from the presence socket, including a
    *  replay for anyone who joins mid-recording. */
   const [remoteRecording, setRemoteRecording] = useState(false);
@@ -783,6 +829,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
    *  "session-time-warning" remainingSeconds — see SessionEndingWarning for why a fixed
    *  deadline beats a decrementing counter here. */
   const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
+  const [bookedEndsAt, setBookedEndsAt] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -823,6 +870,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const reapplyAudioDspRef = useRef<
     (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<void>
   >(async () => {});
+  // Same idea for switchMicrophone: the mic-track listeners outlive the render that set them up.
+  const switchMicrophoneRef = useRef<
+    (deviceId: string, prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<boolean>
+  >(async () => false);
 
   // Screen share refs
   /** Pending attachStream retries, keyed by peer, so unmount can cancel them (M2). */
@@ -848,7 +899,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
   // processed stream ends up in localStreamRef — leaving the raw capture alive (LED stays on).
   const rawStreamRef = useRef<MediaStream | null>(null);
-  const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
 
@@ -897,6 +947,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
    *  peer's join/leave can't invalidate everyone else's baseline (the old single shared counter
    *  did exactly that). */
   const statsBaselinesRef = useRef<Map<string, StatsBaseline>>(new Map());
+  const audioBaselinesRef = useRef<Map<string, AudioBaseline>>(new Map());
+  const audioPathRef = useRef<Map<string, string>>(new Map());
+  const flowBaselinesRef = useRef<Map<string, FlowBaseline>>(new Map());
+  const mediaFlowRef = useRef<Map<string, MediaFlow>>(new Map());
+  const audioIceStateRef = useRef<Map<string, string>>(new Map());
+  const audioReporterRef = useRef<AudioHealthReporter | null>(null);
+  const audioEventsRef = useRef<ReturnType<typeof createAudioEventTracker> | null>(null);
+  const micCutMonitorStopRef = useRef<(() => void) | null>(null);
+  const micTrackUnwatchRef = useRef<(() => void) | null>(null);
+  const remoteTrackUnwatchRef = useRef<Map<string, () => void>>(new Map());
+  const stallWatchedRef = useRef<WeakSet<HTMLVideoElement>>(new WeakSet());
   /** Rolling history, exposed via window.__videoStats() for a tester to paste back. */
   const statsHistoryRef = useRef<MeshSample[]>([]);
   /** Read once at mount, then togglable at runtime via window.__videoStatsOn(). Lazily
@@ -1017,6 +1078,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  // The presence handler is set up once, so it calls the newest setMicMuted through this.
+  const setMicMutedRef = useRef<(next: boolean) => void>(() => {});
+  useEffect(() => { setMicMutedRef.current = setMicMuted; });
   useEffect(() => { handRaisedRef.current = handRaised; }, [handRaised]);
   // Mirrors for the DSP visibility re-arm effect below -- same staleness problem as
   // isMutedRef/isCameraOffRef: the watchdog and the re-arm listener are long-lived
@@ -1180,17 +1244,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     localVideoRef.current.play().catch(console.warn);
   }, [isSharingScreen, spotlightPeerId, localPeerId, localVideoRef, localStreamRef]);
 
-  // Attach the saved camera stream to the preview bubble after it mounts.
-  // Originally ported from the Admin/VideoConference.tsx copy of this component, which was
-  // deleted 2026-09-07 once it had no importers left.
-  useEffect(() => {
-    if (!isSharingScreen || !showSharePreview) return;
-    if (!cameraPreviewRef.current || !cameraStreamRef.current) return;
-    cameraPreviewRef.current.srcObject = cameraStreamRef.current;
-    cameraPreviewRef.current.muted = true;
-    cameraPreviewRef.current.play().catch(console.warn);
-  }, [isSharingScreen, showSharePreview]);
-
   /**
    * Mesh-wide connection telemetry, and the source for the connection-quality dot.
    *
@@ -1227,6 +1280,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
       for (const id of Array.from(statsBaselinesRef.current.keys())) {
         if (!liveIds.has(id)) statsBaselinesRef.current.delete(id);
       }
+      for (const id of Array.from(audioBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) audioBaselinesRef.current.delete(id);
+      }
+      for (const id of Array.from(flowBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) {
+          flowBaselinesRef.current.delete(id);
+          mediaFlowRef.current.delete(id);
+        }
+      }
 
       if (pcs.length === 0) {
         setConnQuality("none");
@@ -1239,6 +1301,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const report = await pc.getStats();
           const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
           if (sample) samples.push(sample);
+          mediaFlowRef.current.set(peerId, mediaFlowFromReport(peerId, report, flowBaselinesRef.current));
+          const audio = sampleAudioFromReport(peerId, report, audioBaselinesRef.current);
+          if (audio) {
+            audioReporterRef.current?.onAudioSample(audio);
+            const lastPath = audioPathRef.current.get(peerId);
+            if (audio.path !== "unknown" && lastPath !== audio.path) {
+              audioPathRef.current.set(peerId, audio.path);
+              // The first reading is the starting path, not a change; it rides on the report.
+              if (lastPath !== undefined) recordAudioEvent("path-changed", { path: audio.path }, peerId);
+            }
+          }
 
           // Diagnostics: the stats report is the only place the *remote* side's candidates are
           // visible — peerjs owns the signaling channel and never surfaces the candidates it
@@ -1344,16 +1417,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     };
   }, []);
 
-  // Attach camera preview stream whenever share preview becomes visible.
-  useEffect(() => {
-    if (isSharingScreen && showSharePreview && cameraStreamRef.current && cameraPreviewRef.current) {
-      const el = cameraPreviewRef.current;
-      el.srcObject = cameraStreamRef.current;
-      el.muted = true;
-      el.play().catch(console.warn);
-    }
-  }, [isSharingScreen, showSharePreview]);
-
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", onFsChange);
@@ -1389,8 +1452,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   }, [socketRef]);
 
-  const toggleMute = () => {
-    const next = !isMuted;
+  const toggleMute = () => setMicMuted(!isMuted);
+
+  const setMicMuted = (next: boolean) => {
     // Assigned from `next`, never flipped relative to each track: a swapped-in track is born
     // enabled, so the tracks and `isMuted` can already disagree and a relative flip inverts
     // them. Local tracks first — the recording mix reads these, and a muted stretch has to
@@ -1402,6 +1466,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const outgoing = outgoingAudioTrackRef.current;
     if (outgoing) outgoing.enabled = !next;
     setIsMuted(next);
+    recordAudioEvent(next ? "self-muted" : "self-unmuted");
+    audioReporterRef.current?.setContext({ selfMuted: next });
     socketRef.current?.send(JSON.stringify({
       type: next ? "mute" : "unmute",
       room, from: openPeerIdRef.current,
@@ -1553,6 +1619,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       window.clearTimeout(signalCheckTimerRef.current);
       signalCheckTimerRef.current = null;
     }
+    micCutMonitorStopRef.current?.(); micCutMonitorStopRef.current = null;
     // Stage cleanups disconnect their nodes; the context is ours to close afterwards.
     rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
     enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
@@ -1561,13 +1628,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Shared "DSP graph is dead, get real audio back to peers" recovery. Used by both the
-   * AudioContext watchdog below (context state genuinely lost) and the signal check
-   * further down (context still reports "running" but the graph inside is silently
-   * producing nothing -- something the watchdog structurally cannot detect on its own).
+   * "DSP graph is dead, get real audio back to peers" recovery, used by the AudioContext
+   * watchdog below when the context state is genuinely lost.
    */
   const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
     dspLog.error(`${reason} — falling back to unprocessed audio`);
+    recordAudioEvent("dsp-fallback-raw");
     const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
 
     // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
@@ -1588,6 +1654,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
     applyMuteState(rawAudioTrack);
     pushMicAudioToPeers(rawAudioTrack);
+    // Otherwise the log still describes the dead chain for the rest of the call: nc=on and no
+    // speech time. Raw against raw can never read as a cut: nothing processes it now.
+    audioReporterRef.current?.setContext({ nc: false, voiceEq: false });
+    if (raw) micCutMonitorStopRef.current = startMicMeter(raw, raw);
     if (rawAudioTrack) {
       localStreamRef.current = new MediaStream([
         ...(localStreamRef.current?.getVideoTracks() ?? []),
@@ -1631,10 +1701,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (stateOf() === "closed") return;          // ordinary teardown
 
       dspLog.warn(`rnnoise: context ${stateOf()} — attempting resume`);
+      recordAudioEvent("dsp-suspended", { state: stateOf() });
       try {
         await ctx.resume();
         if (stateOf() === "running") {
           dspLog.info("rnnoise: context resumed, chain intact");
+          recordAudioEvent("dsp-resumed");
           return;
         }
       } catch { /* fall through to the fallback */ }
@@ -1644,96 +1716,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
-   * Samples input vs output peak once, a few seconds in. This is the only signal that
-   * proves audio is *flowing* rather than merely wired up — a silent chain and a
-   * healthy one are indistinguishable in every other log line.
+   * Logs input vs output peak once, a few seconds in: the one line that shows audio is
+   * *flowing* rather than merely wired up.
    *
-   * Deliberately uses its own throwaway AudioContext per stream rather than tapping
-   * `dspContextRef.current` — the same pattern `attachSpeakerAnalyser` already uses
-   * for the speaking indicator below. A first version reused the live DSP context to
-   * add a second `MediaStreamAudioSourceNode` onto a track already wired into that
-   * context's graph, which read as permanent silence — Chromium does not reliably fan
-   * a track out to a source node created after the fact in the same context. A fresh,
-   * dedicated context per tap sidesteps that entirely and matches the codebase's own
-   * proven approach instead of inventing a second, less reliable one.
+   * Log only, never a fallback. The noise gate outputs exact silence whenever the person is
+   * quiet, so silent output here does not prove a crash; when 3286eeb7 acted on it, it switched
+   * noise cancellation off in most sessions of the 2026-11 calls. A really dead chain shows in
+   * the per-minute [audio-health] line as mic_cut close to mic_speech.
    */
-  const scheduleSignalCheck = (
-    rawStream: MediaStream,
-    processedStream: MediaStream,
-    ctx: AudioContext | null,
-  ) => {
+  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
     signalCheckTimerRef.current = window.setTimeout(async () => {
       signalCheckTimerRef.current = null;
-
-      // An AnalyserNode reads all-zero if sampled the instant it's connected — its
-      // internal buffer needs at least one real processing block of audio to have
-      // flowed through it first. Sampling repeatedly over a short window and taking
-      // the max avoids reporting a false "-inf" on a perfectly healthy, just-quiet
-      // moment of speech.
-      // Reports *why* a side reads silent, not just that it does — a muted track, a
-      // dead track, and genuine silence on a live track all look identical as a bare
-      // number, and told apart it's the difference between "as expected" and "a bug."
-      const peakOf = async (
-        stream: MediaStream,
-      ): Promise<{ peak: number; state: string }> => {
-        const track = stream.getAudioTracks()[0];
-        if (!track) return { peak: 0, state: "no-track" };
-        if (!track.enabled) return { peak: 0, state: "disabled(muted)" };
-        if (track.readyState !== "live") return { peak: 0, state: track.readyState };
-
-        const tapCtx = new AudioContext();
-        try {
-          if (tapCtx.state === "suspended") await tapCtx.resume();
-          const node = tapCtx.createMediaStreamSource(stream);
-          const analyser = tapCtx.createAnalyser();
-          analyser.fftSize = 512;
-          node.connect(analyser);
-          const buf = new Uint8Array(analyser.fftSize);
-
-          // Time-domain, not frequency-domain: this mirrors `attachSpeakerAnalyser`'s
-          // speaking-detector below (the one proven analyser tap in this file) exactly.
-          // getByteFrequencyData depends on the analyser's minDecibels/maxDecibels
-          // range and heavier default smoothing; two independent attempts using it
-          // here both read permanent silence on a genuinely live, speaking mic.
-          // getByteTimeDomainData is a direct waveform read, immune to both.
-          let peak = 0;
-          for (let sample = 0; sample < 4; sample++) {
-            await new Promise((r) => window.setTimeout(r, 50));
-            analyser.getByteTimeDomainData(buf);
-            for (const v of buf) {
-              const amplitude = Math.abs(v - 128) / 128;
-              if (amplitude > peak) peak = amplitude;
-            }
-          }
-          return { peak, state: "live" };
-        } finally {
-          tapCtx.close().catch(() => {});
-        }
-      };
-
-      // `peak` is already a 0..1 amplitude ratio (time-domain), not a 0..255 byte
-      // magnitude — no /255 normalization needed here, unlike a frequency-domain read.
-      const toDb = (peak: number) => (peak === 0 ? "-inf" : `${Math.round(20 * Math.log10(peak))}`);
-      const [input, output] = await Promise.all([peakOf(rawStream), peakOf(processedStream)]);
-      dspLog.info(
-        `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
-          `output ${toDb(output.peak)}dB [${output.state}]`,
-      );
-
-      // A dead graph outputs literal digital silence -- peak exactly 0 across the whole
-      // multi-sample window -- which real speech/ambient noise essentially never does.
-      // Live input with dead output is a strong, low-false-positive signature that the
-      // RNNoise/EQ graph disconnected or crashed while the AudioContext itself stayed
-      // "running", which attachDspContextWatchdog structurally cannot detect on its own.
-      const inputHasSignal = input.state === "live" && input.peak > 0;
-      const outputIsDead = output.state === "live" && output.peak === 0;
-      if (ctx && inputHasSignal && outputIsDead) {
-        await fallBackToRawAudio(
-          ctx,
-          rawStream,
-          "signal check: live input but the DSP graph is producing silence",
-        );
-      }
+      const [input, output] = await Promise.all([measurePeak(rawStream), measurePeak(processedStream)]);
+      dspLog.info(formatSignalCheck(input, output));
     }, 5000);
   };
 
@@ -1915,7 +1910,78 @@ const buildDspChainSafe = async (
       built.sampleRate,
       built.channelCount,
     );
-    scheduleSignalCheck(rawStream, built.stream, built.ctx);
+    scheduleSignalCheck(rawStream, built.stream);
+
+    watchMicTrack(rawStream.getAudioTracks()[0] ?? null);
+    audioReporterRef.current?.setContext({
+      nc: built.rnnoise === "active",
+      voiceEq: built.voiceEnhancement === "active",
+    });
+    micCutMonitorStopRef.current?.();
+    micCutMonitorStopRef.current = built.ctx ? startMicMeter(rawStream, built.stream) : null;
+  };
+
+  const startMicMeter = (raw: MediaStream, processed: MediaStream) =>
+    startDspCutMonitor(raw, processed, {
+      // Ten-second windows, so a cut reaches the log within seconds rather than a minute.
+      summaryEveryMs: 10_000,
+      onSummary: (summary) => audioReporterRef.current?.onMicCut(summary),
+    });
+
+  /** OS-level mute, a Bluetooth handover or an unplugged headset all surface here first. */
+  const watchMicTrack = (track: MediaStreamTrack | null) => {
+    micTrackUnwatchRef.current?.();
+    micTrackUnwatchRef.current = null;
+    if (!track) return;
+    const onMute = () => recordAudioEvent("mic-track-muted");
+    const onUnmute = () => recordAudioEvent("mic-track-unmuted");
+    const onEnded = () => {
+      recordAudioEvent("mic-track-ended");
+      void moveToAvailableMic("unplugged", track.getSettings().deviceId);
+    };
+    track.addEventListener("mute", onMute);
+    track.addEventListener("unmute", onUnmute);
+    track.addEventListener("ended", onEnded);
+    // A track on the browser's "default" entry follows the system's choice, so plugging a mic back in
+    // moved the call onto it mid-sentence with a gap. Reopening the same mic by its own id pins it.
+    if (followsSystemDefault(track.getSettings().deviceId)) void moveToAvailableMic("pinned");
+    micTrackUnwatchRef.current = () => {
+      track.removeEventListener("mute", onMute);
+      track.removeEventListener("unmute", onUnmute);
+      track.removeEventListener("ended", onEnded);
+    };
+  };
+
+  /**
+   * Keeps the call's microphone working when the one in use is unplugged, by moving to the
+   * system's current mic and saying so. When the user reports "my mic stopped after I unplugged my
+   * headset" or "the audio dropped when I plugged it back in", this is where that lands.
+   */
+  const moveToAvailableMic = async (reason: "pinned" | "unplugged", goneId?: string) => {
+    if (teardownRef.current) return;
+    const prefs = { noiseCancellation: noiseCancellationRef.current, voiceEnhancement: voiceEnhancementRef.current };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // The system can take a moment to pick its next default after an unplug.
+      if (attempt === 1) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+      const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => null)) ?? [];
+      const id = realMicId(devices, goneId);
+      if (!id) break;
+      if (await switchMicrophoneRef.current(id, prefs)) {
+        recordAudioEvent("mic-switched", { reason });
+        if (reason === "unplugged") {
+          const label = devices.find((d) => d.deviceId === id)?.label;
+          showAlert(label ? `Microphone disconnected. Now using ${label}.` : "Microphone disconnected. Switched to another microphone.", "info");
+        }
+        return;
+      }
+      if (reason === "pinned") return;
+    }
+    if (reason === "unplugged") showAlert("Microphone disconnected. Plug one in, then pick it in Settings.", "warning");
+  };
+
+  const recordAudioEvent = (e: AudioEventKind, d?: AudioEventData, peerId?: string) => {
+    audioEventsRef.current?.record(e, d, peerId);
+    recordDiag("audio", e, peerId, d);
   };
 
   /**
@@ -2251,6 +2317,7 @@ const buildDspChainSafe = async (
     dspLog.info("switch mic: new microphone swapped in");
     return true;
   };
+  switchMicrophoneRef.current = switchMicrophone;
 
   // Starts sharing the user's screen with everyone in the call, from the share-screen button
   // choices "Screen only" and "Screen + audio". It fails when the browser cannot capture a
@@ -2314,7 +2381,6 @@ const buildDspChainSafe = async (
 
       setIsSharingScreen(true);
       setSpotlightPeerId(openPeerIdRef.current);
-      setShowSharePreview(true);
 
       sendSignal({
         type: "screen-share-start",
@@ -3086,6 +3152,10 @@ const buildDspChainSafe = async (
       const cs = pc.connectionState;
       const ice = pc.iceConnectionState;
       recordIceState(peerId, cs, ice);
+      if (audioIceStateRef.current.get(peerId) !== ice) {
+        audioIceStateRef.current.set(peerId, ice);
+        recordAudioEvent("ice-state", { state: ice }, peerId);
+      }
       if (cs === "connected" || ice === "connected" || ice === "completed") {
         meta.negotiated = true;
         meta.disconnectedSince = null;
@@ -3735,6 +3805,15 @@ const buildDspChainSafe = async (
         return;
       }
 
+      // Only the server sends this, and only for the room's own lawyer. The client can unmute
+      // straight away: the host can switch a microphone off, never on.
+      if (type === "force-mute") {
+        if (!isMutedRef.current) setMicMutedRef.current(true);
+        setMutedByHost(true);
+        recordAudioEvent("self-muted");
+        return;
+      }
+
       if (type === "mute" && from) {
         setMutedPeers((prev) => new Set(prev).add(from));
         return;
@@ -3751,7 +3830,7 @@ const buildDspChainSafe = async (
       }
 
       if (type === "present-doc" && from && from !== openPeerIdRef.current) {
-        onRemoteDocPresented?.(msg.doc ?? null);
+        onRemoteDocPresented?.(msg.doc ?? null, from);
         return;
       }
 
@@ -3782,8 +3861,15 @@ const buildDspChainSafe = async (
       }
 
       if (type === "session-time-warning") {
+        recordDiag("signal", "session-time-warning", undefined, {
+          remainingSeconds: msg.remainingSeconds,
+          bookedRemainingSeconds: msg.bookedRemainingSeconds,
+        });
         if (typeof msg.remainingSeconds === "number") {
           setSessionEndsAt(Date.now() + msg.remainingSeconds * 1000);
+        }
+        if (typeof msg.bookedRemainingSeconds === "number") {
+          setBookedEndsAt(Date.now() + msg.bookedRemainingSeconds * 1000);
         }
         return;
       }
@@ -3796,6 +3882,13 @@ const buildDspChainSafe = async (
       }
 
       if (type === "user-left" && from) {
+        releasePeerVolume(from);
+        setPeerVolumes((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Map(prev);
+          next.delete(from);
+          return next;
+        });
         // Only a real departure clears the peer's diagnostics. A media failure deliberately
         // does not (see makeCleanupFor) — that summary is the record of what went wrong.
         forgetDiagPeer(from);
@@ -4772,6 +4865,151 @@ const buildDspChainSafe = async (
     }
   };
 
+  // Audio health for the server log: once a minute per participant, at once on a dropout or a
+  // warning event. Reads everything through refs, so it lives for the whole call.
+  useEffect(() => {
+    const send = (json: string) => {
+      // Before join the server refuses room messages and logs each refusal; nothing to say yet.
+      const ws = socketRef.current;
+      if (!hasSentJoinRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(json);
+    };
+    const remoteUnwatch = remoteTrackUnwatchRef.current;
+    let reporter: AudioHealthReporter | null = null;
+    const events = createAudioEventTracker({ onEvent: (ev) => reporter?.onEvent(ev) });
+    reporter = createAudioHealthReporter(send, { events });
+    audioEventsRef.current = events;
+    audioReporterRef.current = reporter;
+
+    const onVisibility = () =>
+      recordAudioEvent(document.visibilityState === "hidden" ? "tab-hidden" : "tab-visible");
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const onDeviceChange = () => {
+      navigator.mediaDevices
+        ?.enumerateDevices()
+        .then((devices) =>
+          // Counts only: device labels carry people's names ("Juan's AirPods").
+          recordAudioEvent("devices-changed", {
+            audio_in: devices.filter((d) => d.kind === "audioinput").length,
+            audio_out: devices.filter((d) => d.kind === "audiooutput").length,
+          }),
+        )
+        .catch(() => {});
+    };
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+
+    type PressureRecord = { state: string };
+    type PressureObserverCtor = new (cb: (records: PressureRecord[]) => void) => {
+      observe: (source: "cpu", opts?: { sampleInterval?: number }) => Promise<void>;
+      disconnect: () => void;
+    };
+    const Pressure = (window as unknown as { PressureObserver?: PressureObserverCtor }).PressureObserver;
+    let lastPressure = "";
+    let pressure: InstanceType<PressureObserverCtor> | null = null;
+    try {
+      if (Pressure) {
+        pressure = new Pressure((records) => {
+          const state = records[records.length - 1]?.state;
+          if (state && state !== lastPressure) {
+            lastPressure = state;
+            recordAudioEvent("cpu-pressure", { state });
+          }
+        });
+        pressure.observe("cpu", { sampleInterval: 2000 }).catch(() => {});
+      }
+    } catch { /* not available in this browser */ }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+      try { pressure?.disconnect(); } catch { /* already gone */ }
+      micCutMonitorStopRef.current?.();
+      micCutMonitorStopRef.current = null;
+      micTrackUnwatchRef.current?.();
+      micTrackUnwatchRef.current = null;
+      remoteUnwatch.forEach((unwatch) => unwatch());
+      remoteUnwatch.clear();
+      reporter?.stop();
+      audioReporterRef.current = null;
+      audioEventsRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
+  }, []);
+
+  // Connection report for the server log: who this browser is linked to and whether each link
+  // carries sound and picture. Read-only over refs and peer connections, so it cannot change
+  // the call; its own timer, because the stats loop stops when there is no connection at all,
+  // which is the case it most needs to report.
+  useEffect(() => {
+    const send = (json: string): boolean => {
+      const ws = socketRef.current;
+      if (!hasSentJoinRef.current || !ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(json);
+      return true;
+    };
+    // Ranked on raw pc states, not classifyCall: metaFor stamps an unseen call as new, and a
+    // diagnostic must not reset any connection's negotiation budget.
+    const rank = (call: MediaConnection): number => {
+      const pc = call.peerConnection;
+      if (!pc) return 1;
+      const ice = pc.iceConnectionState;
+      if (pc.connectionState === "connected" || ice === "connected" || ice === "completed") return 3;
+      if (pc.connectionState === "new" || pc.connectionState === "connecting") return 2;
+      return 0;
+    };
+    const snapshot = (): ConnSnapshot => {
+      const peer = peerRef.current;
+      const signaling: ConnSnapshot["signaling"] =
+        !peer || peer.destroyed || peer.disconnected ? "down" : peer.open ? "open" : "connecting";
+      const myId = openPeerIdRef.current;
+      const ids = new Set(Object.keys(participantsRef.current));
+      for (const id of Object.keys(peer?.connections ?? {})) {
+        if (connectionsTo(id).length > 0) ids.add(id);
+      }
+      const summaries = new Map(getPeerSummaries().map((s) => [s.peerId, s]));
+      const turnKnown = isTurnKnownProvisioned();
+      const now = Date.now();
+      const links = [...ids]
+        .filter((id) => id !== myId && !ownPeerIdsRef.current.has(id))
+        .sort()
+        .map((id): LinkReport => {
+          const best = connectionsTo(id).reduce<MediaConnection | null>(
+            (a, c) => (a === null || rank(c) > rank(a) ? c : a),
+            null,
+          );
+          const pc = best?.peerConnection;
+          const flow = mediaFlowRef.current.get(id);
+          const path = audioPathRef.current.get(id);
+          const diag = linkDiagnosis(summaries.get(id), now, turnKnown);
+          return {
+            p: id,
+            state: !best ? (pendingPeerIdsRef.current.has(id) ? "parked" : "none") : pc ? pc.connectionState : "awaiting-answer",
+            ice: pc?.iceConnectionState ?? "-",
+            path: path === "direct" || path === "relay" ? path : "unknown",
+            audio: pc ? flow?.audio ?? "unknown" : "none",
+            video: pc ? flow?.video ?? "unknown" : "none",
+            vcodec: pc ? flow?.vcodec ?? "-" : "-",
+            vdec: pc ? flow?.vdec ?? "-" : "-",
+            dials: summaries.get(id)?.dialAttempts ?? 0,
+            offer: weOwnTheOffer(myId, id) ? "ours" : "theirs",
+            verdict: diag.verdict,
+            pair: diag.pair ? `${diag.pair.local}/${diag.pair.remote}/${diag.pair.protocol}` : null,
+            cand: diag.cand,
+          };
+        });
+      const turn = turnKnown === undefined ? "unknown" : turnKnown ? "yes" : "no";
+      return { signaling, turn, links };
+    };
+    const reporter = createConnectionReporter(send, snapshot);
+    return () => reporter.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once; everything is read through refs
+  }, []);
+
+  useEffect(() => {
+    audioReporterRef.current?.setContext({ sharingScreen: isSharingScreen, selfMuted: isMuted });
+  }, [isSharingScreen, isMuted]);
+
   const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
     (localVideoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el;
     if (!el || !localStreamRef.current) return;
@@ -4779,6 +5017,16 @@ const buildDspChainSafe = async (
     el.muted = true;
     el.play().catch(console.warn);
   }, [localVideoRef, localStreamRef]);
+
+  // While you share, localVideoRef belongs to the shared-screen element, so your own tile takes
+  // the camera through its own ref: one ref on both left whichever element mounted first blank.
+  const attachShareCamera = useCallback((el: HTMLVideoElement | null) => {
+    const stream = cameraStreamRef.current ?? localStreamRef.current;
+    if (!el || !stream) return;
+    el.srcObject = stream;
+    el.muted = true;
+    el.play().catch(console.warn);
+  }, [localStreamRef]);
 
   useEffect(() => {
     const THRESHOLD = 0.012;
@@ -4830,6 +5078,7 @@ const buildDspChainSafe = async (
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    watchRemoteAudio(peerId, stream);
     // If a recording is already running, fold the new arrival in — otherwise anyone who
     // joins mid-recording is silent in the file.
     addPeerToRecordingMix(peerId, stream);
@@ -4851,7 +5100,18 @@ const buildDspChainSafe = async (
       if (videoEl) {
         attachTimersRef.current.delete(peerId);
         videoEl.srcObject = stream;
-        videoEl.play().catch(console.warn);
+        if (!stallWatchedRef.current.has(videoEl)) {
+          stallWatchedRef.current.add(videoEl);
+          videoEl.addEventListener("stalled", () => recordAudioEvent("playback-stalled", undefined, peerId));
+        }
+        videoEl.play().catch((e) => {
+          console.warn(e);
+          if (e?.name === "NotAllowedError") {
+            playMutedAndAskForSound(videoEl);
+            return;
+          }
+          recordAudioEvent("playback-failed", undefined, peerId);
+        });
         trySetSinkId(videoEl, speakerDeviceIdRef.current);
         attachSpeakerAnalyser(peerId, stream);
         return;
@@ -4867,6 +5127,22 @@ const buildDspChainSafe = async (
     tryAttach();
   };
 
+  /** A remote track goes "muted" when its packets stop arriving: the listener's view of a cut. */
+  const watchRemoteAudio = (peerId: string, stream: MediaStream) => {
+    remoteTrackUnwatchRef.current.get(peerId)?.();
+    remoteTrackUnwatchRef.current.delete(peerId);
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    const onMute = () => recordAudioEvent("remote-track-muted", undefined, peerId);
+    const onUnmute = () => recordAudioEvent("remote-track-unmuted", undefined, peerId);
+    track.addEventListener("mute", onMute);
+    track.addEventListener("unmute", onUnmute);
+    remoteTrackUnwatchRef.current.set(peerId, () => {
+      track.removeEventListener("mute", onMute);
+      track.removeEventListener("unmute", onUnmute);
+    });
+  };
+
   // Ref callback for all remote video elements. On mount, immediately re-attaches
   // the stream from the registry so elements that remount (grid ↔ spotlight layout
   // switch) are never left without a srcObject.
@@ -4877,7 +5153,10 @@ const buildDspChainSafe = async (
       const stream = streamRegistryRef.current.get(peerId);
       if (stream) {
         el.srcObject = stream;
-        el.play().catch(console.warn);
+        el.play().catch((e) => {
+          if (e?.name === "NotAllowedError") playMutedAndAskForSound(el);
+          else console.warn(e);
+        });
         trySetSinkId(el, speakerDeviceIdRef.current);
       }
     }
@@ -4886,7 +5165,28 @@ const buildDspChainSafe = async (
     // the orphaned object while attachStream (a plain function) reads the new one —
     // remote video would silently never attach. Benign only while reset() is
     // immediately followed by unmount; a rejoin-in-place would expose it.
+  }, [videoRefs, playMutedAndAskForSound]);
+
+  const changePeerVolume = useCallback((peerId: string, volume: number) => {
+    const stream = streamRegistryRef.current.get(peerId);
+    const el = videoRefs.current?.[peerId];
+    if (stream && el) {
+      if (!speakerCtxRef.current || speakerCtxRef.current.state === "closed") {
+        speakerCtxRef.current = new AudioContext();
+      }
+      const ctx = speakerCtxRef.current as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+      // Below 100% this person plays through Web Audio, which otherwise ignores the speaker
+      // picked in Settings and would jump to the default output.
+      if (speakerDeviceIdRef.current && ctx.setSinkId) ctx.setSinkId(speakerDeviceIdRef.current).catch(() => {});
+      setPeerVolume(ctx, peerId, stream, el, volume);
+    }
+    setPeerVolumes((prev) => new Map(prev).set(peerId, volume));
   }, [videoRefs]);
+
+  const forceMutePeer = (peerId: string) => sendSignal({
+    type: "force-mute",
+    room, from: openPeerIdRef.current, to: peerId,
+  });
 
   const spotlightVideoRef = useCallback(
     (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
@@ -4913,6 +5213,12 @@ const buildDspChainSafe = async (
     controlsContainer ?? null,
   );
   const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
+  const [stageRef, stageSpace] = useAvailableTileSpace([spotlightPeerId, isPhone], controlsContainer ?? null);
+  // The capture's own pixel size: a shared screen grows to fill the stage but never past it,
+  // since stretching a fixed-resolution capture is what made shares read as soft and blurry.
+  const [shareSize, setShareSize] = useState<{ w: number; h: number } | null>(null);
+  const readShareSize = (e: React.SyntheticEvent<HTMLVideoElement>) =>
+    setShareSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
   const galleryFit =
     isPhone || !galleryMeasured
       ? null
@@ -4924,12 +5230,6 @@ const buildDspChainSafe = async (
   const galleryRowPadX = galleryFit
     ? Math.max(0, Math.floor((gallerySpace.width - (galleryFit.cols * galleryFit.tileWidth + TILE_GAP_PX * (galleryFit.cols - 1))) / 2))
     : 0;
-  // The phone counterpart: same measurement, fitted down one column instead of across a grid.
-  // Null off phones, so only ever one of the two is set.
-  const galleryTileHeight =
-    isPhone && galleryMeasured
-      ? fitPhoneTileHeight(galleryTileCount, gallerySpace.width, gallerySpace.height)
-      : null;
 
   const togglePinFromRoster = useCallback((peerId: string) => {
     setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
@@ -4989,7 +5289,7 @@ const buildDspChainSafe = async (
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: isPhone ? 0 : 1.5, ...(isPhone && { flex: 1, minHeight: 0, height: "100%" }) }}>
 
       {/* ── Live connection-tier panel (VideoDiagPanel) ──
           Visible by default -- unlike meshStats below, this needs no flag or URL param. Built
@@ -5078,7 +5378,7 @@ const buildDspChainSafe = async (
       {/* Persistent for the whole recording, not just the moment it starts: the dialog is
           dismissed in a second and the participant needs to be able to check at any point
           whether they are still being recorded. */}
-      {remoteRecording && (
+      {remoteRecording && !isPhone && (
         <Alert
           severity="error"
           icon={
@@ -5096,7 +5396,7 @@ const buildDspChainSafe = async (
 
       {/* ── Remote audio unmute prompt — mobile browsers block unmuted autoplay,
            so remote tiles attach muted and this single tap unmutes them all ── */}
-      {remoteAudioMuted && remotePeerIds.length > 0 && (
+      {remoteAudioMuted && remotePeerIds.length > 0 && !isPhone && (
         <Alert
           severity="info"
           sx={{ mb: 1, cursor: "pointer" }}
@@ -5106,6 +5406,21 @@ const buildDspChainSafe = async (
           Tap to enable sound for other participants
         </Alert>
       )}
+      <CallToast
+        open={mutedByHost}
+        message="The host muted you."
+        severity="error"
+        action={{ label: "Unmute", run: () => setMicMuted(false) }}
+        onClose={() => setMutedByHost(false)}
+      />
+      <CallToast
+        open={isPhone && remoteAudioMuted && remotePeerIds.length > 0 && !soundToastDismissed}
+        message="Sound is paused."
+        severity="info"
+        action={{ label: "Turn on", run: () => setRemoteAudioMuted(false) }}
+        autoHideMs={null}
+        onClose={() => setSoundToastDismissed(true)}
+      />
       {showRecoveryFallback && (
         <RecoveryFallback
           lastErrorName={recoveryDiag.lastErrorName}
@@ -5118,7 +5433,7 @@ const buildDspChainSafe = async (
       )}
 
       {/* ── Session time limit — shown to everyone, admin included ── */}
-      {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} />}
+      {!sessionEnded && !isPhone && <SessionEndingWarning endsAt={sessionEndsAt} bookedEndsAt={bookedEndsAt} />}
 
       <PresenceLinkBanner
         state={presenceLink}
@@ -5131,7 +5446,7 @@ const buildDspChainSafe = async (
       />
 
       {/* ── Host absent banner — shown to clients only ─────────── */}
-      {isHostAbsent && role !== "admin" && (
+      {isHostAbsent && role !== "admin" && !isPhone && (
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1.5,
           px: 2, py: 1.25,
@@ -5168,13 +5483,34 @@ const buildDspChainSafe = async (
         // everyone else in the room no longer remounts when someone starts or stops sharing,
         // which is the part that actually affects the whole room.
         const effectiveMode: "spotlight-strip" | "speaker" | "grid" =
-          spotlightPeerId ? "spotlight-strip" : layoutMode === "speaker" ? "speaker" : "grid";
-        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId) : speakerIds;
+          spotlightPeerId ? "spotlight-strip" : layoutMode === "speaker" && !isPhone ? "speaker" : "grid";
+        // You stay in the row while you share: it is the only place your camera still shows.
+        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId || sid === localPeerId) : speakerIds;
         const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
 
+        // Phones always tile by phoneTiles: speaker view's thumbnail row has no room under a floating bar.
+        const phoneSelfPip = isPhone && (phoneTiles(speakerIds.length).pip || Boolean(spotlightPeerId) || stageCovered);
+        const phoneGridIds = phoneSelfPip ? remotePeerIds : [...remotePeerIds, localPeerId];
+        const phoneGrid = phoneTiles(phoneGridIds.length);
+        const phoneDocked = panelOpen || stageCovered || Boolean(spotlightPeerId);
+        // Sharing from a phone, the small picture is the person watching, not your own face.
+        const sharePipId = isPhone && isLocalSpotlighted ? pickSharePip(remoteActiveSpeakerId, remotePeerIds) : null;
+        const pipSx = {
+          position: "absolute", zIndex: 15, width: 96, height: 136, aspectRatio: "auto", borderRadius: 2, touchAction: "none",
+          border: "1.5px solid rgba(255,255,255,0.22)", boxShadow: "0 10px 24px -8px rgba(0,0,0,0.6)",
+          // Top corners clear the timer chip; bottom corners clear the bar, floating or docked.
+          ...(pipCorner[0] === "t" ? { top: 52 } : { bottom: phoneDocked ? PHONE_BAR_DOCKED_H + 12 : 110 }),
+          ...(pipCorner[1] === "l" ? { left: 12 } : { right: 12 }),
+        } as const;
+
         const rosterContainerSx: SxProps<Theme> =
-          effectiveMode === "spotlight-strip"
-            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }
+          isPhone
+            ? {
+                display: "grid", gap: "2px", flex: spotlightPeerId ? "0 0 0px" : 1, minHeight: 0, overflow: "hidden",
+                gridTemplateColumns: `repeat(${phoneGrid.columns}, 1fr)`, gridAutoRows: "1fr",
+              }
+          : effectiveMode === "spotlight-strip"
+            ? { display: "flex", justifyContent: "safe center", gap: 1, overflowX: "auto", pb: 0.5, flexShrink: 0 }
             : effectiveMode === "speaker"
               ? {
                   display: "grid",
@@ -5192,6 +5528,9 @@ const buildDspChainSafe = async (
                   alignContent: isPhone ? "flex-start" : "center",
                   px: `${galleryRowPadX}px`,
                   flex: 1, minHeight: 0,
+                  // The row's height is otherwise its content's, which leaves centring nothing to
+                  // centre in: two 16:9 tiles sat at the top over a band of empty stage.
+                  ...(galleryMeasured && { height: gallerySpace.height }),
                   // Rarely engages now that both layouts fit their tiles to the measured space
                   // — but tiles bottom out at a legibility floor, and scrolling beats clipping
                   // a participant. Phones had no overflow here at all, so the excess escaped
@@ -5204,20 +5543,70 @@ const buildDspChainSafe = async (
                   overflowX: "hidden",
                 };
 
+        const gridTileProps = (sid: string) => {
+          const isLocalTile = sid === localPeerId;
+          return {
+            role: "grid" as const,
+            tileWidth: galleryTileWidth,
+            hasStream: isLocalTile ? undefined : streamedPeerIds.has(sid),
+            stuck: isLocalTile ? undefined : stuckPeerIds.has(sid),
+            stuckReason: isLocalTile || !stuckVerdicts.has(sid) ? null : (STUCK_PEER_USER_COPY[stuckVerdicts.get(sid)!] ?? null),
+            isHost: isLocalTile ? role === "admin" : undefined,
+            isPinned: pinnedPeerId === sid,
+            onTogglePin: togglePinFromTile,
+          };
+        };
+
         const renderRosterTile = (sid: string) => {
           const isLocalTile = sid === localPeerId;
           const commonProps = {
             id: sid,
             isLocal: isLocalTile,
             attachVideoRef: isLocalTile ? undefined : attachVideoRef,
-            attachLocalVideo: isLocalTile ? attachLocalVideo : undefined,
+            attachLocalVideo: isLocalTile ? (isSharingScreen ? attachShareCamera : attachLocalVideo) : undefined,
             localStreamReady: isLocalTile ? localStreamReady : undefined,
             isCameraLoading: isLocalTile ? isCameraLoading : undefined,
             displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
             isCameraOff: isLocalTile ? isCameraOff : camerasOff.has(sid),
             isMuted: isLocalTile ? isMuted : mutedPeers.has(sid),
-            remoteMuted: remoteAudioMuted,
+            // Below 100% the host hears this person through Web Audio, so the element stays silent.
+            remoteMuted: remoteAudioMuted || (peerVolumes.get(sid) ?? 1) < 1,
+            ...(role === "admin" && !isLocalTile ? {
+              volumeLowered: (peerVolumes.get(sid) ?? 1) < 1,
+              hostMenu: (
+                <TileMenu
+                  name={participants[sid] || "Participant"}
+                  volume={peerVolumes.get(sid) ?? 1}
+                  onVolume={(v) => changePeerVolume(sid, v)}
+                  isMuted={mutedPeers.has(sid)}
+                  onMute={() => forceMutePeer(sid)}
+                />
+              ),
+            } : {}),
           };
+          if (isPhone) {
+            if (sid === sharePipId || (isLocalTile && phoneSelfPip && !sharePipId)) {
+              return <ThumbnailTile key={sid} {...commonProps} sx={pipSx} pipDrag={pipDrag} />;
+            }
+            if (isLocalTile && phoneSelfPip) {
+              return <ThumbnailTile key={sid} {...commonProps} sx={{ display: "none" }} />;
+            }
+            const i = phoneGridIds.indexOf(sid);
+            return (
+              <ThumbnailTile
+                key={sid}
+                {...commonProps}
+                {...gridTileProps(sid)}
+                // Hidden, not unmounted, under a shared screen: the element still carries their voice.
+                sx={spotlightPeerId ? { display: "none" } : {
+                  order: i, gridColumn: phoneGrid.wide.includes(i) ? "1 / -1" : "auto",
+                  width: "100%", height: "100%", aspectRatio: "auto", borderRadius: 0, boxShadow: "none",
+                }}
+                nameLift={!phoneDocked && i >= phoneGridIds.length - phoneGrid.columns ? 96 : 0}
+                handRaised={isLocalTile ? handRaised : raisedHands.has(sid)}
+              />
+            );
+          }
           if (effectiveMode === "speaker") {
             const isFocusedTile = sid === focusedPeerId;
             return (
@@ -5236,15 +5625,7 @@ const buildDspChainSafe = async (
               <ThumbnailTile
                 key={sid}
                 {...commonProps}
-                role="grid"
-                tileWidth={galleryTileWidth}
-                tileHeight={galleryTileHeight}
-                hasStream={isLocalTile ? undefined : streamedPeerIds.has(sid)}
-                stuck={isLocalTile ? undefined : stuckPeerIds.has(sid)}
-                stuckReason={isLocalTile || !stuckVerdicts.has(sid) ? null : (STUCK_PEER_USER_COPY[stuckVerdicts.get(sid)!] ?? null)}
-                isHost={isLocalTile ? role === "admin" : undefined}
-                isPinned={pinnedPeerId === sid}
-                onTogglePin={togglePinFromTile}
+                {...gridTileProps(sid)}
               />
             );
           }
@@ -5253,23 +5634,23 @@ const buildDspChainSafe = async (
         };
 
         return (
-          <Box sx={{
-            display: "flex", flexDirection: "column", gap: 1,
-            ...(effectiveMode === "spotlight-strip"
-              // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the video
-              // column at whatever width it happens to have. The column used to share the
-              // stage with the editor column (max ~75% of it while sharing), which incidentally
-              // kept this reasonably sized; on a wide stage this tile would otherwise stretch a
-              // screen-share capture — fixed source resolution — well past it, reading as
-              // oversized and soft/blurry.
-              ? { width: "100%", maxWidth: 1000, mx: "auto" }
+          <Box ref={stageRef} sx={{
+            display: "flex", flexDirection: "column", gap: isPhone ? 0 : 1,
+            ...(isPhone
+              ? { flex: 1, minHeight: 0, position: "relative", bgcolor: "#000", pb: phoneDocked ? `${PHONE_BAR_DOCKED_H}px` : 0 }
+              : effectiveMode === "spotlight-strip"
+              // SPOTLIGHT MODE — the shared screen takes the stage's full height above the row of
+              // tiles. The <video> itself stops at the capture's pixel size (shareSize), which keeps
+              // a fixed-resolution capture from being stretched soft on a wide stage.
+              ? { width: "100%", height: stageSpace.height > 0 ? stageSpace.height : undefined }
               : { flex: 1, minHeight: 0 }),
           }}>
             {spotlightPeerId && (
               <Box ref={spotlightContainerRef} sx={{
-                position: "relative", width: "100%", aspectRatio: "16/9",
+                position: "relative", width: "100%", flex: 1, minHeight: 0, display: "flex",
                 bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
                 transition: "all 240ms ease",
+                ...(isPhone && { borderRadius: 0, bgcolor: "#000" }),
               }}>
                 <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
                   <IconButton
@@ -5290,43 +5671,9 @@ const buildDspChainSafe = async (
                     <video
                       ref={localVideoRef}
                       autoPlay playsInline muted
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
-
-                    {/* Camera preview bubble */}
-                    {showSharePreview ? (
-                      <Box sx={{
-                        position: "absolute", bottom: 8, right: 8,
-                        width: 130, aspectRatio: "16/9",
-                        bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
-                        boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                      }}>
-                        <video
-                          ref={cameraPreviewRef}
-                          autoPlay playsInline muted
-                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }}
-                        />
-                        <Tooltip title="Hide camera preview">
-                          <IconButton
-                            size="small"
-                            onClick={() => setShowSharePreview(false)}
-                            sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                          >
-                            <CloseIcon sx={{ fontSize: 12 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </Box>
-                    ) : (
-                      <Tooltip title="Show camera preview">
-                        <IconButton
-                          size="small"
-                          onClick={() => setShowSharePreview(true)}
-                          sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                        >
-                          <VideocamIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    )}
 
                     <NameBar>
                       {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
@@ -5348,11 +5695,12 @@ const buildDspChainSafe = async (
                     <video
                       ref={spotlightVideoRef}
                       autoPlay playsInline muted={remoteAudioMuted}
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onLoadedMetadata={readShareSize} onResize={readShareSize}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", margin: "auto", maxWidth: shareSize?.w, maxHeight: shareSize?.h }}
                     />
                     <NameBar>
                       <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                        {participants[spotlightPeerId] || "Participant"}'s screen
+                        {participants[spotlightPeerId] || "Participant"}{isPhone ? " is sharing their screen" : "'s screen"}
                       </Typography>
                     </NameBar>
                   </>
@@ -5365,11 +5713,80 @@ const buildDspChainSafe = async (
             <Box ref={galleryRef} sx={rosterContainerSx}>
               {rosterIds.map(renderRosterTile)}
             </Box>
+
+            {isPhone && (
+              <>
+                {/* The phone has no header band: what it carried rides over the video instead. */}
+                {!stageCovered && (
+                  <Box sx={{ position: "absolute", top: 12, left: 12, right: 12, zIndex: 12, display: "flex", flexWrap: "wrap", gap: 0.75, pointerEvents: "none" }}>
+                    {callStartedAt != null && (
+                      <Box sx={PHONE_CHIP_SX}>
+                        <Box sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: "#D66B4F" }} />
+                        <CallTimer startedAt={callStartedAt} variant="plain" />
+                      </Box>
+                    )}
+                    {(isRecording || remoteRecording) && (
+                      <Box role="status" sx={{ ...PHONE_CHIP_SX, bgcolor: "error.main" }}>
+                        <FiberManualRecordIcon sx={{ fontSize: 14 }} />
+                        Recording
+                      </Box>
+                    )}
+                    {!sessionEnded && <SessionEndingWarning variant="chip" endsAt={sessionEndsAt} bookedEndsAt={bookedEndsAt} />}
+                    {speakerIds.length > 2 && <Box sx={PHONE_CHIP_SX}>{speakerIds.length} in this call</Box>}
+                    {knockRequests.length > 0 && participantList.length < 5 && knockPanelHidden && (
+                      <Box
+                        component="button"
+                        onClick={() => setKnockPanelHidden(false)}
+                        sx={{ ...PHONE_CHIP_SX, pointerEvents: "auto", border: 0, cursor: "pointer", font: "inherit", bgcolor: "#C9A24A", color: "#0E1417", fontWeight: 600 }}
+                      >
+                        <MeetingRoomIcon sx={{ fontSize: 16 }} />
+                        {knockRequests.length} waiting
+                      </Box>
+                    )}
+                    <Box sx={{ pointerEvents: "auto" }}><AudioDspStatusIndicator /></Box>
+                  </Box>
+                )}
+                {isHostAbsent && role !== "admin" && (
+                  <Box role="status" sx={{
+                    position: "absolute", top: 52, left: 12, right: 12, zIndex: 12,
+                    display: "flex", alignItems: "center", gap: 1.25, p: 1.25, borderRadius: "14px",
+                    bgcolor: "rgba(27,35,40,0.94)", color: "#F2ECE4",
+                  }}>
+                    <MeetingRoomIcon sx={{ color: "#C9A24A", flexShrink: 0 }} />
+                    <Typography variant="body2">Your lawyer has temporarily stepped out. Please remain — they will reconnect shortly.</Typography>
+                  </Box>
+                )}
+                {/* The bar has no box behind it; this fade keeps it readable on a bright picture. */}
+                {!phoneDocked && (
+                  <Box aria-hidden sx={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 150, zIndex: 19, pointerEvents: "none", background: "linear-gradient(transparent, rgba(8,12,14,0.62))" }} />
+                )}
+                <PhoneCallBar
+                  isMuted={isMuted}
+                  isCameraOff={isCameraOff}
+                  handRaised={handRaised}
+                  chatUnread={panelUnreadCount}
+                  docked={phoneDocked}
+                  onToggleMute={toggleMute}
+                  onToggleCamera={toggleCamera}
+                  onToggleHand={toggleRaiseHand}
+                  onOpenChat={() => onOpenPanel?.("chat")}
+                  onPresent={onPresentDocumentRequest}
+                  onShare={canShareDisplay ? () => (isSharingScreen ? confirmStopScreenShare() : setShowAudioPrompt(true)) : undefined}
+                  isSharing={isSharingScreen}
+                  onOther={setMoreAnchor}
+                  onLeave={async () => {
+                    const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
+                    if (confirmed) onLeaveCall();
+                  }}
+                />
+              </>
+            )}
           </Box>
         );
       })()}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
+      {!isPhone && (
       <ControlsHost container={controlsContainer}>
       <Box sx={{
         // No wrapping any more: on phones every control is a circular icon, so the
@@ -5553,29 +5970,10 @@ const buildDspChainSafe = async (
             />
           )}
 
-          {/* More — phone-only overflow holding everything the reduced bar demotes.
-              Rendered inside the same centre zone so the bar stays balanced. */}
-          {isPhone && (
-            <Tooltip title="More">
-              <IconButton
-                onClick={(e) => setMoreAnchor(e.currentTarget)}
-                size="medium"
-                aria-label="More controls"
-                aria-haspopup="true"
-                sx={{ color: "text.primary", bgcolor: "action.hover", p: 1.5, "&:hover": { bgcolor: "action.selected" } }}
-              >
-                <MoreHorizIcon />
-              </IconButton>
-            </Tooltip>
-          )}
-
-          {/* On a phone the quality reads as a labelled row in the More menu instead of a dot
-              whose meaning lived only in a hover tooltip. */}
         </Box>
 
         {/* Right zone — session exit. flex:1 mirrors the left zone so the centre group stays
-            centred. Desktop carries Leave and, for the lawyer, End Session; the phone bar
-            carries Leave alone (see below).
+            centred. It carries Leave and, for the lawyer, End Session behind Leave's menu.
             `ml` is a hard separation, not styling: the centre group is centred on the whole
             bar while this zone is right-aligned, so once the panel narrows the shell the two
             meet in the middle and Leave lands on top of the diagnostics button. A margin the
@@ -5587,30 +5985,9 @@ const buildDspChainSafe = async (
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
           ml: { sm: 2 }, flexShrink: 0,
         }}>
-        {/* On phones Leave becomes a circular icon matching the rest of the bar. As a
-            full-width text button it wrapped onto its own row, which is what made the phone
-            bar read as two stacked strips rather than one control bar. Same handler and same
-            confirm dialog either way, so the destructive action is never a bare tap. */}
-        {isPhone ? (
-          // Leave is the only exit on the bar. End Session moved into More: two adjacent red
-          // targets 8px apart is a misfire on the one action that cannot be undone, and
-          // dropping it is what brings the bar inside 360px.
-          <Tooltip title="Leave call">
-            <IconButton
-              aria-label="Leave call"
-              onClick={async () => {
-                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                if (confirmed) onLeaveCall();
-              }}
-              sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
-            >
-              <CallEndIcon />
-            </IconButton>
-          </Tooltip>
-        ) : (
-          // End Session used to be a second button beside Leave Call, an irreversible action one
-          // misclick away from the routine one. It now lives in Leave Call's menu, and still asks
-          // first through the same confirm dialog.
+        {/* End Session used to be a second button beside Leave Call, an irreversible action one
+            misclick away from the routine one. It now lives in Leave Call's menu, and still asks
+            first through the same confirm dialog. */}
           <LeaveSplitButton
             onLeave={async () => {
               const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
@@ -5628,10 +6005,10 @@ const buildDspChainSafe = async (
               }
             } : undefined}
           />
-        )}
         </Box>
       </Box>
       </ControlsHost>
+      )}
 
       {/* Overflow for the phone bar's demoted controls. Rendered outside ControlsHost
           so the Menu portals from the document root rather than from inside the
@@ -5643,29 +6020,10 @@ const buildDspChainSafe = async (
         anchorOrigin={{ vertical: "top", horizontal: "center" }}
         transformOrigin={{ vertical: "bottom", horizontal: "center" }}
       >
-        <MenuItem onClick={() => { setMoreAnchor(null); toggleRaiseHand(); }}>
-          <ListItemIcon>
-            {handRaised
-              ? <PanToolIcon fontSize="small" sx={{ color: "warning.main" }} />
-              : <PanToolOutlinedIcon fontSize="small" />}
-          </ListItemIcon>
-          <ListItemText>{handRaised ? "Lower hand" : "Raise hand"}</ListItemText>
-        </MenuItem>
-
         {onOpenPanel && (
           <MenuItem onClick={() => { setMoreAnchor(null); onOpenPanel("people"); }}>
             <ListItemIcon><PeopleOutlinedIcon fontSize="small" /></ListItemIcon>
             <ListItemText>People ({participantList.length})</ListItemText>
-          </MenuItem>
-        )}
-
-        {/* Same two-remote threshold the bar's toggle uses. */}
-        {!isSharingScreen && remotePeerIds.length >= 2 && (
-          <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
-            <ListItemIcon>
-              {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
-            </ListItemIcon>
-            <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
           </MenuItem>
         )}
 
@@ -5835,126 +6193,15 @@ const buildDspChainSafe = async (
 
       {/* ── Knock notifications (lawyer only) ──────────────────── */}
       {knockRequests.length > 0 && participantList.length < 5 && (
-        knockPanelHidden ? (
-        <Chip
-          className="knock-panel"
-          icon={<MeetingRoomIcon />}
-          label={`${knockRequests.length} waiting`}
-          color="warning"
-          onClick={() => setKnockPanelHidden(false)}
-          sx={{ position: "fixed", top: 20, right: 8, zIndex: 2100, fontWeight: 700 }}
+        <KnockPanel
+          requests={knockRequests}
+          hidden={knockPanelHidden}
+          isPhone={isPhone}
+          onAdmit={admitPeer}
+          onDeny={denyPeer}
+          onHide={() => setKnockPanelHidden(true)}
+          onShow={() => setKnockPanelHidden(false)}
         />
-        ) : (
-        <Box className="knock-panel" sx={{
-          position: "fixed", top: 20, zIndex: 2100,
-          // Phones: inset from both edges. A fixed 100% width plus a right offset used to push
-          // the panel off the left edge.
-          left: { xs: 8, sm: "auto" }, right: { xs: 8, sm: 20 },
-          width: { xs: "auto", sm: 360 },
-          display: "flex", flexDirection: "column", gap: 1.5,
-          animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",
-          "@keyframes knock-slide-in": {
-            from: { opacity: 0, transform: "translateX(110%)" },
-            to:   { opacity: 1, transform: "translateX(0)" },
-          },
-          "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-        }}>
-          {/* Section label — caption uppercase pattern per DESIGN.md */}
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5 }}>
-            <MeetingRoomIcon fontSize="small" sx={{ color: "warning.main" }} />
-            <Typography variant="caption" sx={{
-              fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1,
-            }}>
-              Waiting to join
-            </Typography>
-            <Typography variant="caption" sx={{
-              fontWeight: 700, color: "warning.main",
-            }}>
-              {knockRequests.length}
-            </Typography>
-            <IconButton size="small" aria-label="Hide waiting list" onClick={() => setKnockPanelHidden(true)}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </Box>
-
-          {knockRequests.map((req) => (
-            <Box key={req.peerId} sx={{
-              bgcolor: "background.paper",
-              borderRadius: 2,
-              p: 2,
-              // Left-border accent signals active/attention state — DESIGN.md pattern.
-              borderLeft: "4px solid",
-              borderLeftColor: "warning.main",
-              // Ambient lift + pulsing depth change signals live request (Von Restorff).
-              boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-              animation: "knock-pulse 1.8s ease-in-out infinite",
-              "@keyframes knock-pulse": {
-                "0%, 100%": { boxShadow: "0 2px 12px rgba(0,0,0,0.06)" },
-                "50%":       { boxShadow: "0 4px 24px rgba(0,0,0,0.14)" },
-              },
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-              display: "flex", flexDirection: "column", gap: 2,
-            }}>
-              {/* Person row */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                {/* Avatar with dual ripple rings — signals live/active state */}
-                <Box sx={{ position: "relative", flexShrink: 0, width: 44, height: 44 }}>
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.main",
-                    animation: "knock-ripple 2s ease-out infinite",
-                    "@keyframes knock-ripple": {
-                      "0%":   { transform: "scale(1)", opacity: 0.8 },
-                      "100%": { transform: "scale(2.1)", opacity: 0 },
-                    },
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Box sx={{
-                    position: "absolute", inset: 0, borderRadius: "50%",
-                    border: "2px solid", borderColor: "warning.light",
-                    animation: "knock-ripple 2s ease-out 0.7s infinite",
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }} />
-                  <Avatar sx={{
-                    width: 44, height: 44, fontWeight: 700,
-                    bgcolor: "warning.main", color: "warning.contrastText",
-                  }}>
-                    {getInitials(req.displayName)}
-                  </Avatar>
-                </Box>
-
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>
-                    {req.displayName}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Requesting to join
-                  </Typography>
-                </Box>
-              </Box>
-
-              {/* Actions — Admit is primary (fullWidth + large per Fitts's Law),
-                  Deny is secondary (outlined), variant change signals priority per Hick's Law. */}
-              <Box sx={{ display: "flex", gap: 1 }}>
-                <Button
-                  variant="contained" color="success" fullWidth size="large"
-                  onClick={() => admitPeer(req.peerId)}
-                  sx={{ fontWeight: 700 }}
-                >
-                  Admit
-                </Button>
-                <Button
-                  variant="outlined" color="error" fullWidth size="large"
-                  onClick={() => denyPeer(req.peerId)}
-                  sx={{ fontWeight: 600 }}
-                >
-                  Deny
-                </Button>
-              </Box>
-            </Box>
-          ))}
-        </Box>
-        )
       )}
     </Box>
   );

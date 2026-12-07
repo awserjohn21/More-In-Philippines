@@ -15,6 +15,7 @@ DEV_NPUB="npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce"
 GH="12345+octo@users.noreply.github.com"
 
 setup_test() {
+  unset GITWORKSHOP_OLD_ROOT
   git init -q "$T/src"
   git -C "$T/src" config user.name "$DEV_NPUB"
   git -C "$T/src" config user.email "$DEV_NPUB"
@@ -191,6 +192,36 @@ t_a_replace_ref_of_npub_commits_pushes() {
 t_a_deletion_is_not_checked() {
   gpush "$GW" main:topic || { fail "$(cat "$T/out")"; return; }
   gpush "$GW" :topic || fail "$(cat "$T/out")"
+}
+
+# The join (join-history.sh, 2026-11-16): src's root stands in for the old single commit,
+# and an unrelated npub commit for the joined main the remote serves afterwards.
+joined_remote() {
+  export GITWORKSHOP_OLD_ROOT
+  GITWORKSHOP_OLD_ROOT="$(git -C "$T/src" rev-list --max-parents=0 main)"
+  git -C "$T/src" remote add gw "$GW"
+  local joined
+  joined="$(GIT_AUTHOR_NAME=$DEV_NPUB GIT_AUTHOR_EMAIL=$DEV_NPUB GIT_COMMITTER_NAME=$DEV_NPUB GIT_COMMITTER_EMAIL=$DEV_NPUB \
+    git -C "$T/src" commit-tree -m "joined" "$(git -C "$T/src" rev-parse 'main^{tree}')")"
+  git -C "$T/src" update-ref refs/heads/joined "$joined"
+  git -C "$T/src" update-ref refs/remotes/gw/main "${1:-$joined}"
+}
+
+t_after_the_join_a_branch_on_the_old_history_is_refused() {
+  joined_remote
+  if gpush gw main:dev-old; then fail "pushed the old history after the join"; return; fi
+  grep -q "re-clone" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  ! gw_has dev-old || fail "dev-old was pushed"
+}
+
+t_after_the_join_a_branch_on_the_joined_history_pushes() {
+  joined_remote
+  gpush gw joined:main || fail "$(cat "$T/out")"
+}
+
+t_before_the_join_the_old_history_still_pushes() {
+  joined_remote "$(git -C "$T/src" rev-parse main)"
+  gpush gw main || fail "$(cat "$T/out")"
 }
 
 run_tests "$@"

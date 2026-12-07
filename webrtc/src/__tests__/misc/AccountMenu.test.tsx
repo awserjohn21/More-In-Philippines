@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
+import { decomposeColor, getContrastRatio, type Theme } from '@mui/material/styles';
 
-import AccountMenu, { logoutHint } from '../../components/Misc/AccountMenu';
+import AccountMenu, { logoutColor, logoutHint } from '../../components/Misc/AccountMenu';
 import { showAlert } from '../../components/Utils/AlertContext';
 import { shortNpub } from '../../components/Utils/npubDisplay';
-import { lightTheme } from '../../theme';
+import { applyBranding, darkTheme, embedTheme, lightTheme } from '../../theme';
 
 // The hint tracks the chat transport, so this file pins it to the encrypted one.
 jest.mock('../../config/api', () => ({ CHAT_TRANSPORT: 'mls' }));
@@ -131,5 +132,24 @@ describe('AccountMenu', () => {
     expect(logoutHint('mls')).toBe('Removes chat history from this device');
     expect(logoutHint('websocket')).toBeNull();
     expect(logoutHint('nostr')).toBeNull();
+  });
+});
+
+// error.light is a translucent tint in this theme, so a logout drawn in it vanished into the panel.
+describe('logoutColor', () => {
+  const branded = { accent_color: '#1F5C99', sidebar_color: '#22303A', highlight_color: '#C9A24A' };
+  const themes: [string, Theme][] = [
+    ['light', lightTheme],
+    ['dark', darkTheme],
+    ['the phone app', embedTheme],
+    ['branded light', applyBranding(lightTheme, branded)],
+    ['branded dark', applyBranding(darkTheme, branded)],
+  ];
+
+  it.each(themes)('is a solid colour readable on the menu in %s', (_, theme) => {
+    const colour = logoutColor(theme);
+    const alpha = decomposeColor(colour).values[3];
+    expect(alpha === undefined || alpha === 1).toBe(true);
+    expect(getContrastRatio(colour, theme.palette.background.paper)).toBeGreaterThanOrEqual(4.5);
   });
 });

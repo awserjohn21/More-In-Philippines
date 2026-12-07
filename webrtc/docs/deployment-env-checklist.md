@@ -48,14 +48,14 @@ probably deserves a startup warning.
 |---|---|---|
 | `STORAGE_*` / `AWS_*` | Chat attachments and session documents are written **inside the container**, which has no volume, and are destroyed by the next deploy. Uploads succeed; reads work until then | **Data loss** |
 | `HOST_OPERATOR_NSEC`, `HOST_BADGE_*` | Lawyer Nostr badges queue as `pending` forever. Platform badges still work, so nothing looks broken | Feature silently off |
-| `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL`, `HOST_BADGE_RELAYS` | "Publish registration" fails with a message, but nothing else does: the organization simply never appears in the app. Its `HOST_BADGE_RELAYS` must also overlap the maintainer's `REGISTRY_RELAYS`. Optional: `HOST_API_URL` (defaults to `HOST_ORG_URL` + `/backend`) and `HOST_ORG_GEOHASH` (unset means no `g` tag, so no "nearest" sorting) | Feature silently off |
+| `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` | "Publish registration" fails with a message, but nothing else does: the organization simply never appears in the app. Relays are always the shared defaults plus optional `HOST_BADGE_RELAYS`. Optional: `HOST_API_URL` (defaults to `HOST_ORG_URL` + `/backend`) and `HOST_ORG_GEOHASH` (unset means no `g` tag, so no "nearest" sorting) | Feature silently off |
 | `HOST_ORG_URL` **not matching the address people browse** | Only matters once `LOGIN_REQUIRE_SERVER_TAG` is on: then every web login is refused with `SERVER_MISMATCH`, because the browser signs its own origin and the server compares it with `HOST_ORG_URL`. With the switch off, `HOST_ORG_URL` is not compared at login. Check it matches the address people browse before switching on. Leave `HOST_ORG_URL` unset on local dev machines | **Nobody can sign in, once enforcement is on** |
 | `LOGIN_REQUIRE_SERVER_TAG=true` without an `HOST_ORG_URL` that Publish registration accepts (https origin, no path, no trailing slash) | The backend refuses to start. With the switch off, a bad `HOST_ORG_URL` does not stop the boot | Fails loud |
-| `REGISTRY_RELAYS` (maintainer) | Falls back to its `HOST_BADGE_RELAYS`; if both are unset the sync logs a warning every cycle and no application is ever read. Include every relay the app reads (`relay.damus.io`, `relay.snort.social`, `relay.primal.net`, `nos.lol`) so one relay down hides nothing | Feature silently off (maintainer) |
+| `REGISTRY_RELAYS` (maintainer) | Optional: added on top of the shared default relays, which are always read; when unset, its `HOST_BADGE_RELAYS` is added instead | None |
 | `HOST_GITHUB_TOKEN`, `HOST_GITHUB_REPO_URL` | Outbox self-disables. Tickets are stored, no GitHub issues created | Feature silently off |
 | `TURN_*` | Room is STUN-only. Most calls connect; participants behind carrier-grade NAT never do | Works for most people |
 | `VITE_CHAT_TRANSPORT`, `VITE_ROOM_CHAT_TRANSPORT` | Both now default to `mls`, so unset is safe. Setting either to `websocket` makes chat **readable by the platform** | Safe by default |
-| `PAYMENTS_ENABLED`, `VITE_PAYMENTS_ENABLED` | Default off. Deliberate — pro bono is the only booking route | Intended |
+| `PAYMENTS_ENABLED`, `VITE_PAYMENTS_ENABLED` | Paywall: default off, new payments get 503 `PAYMENTS_DISABLED`. Web: CD builds show paid booking unless the repo variable `PAYMENTS_ENABLED` is `false`, so paid booking can show while the paywall refuses it | Intended while paid booking is being tested |
 
 > **`${VAR:-}` in the compose file does not mean the variable is set.** It means
 > the key is forwarded with an empty value if `.env.deploy` omits it. Every

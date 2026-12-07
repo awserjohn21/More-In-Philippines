@@ -1,3 +1,7 @@
+// The consultation room page: the call, the shared document, and the chat and documents panel. On a
+// phone the call fills the screen and a presented document covers it until hidden. This runs when the
+// user opens a room link. They would report "the room won't open", "the document doesn't show" or
+// "chat covers everything".
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
@@ -16,12 +20,14 @@ import {
   Typography,
   ThemeProvider,
   CssBaseline,
+  useMediaQuery,
 } from "@mui/material";
 import { roomTheme, applyBranding } from "../theme";
 import BrandGlyph from "./Misc/BrandGlyph";
 import { useBrandingState, useProductName } from "./States/BrandingState";
 import { resolveStageSizing } from "./Video/stageSizing";
 import PresentedFile from "./Video/PresentedFile";
+import { PHONE_BAR_DOCKED_H } from "./Video/PhoneCallBar";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
@@ -74,7 +80,9 @@ function SessionPage() {
   // keeps the lawyer online for their own client cards.
   useLawyerPresenceHeartbeat(role === "admin");
   const onGuestLinkClosed = useCallback(() => navigate("/join", { replace: true, state: { closed: true } }), [navigate]);
-  useGuestRenew(room, onGuestLinkClosed);
+  // A reloaded guest has no token until the resume inside this hook finishes; the checks below
+  // wait for it, or they would 401 and send the guest to a login prompt.
+  const guestReady = useGuestRenew(room, onGuestLinkClosed);
   const authContext = useTokenState((state) => state.authContext);
   const npub = useTokenState((state) => state.npub);
   const setAuthContext = useTokenState((state) => state.setAuthContext);
@@ -104,6 +112,12 @@ function SessionPage() {
   // socket carries no document signal yet, so "Present" swaps this viewer's stage
   // rather than the room's. Flagged in the progress log, not silently implied.
   const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
+  /** Who presented it, by peer id, for the phone's "<name> is showing" line. */
+  const [presenterPeerId, setPresenterPeerId] = useState<string | null>(null);
+  /** A phone viewer hid the presented document for themselves; the room still sees it. */
+  const [presentHidden, setPresentHidden] = useState(false);
+  useEffect(() => setPresentHidden(false), [presentedDoc?.id]);
+  const isPhone = useMediaQuery("(max-width:640px)");
   /**
    * How the stage divides between the document column and the video column.
    *
@@ -138,6 +152,7 @@ function SessionPage() {
   /** Present locally and tell the room, so "Present" means the same thing for everyone. */
   const presentDocument = (doc: SessionDoc | null) => {
     setPresentedDoc(doc);
+    setPresenterPeerId(roster?.localPeerId ?? null);
     presentSenderRef.current?.(doc);
   };
   // Opening a case file from the Docs tab is one of the two ways the editor reaches the
@@ -204,6 +219,11 @@ function SessionPage() {
   /** Whether the document column renders at all — the JSX below gates on this same value,
    *  so the sizing rule and the render condition cannot drift apart. */
   const docOnStage = Boolean(presentedDoc || sharedEditorOpen);
+  /** On a phone a presented document takes the whole stage, over the video, as Offline's call does. */
+  const phoneDocShown = isPhone && Boolean(presentedDoc) && !presentHidden;
+  const presenterName = presenterPeerId && presenterPeerId === roster?.localPeerId
+    ? "You are"
+    : `${roster?.participants.find(([id]) => id === presenterPeerId)?.[1] ?? "Someone"} is`;
   const stageSizing = resolveStageSizing({ docOnStage, stageLayout, isScreenSharing });
   const [isRecording, setIsRecording] = useState(false);
   /**
@@ -353,7 +373,7 @@ function SessionPage() {
 
   // Verify client authentication on mount — handles direct URL access and page reloads.
   useEffect(() => {
-    if (role === "admin" || hasVerifiedAuth.current) return;
+    if (role === "admin" || hasVerifiedAuth.current || !guestReady) return;
     // The `authContext === "client"` fast path below skips the verify_bearer call below
     // entirely — fine for clientAuthStatus itself, but `/db_api/join_room` and
     // `/db_api/leave_room` are deliberately unauthenticated (no-op acks), so for a client
@@ -388,7 +408,7 @@ function SessionPage() {
       });
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authContext, role]);
+  }, [authContext, role, guestReady]);
 
   // Verify lawyer authentication on mount — same reload gap as the client effect
   // above, for the admin/lawyer side. `role === "admin"` short-circuits every
@@ -414,7 +434,9 @@ function SessionPage() {
    * consultation's documents and chat appearing in the next.
    */
   useEffect(() => {
-    if (!room) return;
+    // A reloaded guest has no token until the resume finishes; asking first gets a 401 and the
+    // "Couldn't reach the session server" screen.
+    if (!room || !guestReady) return;
     let cancelled = false;
     fetchRoomSession(room)
       .then(({ sessionEpoch: epoch }) => { if (!cancelled) setSessionEpoch(epoch); })
@@ -423,7 +445,7 @@ function SessionPage() {
         if (!cancelled) setSessionEpochFailed(true);
       });
     return () => { cancelled = true; };
-  }, [room]);
+  }, [room, guestReady]);
 
   // Pre-check room capacity for authenticated clients before showing the name dialog.
   useEffect(() => {
@@ -844,7 +866,8 @@ function SessionPage() {
             sx={{
               height: 52,
               flexShrink: 0,
-              display: "flex",
+              // Phones carry the time and status as chips over the video instead (VideoConference).
+              display: isPhone ? "none" : "flex",
               alignItems: "center",
               gap: 1.5,
               px: { xs: 2, sm: 3 },
@@ -901,8 +924,9 @@ function SessionPage() {
               overflowX: "hidden",
               display: "flex",
               flexDirection: { xs: "column", lg: "row" },
-              gap: 2,
-              p: { xs: 2, sm: 3 },
+              gap: isPhone ? 0 : 2,
+              p: isPhone ? 0 : { xs: 2, sm: 3 },
+              position: "relative",
             }}
           >
             {/* Document column — only on stage when there is a document to show: one
@@ -914,14 +938,36 @@ function SessionPage() {
                 which is the lawyer's own Zustand state and reaches nobody else — gating
                 on that directly is what previously hid the co-edited editor from every
                 client. */}
-            {docOnStage && (
-            <Box sx={{ flexGrow: stageSizing.doc, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
+            {isPhone && presentedDoc && presentHidden && (
+              <Chip
+                label={`Show ${presentedDoc.title}`}
+                onClick={() => setPresentHidden(false)}
+                sx={{ position: "absolute", top: 48, left: 12, zIndex: 13, maxWidth: "calc(100% - 24px)", bgcolor: "rgba(0,0,0,0.6)", color: "#fff" }}
+              />
+            )}
+            {docOnStage && !(isPhone && presentedDoc && presentHidden) && (
+            <Box sx={{
+              flexGrow: stageSizing.doc, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease",
+              // Stops at the docked call bar, which stays above it (zIndex 20 in PhoneCallBar).
+              ...(phoneDocShown && { position: "absolute", top: 0, left: 0, right: 0, bottom: PHONE_BAR_DOCKED_H, zIndex: 10 }),
+            }}>
               {presentedDoc ? (
                 // Fills the stage rather than claiming a fixed slice of the viewport. The
                 // body band is already 100vh minus the 52px header and 82px control bar, so a
                 // 75vh document plus padding overflowed it on shorter screens and put a
                 // scrollbar on the band — the same bug `fillHeight` fixed for the editor.
-                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: isPhone ? 0 : 2, p: isPhone ? 2 : 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
+                  {isPhone ? (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                    <Typography variant="caption" sx={{ flex: 1, opacity: 0.8 }}>{presenterName} showing</Typography>
+                    <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                      Stop presenting
+                    </Button>
+                    <Button size="small" onClick={() => setPresentHidden(true)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                      Hide
+                    </Button>
+                  </Box>
+                  ) : (
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       MOREINLAW · PRIVILEGED &amp; CONFIDENTIAL
@@ -931,7 +977,8 @@ function SessionPage() {
                       Stop presenting
                     </Button>
                   </Box>
-                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", mt: 1 }}>
+                  )}
+                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: isPhone ? "1.4rem" : "2rem", mt: 1 }}>
                     {presentedDoc.title}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
@@ -1043,10 +1090,13 @@ function SessionPage() {
                 sharedEditorSenderRef={sharedEditorSenderRef}
                 onSharedEditorChange={setSharedEditorOpen}
                 onSessionStartedAt={applyServerSessionStart}
-                onRemoteDocPresented={setPresentedDoc}
+                onRemoteDocPresented={(doc, from) => { setPresentedDoc(doc); setPresenterPeerId(from ?? null); }}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
                 controlsContainer={controlsBand}
+                callStartedAt={callStartedAt}
+                panelOpen={isChatOpen}
+                stageCovered={phoneDocShown}
               />
             </Box>
           </Box>
@@ -1056,7 +1106,8 @@ function SessionPage() {
               renders during waiting/denied/full, and without this the band would
               mount (and claim 82px) behind the lobby overlay. When it is absent
               VideoConference falls back to rendering its bar inline, as before. */}
-          {isInCall && (
+          {/* Phones have no band: VideoConference floats PhoneCallBar over the video instead. */}
+          {isInCall && !isPhone && (
             <Box
               ref={setControlsBand}
               sx={{

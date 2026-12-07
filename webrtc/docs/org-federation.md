@@ -54,15 +54,15 @@ Host only (`/api/host/federation/...`): `GET orgs`, `POST orgs {url}`, `POST org
 ## Sync
 
 `FEDERATION_SYNC_SECS` (default 3600; first run 30 s after boot) on every instance. It idles, with
-one log line, unless `HOST_OPERATOR_NSEC` and relays (`REGISTRY_RELAYS` or `HOST_BADGE_RELAYS`) are
-set. Steps, each failing independently: record this instance, read registrations and sets from
+one log line, unless `HOST_OPERATOR_NSEC` is set. Relays are always the shared default relays
+(`moreinlaw_kernel::params::DEFAULT_RELAYS`), plus `REGISTRY_RELAYS` or `HOST_BADGE_RELAYS` on top. Steps, each failing independently: record this instance, read registrations and sets from
 relays, read accepted peers' verified lists, run due address proofs, publish this instance's set if
 it changed. The Federation panel shows the last sync, last error and last publish.
 
 ## Operator setup
 
 1. `cd src-rust && cargo run --example generate_host_key`; set `HOST_OPERATOR_NSEC`.
-2. Set `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL`, `HOST_BADGE_RELAYS` (and optionally
+2. Set `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` (and optionally `HOST_BADGE_RELAYS`,
    `HOST_API_URL`, `HOST_ORG_PICTURE`, `FEDERATION_SYNC_SECS`).
 3. Check `https://<your site>/backend/api/host_identity` returns your slug and npub.
 4. Host Dashboard, Accounts, Publishing: **Publish registration**.

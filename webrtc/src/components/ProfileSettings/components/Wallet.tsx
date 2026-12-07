@@ -1,13 +1,13 @@
-// Where a lawyer sets how clients pay them: an XBTPay store for Bitcoin and Lightning, and
-// the Bitcoin address clients pay directly. When it fails, a key or address is refused, and the
-// store check beside the fields says why, or which payment methods the store takes. This runs
-// when the user opens Profile, then Wallet, and saves.
+// Where a lawyer sets how clients pay them: a Bitcoin address, a Lightning offer and an XBTPay
+// store. When it fails, an offer, key or address is refused, and the check beside the fields
+// says why, or that the lawyer's node didn't answer. This runs when the user opens Profile, then
+// Wallet, presses Test offer, or saves.
 import { useEffect, useState } from "react";
-import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider, Collapse, Chip } from "@mui/material";
+import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider, Chip } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-//import BoltIcon from "@mui/icons-material/Bolt";
+import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import KeyIcon from "@mui/icons-material/Key";
 //import HubIcon from "@mui/icons-material/Hub";
@@ -19,9 +19,43 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { useIsEmbedded } from "../../../hooks/useAppNavigate";
+import XbtpayAccountBox from "./XbtpayAccountBox";
 
 // The paywall refuses a key with any other scope, so these are the whole list, not examples.
 const XBTPAY_KEY_PERMISSIONS = ["Create invoice", "View invoices", "View store settings"];
+
+// An offer the node refuses for one of these can never be paid, so saving it is blocked. An
+// unreachable node is not on the list: it may only be offline for a moment.
+const BOLT12_BLOCKING_CODES = ["BOLT12_INVALID_OFFER", "BOLT12_WRONG_CHAIN", "BOLT12_FIXED_AMOUNT"];
+
+type OfferCheck =
+  | null
+  | { ok: true; description: string | null; anyAmount: boolean; nodeId: string | null; seconds: string }
+  | { ok: false; code: string | null; reason: string };
+
+async function probeOffer(offer: string): Promise<Exclude<OfferCheck, null>> {
+  try {
+    const res = await paywallFetch(`/probe-bolt12-offer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ offer }),
+    });
+    const probe = await res.json();
+    if (probe.ok === true) {
+      return {
+        ok: true,
+        description: probe.description ?? null,
+        anyAmount: Boolean(probe.any_amount),
+        nodeId: probe.node_id ?? null,
+        seconds: ((Number(probe.millis) || 0) / 1000).toFixed(1),
+      };
+    }
+    // A server without a Lightning node answers in the error shape (`error`), not `reason`.
+    return { ok: false, code: probe.code ?? null, reason: probe.reason || probe.error || "The offer couldn't be checked." };
+  } catch {
+    return { ok: false, code: null, reason: "The offer couldn't be checked. Try again." };
+  }
+}
 
 interface Props {
   npub: string;
@@ -39,12 +73,12 @@ interface Props {
   btcpayConfigured: boolean;
   // Same "configured" convention as btcpayConfigured, for the NWC connection string.
   nwcConfigured: boolean;
-  bolt12Offer: string;
-  setBolt12Offer: (v: string) => void;
   /** The lawyer's saved on-chain address (users/lawyer_payment_methods.onchain_address, which
    * GET /db_api/user already returns). Optional so the parent can be wired up separately: until
    * it passes this, the field starts empty and saving it still works. */
   onchainAddress?: string;
+  /** The lawyer's saved `lno1…` offer (lawyer_payment_methods.bolt12_offer, from GET /db_api/user). */
+  bolt12Offer?: string;
 }
 
 
@@ -61,9 +95,8 @@ export default function WalletSettings({
   setBtcpayStoreId,
   btcpayConfigured,
   //nwcConfigured,
-  bolt12Offer,
-  //setBolt12Offer,
   onchainAddress,
+  bolt12Offer,
 }: Props) {
   const embedded = useIsEmbedded();
   const [saving, setSaving] = useState(false);
@@ -75,12 +108,20 @@ export default function WalletSettings({
   // Write-only: the stored key is never returned, so this stays empty on load. A non-empty
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
-  const [showNodeSteps, setShowNodeSteps] = useState(false);
+  // `savedOffer` is what the server holds, so Save re-checks only an offer that changed.
+  const [offerInput, setOfferInput] = useState(bolt12Offer ?? "");
+  const [savedOffer, setSavedOffer] = useState(bolt12Offer ?? "");
+  useEffect(() => {
+    setOfferInput(bolt12Offer ?? "");
+    setSavedOffer(bolt12Offer ?? "");
+  }, [bolt12Offer]);
+  const [offerCheck, setOfferCheck] = useState<OfferCheck>(null);
+  const [testingOffer, setTestingOffer] = useState(false);
   // The store check's answer, shown beside the fields instead of as a toast so the reason
   // stays on screen while the lawyer fixes the key. Cleared on any edit: it describes the
   // store and key that were just saved, not what is typed now.
   const [storeCheck, setStoreCheck] = useState<
-    null | { ok: true; onchain: boolean | null; lightning: boolean | null } | { ok: false; reason: string }
+    null | { ok: true; onchain: boolean | null } | { ok: false; reason: string }
   >(null);
   // Same write-only convention as btcpayApiKey.
   //const [nwcConnection, setNwcConnection] = useState("");
@@ -122,9 +163,22 @@ export default function WalletSettings({
     }
   };*/
 
+  const testOffer = async () => {
+    setTestingOffer(true);
+    setOfferCheck(await probeOffer(offerInput.trim()));
+    setTestingOffer(false);
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
+      const offer = offerInput.trim();
+      if (isLawyer && offer && offer !== savedOffer.trim()) {
+        const check = await probeOffer(offer);
+        setOfferCheck(check);
+        if (!check.ok && check.code && BOLT12_BLOCKING_CODES.includes(check.code)) return;
+      }
+
       const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
       const signerType = accountInfo.signerType;
       const address = lnUrl.trim();
@@ -161,11 +215,14 @@ export default function WalletSettings({
           btcpay_store_id: btcpayStoreId.trim() || undefined,
           btcpay_api_key: trimmedKey || undefined,
           //nwc_connection: trimmedNwc || undefined,
-          bolt12_offer: bolt12Offer.trim() || undefined,
           // Empty leaves the saved address as it is (the backend COALESCEs it), so clearing
           // the field never wipes it by accident. The backend checks it's a real address.
           onchain_address: onchainAddressInput.trim() || undefined,
+          // Sent every time, unlike the fields above: the backend stores it as given, so ""
+          // is how the lawyer removes an offer.
+          bolt12_offer: offerInput.trim(),
         });
+        setSavedOffer(offerInput.trim());
       } else {
         // Clients aren't allowed on the lawyer-only payment_settings endpoint, but still
         // need their lud16 persisted to the DB (not just Nostr) — it's the refund
@@ -235,9 +292,8 @@ export default function WalletSettings({
               probe.reachable
                 ? {
                     ok: true,
-                    // A paywall without a shared XBTPay server answers without the two flags.
+                    // A paywall without a shared XBTPay server answers without the flag.
                     onchain: typeof probe.onchain === "boolean" ? probe.onchain : null,
-                    lightning: typeof probe.lightning === "boolean" ? probe.lightning : null,
                   }
                 : { ok: false, reason: probe.reason || "unreachable" },
             );
@@ -369,12 +425,107 @@ export default function WalletSettings({
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
               sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
+              Lightning offer (BOLT12)
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              {embedded
+                ? "Clients pay you straight to your own Lightning Fork node. MoreInLaw can't spend from it."
+                : "Clients pay you over Lightning, straight to your own Lightning Fork node. MoreInLaw only asks your node for an invoice per booking. It never holds the money and can't spend from your node."}
+            </Typography>
+            <TextField
+              label="Lightning offer"
+              placeholder="lno1…"
+              value={offerInput}
+              onChange={(e) => {
+                setOfferInput(e.target.value);
+                setOfferCheck(null);
+              }}
+              size="small"
+              fullWidth
+              helperText={
+                embedded
+                  ? "Use the copy button in your dashboard: Receive, then Reusable offer."
+                  : "In your Lightning Fork dashboard: Receive, then Reusable offer, then the copy button. Don't copy it from a terminal. Long strings can come out changed."
+              }
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <BoltIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+            {offerCheck?.ok === true && (
+              <Stack
+                role="status"
+                direction="row"
+                spacing={1.5}
+                useFlexGap
+                sx={(theme) => ({
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  p: "12px 16px",
+                  borderRadius: 1,
+                  bgcolor: alpha(theme.palette.success.main, 0.12),
+                })}
+              >
+                <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />
+                <Typography variant="body2">
+                  Offer checked and test invoice received in {offerCheck.seconds} s.
+                </Typography>
+                {offerCheck.description && <Chip size="small" label={offerCheck.description} />}
+                {offerCheck.anyAmount && <Chip size="small" label="Any amount" />}
+                {offerCheck.nodeId && (
+                  <Chip size="small" label={`node ${offerCheck.nodeId}`} sx={{ fontFamily: "monospace" }} />
+                )}
+              </Stack>
+            )}
+            {offerCheck?.ok === false && (
+              <Stack
+                role="alert"
+                direction="row"
+                spacing={1.5}
+                sx={(theme) => ({
+                  alignItems: "flex-start",
+                  p: "12px 16px",
+                  borderRadius: 1,
+                  bgcolor: alpha(theme.palette.warning.main, 0.12),
+                })}
+              >
+                <WarningAmberIcon fontSize="small" color="warning" aria-hidden sx={{ mt: "2px" }} />
+                <Typography variant="body2">{offerCheck.reason}</Typography>
+              </Stack>
+            )}
+            <Box>
+              <Button
+                variant="outlined"
+                size="small"
+                fullWidth={embedded}
+                onClick={testOffer}
+                disabled={testingOffer || !offerInput.trim()}
+                sx={{ textTransform: "none" }}
+              >
+                {testingOffer ? "Testing…" : "Test offer"}
+              </Button>
+              {!embedded && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                  The test asks your node for an invoice and pays nothing. It shows that clients will reach you.
+                </Typography>
+              )}
+            </Box>
+
+            <Divider sx={{ my: 1 }} />
+            <Typography variant="caption"
+              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
               XBTPay
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Clients pay you through your own XBTPay store. The money goes straight to your wallet
-              or your own Lightning node; MoreInLaw never holds it.
+              Clients pay you on-chain through your own XBTPay store. The money goes straight to your wallet; MoreInLaw never holds it.
             </Typography>
+
+            <XbtpayAccountBox />
 
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2.5 }}>
               <TextField
@@ -460,12 +611,9 @@ export default function WalletSettings({
               >
                 <CheckCircleOutlineIcon fontSize="small" color="success" aria-hidden />
                 <Typography variant="body2">
-                  {storeCheck.onchain === null && storeCheck.lightning === null
-                    ? "Store connected."
-                    : "Store connected. It takes:"}
+                  {storeCheck.onchain === null ? "Store connected." : "Store connected. It takes:"}
                 </Typography>
                 {storeCheck.onchain && <Chip size="small" label="On-chain" />}
-                {storeCheck.lightning && <Chip size="small" label="Lightning" />}
               </Stack>
             )}
             {storeCheck?.ok === false && (
@@ -484,56 +632,6 @@ export default function WalletSettings({
                 <Typography variant="body2">{storeCheck.reason}</Typography>
               </Stack>
             )}
-
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              Lightning (optional)
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: "0 !important" }}>
-              Connect your own Lightning Fork node to your store in XBTPay. You need inbound liquidity to receive.
-            </Typography>
-            <Stack
-              role="note"
-              direction="row"
-              spacing={1.5}
-              sx={(theme) => ({
-                alignItems: "flex-start",
-                p: "12px 16px",
-                borderRadius: 1,
-                bgcolor: alpha(theme.palette.warning.main, 0.12),
-              })}
-            >
-              <WarningAmberIcon fontSize="small" color="warning" aria-hidden sx={{ mt: "2px" }} />
-              <Typography variant="body2">
-                Never pick XBTPay’s built-in node: it belongs to the operator, not to you.
-              </Typography>
-            </Stack>
-            <Box>
-              <Button
-                size="small"
-                onClick={() => setShowNodeSteps((open) => !open)}
-                sx={{ textTransform: "none", px: 0 }}
-              >
-                How to connect your node
-              </Button>
-              <Collapse in={showNodeSteps} unmountOnExit>
-                <Box component="ol" sx={{ m: 0, mt: 1, pl: 3, display: "grid", gap: 1 }}>
-                  <Typography component="li" variant="body2">
-                    Install Lightning Fork on your own machine and let it sync.
-                  </Typography>
-                  <Typography component="li" variant="body2">
-                    Run XBTPay’s connection script against your node. It makes an invoice-only key that
-                    can create and read invoices, and can’t pay or move funds.
-                  </Typography>
-                  <Typography component="li" variant="body2">
-                    Paste the connection string it prints into your store’s Lightning settings in XBTPay,
-                    and turn Lightning on under Integrations, then XBTPay.
-                  </Typography>
-                  <Typography component="li" variant="body2">
-                    You need inbound liquidity (a channel with funds on the other side) to receive.
-                  </Typography>
-                </Box>
-              </Collapse>
-            </Box>
           </>
         )}
 
@@ -588,40 +686,6 @@ export default function WalletSettings({
               </Button>
             )}
 
-            <Divider sx={{ my: 1 }} />
-            <Typography variant="caption"
-              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
-              BOLT12 offer
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Optional. A reusable Lightning offer for wallets that support paying BOLT12
-              directly, advertised alongside the invoice above as an alternate way to pay. This
-              doesn't affect automatic payment confirmation — payments made via this offer still
-              rely on NWC matching (if configured) or manual confirmation, since MoreInLaw can't
-              see the invoice your wallet generates for it.
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
-              We can't automatically verify this offer belongs to the same wallet as your
-              Lightning address above — double-check it does before saving.
-            </Typography>
-
-            <TextField
-              label="BOLT12 offer"
-              placeholder="lno1..."
-              value={bolt12Offer}
-              onChange={(e) => setBolt12Offer(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <CurrencyBitcoinIcon fontSize="small" color="warning" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
           </>
         )} */}
 

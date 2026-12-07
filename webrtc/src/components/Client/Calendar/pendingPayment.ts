@@ -24,9 +24,16 @@ export interface XbtpayInvoice {
   amountSats: number;
   amountBtc: string;
   feeSats: number;
-  bolt11: string | null;
-  lightningUri: string | null;
-  lightningQrSvg: string | null;
+  expiresAt: string;
+}
+
+/** What the Lightning offer screen shows: the invoice fetched from the lawyer's own offer.
+ * Cached for the same reason as `XbtpayInvoice`: a reload must reopen the same invoice. */
+export interface Bolt12Invoice {
+  invoice: string;
+  qrSvg: string;
+  amountSats: number;
+  paymentHash: string;
   expiresAt: string;
 }
 
@@ -51,27 +58,18 @@ export interface PendingPayment {
   /** Set once add_booked_slot has succeeded, to guard against double-booking. */
   booked?: boolean;
 
-   /** Only set for the lud16_manual_confirm tier — threaded into add_booked_slot so the
-   * booking lands as pending until the lawyer reviews the payment hash and confirms. */
+   /** The invoice's payment tier, as generate-invoice reported it. */
   paymentTier?: string;
   lightningPaymentHash?: string;
-  /** Alternative to lightningPaymentHash for lud16_manual_confirm: an S3 key for a
-   * client-submitted payment screenshot, for wallets (e.g. Wallet of Satoshi) that never
-   * expose a preimage. Also threaded into add_booked_slot; the lawyer reviews the image
-   * instead of cross-checking a hash. */
-  paymentProofKey?: string;
 
   /** Full invoice payload from generate-invoice, cached so a reload can reopen the
-   * lud16_manual_confirm/zap views without re-minting a new invoice (generate-invoice
+   * lud16_manual_confirm view without re-minting a new invoice (generate-invoice
    * has no idempotent lookup-by-id — every call mints a brand-new row). */
   lightningInvoice?: LightningInvoiceResponse;
   /** The XBTPay invoice behind an on-chain record, so a reload reopens the same QR. */
   xbtpayInvoice?: XbtpayInvoice;
-  /** Last sub-view the client was on (bolt11/bolt12 invoice vs. the external zap page),
-   * so reload reopens into the same one — e.g. switching back to "invoice" via "Pay with
-   * invoice payment instead" means the next reload resumes into the invoice view again,
-   * not zap. */
-  viewMode?: "bolt12" | "bolt11" | "zap";
+  /** The Lightning offer invoice behind an on-chain record (it shares the on-chain table). */
+  bolt12Invoice?: Bolt12Invoice;
 
   /** When the record was written. Absent on legacy records, which count as stale. */
   createdAtISO?: string;
@@ -102,17 +100,15 @@ export function isPendingPaymentStale(rec: PendingPayment): boolean {
  * True for any lightning record that can be reopened into a live view on reload —
  * mirrors onchain's always-reopen behavior (`onchain-wait` keeps polling once resumed)
  * rather than silently dropping some tiers. Requires the cached `lightningInvoice`
- * payload (without it there's nothing to render) and no proof already submitted (that
- * case books directly instead — see settleQuietly's dedicated branch).
+ * payload (without it there's nothing to render).
  *
  * Reopening rather than quiet-settling matters even for the auto-poll tiers: a dropped
  * local record on an unresolved reload leaves the DB-side hold intact but no UI to finish
- * paying (bolt11/bolt12) or manually re-check a BOLT12-offer match — both otherwise stuck
- * for the rest of the 30-minute hold with no way back short of clicking Back and starting
+ * paying, stuck for the rest of the 30-minute hold with no way back short of clicking Back and starting
  * over (which does release the hold).
  */
 export function isLightningResumable(rec: PendingPayment): boolean {
-  return rec.method === "lightning" && !rec.paymentProofKey && Boolean(rec.lightningInvoice);
+  return rec.method === "lightning" && Boolean(rec.lightningInvoice);
 }
 
 function pendingPaymentKey(lawyerId: string): string {

@@ -258,7 +258,7 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 - Sends a **Nostr DM** to the lawyer ([`notifyLawyer.ts`](../../src/components/Client/Calendar/notifyLawyer.ts)).
 - A `pendingPayment` localStorage record lets a reload/redirect resume via `/payment/return`.
 
-**What does NOT happen at payment time:** no video room / collaborative document session is created. The `meeting_link: https://meet.jit.si/session-{id}` in the check-payment response is **vestigial — the frontend never reads it**. `attorney_confirmed` defaults false (separate lawyer action).
+**What does NOT happen at payment time:** no video room / collaborative document session is created. The `meeting_link: https://meet.jit.si/session-{id}` in the check-payment response is **vestigial — the frontend never reads it**. `attorney_confirmed` is set true at booking when the server has seen the payment (a paid invoice, or an XBTPay payment it has seen); since 2026-11-19 there is no lawyer confirm step. Only a static on-chain payment that is seen but not yet confirmed, or a pro bono booking, starts false.
 
 > **Goal state (goal #5 — 24-hour access):** a confirmed payment should mint a **time-boxed 24-hour access grant** to the session, tied to the payment/booking. On-chain invoices already use a 24h validity window; the access grant should mirror that so the client's paid access is explicit and expires cleanly.
 

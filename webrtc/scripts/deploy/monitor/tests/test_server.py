@@ -1,9 +1,13 @@
+import contextlib
 import json
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
 
 from deploymon.actions import Refused
 from deploymon.connection import RecheckRefused
@@ -50,6 +54,13 @@ class ActionWorldTest(unittest.TestCase):
         self.assertEqual(world.maintainers("autodrafter-test"), frozenset())
         m.maintainers = {}
         self.assertIsNone(world.maintainers("MoreInLaw-Online"))
+
+    def test_the_page_gets_each_repositorys_maintainers_by_label_or_none_before_they_are_read(self):
+        m = type("M", (), {})()
+        m.repo_owners = {"MoreInLaw-Online": "own", "MoreInLaw-Offline": "own"}
+        m.maintainers = {("own", "MoreInLaw-Online"): {"b", "a"}}
+        got = ActionWorld(m).by_label({"MoreInLaw-Online": "Online", "MoreInLaw-Offline": "Offline"})
+        self.assertEqual(got, {"Online": ["a", "b"], "Offline": None})
 
 
 class FakeActions:
@@ -126,6 +137,30 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.get_json("/api/job-log?run=r1&job=nope"), {"steps": None})
         self.assertEqual(self.get_json("/api/job-log"), {"steps": None})
 
+    def test_a_built_asset_is_served_with_its_type(self):
+        with self.static_dir() as d:
+            (d / "assets" / "index-Ab1.js").write_text("ok()")
+            with urllib.request.urlopen(f"{self.base}/assets/index-Ab1.js", timeout=5) as r:
+                self.assertEqual(r.read(), b"ok()")
+                self.assertTrue(r.headers["Content-Type"].startswith("text/javascript"))
+                self.assertIn("immutable", r.headers["Cache-Control"])
+
+    def test_an_asset_path_cannot_climb_out_of_the_folder(self):
+        with self.static_dir() as d:
+            (d / "secret.txt").write_text("no")
+            for path in ("/assets/../secret.txt", "/assets/..%2Fsecret.txt", "/assets/.hidden", "/assets/missing.js"):
+                with self.assertRaises(urllib.error.HTTPError, msg=path) as e:
+                    urllib.request.urlopen(f"{self.base}{path}", timeout=5)
+                self.assertEqual(e.exception.code, 404, path)
+
+    @contextlib.contextmanager
+    def static_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "assets").mkdir()
+            with mock.patch("deploymon.server.STATIC", d):
+                yield d
+
     def test_the_health_endpoint_is_gone(self):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.get_json("/api/health")
@@ -177,6 +212,10 @@ class Endpoints(unittest.TestCase):
         self.assertEqual((name, header, raw), ("cancel", "Nostr abc", b'{"run":"r1"}'))
         # The browser signs the URL it sees, so the monitor rebuilds it from the Host header.
         self.assertEqual(url, f"{self.base}/api/actions/cancel")
+
+    def test_a_signed_action_behind_the_https_proxy_keeps_the_https_url(self):
+        self.post("/api/actions/cancel", b'{"run":"r1"}', {"Authorization": "Nostr abc", "X-Forwarded-Proto": "https"})
+        self.assertEqual(self.monitor.actions.calls[0][2], self.base.replace("http://", "https://", 1) + "/api/actions/cancel")
 
     def test_a_refused_action_answers_with_the_error_shape(self):
         status, body = self.post("/api/actions/cancel", b"{}")

@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-11-13, after `db/migrations/137_screening_form_downloaded_at.sql`.
+2026-12-03, after `db/migrations/144_bolt12_payments.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -97,6 +97,21 @@ from `webrtc/db/prod-schema.sql`, then `deploy-migrate.sh` applies every migrati
 
 > Note: the row is lazy: it exists only once the lawyer configures something, so readers
 > `LEFT JOIN` it.
+
+## **`lawyer_xbtpay_accounts`** - the XBTPay login a lawyer made from the Wallet tab
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| email | text | NOT NULL | |
+| xbtpay_user_id | text | NOT NULL | |
+| created_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id);
+- FOREIGN KEY (lawyer_id) → users(id) ON DELETE CASCADE
+
+> Note: written by the paywall's `POST /xbtpay-account` ("Create my XBTPay account"), one row per
+> lawyer, so the button is offered once. XBTPay creates the user without a password; the lawyer
+> sets it through XBTPay's invitation link, which is never stored here.
 
 ## **`lawyer_profiles`** - lawyer-specific profile data
 | Column | Type | Nullable | Default |
@@ -477,6 +492,8 @@ icon/logo), editable by the Host from the dashboard.
 | icon_ink_dark | text | | |
 | icon_tile_bg | text | | |
 | icon_tile_ink | text | | |
+| org_icon_data_url | text | | |
+| org_icon_everywhere | boolean | NOT NULL | false |
 
 - PRIMARY KEY (id)
 - CHECK (id = 1) — singleton row
@@ -517,6 +534,11 @@ icon/logo), editable by the Host from the dashboard.
 > follows later palette edits; NULL means `accent`. `icon_ink_light` and `icon_ink_dark` pick the
 > icon's own colour the same way; NULL or `auto` means white or black, whichever contrasts better with
 > the tile. All four are ignored while `logo_kind` is `image`.
+>
+> `org_icon_data_url` is an optional separate organization icon, served as uploaded (no tile or
+> recolouring) so it can carry its own background or the brand name. It is the picture the
+> organization list and relays show. With `org_icon_everywhere` true it also replaces the logo across
+> the instance; NULL means the normal logo or icon is used.
 >
 > `icon_tile_bg` and `icon_tile_ink` define the one logo shown outside the app (relay picture, mobile
 > app, stamped documents): the icon on a palette-colour tile, drawn in the light-surface or dark-surface
@@ -832,10 +854,10 @@ Two refund models share the table. An old Lightning payment (`source_invoice_id`
 through the lawyer's LNURL mint and verified (`refund_bolt11`, `verification_method`, LUD-21 /
 NIP-57 / preimage). An on-chain or XBTPay Lightning payment (`source_onchain_payment_id`) is
 relayed, not verified: the client pastes `refund_destination`, the lawyer pays it and says it
-was paid. A Lightning one then settles (`settled`, `settled_at`; migration 134). An on-chain one
-becomes `marked_paid`, and the paywall's watcher follows the payment to `refund_destination`:
-`confirming` once a payment is seen (`refund_txid`, `refund_received_sats`), `settled` when it has
-`refund_confirmations_required` confirmations (migration 137).
+was paid, which settles it on either rail (`settled`, `settled_at`; migrations 134 and 139). From
+migration 136 to 139 an on-chain one went through `marked_paid` and `confirming` while the paywall's
+watcher followed the payment on the chain; 139 settled every row left there, and nothing writes those
+two statuses or the watch columns any more. They stay until a later migration drops them.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -868,10 +890,10 @@ becomes `marked_paid`, and the paywall's watcher follows the payment to `refund_
 | refund_confirmations | integer | NOT NULL | 0 |
 | refund_confirmations_required | integer | | |
 
-> Note: `refund_watch_from_height` is the chain height when the paywall first saw the destination,
-> so a payment mined before the lawyer pressed the button still counts; only the paywall can read
-> the chain. `refund_confirmations_required` is written by the paywall because only it knows its
-> setting. `marked_paid_at` drives the "Not seen on the network yet" wording after 24 hours.
+> Note: `marked_paid_at` is when the lawyer said they paid, shown in the lawyer's record.
+> `refund_watch_from_height`, `refund_txid`, `refund_received_sats` and `refund_confirmations*` were
+> written by the removed chain watcher (136 to 139) and are kept only for rows it followed; the
+> screens still show the transaction of such a settled refund.
 
 - PRIMARY KEY (id)
 - CHECK `rr_status_check`: status IN ('needs_client_lightning_address','pending','awaiting_payment',
@@ -1310,6 +1332,9 @@ a fact about any individual invoice.
 | slot_id | bigint | | |
 | watch_status | text | | |
 | paid_via | text | | |
+| bolt12_invoice | text | | |
+| payment_hash | text | | |
+| receipt_preimage | text | | |
 
 - PRIMARY KEY (id)
 - UNIQUE (btcpay_invoice_id)
@@ -1319,9 +1344,13 @@ a fact about any individual invoice.
 - CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning')
 - CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
   expected_amount_sats and created_height, and forwarded = TRUE
+- CHECK `btcpay_onchain_payments_payment_hash_check`: payment_hash IS NULL OR payment_hash ~
+  '^[0-9a-f]{64}$'
 - UNIQUE INDEX `ux_btcpay_onchain_payments_txid_vout` on (txid, vout) WHERE both are set
 - UNIQUE INDEX `ux_btcpay_onchain_payments_open_address_amount` on (address,
   expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
+- UNIQUE INDEX `btcpay_onchain_payments_payment_hash_key` on (payment_hash) WHERE payment_hash IS
+  NOT NULL
 
 > Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
 > (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
@@ -1330,7 +1359,10 @@ a fact about any individual invoice.
 > forwarder from paying them out, since the money already went to the lawyer. Migration 127
 > adds 'cancelled': a client releasing their hold frees the amount at once. Migration 134 adds
 > paid_via, which rail actually paid an XBTPay invoice that offered both (static rows are
-> 'onchain'), so a refund knows whether to ask the client for an address or an invoice.
+> 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
+> 144 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
+> NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
+> receipt_preimage is recorded once the client's receipt matches.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.
@@ -1506,12 +1538,18 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 | user_id | integer | NOT NULL | |
 | admitted_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 | expires_at | timestamptz | NOT NULL | |
+| session_epoch | integer | | |
 
 - PRIMARY KEY (room_id, user_id)
 - FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
-## **`room_guest_links`** — a lawyer's one-person link into their video room, for a guest with no account.
+> Note: `session_epoch` is the `rooms.session_epoch` the lawyer admitted this person in. A
+> session's documents, chat, files and video link open only for the lawyer or someone admitted
+> in the session the room is on now, so the next client's open booking cannot reach the previous
+> client's session (audit H-04). NULL, on rows from before migration 142, never matches.
+
+## **`room_guest_links`** — a lawyer's shared link into their video room, for guests with no account.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -1537,10 +1575,33 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
 
 > Note: only the SHA-256 of the link token is stored; the token itself is shown to the lawyer once.
-> The first person to open the link gets a throwaway `guest` account (`guest_user_id`, `guest_npub`)
-> and the link is bound to them. `last_seen_at` moves with the guest page's one-minute renew ping;
-> ten minutes without one closes the link. `expires_at` limits only an unused link. Rules live in
+> Anyone with the link may open it; each guest gets a row in `room_guest_sessions`. `expires_at`
+> limits only new guests. `guest_user_id`, `guest_npub`, `used_at` and `last_seen_at` belong to the
+> old one-person link: no longer written, kept until a later migration drops them. Rules live in
 > `services/guest_link.rs`.
+
+## **`room_guest_sessions`** — one guest's visit through a shared guest link, so a reload can rejoin and leaving signs only them out.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | nextval |
+| link_id | bigint | NOT NULL | |
+| guest_user_id | integer | | |
+| guest_npub | text | NOT NULL | |
+| created_at | timestamptz | NOT NULL | now() |
+| last_seen_at | timestamptz | NOT NULL | now() |
+| closed_at | timestamptz | | |
+| closed_reason | character varying(20) | | |
+
+- PRIMARY KEY (id); UNIQUE (link_id, guest_npub)
+- CHECK: closed_reason IS NULL OR closed_reason IN ('left','revoked','session_ended')
+- INDEX on (guest_user_id) WHERE guest_user_id IS NOT NULL; INDEX on (link_id) WHERE closed_at IS NULL
+- FOREIGN KEY (link_id) → room_guest_links(id) ON DELETE CASCADE
+- FOREIGN KEY (guest_user_id) → users(id) ON DELETE SET NULL
+
+> Note: `last_seen_at` moves with the guest page's one-minute renew ping; fifteen minutes without one
+> ends the visit, though the same key may rejoin inside that window. Leaving, the lawyer revoking
+> the link, or the meeting ending sets `closed_at` and deactivates the guest account.
 
 ## **`session_documents`** — index of binary files uploaded in a consultation's Documents tab.
 

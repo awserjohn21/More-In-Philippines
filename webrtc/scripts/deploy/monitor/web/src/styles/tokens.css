@@ -1,0 +1,143 @@
+/*
+  Ticket Home for Christmas: the monitor is a ticket wallet lying on a December night. Coupon stock
+  and carrier navy, jet red only for what you can press and for VOID, carbon purple for live figures,
+  evergreen for VALIDATED. Barlow Condensed is the airline caps; Recursive stays the body and the
+  carbon numerals. Components read only these names, so Miku only has to set them again.
+*/
+
+/* Self-hosted: dev-1 serves the page on the LAN and must not depend on a font CDN. OFL 1.1. */
+@font-face {
+  font-family: Recursive;
+  font-style: oblique 0deg 15deg;
+  font-weight: 300 1000;
+  font-display: swap;
+  src: url(./fonts/recursive-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: Recursive;
+  font-style: oblique 0deg 15deg;
+  font-weight: 300 1000;
+  font-display: swap;
+  src: url(./fonts/recursive-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Barlow Condensed: airline grotesk caps for heads, tabs and stamps. OFL 1.1. */
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/barlow-condensed-400-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/barlow-condensed-400-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/barlow-condensed-700-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/barlow-condensed-700-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --night: #0d1b3d;
+  --night-2: #1a2c5c;
+  --bg: #f2f2f0;
+  --surface: #ffffff;
+  --surface-2: #e3e4e2;
+  --border: #c5c8d0;
+  /* Coupon edges and tab heads: the navy hairline every ticket is ruled in. */
+  --rule: #0d1b3d;
+  --text: #0d1b3d;
+  --text-muted: #4a5470;
+  /* Large display only (an idle runner's "Free"): 3:1 on --bg. */
+  --ghost: #7d8499;
+  /* Carbon purple: live figures, the active leg, focus and links. */
+  --accent: #4b2e83;
+  --accent-contrast: #ffffff;
+  /* The current boarding pass's carbon-copy tint. */
+  --carbon: #e7e0f3;
+  --press: #d7262d;
+  --press-fg: #ffffff;
+  --danger: #c41f26;
+  --warning: #8a5a00;
+  --success: #1e6b43;
+  --gold: #d9a92e;
+  --rail-bg: #0d1b3d;
+  --rail-fg: #f2f2f0;
+  --rail-muted: #aab3cc;
+  /* The held/clear band: navy, like a ticket's printed header. */
+  --bar-bg: #0d1b3d;
+  --bar-fg: #f2f2f0;
+  --bar-bad: #ff8a8f;
+  --bar-ok: #8fe3b0;
+  --mark: #d7262d;
+  --backdrop: rgb(13 27 61 / 0.55);
+  --toast-bg: #0d1b3d;
+  --toast-fg: #f2f2f0;
+  --shadow-2: 0 18px 40px -14px rgb(13 27 61 / 0.45), 0 2px 6px rgb(13 27 61 / 0.12);
+  --shadow-slab: 24px 0 60px -20px rgb(0 0 0 / 0.55);
+  --col-in-review: var(--accent);
+  --radius: 0;
+  --radius-sm: 0;
+  --font: Recursive, system-ui, sans-serif;
+  --font-mono: Recursive, ui-monospace, monospace;
+  --font-caps: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --sidebar-w: 208px;
+  --slab-w: 1040px;
+  color-scheme: light;
+}
+
+/* Miku: her classic palette. Charcoal ground, light teal #86cecb for live progress, deep teal
+   #137a7f for rules, and pink #e12885 for the current section's mark and for presses. That pink
+   is 2.7:1 on charcoal, too faint for text, so danger is a lighter pink of the same hue; every text
+   colour here is 4.5:1 or better. */
+:root[data-theme='miku'] {
+  --night: #16191b;
+  --night-2: #0f3436;
+  --bg: #2a2d30;
+  --surface: #33373a;
+  --surface-2: #3b4044;
+  --border: #3f5357;
+  --rule: #137a7f;
+  --text: #eef2f5;
+  --text-muted: #bec8d1;
+  --ghost: #8a959b;
+  --accent: #86cecb;
+  --accent-contrast: #0f2b2c;
+  --carbon: #24413f;
+  --press: #e12885;
+  --press-fg: #ffffff;
+  --danger: #ff6fae;
+  --warning: #ffd166;
+  --success: #93e6aa;
+  --gold: #86cecb;
+  --rail-bg: #1f2224;
+  --rail-fg: #eef2f5;
+  --rail-muted: #a7b3bb;
+  --bar-bg: #1f2224;
+  --bar-fg: #eef2f5;
+  --bar-bad: #ff6fae;
+  --bar-ok: #93e6aa;
+  --mark: #e12885;
+  --backdrop: rgb(22 24 26 / 0.72);
+  --toast-bg: #e8f6f5;
+  --toast-fg: #1f2224;
+  --shadow-2: 0 18px 44px -12px rgb(16 18 20 / 0.9), 0 0 0 1px #137a7f;
+  --col-in-review: #e12885;
+  color-scheme: dark;
+}

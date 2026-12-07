@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lawyer_approval_requests (user_id, approval_status, live_check_photo)\n                 VALUES ($1, 'pending', $2)\n                 ON CONFLICT (user_id) DO UPDATE\n                    SET live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,\n                                                    EXCLUDED.live_check_photo),\n                        updated_at       = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3191ad6f4bcb8030bbc0dc72ef1efb6fbf18a5ded9443c57b54c6f9a082d332a"
+}

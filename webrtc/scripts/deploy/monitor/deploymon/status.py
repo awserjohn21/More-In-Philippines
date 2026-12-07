@@ -44,6 +44,8 @@ class Snapshot:
     # Deploy button presses (autodeploy-manual.service), kept apart from `runs` so
     # the timer's own health ("has not checked since") is judged on the timer alone.
     manual_runs: list = field(default_factory=list)
+    # Plain release/test version labels (e.g. "v0.9.7") resolved to full commit SHAs.
+    tag_shas: dict = field(default_factory=dict)
 
 
 def sha_from_label(label):
@@ -60,6 +62,15 @@ def _full(short, commits):
     if not short:
         return None
     return next((sha for sha in commits if sha.startswith(short)), short)
+
+
+def _commit_of(label, commits, tag_shas):
+    short = sha_from_label(label)
+    if short:
+        return _full(short, commits)
+    if label and label in tag_shas:
+        return _full(tag_shas[label], commits)
+    return None
 
 
 def _clock(dt, tz):
@@ -195,11 +206,17 @@ class _Builder:
 
     def build_test(self):
         srv = self.s.servers["test"]
-        test_full = _full(sha_from_label(srv.get("version")), self.s.commits)
+        test_full = _commit_of(srv.get("version"), self.s.commits, self.s.tag_shas)
         status = self.test_status(test_full)
         run = self.deployed_run(test_full) if test_full else None
+        # A redeploy of the same commit leaves the version unchanged, so history never sees it:
+        # only the Deploy button's own run can move the card's time.
+        manual = next((r for r in reversed(self.s.manual_runs) if r.outcome == "deployed" and r.finished
+                       and test_full and r.sha.startswith(test_full[:7])), None)
         cur = self.s.history.current("test")
-        if run:
+        if manual and (not run or manual.finished > run.finished):
+            out = self.server("test", status, manual.finished, True, f"by hand, for {manual.by or 'a maintainer'}", test_full)
+        elif run:
             author = author_name((self.s.commits.get(run.sha) or {}).get("author"), self.s.names)
             by = "auto deploy (test-deployer)" + (f", merged by {author}" if author else "")
             out = self.server("test", status, run.finished, True, by, test_full)
@@ -214,7 +231,7 @@ class _Builder:
 
     def build_production(self, test_full):
         srv = self.s.servers["production"]
-        prod_full = _full(sha_from_label(srv.get("version")), self.s.commits)
+        prod_full = _commit_of(srv.get("version"), self.s.commits, self.s.tag_shas)
         cur = self.s.history.current("production")
         if srv.get("version") is None:
             status = ("unreachable", "Not answering", "error")
@@ -308,10 +325,9 @@ class _Builder:
         auto_shas = {d["sha"][:7] for d in out if d["result"] == "deployed"}
         for env in ("test", "production"):
             for c in self.s.history.changes(env):
-                sha = sha_from_label(c["version"])
-                if env == "test" and sha and sha[:7] in auto_shas:
+                full = _commit_of(c["version"], self.s.commits, self.s.tag_shas)
+                if env == "test" and full and full[:7] in auto_shas:
                     continue
-                full = _full(sha, self.s.commits)
                 out.append({
                     "env": env, "sha": full, "short": full[:8] if full else None, "label": c["version"],
                     "subject": (self.s.commits.get(full) or {}).get("subject"),

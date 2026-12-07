@@ -13,7 +13,7 @@ use jsonwebtoken::{
 };
 use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
-use std::{env, str::FromStr, sync::OnceLock};
+use std::{env, sync::OnceLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -28,6 +28,9 @@ use crate::components::structs::auth::{
     SignupRequest, UserInfo, VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
+#[cfg(test)]
+use moreinlaw_kernel::api::auth::origin_of;
+use moreinlaw_kernel::api::auth::{self as kernel_auth, LoginRejection};
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -38,13 +41,87 @@ pub fn jwt_secret() -> &'static str {
     JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
 }
 
+/// True when a signup would create an account or make a client an applicant -- the two things a
+/// stranger must not be able to do to someone else's key.
+fn signup_needs_proof(existing_role: Option<&str>, is_lawyer: bool) -> bool {
+    match existing_role {
+        None => true,
+        Some("client") => is_lawyer,
+        Some(_) => false,
+    }
+}
+
+/// The signed challenge must be this key's own: a login for another key, however valid, is
+/// not proof for the npub being registered. Keys are compared parsed, so npub and hex agree.
+async fn check_signup_proof(
+    store: &ChallengeStore,
+    form: &SignupRequest,
+    login: &VerifyLoginRequest,
+) -> Result<(), ApiError> {
+    verify_challenge(store, login).await?;
+    let registering = PublicKey::parse(&form.npub).ok();
+    let proven = PublicKey::parse(&login.npub).ok();
+    if registering.is_none() || registering != proven {
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
+    }
+    Ok(())
+}
+
+/// Answers an unsigned post for an account that already exists, with what an older phone expects
+/// back and nothing written beyond a lawyer's missing room (see `register_user`).
+async fn unsigned_repeat(pool: &sqlx::PgPool, npub: &str, role: Option<&str>) -> HttpResponse {
+    let role = role.unwrap_or("client");
+    let failed = |e: sqlx::Error| {
+        error!(error = ?e, npub = %npub, "[AUTH] unsigned signup repeat failed");
+        HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "Failed to register user.",
+            "code": "USER_REGISTER_FAILED"
+        }))
+    };
+    let user_id = match sqlx::query_scalar::<_, i32>("SELECT id FROM users WHERE npub = $1")
+        .bind(npub)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => return failed(e),
+    };
+    if role == "lawyer" {
+        if let Err(e) = create_room_for_user(pool, user_id, npub).await {
+            return failed(e);
+        }
+    }
+    info!(user_id, npub = %npub, "[AUTH] unsigned signup repeat answered, nothing changed");
+    signup_response(user_id, npub, role)
+}
+
+fn signup_response(user_id: i32, npub: &str, role: &str) -> HttpResponse {
+    let is_lawyer = role == "lawyer";
+    HttpResponse::Ok().json(serde_json::json!({
+        "message": if is_lawyer {
+            "Lawyer registered and room created successfully."
+        } else {
+            "User registered successfully (no room created)."
+        },
+        "user_id": user_id,
+        "user_name": npub,
+        "role": role,
+        "is_lawyer": is_lawyer
+    }))
+}
+
 /// Inserts a new user (npub, role) into the database -- `lawyer` when `is_lawyer` is requested,
 /// otherwise `client`.
 ///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
+///
+/// This runs when someone creates an account on the website or the phone app, and when a
+/// lawyer's app sends their papers for verification. A person on an app build too old to prove
+/// their key, making a new account, sees that they need to update the app or reload the page.
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
+    store: web::Data<ChallengeStore>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
     // Lawyers land in 'pending' and must be approved by a Super Admin / Paralegal
@@ -54,13 +131,19 @@ pub async fn register_user(
     // the approval chokepoint — never at signup — so no unvetted account is ever
     // attested as a verified lawyer.
     //
-    // This route takes no token and no proof of the key, and lawyers' npubs are public, so a post
-    // for an account that already exists must not change what it holds: an approved lawyer is left
-    // alone, the profile picture is only ever set when the account is created, and the live-check
-    // photo is written only while empty (the sign-up wizard posts it in a second request). Anything
-    // looser let a stranger suspend every approved lawyer, or swap their identity-review photo, with
-    // one request each. A client applying as a lawyer still goes to 'pending' (the phone app relies
-    // on that).
+    // Lawyers' npubs are public, so naming a key proves nothing: creating an account, or making a
+    // client an applicant, needs the key's own signed challenge (`login`), the same one a login
+    // sends. A post without it for an account that already exists is still answered, because
+    // phone builds that predate the proof resend their signup on every verification submission,
+    // but it changes nothing: an approved lawyer is left alone, a rejected one stays rejected,
+    // and the profile picture and live-check photo are never touched. Anything looser let a
+    // stranger suspend every approved lawyer, undo a Host's rejection, swap their identity-review
+    // photo, or open an application in someone else's name, with one request each. Re-opening a
+    // rejected application is the job of the rate-limited, authenticated affidavit resubmission
+    // endpoint (`create_affidavit_submission`), not this route. The only repair an unsigned
+    // repeat may make is creating a lawyer's missing room, which is idempotent and carries nothing
+    // from the request. A proved post for an existing account runs the guarded upsert below, so
+    // the sign-up wizard can still add its live-check photo to a pending application.
     //
     // `role` holds one value, so only a client (or an existing lawyer) can apply as a lawyer. A
     // paralegal or Host who tries is refused up front with 409 `ROLE_CONFLICT`, before anything
@@ -77,39 +160,56 @@ pub async fn register_user(
         return e.error_response();
     }
 
-    if form.is_lawyer {
-        let held = sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
-            .fetch_optional(pool.get_ref())
-            .await;
-        match held {
-            Ok(Some(role)) if role != "client" && role != "lawyer" => {
-                return error_response(
-                    StatusCode::CONFLICT,
-                    "This account already holds a different role and cannot apply as a lawyer",
-                    "ROLE_CONFLICT",
-                );
-            }
-            Ok(_) => {}
-            Err(e) => {
-                error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
-                return HttpResponse::InternalServerError().json(serde_json::json!({
-                    "error": "Failed to register user.",
-                    "code": "USER_REGISTER_FAILED"
-                }));
-            }
+    let held = match sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
+        .fetch_optional(pool.get_ref())
+        .await
+    {
+        Ok(held) => held,
+        Err(e) => {
+            error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to register user.",
+                "code": "USER_REGISTER_FAILED"
+            }));
         }
+    };
+
+    if form.is_lawyer
+        && held
+            .as_deref()
+            .is_some_and(|r| r != "client" && r != "lawyer")
+    {
+        return error_response(
+            StatusCode::CONFLICT,
+            "This account already holds a different role and cannot apply as a lawyer",
+            "ROLE_CONFLICT",
+        );
     }
 
-    // One transaction for the user, the lawyer's profile row and their approval request. The sync
-    // trigger (migration 079) copies the new lawyer's `users.approval_status` -- the column default,
-    // 'approved' -- into the request row the moment the users row exists, and the upsert below is what
-    // makes it 'pending'. Outside a transaction that 'approved' would be briefly observable.
+    match &form.login {
+        Some(login) => {
+            if let Err(e) = check_signup_proof(&store, &form, login).await {
+                return e.error_response();
+            }
+        }
+        None if signup_needs_proof(held.as_deref(), form.is_lawyer) => {
+            return ApiError::Coded {
+                status: StatusCode::UNAUTHORIZED,
+                code: "SIGNUP_PROOF_REQUIRED",
+                message: "This sign-up needs a newer version of MoreInLaw. Update the app or reload the page, then try again.".into(),
+            }
+            .error_response();
+        }
+        None => return unsigned_repeat(pool.get_ref(), &form.npub, held.as_deref()).await,
+    }
+
+    // One transaction for the user, the lawyer's profile row and their approval request.
     //
-    // Whether the lawyer is already approved is read first, and the row locked, instead of adding
-    // `WHERE approval_status <> 'approved'` to the upsert below: on the trigger path above a new
-    // lawyer's row already reads 'approved' inside this transaction and must still become 'pending',
-    // which that WHERE would skip. The lock keeps a Host's approval from landing between the read and
-    // the write and being undone.
+    // Whether the lawyer is already approved is read first, and the row locked, so an approved
+    // lawyer's block below is skipped outright. The upsert itself no longer touches approval_status
+    // on conflict -- a rejected or pending resend keeps whatever status it already has -- but
+    // skipping still keeps a stray live_check_photo or updated_at bump off an approved lawyer whose
+    // photo was never actually submitted. The lock keeps a Host's approval from landing mid-transaction.
     let user_result = async {
         let mut tx = pool.begin().await?;
 
@@ -157,8 +257,7 @@ pub async fn register_user(
                 "INSERT INTO lawyer_approval_requests (user_id, approval_status, live_check_photo)
                  VALUES ($1, 'pending', $2)
                  ON CONFLICT (user_id) DO UPDATE
-                    SET approval_status  = 'pending',
-                        live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,
+                    SET live_check_photo = COALESCE(lawyer_approval_requests.live_check_photo,
                                                     EXCLUDED.live_check_photo),
                         updated_at       = now()",
                 user.id,
@@ -186,33 +285,13 @@ pub async fn register_user(
                 }
             }
 
-            if let Some(sid) = form.submission_id {
-                let _ = sqlx::query!(
-                    "UPDATE affidavit_screening_submissions SET lawyer_id = $1 WHERE id = $2 AND lawyer_id IS NULL",
-                    user.id,
-                    sid
-                )
-                .execute(pool.get_ref())
-                .await;
-            }
-
             // No badge is issued at signup. End-users have no badge at all (removed
             // 2026-07-24: a badge attests role and standing, and self-registration
             // vouches for nothing). Lawyers land 'pending' and receive the lawyer
             // badge only once approved, from the `approve_lawyer` chokepoint.
             info!(user_id = user.id, npub = %user.npub, role = %user.role, "[AUTH] user registered");
 
-            HttpResponse::Ok().json(serde_json::json!({
-                "message": if is_lawyer {
-                    "Lawyer registered and room created successfully."
-                } else {
-                    "User registered successfully (no room created)."
-                },
-                "user_id": user.id,
-                "user_name": user.npub,
-                "role": user.role,
-                "is_lawyer": is_lawyer
-            }))
+            signup_response(user.id, &user.npub, &user.role)
         }
         Err(e) => {
             error!(error = ?e, npub = %form.npub, is_lawyer = form.is_lawyer, "[AUTH] user registration failed");
@@ -327,95 +406,13 @@ pub async fn get_challenge(
     HttpResponse::Ok().json(serde_json::json!({"challenge": challenge}))
 }
 
-/// Verifies a Nostr event signature according to NIP-01.
-///
-/// Performs serialization, SHA256 hashing, and Schnorr verification.
-/// Returns `true` if the signature is valid for the given event and public key.
+/// Verifies a Nostr event signature according to NIP-01, by the kernel's rule.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
-    use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
-    use sha2::{Digest, Sha256};
-
-    info!(
-        pubkey = %event.pubkey,
-        kind = event.kind,
-        created_at = event.created_at,
-        sig_len = sig_hex.len(),
-        "[NOSTR] signature verification started"
-    );
-
-    // Step 1: Serialize the event per NIP-01
-    let serialized = serde_json::json!([
-        0,
-        event.pubkey,
-        event.created_at,
-        event.kind,
-        event.tags,
-        event.content
-    ])
-    .to_string();
-
-    let hash = Sha256::digest(serialized.as_bytes());
-    let hash_hex = hex::encode(hash);
-
-    debug!(pubkey = %event.pubkey, hash = %hash_hex, "[NOSTR] verification payload prepared");
-
-    let message = match Message::from_digest_slice(&hash) {
-        Ok(m) => m,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to parse message from hash");
-            return false;
-        }
-    };
-
-    // Step 2: Decode hex pubkey (not npub)
-    let pubkey = match nostr::PublicKey::from_str(&event.pubkey) {
-        Ok(pk) => pk,
-        Err(e) => {
-            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] invalid public key");
-            return false;
-        }
-    };
-
-    // Step 3: Decode signature
-    let sig_bytes = match hex::decode(sig_hex) {
-        Ok(b) => b,
-        Err(e) => {
-            warn!(sig_len = sig_hex.len(), error = ?e, "[NOSTR] failed to decode signature hex");
-            return false;
-        }
-    };
-
-    let signature = match SchnorrSignature::from_slice(&sig_bytes) {
-        Ok(sig) => sig,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to parse Schnorr signature");
-            return false;
-        }
-    };
-
-    // Step 4: Decode pubkey as XOnlyPublicKey
-    let xonly_pubkey = match XOnlyPublicKey::from_slice(&pubkey.to_bytes()) {
-        Ok(pk) => pk,
-        Err(e) => {
-            warn!(error = ?e, "[NOSTR] failed to convert pubkey to XOnly");
-            return false;
-        }
-    };
-
-    // Step 5: Verify the signature
-    let secp = Secp256k1::verification_only();
-    let result = secp.verify_schnorr(&signature, &message, &xonly_pubkey);
-
-    match result {
-        Ok(_) => {
-            info!(pubkey = %event.pubkey, "[NOSTR] signature verified");
-            true
-        }
-        Err(e) => {
-            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] signature verification failed");
-            false
-        }
+    let ok = kernel_auth::signature_valid(event, sig_hex);
+    if !ok {
+        warn!(pubkey = %event.pubkey, "[NOSTR] signature verification failed");
     }
+    ok
 }
 
 /// Maps a JWT `role` to the refresh-token cookie name set at login for that role.
@@ -1039,54 +1036,41 @@ pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
     )
 }
 
-fn origin_of(raw: &str) -> Option<String> {
-    let url = url::Url::parse(raw.trim()).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
-}
-
 /// Refuses a login signed for a different organization, only while `required` is on. Gated by
 /// the flag so a wrong `HOST_ORG_URL` can never block web logins before enforcement is
-/// switched on. The signature covers `tags`, so a rogue Host that fetched this user's challenge
-/// here cannot move the signed event to another Host. Origins are compared (scheme, host,
-/// port), never whole URLs, so a trailing slash or path cannot cause a false mismatch.
+/// switched on. The rule itself is the kernel's (`check_server_tag`); logins go through
+/// `verify_challenge`, so only the tests call this to pin the HTTP answer.
+#[cfg(test)]
 pub fn check_server_tag(
     event: &NostrEventPayload,
     expected_origin: Option<&str>,
     required: bool,
 ) -> Result<(), ApiError> {
-    if !required {
-        return Ok(());
+    kernel_auth::check_server_tag(event, expected_origin, required)
+        .map_err(|r| login_error(r, &event.pubkey))
+}
+
+/// The HTTP answer for each way the kernel refuses a login.
+fn login_error(rejection: LoginRejection, pubkey: &str) -> ApiError {
+    match rejection {
+        LoginRejection::ChallengeMismatch => {
+            ApiError::ChallengeMismatch("Challenge mismatch".into())
+        }
+        LoginRejection::InvalidSignature => ApiError::InvalidSignature("Invalid signature".into()),
+        LoginRejection::ServerMismatch => {
+            warn!(
+                pubkey = %pubkey,
+                "[AUTH] SERVER_MISMATCH: login names a different organization"
+            );
+            ApiError::Coded {
+                status: StatusCode::FORBIDDEN,
+                code: "SERVER_MISMATCH",
+                message:
+                    "This sign-in was made for a different organization. Please sign in again."
+                        .into(),
+            }
+        }
     }
-    let Some(expected) = expected_origin.and_then(origin_of) else {
-        return Ok(());
-    };
-
-    let claimed: Vec<&str> = event
-        .tags
-        .iter()
-        .filter(|t| t.first().map(String::as_str) == Some("server"))
-        .map(|t| t.get(1).map(String::as_str).unwrap_or(""))
-        .collect();
-
-    if !claimed.is_empty()
-        && claimed
-            .iter()
-            .all(|c| origin_of(c).as_ref() == Some(&expected))
-    {
-        return Ok(());
-    }
-
-    warn!(
-        pubkey = %event.pubkey,
-        claimed_count = claimed.len(),
-        expected = %expected,
-        "[AUTH] SERVER_MISMATCH: login names a different organization"
-    );
-    Err(ApiError::Coded {
-        status: StatusCode::FORBIDDEN,
-        code: "SERVER_MISMATCH",
-        message: "This sign-in was made for a different organization. Please sign in again.".into(),
-    })
 }
 
 struct LoginServerPolicy {
@@ -1143,7 +1127,9 @@ fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), St
     }
 }
 
-/// Signature first, so a forged event never reaches the tag comparison.
+/// Signature first, so a forged event never reaches the tag comparison. Test-only: logins go
+/// through `verify_challenge`.
+#[cfg(test)]
 fn verify_login_event(
     event: &NostrEventPayload,
     signature: &str,
@@ -1172,26 +1158,11 @@ pub async fn verify_challenge(
         .remove(&form.npub)
         .ok_or_else(|| ApiError::ChallengeNotFound("No challenge found or expired".into()))?;
 
-    if form.event.content != challenge {
-        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
-    }
-
-    // The signature proves who signed, not who the caller says they are. Challenges are handed
-    // out for any npub, so without this a stranger signs with their own key and logs in as
-    // whoever they named.
-    let claimed = PublicKey::parse(&form.npub).ok();
-    let signer = PublicKey::from_str(&form.event.pubkey).ok();
-    if claimed.is_none() || claimed != signer {
-        return Err(ApiError::InvalidSignature("Invalid signature".into()));
-    }
-
+    // Taken out above, so each challenge is good for one attempt; every check after that is the
+    // kernel's, including that the signer is the npub the caller names.
     let policy = login_server_policy();
-    verify_login_event(
-        &form.event,
-        &form.signature,
-        policy.origin.as_deref(),
-        policy.required,
-    )
+    kernel_auth::verify_login(form, &challenge, policy.origin.as_deref(), policy.required)
+        .map_err(|r| login_error(r, &form.event.pubkey))
 }
 
 // Try lookup user by npub
@@ -1763,6 +1734,95 @@ mod npub_binding_tests {
             .await
             .expect_err("an npub that does not parse cannot be matched to a signer");
         assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    fn signup_for(npub: &str) -> SignupRequest {
+        SignupRequest {
+            npub: npub.to_string(),
+            is_lawyer: true,
+            profile_pic_url: None,
+            live_check_photo: None,
+            login: None,
+        }
+    }
+
+    #[test]
+    fn only_creating_an_account_or_becoming_a_lawyer_needs_proof() {
+        assert!(signup_needs_proof(None, true));
+        assert!(signup_needs_proof(None, false));
+        assert!(signup_needs_proof(Some("client"), true));
+        assert!(!signup_needs_proof(Some("client"), false));
+        assert!(!signup_needs_proof(Some("lawyer"), true));
+        assert!(!signup_needs_proof(Some("lawyer"), false));
+        assert!(!signup_needs_proof(Some("paralegal"), true));
+        assert!(!signup_needs_proof(Some("host"), true));
+    }
+
+    #[tokio::test]
+    async fn a_valid_signup_proof_passes() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_for_another_key_is_refused() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let (store, login) =
+            login_signed_by(&attacker, &attacker.public_key().to_bech32().unwrap());
+        let err = check_signup_proof(
+            &store,
+            &signup_for(&victim.public_key().to_bech32().unwrap()),
+            &login,
+        )
+        .await
+        .expect_err("the attacker's own proof must not register the victim's key");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_spelled_as_hex_still_matches_the_npub() {
+        let user = Keys::generate();
+        let hex = user.public_key().to_hex();
+        let (store, login) = login_signed_by(&user, &hex);
+        let npub = user.public_key().to_bech32().unwrap();
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_for_the_wrong_challenge_is_refused() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        store
+            .challenges
+            .lock()
+            .unwrap()
+            .insert(npub.clone(), "a different challenge".to_string());
+        let err = check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .expect_err("a proof for another challenge must not pass");
+        assert!(matches!(err, ApiError::ChallengeMismatch(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_signup_proof_is_single_use() {
+        let user = Keys::generate();
+        let npub = user.public_key().to_bech32().unwrap();
+        let (store, login) = login_signed_by(&user, &npub);
+        assert!(check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .is_ok());
+        let err = check_signup_proof(&store, &signup_for(&npub), &login)
+            .await
+            .expect_err("a replayed proof must not pass");
+        assert!(matches!(err, ApiError::ChallengeNotFound(_)), "{err:?}");
     }
 
     #[tokio::test]

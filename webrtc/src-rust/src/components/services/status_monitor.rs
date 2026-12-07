@@ -21,16 +21,6 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const RETENTION_DAYS: i32 = 90;
 
-/// The same default set the web app reads from (`Utils/NostrUtilsGlobal.ts`), so the page
-/// reports the relays users actually depend on.
-const DEFAULT_RELAYS: &[&str] = &[
-    "wss://relay.damus.io",
-    "wss://relay.snort.social",
-    "wss://relay.primal.net",
-    "wss://nos.lol",
-    "wss://relay.nostr.band",
-];
-
 /// Display order and labels for the page. The key is what is stored in `component`, so a
 /// label can be renamed without orphaning history; a key cannot.
 pub const COMPONENTS: &[(&str, &str)] = &[
@@ -189,8 +179,10 @@ async fn probe_storage() -> Sample {
 }
 
 async fn probe_relays(client: &reqwest::Client) -> Sample {
+    // The chat relays the web app reads from `/api/relays`, so the page reports the relays users
+    // depend on.
     let relays = env_list("STATUS_RELAYS")
-        .unwrap_or_else(|| DEFAULT_RELAYS.iter().map(|s| s.to_string()).collect());
+        .unwrap_or_else(|| crate::CHAT_RELAYS.iter().map(|s| s.to_string()).collect());
     let checks = relays.iter().map(|relay| async move {
         let start = Instant::now();
         let ok = client

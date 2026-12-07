@@ -37,8 +37,9 @@ exit "${FAKE_DEPLOY_EXIT:-0}"
 EOF
   chmod +x "$T/fake-deploy"
   mkdir -p "$T/spool/deploy"
-  export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state" DEPLOYMON_SPOOL="$T/spool" MANUAL_LOCK_WAIT=1
-  unset FAKE_DEPLOY_EXIT
+  export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state" DEPLOYMON_SPOOL="$T/spool" MANUAL_LOCK_WAIT=1 \
+    DEPLOY_ENV_FILE="$T/deploy.env"
+  unset FAKE_DEPLOY_EXIT TEAM_REPO
 }
 
 request() {
@@ -46,6 +47,13 @@ request() {
 }
 
 deploy() { "$SCRIPT" --repo "$T/gw.git" >"$T/out" 2>&1; }
+
+t_refuses_without_repo() {
+  request e1 "$FIRST"
+  if "$SCRIPT" >"$T/out" 2>&1; then fail "reported success with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  [[ -z "$(calls)" ]] || fail "deployed: $(calls)"
+}
 
 t_deploys_the_requested_commit_as_the_timer_would() {
   request e1 "$FIRST"

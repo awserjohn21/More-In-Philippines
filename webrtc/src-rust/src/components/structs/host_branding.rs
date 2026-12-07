@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::components::services::brand_palette::OrgPalettes;
+
 /// Allow-listed so the value can be used as a component lookup key with no further escaping.
 /// The frontend list must stay in step.
 pub const BRAND_ICON_KEYS: &[&str] = &[
@@ -86,6 +88,11 @@ pub struct HostBrandingResponse {
     pub icon_tile_ink: Option<String>,
     pub icon_ink_light: Option<String>,
     pub icon_ink_dark: Option<String>,
+    /// Worked out from the three colours above, never stored: `load` fills it in.
+    #[sqlx(skip)]
+    pub palettes: OrgPalettes,
+    pub org_icon_data_url: Option<String>,
+    pub org_icon_everywhere: bool,
 }
 
 /// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
@@ -119,6 +126,8 @@ pub struct UpdateHostBrandingRequest {
     pub icon_tile_ink: Option<String>,
     pub icon_ink_light: Option<String>,
     pub icon_ink_dark: Option<String>,
+    pub org_icon_data_url: Option<String>,
+    pub org_icon_everywhere: Option<bool>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.
@@ -607,6 +616,28 @@ mod tests {
 
     fn s(v: &str) -> Option<String> {
         Some(v.to_string())
+    }
+
+    // The mobile app and the embedded pages read these exact keys.
+    #[test]
+    fn response_serialises_palettes() {
+        let mut r = HostBrandingResponse::default();
+        r.palettes =
+            crate::components::services::brand_palette::palettes(Some("#2e6b5a"), None, None);
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["palettes"]["light"]["accent"], "#2e6b5a");
+        assert_eq!(json["palettes"]["dark"]["bar"], "#0a181d");
+        for key in [
+            "surface",
+            "card",
+            "text",
+            "on_accent",
+            "on_bar",
+            "highlight",
+            "mark_ink",
+        ] {
+            assert!(json["palettes"]["dark"][key].is_string(), "missing {key}");
+        }
     }
 
     fn data_url(mime: &str, bytes: &[u8]) -> Option<String> {

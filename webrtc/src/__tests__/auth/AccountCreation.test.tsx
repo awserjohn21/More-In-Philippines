@@ -60,6 +60,16 @@ jest.mock('../../components/Utils/downloadFile', () => ({
   downloadBlob: jest.fn(),
 }));
 
+// The real signer needs nostr-tools and a challenge from the server; what matters here is that
+// the signup post carries whatever proof it returns, and that a failure to sign stops the signup.
+const FAKE_PROOF = { npub: 'npub1fake', signature: 'sig', event: { content: 'challenge' } };
+const mockSignChallenge = jest.fn();
+const mockSignerForKey = jest.fn();
+jest.mock('../../components/Utils/nostrLogin', () => ({
+  signChallenge: (...args: unknown[]) => mockSignChallenge(...args),
+  signerForKey: (...args: unknown[]) => mockSignerForKey(...args),
+}));
+
 const mockedAxiosPost = jest.fn();
 jest.mock('axios', () => ({
   __esModule: true,
@@ -123,6 +133,8 @@ beforeEach(() => {
   useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
   usePendingKeyState.getState().clearPendingKey();
   mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
+  mockSignerForKey.mockReset().mockResolvedValue({ npub: 'npub1fake' });
+  mockSignChallenge.mockReset().mockResolvedValue(FAKE_PROOF);
 });
 
 describe('AccountCreation — details', () => {
@@ -167,6 +179,38 @@ describe('AccountCreation — creating the account', () => {
       SIGNUP_URL,
       expect.objectContaining({ npub: 'npub1fake', is_lawyer: true })
     );
+  });
+
+  it('proves the new key with a signed challenge, so the server accepts the account', async () => {
+    await createAccount();
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(mockSignerForKey).toHaveBeenCalledWith('nsec1fake');
+    expect(mockedAxiosPost).toHaveBeenCalledWith(SIGNUP_URL, expect.objectContaining({ login: FAKE_PROOF }));
+  });
+
+  it('signs through the extension for an extension key, which has no secret key', async () => {
+    usePendingKeyState.getState().setPendingKey({ npub: 'npub1ext', signerType: 'nip-07' });
+
+    await createAccount();
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(mockSignerForKey).toHaveBeenCalledWith('');
+  });
+
+  it('creates nothing when the challenge cannot be signed, and signs again on retry', async () => {
+    mockSignChallenge.mockRejectedValueOnce(new Error('Signing was cancelled'));
+
+    await createAccount();
+
+    expect(await screen.findByText(/couldn't save your account/i)).toBeInTheDocument();
+    expect(mockedAxiosPost.mock.calls.filter(([url]) => url === SIGNUP_URL)).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(mockSignChallenge).toHaveBeenCalledTimes(2);
+    expect(mockedAxiosPost.mock.calls.filter(([url]) => url === SIGNUP_URL)).toHaveLength(1);
   });
 
   it('unlocks Continue only after the save box is ticked, then goes to log in', async () => {

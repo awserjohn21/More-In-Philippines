@@ -1,5 +1,6 @@
 import { PAGE, CONTENT_WIDTH, createPaginatedDoc, type PdfDocLike } from "../Utils/deltaToPdf";
-import { GROUND_LABELS, type DeclarationDraft } from "./declarationForm";
+import { downloadBlob } from "../Utils/downloadFile";
+import { EMPTY_DECLARATION, GROUND_LABELS, type DeclarationDraft } from "./declarationForm";
 
 /**
  * Annex "B" — Qualified Beneficiary Declaration, as a printable instrument.
@@ -137,4 +138,24 @@ export function renderAnnexB(doc: PdfDocLike, form: DeclarationDraft): PdfDocLik
 export function annexBFileName(fullName: string): string {
   const safe = fullName.trim().replace(/[/\\?%*:|"<>]/g, "-").slice(0, 60);
   return `Qualified-Beneficiary-Declaration${safe ? `-${safe}` : ""}.pdf`;
+}
+
+/**
+ * The declaration as the paper instrument, pre-filled from what was submitted.
+ *
+ * §6 is a signature and §7 a notary's jurat — neither can be executed in a web form. Rather
+ * than deciding whether an in-app declaration stands in for the notarised one, this hands
+ * back the form already filled, so whatever notarisation turns out to be required can still
+ * happen to it. Only the signing is left in pen.
+ *
+ * `EMPTY_DECLARATION` as the base so a submission made before a field existed still renders
+ * every row, as a blank rather than as a gap.
+ */
+export async function downloadDeclaration(formData: unknown): Promise<void> {
+  const draft = { ...EMPTY_DECLARATION, ...(formData as Partial<DeclarationDraft> ?? {}) };
+  // Loaded on demand: pdfDocument is the only module that pulls in jspdf, which is ESM and
+  // large, and this page must not carry it just to render a list.
+  const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+  const doc = renderAnnexB(createPdfDoc(), draft);
+  downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
 }

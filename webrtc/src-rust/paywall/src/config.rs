@@ -37,6 +37,11 @@ pub struct Config {
     // the paywall at another server.
     pub xbtpay_url: Option<String>,
 
+    // XBTPay key allowed only to create users (XBTPAY_CREATE_USER_KEY), for the Wallet tab's
+    // "Create my XBTPay account". None = the button is hidden and the endpoint answers 503.
+    pub xbtpay_create_user_key: Option<String>,
+    pub xbtpay_invite_delivery: InviteDelivery,
+
     // Rate limiting (unchanged)
     pub wallet_cooldown: Arc<Mutex<HashMap<String, Instant>>>,
     pub verify_rate_limit: Arc<Mutex<HashMap<i32, Instant>>>,
@@ -64,6 +69,17 @@ pub struct Config {
     // store. False (the default, "btcpay") keeps today's behaviour, so deploying this changes
     // nothing until a server opts in. Only ever true when `onchain` is Some.
     pub onchain_static: bool,
+
+    // Platform Lightning node for BOLT12 decode and fetchinvoice (read-only; never pays).
+    pub ln_node: Option<LnNodeConfig>,
+}
+
+/// Connection settings for the platform's BOLT12 Lightning node (decode and fetchinvoice only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LnNodeConfig {
+    pub rest_url: String,
+    pub macaroon_hex: String,
+    pub tls_cert_pem: Option<Vec<u8>>,
 }
 
 impl Config {
@@ -77,12 +93,15 @@ impl Config {
             |name| env::var(name).ok(),
             &crate::services::btcpay::ssrf_allow_listed_hosts(),
         )?;
+        let xbtpay_create_user_key = create_user_key(|name| env::var(name).ok());
+        let xbtpay_invite_delivery = invite_delivery(|name| env::var(name).ok())?;
         let onchain = onchain_settings(|name| env::var(name).ok(), payments_enabled())?;
         let onchain_static = onchain_static_mode(
             |name| env::var(name).ok(),
             onchain.is_some(),
             payments_enabled(),
         )?;
+        let ln_node = ln_node_settings(|name| env::var(name).ok())?;
 
         // Platform fee is being phased out: the fee is now forced to 0 in the payment
         // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
@@ -107,6 +126,8 @@ impl Config {
             btcpay_store_id: payment.btcpay_store_id,
             btcpay_configured: payment.configured,
             xbtpay_url,
+            xbtpay_create_user_key,
+            xbtpay_invite_delivery,
             wallet_cooldown: Arc::new(Mutex::new(HashMap::new())),
             verify_rate_limit: Arc::new(Mutex::new(HashMap::new())),
             http_client,
@@ -114,6 +135,7 @@ impl Config {
             probono_code_key,
             onchain,
             onchain_static,
+            ln_node,
         })
     }
 
@@ -139,6 +161,20 @@ impl Config {
             Some(url) => println!("🏪 XBTPay: {url} (lawyers' stores)"),
             None => println!("🏪 XBTPay: not set (lawyers' own BTCPay URLs are used)"),
         }
+        match &self.ln_node {
+            Some(ln) => tracing::info!("bolt12: on ({})", ln.rest_url),
+            None => tracing::info!("bolt12: off (LN_NODE_REST_URL not set)"),
+        }
+        println!(
+            "🔑 XBTPay account button: {}",
+            match (&self.xbtpay_url, &self.xbtpay_create_user_key) {
+                (Some(_), Some(_)) => match self.xbtpay_invite_delivery {
+                    InviteDelivery::Email => "on (link by email)",
+                    InviteDelivery::Screen => "on (link shown on screen)",
+                },
+                _ => "off (XBTPAY_URL / XBTPAY_CREATE_USER_KEY not set)",
+            }
+        );
         match &self.onchain {
             Some(o) => println!(
                 "⛓️  On-chain watcher: {} ({}, {} confirmation(s))",
@@ -231,6 +267,34 @@ fn xbtpay_url(
         }
     }
     Ok(Some(raw.trim_end_matches('/').to_string()))
+}
+
+/// How a lawyer gets XBTPay's set-password link after "Create my XBTPay account".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteDelivery {
+    /// XBTPay emails it; the paywall drops its copy. Production.
+    Email,
+    /// The reply carries it, shown once and never stored. For an XBTPay without email (the demo).
+    Screen,
+}
+
+fn create_user_key(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    get("XBTPAY_CREATE_USER_KEY")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// A typo must stop startup: falling back to email on a server that has none would leave every
+/// new lawyer without a way to set their password.
+fn invite_delivery(get: impl Fn(&str) -> Option<String>) -> Result<InviteDelivery, String> {
+    let raw = get("XBTPAY_INVITE_DELIVERY").unwrap_or_default();
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "email" => Ok(InviteDelivery::Email),
+        "screen" => Ok(InviteDelivery::Screen),
+        other => Err(format!(
+            "XBTPAY_INVITE_DELIVERY must be email or screen, not {other}"
+        )),
+    }
 }
 
 /// Settings for on-chain payments to static addresses. Both ELECTRUM_URL and ONCHAIN_NETWORK
@@ -352,9 +416,102 @@ fn onchain_static_mode(
     }
 }
 
+/// Settings for the platform's BOLT12 Lightning node. All unset means off (None). Setting the URL
+/// or macaroon without the other fails startup loud so a half-configured node never goes unnoticed.
+fn ln_node_settings(get: impl Fn(&str) -> Option<String>) -> Result<Option<LnNodeConfig>, String> {
+    let value = |name: &str| {
+        get(name)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+
+    let url = value("LN_NODE_REST_URL");
+    let macaroon_path = value("LN_NODE_MACAROON_PATH");
+    let tls_cert_path = value("LN_NODE_TLS_CERT_PATH");
+
+    if url.is_none() && macaroon_path.is_none() && tls_cert_path.is_none() {
+        return Ok(None);
+    }
+
+    let raw_url = url.ok_or_else(|| {
+        "LN_NODE_REST_URL must be set when LN_NODE_MACAROON_PATH or LN_NODE_TLS_CERT_PATH is set"
+            .to_string()
+    })?;
+    let macaroon_path = macaroon_path.ok_or_else(|| {
+        "LN_NODE_MACAROON_PATH must be set when LN_NODE_REST_URL is set".to_string()
+    })?;
+
+    let parsed = reqwest::Url::parse(&raw_url)
+        .map_err(|e| format!("LN_NODE_REST_URL is not a URL ({e}): {raw_url}"))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err(format!(
+            "LN_NODE_REST_URL must use https:// or http://, got {raw_url}"
+        ));
+    }
+
+    let macaroon_bytes = std::fs::read(&macaroon_path)
+        .map_err(|e| format!("Failed to read LN_NODE_MACAROON_PATH ({macaroon_path}): {e}"))?;
+    if macaroon_bytes.is_empty() {
+        return Err(format!("LN_NODE_MACAROON_PATH ({macaroon_path}) is empty"));
+    }
+
+    let tls_cert_pem = match tls_cert_path {
+        Some(path) => {
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("Failed to read LN_NODE_TLS_CERT_PATH ({path}): {e}"))?;
+            if bytes.is_empty() {
+                return Err(format!("LN_NODE_TLS_CERT_PATH ({path}) is empty"));
+            }
+            Some(bytes)
+        }
+        None => None,
+    };
+
+    Ok(Some(LnNodeConfig {
+        rest_url: raw_url.trim_end_matches('/').to_string(),
+        macaroon_hex: hex::encode(macaroon_bytes),
+        tls_cert_pem,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invite_delivery_defaults_to_email() {
+        assert_eq!(invite_delivery(env_of(&[])).unwrap(), InviteDelivery::Email);
+        assert_eq!(
+            invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", " ")])).unwrap(),
+            InviteDelivery::Email
+        );
+    }
+
+    #[test]
+    fn invite_delivery_reads_screen() {
+        assert_eq!(
+            invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", "Screen")])).unwrap(),
+            InviteDelivery::Screen
+        );
+    }
+
+    #[test]
+    fn invite_delivery_rejects_typo() {
+        assert!(invite_delivery(env_of(&[("XBTPAY_INVITE_DELIVERY", "sreen")])).is_err());
+    }
+
+    #[test]
+    fn create_user_key_blank_is_none() {
+        assert_eq!(create_user_key(env_of(&[])), None);
+        assert_eq!(
+            create_user_key(env_of(&[("XBTPAY_CREATE_USER_KEY", "  ")])),
+            None
+        );
+        assert_eq!(
+            create_user_key(env_of(&[("XBTPAY_CREATE_USER_KEY", " k1 ")])),
+            Some("k1".to_string())
+        );
+    }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |name| {
@@ -577,5 +734,46 @@ mod tests {
         let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "lightning")];
         assert!(onchain_static_mode(env_of(pairs), true, true).is_err());
         assert!(!onchain_static_mode(env_of(pairs), true, false).unwrap());
+    }
+
+    #[test]
+    fn ln_node_url_without_macaroon_is_an_error() {
+        let pairs: &'static [(&str, &str)] = &[("LN_NODE_REST_URL", "https://192.168.1.17:8080")];
+        assert!(ln_node_settings(env_of(pairs)).is_err());
+    }
+
+    #[test]
+    fn ln_node_macaroon_without_url_is_an_error() {
+        let pairs: &'static [(&str, &str)] = &[("LN_NODE_MACAROON_PATH", "/tmp/does-not-matter")];
+        assert!(ln_node_settings(env_of(pairs)).is_err());
+    }
+
+    #[test]
+    fn ln_node_unset_is_none() {
+        assert_eq!(ln_node_settings(env_of(&[])).unwrap(), None);
+        let blank: &'static [(&str, &str)] =
+            &[("LN_NODE_REST_URL", "  "), ("LN_NODE_MACAROON_PATH", "")];
+        assert_eq!(ln_node_settings(env_of(blank)).unwrap(), None);
+    }
+
+    #[test]
+    fn ln_node_loads_macaroon_hex_and_trims_url() {
+        let dir = std::env::temp_dir();
+        let mac_path = dir.join(format!("paywall-test-mac-{}.macaroon", std::process::id()));
+        std::fs::write(&mac_path, [0xDEu8, 0xAD, 0xBE, 0xEF]).unwrap();
+        let mac_str = mac_path.to_string_lossy().into_owned();
+
+        let cfg = ln_node_settings(|name| match name {
+            "LN_NODE_REST_URL" => Some(" https://192.168.1.17:8080/ ".to_string()),
+            "LN_NODE_MACAROON_PATH" => Some(mac_str.clone()),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+
+        let _ = std::fs::remove_file(&mac_path);
+        assert_eq!(cfg.rest_url, "https://192.168.1.17:8080");
+        assert_eq!(cfg.macaroon_hex, "deadbeef");
+        assert_eq!(cfg.tls_cert_pem, None);
     }
 }

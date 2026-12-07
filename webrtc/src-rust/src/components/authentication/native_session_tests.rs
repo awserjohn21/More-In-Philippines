@@ -452,24 +452,50 @@ async fn a_hex_or_uppercase_spelling_logs_into_the_same_account() {
     assert_eq!(hex_rows, 0);
 }
 
-/// `/signup` takes no token and no proof of the key, so anyone can post any public npub. These
-/// tests pin what such a post may and may not change on an account that already exists.
-async fn signup(fx: &Fixture, body: serde_json::Value) -> StatusCode {
+/// `/signup` needs the key's signed challenge to create an account or make a client an applicant;
+/// an unsigned post for an account that already exists is still answered (older phone builds
+/// resend on every submission) but may change nothing. These tests pin both halves.
+async fn post_signup(
+    fx: &Fixture,
+    mut body: serde_json::Value,
+    login: Option<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    if let Some(login) = login {
+        body["login"] = login;
+    }
+    let store = web::Data::new(ChallengeStore::new());
+    store
+        .challenges
+        .lock()
+        .unwrap()
+        .insert(fx.npub.clone(), CHALLENGE.to_string());
     let app = test::init_service(
         App::new()
             .app_data(web::Data::new(fx.pool.clone()))
+            .app_data(store)
             .route("/signup", web::post().to(register_user)),
     )
     .await;
-    test::call_service(
+    let resp = test::call_service(
         &app,
         test::TestRequest::post()
             .uri("/signup")
             .set_json(body)
             .to_request(),
     )
-    .await
-    .status()
+    .await;
+    (resp.status(), test::read_body_json(resp).await)
+}
+
+/// A post as an older phone sends it: no proof of the key.
+async fn signup(fx: &Fixture, body: serde_json::Value) -> StatusCode {
+    post_signup(fx, body, None).await.0
+}
+
+/// A post as the website and the current phone send it: with this key's signed challenge.
+async fn signed_signup(fx: &Fixture, body: serde_json::Value) -> StatusCode {
+    let login = signed_login_body(&fx.keys, &fx.npub, None);
+    post_signup(fx, body, Some(login)).await.0
 }
 
 async fn lawyer_state(fx: &Fixture) -> (String, Option<String>, Option<String>) {
@@ -498,7 +524,7 @@ async fn signup_does_not_reset_an_approved_lawyer() {
     let fx = Fixture::new().await;
     let npub = &fx.npub;
     assert_eq!(
-        signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await,
+        signed_signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await,
         StatusCode::OK
     );
     sqlx::query(
@@ -544,11 +570,11 @@ async fn signup_does_not_reset_an_approved_lawyer() {
 async fn signup_attaches_live_check_photo_to_a_pending_lawyer_once() {
     let fx = Fixture::new().await;
     let npub = &fx.npub;
-    signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
+    signed_signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
     assert_eq!(lawyer_state(&fx).await.1, None);
 
     // The sign-up wizard posts again for the same key to save the liveness photo.
-    let status = signup(
+    let status = signed_signup(
         &fx,
         serde_json::json!({ "npub": npub, "is_lawyer": true, "live_check_photo": "first" }),
     )
@@ -558,7 +584,7 @@ async fn signup_attaches_live_check_photo_to_a_pending_lawyer_once() {
     assert_eq!(approval, "pending");
     assert_eq!(live_photo.as_deref(), Some("first"));
 
-    signup(
+    signed_signup(
         &fx,
         serde_json::json!({ "npub": npub, "is_lawyer": true, "live_check_photo": "second" }),
     )
@@ -573,11 +599,12 @@ async fn signup_still_upgrades_a_client_to_a_pending_lawyer() {
     let body = serde_json::json!({ "npub": fx.npub, "is_lawyer": true });
     assert_eq!(role_of(&fx).await, "client");
 
-    assert_eq!(signup(&fx, body.clone()).await, StatusCode::OK);
+    assert_eq!(signed_signup(&fx, body.clone()).await, StatusCode::OK);
     assert_eq!(role_of(&fx).await, "lawyer");
     assert_eq!(lawyer_state(&fx).await.0, "pending");
 
-    // The phone app posts this blindly on every retry; it must stay a quiet success.
+    // A phone build that predates the proof posts this blindly on every retry; it must stay a
+    // quiet success.
     assert_eq!(signup(&fx, body).await, StatusCode::OK);
     assert_eq!(account_rows(&fx).await, 1);
     assert_eq!(lawyer_state(&fx).await.0, "pending");
@@ -604,13 +631,198 @@ async fn signup_never_changes_the_picture_of_an_existing_account() {
 
     // A picture given when the account is created is kept against any later post.
     let fx = Fixture::without_user().await;
-    for url in ["https://example.test/first.png", attacker] {
-        let body =
-            serde_json::json!({ "npub": fx.npub, "is_lawyer": false, "profile_pic_url": url });
-        assert_eq!(signup(&fx, body).await, StatusCode::OK);
-    }
+    let first = serde_json::json!({
+        "npub": fx.npub, "is_lawyer": false, "profile_pic_url": "https://example.test/first.png"
+    });
+    assert_eq!(signed_signup(&fx, first).await, StatusCode::OK);
+    let later =
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": false, "profile_pic_url": attacker });
+    assert_eq!(signup(&fx, later).await, StatusCode::OK);
     assert_eq!(
         picture_of(&fx).await.as_deref(),
         Some("https://example.test/first.png")
     );
+}
+
+/// H-01's other leftover: `fca99a22` stopped a resend from resetting an *approved* lawyer, but
+/// the same upsert still forced a *rejected* one back to 'pending', letting a stranger undo a
+/// Host's rejection with one more post. Re-opening a rejected application is the job of the
+/// rate-limited, authenticated affidavit resubmission endpoint, not an anonymous resend.
+#[actix_web::test]
+#[ignore]
+async fn signup_does_not_reopen_a_rejected_lawyer() {
+    let fx = Fixture::new().await;
+    let npub = &fx.npub;
+    assert_eq!(
+        signed_signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await,
+        StatusCode::OK
+    );
+    sqlx::query(
+        "UPDATE lawyer_approval_requests SET approval_status = 'rejected', \
+         rejection_feedback = 'does not meet requirements' \
+         WHERE user_id = (SELECT id FROM users WHERE npub = $1)",
+    )
+    .bind(npub)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let status = signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(account_rows(&fx).await, 1);
+    assert_eq!(lawyer_state(&fx).await.0, "rejected");
+}
+
+#[actix_web::test]
+#[ignore]
+async fn an_unsigned_signup_for_a_new_key_is_refused_and_creates_nothing() {
+    for is_lawyer in [true, false] {
+        let fx = Fixture::without_user().await;
+        let (status, body) = post_signup(
+            &fx,
+            serde_json::json!({ "npub": fx.npub, "is_lawyer": is_lawyer }),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "SIGNUP_PROOF_REQUIRED");
+        assert_eq!(account_rows(&fx).await, 0);
+    }
+}
+
+#[actix_web::test]
+#[ignore]
+async fn an_unsigned_signup_cannot_turn_a_client_into_a_lawyer() {
+    let fx = Fixture::new().await;
+    let (status, body) = post_signup(
+        &fx,
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": true }),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "SIGNUP_PROOF_REQUIRED");
+    assert_eq!(role_of(&fx).await, "client");
+    let requests: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM lawyer_approval_requests \
+         WHERE user_id = (SELECT id FROM users WHERE npub = $1)",
+    )
+    .bind(&fx.npub)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(requests, 0);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn an_unsigned_repeat_for_a_lawyer_still_succeeds_and_changes_nothing() {
+    let fx = Fixture::new().await;
+    let npub = &fx.npub;
+    signed_signup(&fx, serde_json::json!({ "npub": npub, "is_lawyer": true })).await;
+    let before: (chrono::DateTime<chrono::Utc>,) = sqlx::query_as(
+        "SELECT lar.updated_at FROM lawyer_approval_requests lar \
+         JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
+    )
+    .bind(npub)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    let (status, body) = post_signup(
+        &fx,
+        serde_json::json!({
+            "npub": npub, "is_lawyer": true, "live_check_photo": "attacker-photo",
+            "profile_pic_url": "https://example.invalid/attacker.png",
+        }),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["role"], "lawyer");
+    assert_eq!(body["is_lawyer"], true);
+    let (approval, live_photo, picture) = lawyer_state(&fx).await;
+    assert_eq!(
+        (approval.as_str(), live_photo, picture),
+        ("pending", None, None)
+    );
+    let after: (chrono::DateTime<chrono::Utc>,) = sqlx::query_as(
+        "SELECT lar.updated_at FROM lawyer_approval_requests lar \
+         JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
+    )
+    .bind(npub)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(before.0, after.0);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn a_signed_signup_creates_a_pending_lawyer() {
+    let fx = Fixture::without_user().await;
+    let status = signed_signup(
+        &fx,
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(role_of(&fx).await, "lawyer");
+    assert_eq!(lawyer_state(&fx).await.0, "pending");
+}
+
+#[actix_web::test]
+#[ignore]
+async fn a_refused_signup_proof_writes_nothing() {
+    let fx = Fixture::without_user().await;
+    let stranger = Keys::generate();
+    let login = signed_login_body(&stranger, &fx.npub, None);
+    let (status, body) = post_signup(
+        &fx,
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": true }),
+        Some(login),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "INVALID_SIGNATURE");
+    assert_eq!(account_rows(&fx).await, 0);
+}
+
+/// Naming an ownerless submission at signup once attached a stranger's identity papers to the
+/// caller, who could then list them and download the ID card.
+#[actix_web::test]
+#[ignore]
+async fn signup_does_not_link_a_submission_it_names() {
+    let fx = Fixture::without_user().await;
+    let submission: i64 = sqlx::query_scalar(
+        "INSERT INTO affidavit_screening_submissions
+            (lawyer_id, affidavit_key, id_card_key, full_name, country, address, status)
+         VALUES (NULL, 'test/affidavit', 'test/id-card', 'Someone Else', 'PH', 'Manila', 'pending')
+         RETURNING id",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    let status = signed_signup(
+        &fx,
+        serde_json::json!({ "npub": fx.npub, "is_lawyer": true, "submission_id": submission }),
+    )
+    .await;
+
+    let owner: Option<i32> =
+        sqlx::query_scalar("SELECT lawyer_id FROM affidavit_screening_submissions WHERE id = $1")
+            .bind(submission)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    sqlx::query("DELETE FROM affidavit_screening_submissions WHERE id = $1")
+        .bind(submission)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner, None);
 }

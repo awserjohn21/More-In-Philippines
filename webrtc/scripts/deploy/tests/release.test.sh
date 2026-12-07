@@ -87,10 +87,11 @@ setup_test() {
   git config --global nostr.npub "$NPUB"
   make_fakes
   make_gitworkshop
-  export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project TMPDIR="$T/tmp"
+  export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project TMPDIR="$T/tmp" \
+    DEPLOY_ENV_FILE="$T/deploy.env"
   mkdir -p "$T/tmp"
   unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_LABEL_EXIT FAKE_CI_EXIT \
-    FAKE_REGISTRY_TAG FAKE_REGISTRY_IMAGE FAKE_TAGS_LIST_EXIT
+    FAKE_REGISTRY_TAG FAKE_REGISTRY_IMAGE FAKE_TAGS_LIST_EXIT TEAM_REPO
 }
 
 # The confirmation is typed on stdin: the tag, unless a test says otherwise.
@@ -106,6 +107,20 @@ tag_message() { git -C "$T/gw.git" tag -l --format='%(contents)' "$1"; }
 nothing_released() {
   if called 'tags add'; then fail "labelled an image: $(calls)"; return; fi
   if git -C "$T/gw.git" tag -l | grep -qv '^v0.9.0$'; then fail "pushed a tag: $(git -C "$T/gw.git" tag -l)"; fi
+}
+
+t_refuses_without_ar_host() {
+  unset AR_HOST
+  if release 1.0.0; then fail "released with no registry"; return; fi
+  grep -q "AR_HOST" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; return; fi
+  nothing_released
+}
+
+t_refuses_without_repo() {
+  if printf 'v1.0.0\n' | "$SCRIPT" 1.0.0 >"$T/out" 2>&1; then fail "released with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  nothing_released
 }
 
 t_refuses_a_version_that_is_not_semver() {

@@ -32,28 +32,24 @@ jest.mock('../../components/Calendar/AppCalendar', () => ({
 
 const mockedGet = (api as unknown as { get: jest.Mock }).get;
 
-const booking = (over: Record<string, unknown>) => ({
-  id: 1, client_id: 5, client_npub: 'npub1clienta',
-  start_time: '2030-01-10T02:00:00Z', end_time: '2030-01-10T03:00:00Z',
-  status: 'booked', reason: 'Unpaid wages', attorney_confirmed: false, created_at: null,
-  ...over,
-});
 const reschedule = {
   id: 9, slot_id: 2, client_id: 6, client_npub: 'npub1clientb',
   current_start_time: '2030-01-11T02:00:00Z', current_end_time: '2030-01-11T03:00:00Z',
   requested_start_time: '2030-01-12T02:00:00Z', requested_end_time: '2030-01-12T03:00:00Z',
   reason: null, created_at: '2026-10-20T00:00:00Z',
 };
-const names: Record<string, string> = { 'hex-npub1clienta': 'Ana Reyes', 'hex-npub1clientb': 'Ben Cruz' };
+const names: Record<string, string> = { 'hex-npub1clientb': 'Ben Cruz' };
 
-function mount(path: string, bookings = [booking({})]) {
+function mount(path: string, reschedules = [reschedule]) {
   (fetchMetadataMany as jest.Mock).mockImplementation(async (keys: string[]) =>
     new Map(keys.filter((k) => names[k]).map((k) => [k, { display_name: names[k] }])));
   mockedGet.mockImplementation((url: string) => {
-    if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: bookings });
-    if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: [reschedule] });
+    if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: reschedules });
     if (url === '/db_api/lawyer_unavailable_slots') {
-      return Promise.resolve({ data: [{ id: 50, client_id: null, start_time: '2030-01-09T02:00:00Z', end_time: '2030-01-09T03:00:00Z', status: 'unavailable', reason: null }] });
+      return Promise.resolve({ data: [
+        { id: 50, client_id: null, start_time: '2030-01-09T02:00:00Z', end_time: '2030-01-09T03:00:00Z', status: 'unavailable', reason: null },
+        { id: 51, client_id: null, start_time: '2030-01-10T02:00:00Z', end_time: '2030-01-10T03:00:00Z', status: 'booked', reason: null },
+      ] });
     }
     if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
     if (url === '/db_api/user_room') return Promise.resolve({ data: { room_id: 1, room_name: 'npub1lawyer', active: true, user_count: 0 } });
@@ -66,64 +62,52 @@ function mount(path: string, bookings = [booking({})]) {
 beforeEach(() => { mockedGet.mockReset(); });
 
 describe('lawyer dashboard in the embed', () => {
-  it('shows one line of counts and a card per request with a status pill', async () => {
+  it('shows one line of counts and a card per reschedule request, with no booking to accept', async () => {
     mount('/app/admin/dashboard');
-    const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
+    const card = (await screen.findByText('Ben Cruz')).closest('[data-testid="request-card"]') as HTMLElement;
     expect(card).not.toBeNull();
-    expect(within(card).getByText(/Unpaid wages/)).toBeInTheDocument();
-    expect(within(card).getByText('Pending')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Decline' })).toBeInTheDocument();
+    expect(within(card).getByText('Reschedule')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('request-card')).toHaveLength(1);
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument();
     const counts = screen.getByTestId('count-line');
-    expect(counts).toHaveTextContent('2 pending');
+    expect(counts).toHaveTextContent('1 pending');
     await waitFor(() => expect(counts).toHaveTextContent('1 notice'));
-    expect(screen.getByText('Ben Cruz')).toBeInTheDocument();
     expect(screen.queryByText('Needs your decision')).not.toBeInTheDocument();
   });
 
   it('swaps Requests for a month calendar that lists the chosen day, and back', async () => {
     mount('/app/admin/dashboard');
-    await screen.findByText('Ana Reyes');
+    await screen.findByText('Ben Cruz');
     await userEvent.click(await screen.findByRole('button', { name: 'Calendar' }));
     expect(await screen.findByTestId('month-grid')).toBeInTheDocument();
     // Opens on the first day with something on it: the blocked hour.
     expect(screen.getByText('Unavailable')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: format(new Date('2030-01-10T02:00:00Z'), 'EEE d MMM') }));
-    expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
-    expect(screen.getByText('Waiting on you')).toBeInTheDocument();
+    expect(screen.getByText('Booked')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting on you')).not.toBeInTheDocument();
     expect(screen.queryByTestId('request-card')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Requests' }));
     expect((await screen.findAllByTestId('request-card')).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('month-grid')).not.toBeInTheDocument();
   });
 
-  it('opens the booking sheet when a card is tapped, but not when Decline is', async () => {
+  it('leaves out the agenda the tiles and calendar already show', async () => {
     mount('/app/admin/dashboard');
-    const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
-    await userEvent.click(within(card).getByRole('button', { name: 'Decline' }));
-    expect(await screen.findByText('Decline this booking?')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByText(/^sheet:/)).not.toBeInTheDocument();
-    await userEvent.click(within(card).getByText(/Unpaid wages/));
-    expect(await screen.findByText('sheet:/app/admin/bookings/1')).toBeInTheDocument();
-  });
-
-  it('labels a card Accept / Decline and leaves out the agenda the tiles and calendar already show', async () => {
-    mount('/app/admin/dashboard');
-    const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
-    expect(within(card).getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    await screen.findByText('Ben Cruz');
     expect(screen.queryByText('Coming up')).not.toBeInTheDocument();
     expect(screen.queryByText('No sessions today.')).not.toBeInTheDocument();
     expect(screen.queryByText(/couldn't be verified automatically/)).not.toBeInTheDocument();
   });
 
   it('pages the requests five at a time instead of one long list', async () => {
-    const many = Array.from({ length: 7 }, (_, n) => booking({ id: 100 + n, slot_id: 100 + n }));
+    const many = Array.from({ length: 7 }, (_, n) => ({ ...reschedule, id: 100 + n }));
     mount('/app/admin/dashboard', many);
     await screen.findAllByTestId('request-card');
     expect(screen.getAllByTestId('request-card')).toHaveLength(5);
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getAllByTestId('request-card')).toHaveLength(3);
+    expect(screen.getAllByTestId('request-card')).toHaveLength(2);
   });
 
   it('lists the room and the notices as rows under their headings', async () => {

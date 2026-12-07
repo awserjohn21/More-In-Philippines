@@ -1,6 +1,6 @@
 // Shared fixtures for the XBTPay payment tests: the mocked paywall, and the paywall's JSON
 // shapes from PR 4 (docs/XBTPAY.md), so the tests fail if the screen stops reading them.
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import PaymentModal from "../components/Client/Calendar/PaymentModal";
@@ -18,9 +18,6 @@ export const XBTPAY_INVOICE = {
   fee_sats: 50000,
   bip21: "bitcoin:xbt1qlawyeraddress?amount=0.00050000",
   qr_svg: '<svg data-testid="chain-qr"><rect/><path/></svg>',
-  bolt11: "lnxbt1bolt11invoice",
-  lightning_uri: "lightning:lnxbt1bolt11invoice",
-  lightning_qr_svg: '<svg data-testid="ln-qr"><rect/><path/></svg>',
   checkout_url: "https://xbtpay.example/i/abc",
   expires_at: "2026-10-02T09:00:00Z",
 };
@@ -57,4 +54,10 @@ export function renderModal(over: Record<string, unknown> = {}) {
       />
     </ThemeProvider>,
   );
+}
+
+/** Continue stays on screen greyed out until the lawyer's options load, so wait for it to open. */
+export async function clickContinue() {
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }

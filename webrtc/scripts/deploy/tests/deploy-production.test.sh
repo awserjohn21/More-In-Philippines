@@ -51,6 +51,9 @@ case "$1 $2" in
       fi
     done
     exit 0 ;;
+  "storage cat")
+    [[ -n "${FAKE_PUBLISHED:-}" ]] || exit 1
+    printf '{"ad_sha": "%s"}\n' "$FAKE_PUBLISHED" ;;
 esac
 exit 0
 EOF
@@ -71,10 +74,14 @@ make_gitworkshop() {
   commit_all "$T/work" zero
   PRE=$(git -C "$T/work" rev-parse HEAD)
   put "$T/work" webrtc/scripts/make-deploy-bundle.sh 'echo bundle >"$1"; echo "bundle-one $*" >>"$T/calls"'
+  put "$T/work" webrtc/scripts/chunker.sh 'mkdir -p "$1"; echo j >"$1/chunk.json"; echo b >"$1/chunk.bin"
+printf "BIN_SHA256=b\nBIN_BYTES=2\nSHA256=s\nBYTES=2\nFORMAT_VERSION=1\nCHUNKS=1\n" >"$1/meta.env"
+echo "chunker $*" >>"$T/calls"'
   put "$T/work" webrtc/src/app.ts "one"
   commit_all "$T/work" one
   OLD=$(git -C "$T/work" rev-parse HEAD)
   put "$T/work" webrtc/scripts/make-deploy-bundle.sh 'echo bundle >"$1"; echo "bundle-two $*" >>"$T/calls"'
+  put "$T/work" webrtc/src/app.ts "two"
   commit_all "$T/work" two
   MAIN=$(git -C "$T/work" rev-parse HEAD)
   git -C "$T/work" checkout -qb side
@@ -92,14 +99,15 @@ setup_test() {
   git config --global init.defaultBranch main
   git config --global user.name tester
   git config --global user.email tester@example.invalid
+  git config --global nostr.npub npub1maintainerforthetests
   make_fakes
   make_gitworkshop
   # VM_NAME / VM_ZONE are the test server's; production must never read them.
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project \
     VM_NAME=test-vm VM_ZONE=test-zone PROD_VM_NAME=prod-vm PROD_VM_ZONE=prod-zone \
-    DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp"
+    CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0 TMPDIR="$T/tmp" DEPLOY_ENV_FILE="$T/deploy.env"
   mkdir -p "$T/tmp"
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_ROLL_EXITS FAKE_LOGIN_EXITS FAKE_PUBLISHED TEAM_REPO
 }
 
 # The confirmation is typed on stdin: the VM's name, unless a test says otherwise.
@@ -185,10 +193,31 @@ t_deploys_to_the_production_vm_never_the_test_vm() {
   called "^gcloud compute ssh prod-vm .*--zone=prod-zone" || fail "$(calls)"
 }
 
-t_its_defaults_are_production() {
+t_refuses_without_production_vm_settings() {
   unset PROD_VM_NAME PROD_VM_ZONE
-  ANSWER=moreinlaw-prod deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  called "^gcloud compute ssh moreinlaw-prod .*--zone=asia-southeast1-b" || fail "$(calls)"
+  if deploy "$MAIN"; then fail "deployed with no production VM"; return; fi
+  grep -q "PROD_VM_NAME" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_ar_host() {
+  unset AR_HOST
+  if deploy "$MAIN"; then fail "deployed with no registry"; return; fi
+  grep -q "AR_HOST" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_refuses_without_repo() {
+  if printf 'prod-vm\n' | "$SCRIPT" "$MAIN" >"$T/out" 2>&1; then fail "deployed with no repository"; return; fi
+  grep -q "TEAM_REPO" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_takes_production_settings_from_the_file() {
+  unset PROD_VM_NAME PROD_VM_ZONE
+  printf 'PROD_VM_NAME=file-vm\nPROD_VM_ZONE=file-zone\n' >"$DEPLOY_ENV_FILE"
+  ANSWER=file-vm deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "^gcloud compute ssh file-vm .*--zone=file-zone" || fail "$(calls)"
 }
 
 t_sends_that_commits_own_production_deploy_files() {
@@ -212,14 +241,103 @@ t_an_older_commit_is_a_rollback() {
 t_the_release_label_is_the_last_release_tag() {
   git -C "$T/work" tag v1.2.0 "$OLD"
   git -C "$T/work" push -q "$T/gw.git" v1.2.0
-  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  deploy --no-tag "$MAIN" || { fail "$(cat "$T/out")"; return; }
   called "deploy-roll.sh $MAIN v1.2.0-1-g${MAIN:0:7} " || fail "$(calls)"
+}
+
+t_forward_deploy_bumps_patch_tag_and_labels_images() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.1 " || { fail "roll label not bumped: $(calls)"; return; }
+  for image in backend web yjs peerjs; do
+    called "^gcloud artifacts docker tags add $AR/$image:$MAIN $AR/$image:v1.2.1 --project=test-project --quiet | as=$SA$" ||
+      { fail "missing image label for $image: $(calls)"; return; }
+  done
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.1^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || { fail "v1.2.1 points to '$tagged', expected $MAIN"; return; }
+  git -C "$T/gw.git" cat-file tag v1.2.1 | grep -q "npub1maintainerforthetests" ||
+    fail "tagger not signed as npub: $(git -C "$T/gw.git" cat-file tag v1.2.1)"
+}
+
+t_already_tagged_commit_does_not_create_new_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.0 " || { fail "$(calls)"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images unexpectedly: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created unexpected v1.2.1 tag"
+  fi
+}
+
+t_rollback_to_older_commit_does_not_create_new_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy "$OLD" || { fail "$(cat "$T/out")"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images on rollback: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created v1.2.1 on rollback"
+  fi
+}
+
+t_no_tag_flag_skips_version_bump() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy --no-tag "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called 'artifacts docker tags add'; then fail "labelled images with --no-tag: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "created v1.2.1 with --no-tag"
+  fi
+}
+
+t_failed_roll_does_not_push_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  FAKE_ROLL_EXITS="1" deploy "$MAIN"
+  if called 'artifacts docker tags add'; then fail "labelled images after failed roll: $(calls)"; return; fi
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.1 >/dev/null 2>&1; then
+    fail "pushed v1.2.1 after failed roll"
+  fi
+}
+
+t_refuses_forward_tag_without_nostr_npub() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  git config --global --unset nostr.npub
+  if deploy "$MAIN"; then fail "deployed without nostr.npub"; return; fi
+  grep -q "nostr.npub" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  server_untouched
+}
+
+t_no_chunks_still_bumps_version_tag() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.1^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || fail "v1.2.1 not pushed with --no-chunks"
+}
+
+t_promotes_test_version_tag_to_production_with_same_version() {
+  git -C "$T/work" tag -a v1.2.0 -m "MoreInLaw 1.2.0" "$OLD"
+  git -C "$T/work" tag -a test-v1.2.3 -m "MoreInLaw 1.2.3 (test)" "$MAIN"
+  git -C "$T/work" push -q "$T/gw.git" v1.2.0 test-v1.2.3
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "deploy-roll.sh $MAIN v1.2.3 " || { fail "did not promote test version v1.2.3: $(calls)"; return; }
+  local tagged
+  tagged=$(git -C "$T/gw.git" rev-parse -q --verify "refs/tags/v1.2.3^{commit}" 2>/dev/null || true)
+  [[ "$tagged" == "$MAIN" ]] || { fail "v1.2.3 points to '$tagged', expected $MAIN"; return; }
+  if git -C "$T/gw.git" rev-parse -q --verify refs/tags/v1.2.4 >/dev/null 2>&1; then
+    fail "bumped past test version to v1.2.4"
+  fi
 }
 
 # Production only ever runs images the test server already ran.
 t_builds_and_asks_ci_nothing() {
   deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
-  if called '^docker' || called '^ngit' || called '^gcloud storage'; then fail "$(calls)"; fi
+  if called '^docker' || called '^ngit'; then fail "$(calls)"; fi
 }
 
 t_every_google_call_names_the_project() {
@@ -258,6 +376,51 @@ t_a_tunnel_lost_mid_roll_is_not_run_again() {
   if FAKE_ROLL_EXITS="drop 0" deploy "$MAIN"; then fail "reported success"; return; fi
   [[ $(grep -c 'deploy-roll.sh' "$T/calls") == 1 ]] || { fail "ran deploy-roll.sh again: $(calls)"; return; }
   grep -q "check the VM" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_refuses_without_chunk_bucket() {
+  unset CHUNK_BUCKET
+  if deploy "$MAIN"; then fail "deployed with no chunk bucket"; return; fi
+  grep -q "CHUNK_BUCKET" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud'; then fail "called gcloud before refusing: $(calls)"; fi
+}
+
+t_no_chunks_needs_no_chunk_bucket() {
+  unset CHUNK_BUCKET
+  deploy --no-chunks "$MAIN" || fail "$(cat "$T/out")"
+}
+
+t_no_chunks_uploads_nothing() {
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  if called '^gcloud storage' || called '^chunker'; then fail "$(calls)"; fi
+}
+
+t_chunks_are_uploaded_and_latest_written_last() {
+  deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called "^gcloud storage cp --no-clobber .*chunk.json gs://test-bucket/chunk/$MAIN/chunk.json | as=$SA$" || { fail "$(calls)"; return; }
+  called "^gcloud storage cp --no-clobber .*chunk.bin gs://test-bucket/chunk/$MAIN/chunk.bin | as=$SA$" || { fail "$(calls)"; return; }
+  calls | grep '^gcloud storage cp' | tail -1 | grep -q "gs://test-bucket/chunk/latest.json | as=$SA$" || fail "$(calls)"
+}
+
+t_chunks_are_skipped_when_the_chunked_source_is_unchanged() {
+  git -C "$T/work" checkout -q main
+  put "$T/work" README.md "docs only"
+  commit_all "$T/work" docs
+  local docs
+  docs=$(git -C "$T/work" rev-parse HEAD)
+  git -C "$T/work" push -q "$T/gw.git" main
+  FAKE_PUBLISHED="$MAIN" deploy "$docs" || { fail "$(cat "$T/out")"; return; }
+  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
+}
+
+t_chunks_are_published_when_the_chunked_source_changed() {
+  FAKE_PUBLISHED="$OLD" deploy "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  called '^chunker' || fail "$(calls)"
+}
+
+t_chunks_wait_for_a_successful_roll() {
+  FAKE_ROLL_EXITS="1" deploy "$MAIN"
+  if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
 }
 
 run_tests() {

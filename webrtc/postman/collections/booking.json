@@ -6,6 +6,87 @@
   },
   "item": [
     {
+      "name": "setup - lawyer 24 issues a pro bono code for the unpaid bookings",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// The month the code is valid for must be the current one, so it is issued at run time.",
+              "const now = new Date();",
+              "pm.variables.set('probonoMonth', now.getUTCMonth() + 1);",
+              "pm.variables.set('probonoYear', now.getUTCFullYear());",
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
+              "        user_id: 24,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('bookingProbonoCode', pm.response.json().code);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"lawyer_id\": 24, \"description\": \"postman unpaid bookings\", \"valid_month\": {{probonoMonth}}, \"valid_year\": {{probonoYear}}}"
+        },
+        "url": {
+          "raw": "{{paywallUrl}}/generate-monthly-probono-code",
+          "host": [
+            "{{paywallUrl}}"
+          ],
+          "path": [
+            "generate-monthly-probono-code"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
       "name": "fetch client bookings",
       "event": [
         {
@@ -502,7 +583,14 @@
               "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
               "",
               "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
-              "})();"
+              "})();",
+              "",
+              "// A booking with no payment must start in the future and last at most an hour.",
+              "const addStart = new Date();",
+              "addStart.setUTCDate(addStart.getUTCDate() + 25);",
+              "addStart.setUTCHours(9, 0, 0, 0);",
+              "pm.environment.set('addSlotStart', addStart.toISOString());",
+              "pm.environment.set('addSlotEnd', new Date(addStart.getTime() + 50 * 60 * 1000).toISOString());"
             ],
             "type": "text/javascript",
             "packages": {},
@@ -528,7 +616,7 @@
         "header": [],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"start_time\": \"2026-02-15T09:00:00Z\",\n  \"end_time\": \"2026-02-15T10:30:00Z\",\n  \"lawyer_id\": 24\n}",
+          "raw": "{\n  \"start_time\": \"{{addSlotStart}}\",\n  \"end_time\": \"{{addSlotEnd}}\",\n  \"lawyer_id\": 24, \"probono_code\": \"{{bookingProbonoCode}}\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -566,8 +654,8 @@
               "        // Expected values (same as POST input)",
               "        const expected = {",
               "            lawyer_id: 24,",
-              "            start_time: \"2026-02-15T09:00:00Z\",",
-              "            end_time: \"2026-02-15T10:30:00Z\",",
+              "            start_time: pm.environment.get('addSlotStart'),",
+              "            end_time: pm.environment.get('addSlotEnd'),",
               "            status: \"booked\"",
               "        };",
               "",
@@ -3562,6 +3650,410 @@
       "response": []
     },
     {
+      "name": "400 - an unpaid booking that has already started is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: '123',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "const start = new Date(Date.now() - 10 * 60 * 1000);",
+              "const end = new Date(Date.now() + 40 * 60 * 1000);",
+              "pm.variables.set('h02Start', start.toISOString());",
+              "pm.variables.set('h02End', end.toISOString());"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"{{h02Start}}\",\n  \"end_time\": \"{{h02End}}\",\n  \"probono_code\": \"{{bookingProbonoCode}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - a booking longer than an hour is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: '123',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "const start = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + 30); d.setUTCHours(10, 0, 0, 0); return d; })();",
+              "const end = new Date(start.getTime() + 8 * 60 * 60 * 1000);",
+              "pm.variables.set('h02Start', start.toISOString());",
+              "pm.variables.set('h02End', end.toISOString());"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"{{h02Start}}\",\n  \"end_time\": \"{{h02End}}\",\n  \"probono_code\": \"{{bookingProbonoCode}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - a booking that ends before it starts is refused",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: '123',",
+              "        user_id: 27,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "const start = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + 30); d.setUTCHours(10, 0, 0, 0); return d; })();",
+              "const end = new Date(start.getTime() - 50 * 60 * 1000);",
+              "pm.variables.set('h02Start', start.toISOString());",
+              "pm.variables.set('h02End', end.toISOString());"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"{{h02Start}}\",\n  \"end_time\": \"{{h02End}}\",\n  \"probono_code\": \"{{bookingProbonoCode}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - a guest cannot book a consultation",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: '123',",
+              "        user_id: 27,",
+              "        role: 'guest',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "const start = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + 30); d.setUTCHours(10, 0, 0, 0); return d; })();",
+              "const end = new Date(start.getTime() + 50 * 60 * 1000);",
+              "pm.variables.set('h02Start', start.toISOString());",
+              "pm.variables.set('h02End', end.toISOString());"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () { pm.response.to.have.status(403); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"{{h02Start}}\",\n  \"end_time\": \"{{h02End}}\",\n  \"probono_code\": \"{{bookingProbonoCode}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - an approved lawyer books a colleague",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1snxffxfp4ja8e9rf0060x23txp96yy3d3zzrx9tcausljj48l9pqjrcv2p',",
+              "        user_id: 139,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "const start = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + 31); d.setUTCHours(10, 0, 0, 0); return d; })();",
+              "pm.variables.set('h02Start', start.toISOString());",
+              "pm.variables.set('h02End', new Date(start.getTime() + 50 * 60 * 1000).toISOString());"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lawyer_id\": 24,\n  \"start_time\": \"{{h02Start}}\",\n  \"end_time\": \"{{h02End}}\",\n  \"probono_code\": \"{{bookingProbonoCode}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
       "name": "200 - lawyer fetches own bookings",
       "event": [
         {
@@ -3640,7 +4132,7 @@
       "response": []
     },
     {
-      "name": "200 - lawyer confirms booking",
+      "name": "404 - the confirm booking route is gone",
       "event": [
         {
           "listen": "prerequest",
@@ -3687,10 +4179,10 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 200\", function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "pm.test(\"Body reports confirmed\", function () { pm.expect(pm.response.json().message).to.eql(\"Booking confirmed\"); });"
+              "(function(){",
+              "    // A paid booking is final, so there is nothing left for the lawyer to confirm.",
+              "    pm.test(\"Status code is 404\", function () { pm.response.to.have.status(404); });",
+              "})();"
             ],
             "type": "text/javascript",
             "packages": {},
@@ -3719,90 +4211,7 @@
       "response": []
     },
     {
-      "name": "404 - confirm booking belonging to another lawyer",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3',",
-              "        user_id: 26,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source)",
-              "            .replace(/=+$/, '')",
-              "            .replace(/\\+/g, '-')",
-              "            .replace(/\\//g, '_');",
-              "    }",
-              "",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
-              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
-              "    const encodedSignature = base64url(signature);",
-              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
-              "",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
-              "})();"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test(\"Status code is 404\", function () {",
-              "    pm.response.to.have.status(404);",
-              "});",
-              "pm.test(\"Body reports error contract\", function () {",
-              "    const body = pm.response.json();",
-              "    pm.expect(body.error).to.eql(\"Booking not found or already declined\");",
-              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
-              "});"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/confirm_booking/13",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "confirm_booking",
-            "13"
-          ]
-        },
-        "auth": {
-          "type": "noauth"
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "404 - confirm nonexistent booking",
+      "name": "404 - the decline booking route is gone",
       "event": [
         {
           "listen": "prerequest",
@@ -3849,176 +4258,9 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 404\", function () {",
-              "    pm.response.to.have.status(404);",
-              "});",
-              "pm.test(\"Body reports error contract\", function () {",
-              "    const body = pm.response.json();",
-              "    pm.expect(body.error).to.eql(\"Booking not found or already declined\");",
-              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
-              "});"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/confirm_booking/999999999",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "confirm_booking",
-            "999999999"
-          ]
-        },
-        "auth": {
-          "type": "noauth"
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "200 - lawyer declines booking",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
               "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source)",
-              "            .replace(/=+$/, '')",
-              "            .replace(/\\+/g, '-')",
-              "            .replace(/\\//g, '_');",
-              "    }",
-              "",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
-              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
-              "    const encodedSignature = base64url(signature);",
-              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
-              "",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "    pm.test(\"Status code is 404\", function () { pm.response.to.have.status(404); });",
               "})();"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test(\"Status code is 200\", function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "pm.test(\"Body reports declined\", function () { pm.expect(pm.response.json().message).to.eql(\"Booking declined\"); });"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/decline_booking/7",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "decline_booking",
-            "7"
-          ]
-        },
-        "auth": {
-          "type": "noauth"
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "404 - decline already-declined booking",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source)",
-              "            .replace(/=+$/, '')",
-              "            .replace(/\\+/g, '-')",
-              "            .replace(/\\//g, '_');",
-              "    }",
-              "",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
-              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
-              "    const encodedSignature = base64url(signature);",
-              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
-              "",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
-              "})();"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test(\"Status code is 404\", function () {",
-              "    pm.response.to.have.status(404);",
-              "});",
-              "pm.test(\"Body reports error contract\", function () {",
-              "    const body = pm.response.json();",
-              "    pm.expect(body.error).to.eql(\"Booking not found or already declined\");",
-              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
-              "});"
             ],
             "type": "text/javascript",
             "packages": {},
@@ -6803,7 +7045,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{rsRepeatStart}}\", \"end_time\": \"{{rsRepeatEnd}}\", \"lawyer_id\": 24}"
+          "raw": "{\"start_time\": \"{{rsRepeatStart}}\", \"end_time\": \"{{rsRepeatEnd}}\", \"lawyer_id\": 24, \"probono_code\": \"{{bookingProbonoCode}}\"}"
         }
       }
     },
@@ -7281,7 +7523,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{rsCancelSlotIdStart}}\", \"end_time\": \"{{rsCancelSlotIdEnd}}\", \"lawyer_id\": 24}"
+          "raw": "{\"start_time\": \"{{rsCancelSlotIdStart}}\", \"end_time\": \"{{rsCancelSlotIdEnd}}\", \"lawyer_id\": 24, \"probono_code\": \"{{bookingProbonoCode}}\"}"
         }
       }
     },
@@ -7836,7 +8078,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{rsWithdrawSlotIdStart}}\", \"end_time\": \"{{rsWithdrawSlotIdEnd}}\", \"lawyer_id\": 24}"
+          "raw": "{\"start_time\": \"{{rsWithdrawSlotIdStart}}\", \"end_time\": \"{{rsWithdrawSlotIdEnd}}\", \"lawyer_id\": 24, \"probono_code\": \"{{bookingProbonoCode}}\"}"
         }
       }
     },
@@ -8084,7 +8326,7 @@
       }
     },
     {
-      "name": "200 - client books a slot that starts in 3 hours (cutoffSlotId)",
+      "name": "200 - client books and pays a slot that starts in 3 hours (cutoffSlotId)",
       "event": [
         {
           "listen": "prerequest",
@@ -8159,88 +8401,9 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{cutoffSlotIdStart}}\", \"end_time\": \"{{cutoffSlotIdEnd}}\", \"lawyer_id\": 24}"
+          "raw": "{\"start_time\": \"{{cutoffSlotIdStart}}\", \"end_time\": \"{{cutoffSlotIdEnd}}\", \"lawyer_id\": 24, \"invoice_id\": 9005}"
         }
       }
-    },
-    {
-      "name": "200 - lawyer confirms the booking that starts in 3 hours",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
-              "(function(){",
-              "    const CryptoJS = require('crypto-js');",
-              "    const payload = {",
-              "        sub: 'npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9',",
-              "        user_id: 24,",
-              "        role: 'lawyer',",
-              "        exp: Math.floor(Date.now() / 1000) + 3600,",
-              "        token_type: 'access'",
-              "    };",
-              "",
-              "    const secret = pm.environment.get('JWT_SECRET');",
-              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
-              "",
-              "    const header = { alg: 'HS256', typ: 'JWT' };",
-              "",
-              "    function base64url(source) {",
-              "        return CryptoJS.enc.Base64.stringify(source)",
-              "            .replace(/=+$/, '')",
-              "            .replace(/\\+/g, '-')",
-              "            .replace(/\\//g, '_');",
-              "    }",
-              "",
-              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
-              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
-              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
-              "    const encodedSignature = base64url(signature);",
-              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
-              "",
-              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
-              "})();"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test(\"Status code is 200\", function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "pm.test(\"Body reports confirmed\", function () { pm.expect(pm.response.json().message).to.eql(\"Booking confirmed\"); });"
-            ],
-            "type": "text/javascript",
-            "packages": {},
-            "requests": {}
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/db_api/confirm_booking/{{cutoffSlotId}}",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "db_api",
-            "confirm_booking",
-            "{{cutoffSlotId}}"
-          ]
-        },
-        "auth": {
-          "type": "noauth"
-        }
-      },
-      "response": []
     },
     {
       "name": "409 - client cannot cancel a confirmed booking within 24 hours",
@@ -8397,7 +8560,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\"start_time\": \"{{cutoffOpenSlotIdStart}}\", \"end_time\": \"{{cutoffOpenSlotIdEnd}}\", \"lawyer_id\": 24}"
+          "raw": "{\"start_time\": \"{{cutoffOpenSlotIdStart}}\", \"end_time\": \"{{cutoffOpenSlotIdEnd}}\", \"lawyer_id\": 24, \"probono_code\": \"{{bookingProbonoCode}}\"}"
         }
       }
     },

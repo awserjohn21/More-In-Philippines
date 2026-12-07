@@ -657,11 +657,7 @@ const LawyerCalendar: React.FC = () => {
 
   const scheduleEvents = useMemo(() => [...apiEvents, ...withoutMirrors(apiEvents, nostrEvents)], [apiEvents, nostrEvents]);
 
-  const kindFor = useCallback(
-    (e: CalendarEvent): ScheduleKind =>
-      kindOf(e, e.status === 'booked' && (e.source ?? 'api') === 'api' ? bookedSlots[e.id] : null),
-    [bookedSlots],
-  );
+  const kindFor = useCallback((e: CalendarEvent): ScheduleKind => kindOf(e), []);
   const clientOf = (e: CalendarEvent) => {
     const npub = bookedSlots[e.id]?.client_npub ?? null;
     return { npub, name: npub ? clientNames[npub] ?? null : null };
@@ -691,7 +687,7 @@ const LawyerCalendar: React.FC = () => {
       : new Date(e.start_time) >= rangeFrom && new Date(e.start_time) < rangeTo;
   const selectedKey = pickedKey && scheduleEvents.some((e) => eventKey(e) === pickedKey && shownInView(e))
     ? pickedKey
-    : defaultSelection(scheduleEvents, kindFor, rangeFrom, rangeTo, now);
+    : defaultSelection(scheduleEvents, rangeFrom, rangeTo, now);
   const selected = selectedKey ? scheduleEvents.find((e) => eventKey(e) === selectedKey) ?? null : null;
 
   const tiles = weekTiles(scheduleEvents, kindFor, weekStart, addDays(weekStart, 7));
@@ -707,9 +703,9 @@ const LawyerCalendar: React.FC = () => {
     holidayOn(viewSelectedDate, holidays)?.localName ?? null,
   );
 
-  /** One dot per day, the most pressing kind winning: a request beats a booking beats the rest. */
+  /** One dot per day, the most pressing kind winning: a booking beats the rest. */
   const dayDots = useMemo(() => {
-    const rank: ScheduleKind[] = ['toVerify', 'booked', 'unavailable', 'note'];
+    const rank: ScheduleKind[] = ['booked', 'unavailable', 'note'];
     const best = new Map<string, ScheduleKind>();
     for (const e of scheduleEvents) {
       const kind = kindFor(e);
@@ -733,7 +729,6 @@ const LawyerCalendar: React.FC = () => {
   const actionSx = { height: 44, borderRadius: '6px', textTransform: 'none', fontWeight: 600, fontSize: 15, boxShadow: 'none' } as const;
   const tileItems = [
     { label: 'Booked', n: String(tiles.booked), sub: tiles.booked === 1 ? 'consultation' : 'consultations', ink: 'text.primary' },
-    { label: 'To verify', n: String(tiles.toVerify), sub: 'waiting on you', ink: tiles.toVerify ? kindLook(theme, 'toVerify').ink : 'text.primary' },
     { label: 'Blocked', n: formatHours(tiles.blockedHours), sub: 'hours unavailable', ink: 'text.primary' },
   ];
   const localDate = (iso: string) => {
@@ -751,10 +746,10 @@ const LawyerCalendar: React.FC = () => {
         {/* Inside the app the phone app's pattern: one grey line, not three boxes. */}
         {embedded ? (
           <Box data-testid="count-line" sx={[embedSubSx, { mt: -0.5 }]}>
-            {`${tiles.booked} booked · ${tiles.toVerify} to verify · ${formatHours(tiles.blockedHours)} h blocked`}
+            {`${tiles.booked} booked · ${formatHours(tiles.blockedHours)} h blocked`}
           </Box>
         ) : (
-        <Box role="group" aria-label="This week" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1 }}>
+        <Box role="group" aria-label="This week" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
           {tileItems.map((t) => (
             <Box key={t.label} sx={{ ...card, p: 1.5, display: 'grid', gap: '2px', minWidth: 0 }}>
               <Box component="span" sx={{ ...eyebrowSx, fontSize: 10 }}>{t.label}</Box>
@@ -824,9 +819,9 @@ const LawyerCalendar: React.FC = () => {
           canDrag={!isPhone}
           flat={embedded}
           onDetails={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`); }}
+          onReschedule={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`, { openReschedule: true }); }}
           onEdit={() => { if (selected) openEditFor(toSelectedEvent(selected)); }}
           onDelete={() => { if (selected) openDeleteFor(selected.id); }}
-          onActed={() => reloadRef.current()}
         />
         {!isPhone && (
           <Box component="section" aria-label="Upcoming holidays" sx={{ ...card, p: 1.75 }}>

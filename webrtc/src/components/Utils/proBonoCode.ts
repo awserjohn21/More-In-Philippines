@@ -14,6 +14,36 @@ export function isProBonoCodeFormat(raw: string): boolean {
   return CROCKFORD.test(n) || LEGACY_HEX.test(n);
 }
 
+/** The four boxes of the in-app code entry. Dashes keep a half-typed box in its place. */
+export function proBonoChunks(code: string): string[] {
+  const parts = code.includes('-') ? code.split('-') : (normaliseProBonoCode(code).match(/.{1,4}/g) ?? []);
+  return [0, 1, 2, 3].map((i) => normaliseProBonoCode(parts[i] ?? '').slice(0, 4));
+}
+
+/**
+ * What typing or pasting `raw` into box `index` makes of the code, and which box to focus next.
+ * A whole code fills every box wherever it lands; a shorter paste flows on into the next boxes; a
+ * legacy 64-character code is kept whole, since it cannot fit the boxes.
+ */
+export function typeIntoChunk(code: string, index: number, raw: string): { code: string; focus: number } {
+  const typed = normaliseProBonoCode(raw).replace(/[^0-9A-Z]/g, '');
+  if (typed.length > 16) return { code: typed, focus: 3 };
+  const chunks = proBonoChunks(code);
+  if (typed.length <= 4) {
+    chunks[index] = typed;
+    return { code: chunks.join('-'), focus: typed.length === 4 && index < 3 ? index + 1 : index };
+  }
+  const start = typed.length === 16 ? 0 : index;
+  let rest = typed;
+  let last = start;
+  for (let i = start; i < 4 && rest; i++) {
+    chunks[i] = rest.slice(0, 4);
+    rest = rest.slice(4);
+    last = i;
+  }
+  return { code: chunks.join('-'), focus: last };
+}
+
 export interface ProBonoCodeView {
   id: number;
   lawyer_id: number;

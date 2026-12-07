@@ -2,13 +2,14 @@
  * The own-wallet payment screen: the lawyer's static address in the same layout as XBTPay,
  * with no Lightning | On-chain tabs and the amount a few sats under the fee.
  */
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 
 import StaticPaymentView from "../../components/Client/Calendar/StaticPaymentView";
+import PaymentModal from "../../components/Client/Calendar/PaymentModal";
 import { lightTheme } from "../../theme";
 
-import { json, renderModal, STATIC_INVOICE } from "../../test/xbtpayTestKit";
+import { json, renderModal, STATIC_INVOICE, clickContinue, START, END } from "../../test/xbtpayTestKit";
 
 const mockPaywallFetch = jest.fn();
 jest.mock("../../components/Utils/paywallClient", () => ({
@@ -51,10 +52,10 @@ async function startStaticPayment() {
   renderModal();
   fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+  await clickContinue();
   fireEvent.click(await screen.findByRole("checkbox"));
   fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
-  await screen.findByText("Waiting for payment");
+  await screen.findByText("Send exactly");
 }
 
 describe("Own-wallet payment screen", () => {
@@ -80,10 +81,10 @@ describe("Own-wallet payment screen", () => {
     expect(screen.getByText(/a payment split in two, can't be matched/)).toBeInTheDocument();
   });
 
-  it("tracks three steps without promising a block count", async () => {
+  // A paid booking is final the moment the payment is seen, so the step row said nothing new.
+  it("shows no progress steps and promises no block count", async () => {
     await startStaticPayment();
-    expect(within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.getByText("Once the network confirms it.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
     expect(screen.queryByText(/1 block/)).not.toBeInTheDocument();
   });
 
@@ -94,7 +95,7 @@ describe("Own-wallet payment screen", () => {
 });
 
 describe("Own-wallet payment screen on a phone", () => {
-  it("tracks the payment as Waiting, Detected, Confirmed with short notes", () => {
+  it("says when the payment is due, with no progress steps", () => {
     render(
       <ThemeProvider theme={lightTheme}>
         <StaticPaymentView
@@ -107,11 +108,114 @@ describe("Own-wallet payment screen on a phone", () => {
         />
       </ThemeProvider>,
     );
-    const items = within(screen.getByRole("list", { name: "Payment progress" })).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual([
-      expect.stringMatching(/^WaitingPay by\n.+\d/),
-      "DetectedBooking secured",
-      "ConfirmedOnce confirmed",
-    ]);
+    expect(screen.getByText(/Pay before/)).toHaveTextContent(/Pay before .+\d/);
+    expect(screen.queryByRole("list", { name: "Payment progress" })).not.toBeInTheDocument();
+  });
+});
+
+// A static-address payment ends on the same screen as XBTPay: the booking stands once the
+// payment is seen, so it reads "You're booked" with a "Payment confirming" note.
+describe("Own-wallet payment once the payment is seen", () => {
+  let status: Record<string, unknown>;
+  const waiting = {
+    payment_id: 12, mode: "static", status: "waiting", paid: false, expired: false, txid: null,
+    address: STATIC_INVOICE.address, amount_sats: STATIC_INVOICE.amount_sats, amount_btc: STATIC_INVOICE.amount_btc,
+    fee_sats: STATIC_INVOICE.fee_sats, bip21: STATIC_INVOICE.bip21, qr_svg: STATIC_INVOICE.qr_svg, expires_at: STATIC_INVOICE.expires_at,
+  };
+  const seen = () => { status = { ...waiting, status: "confirming", txid: "abc123", amount_received_sats: 49993 }; };
+  const poll = () => act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockPaywallFetch.mockReset();
+    mockApiPost.mockReset();
+    mockApiPost.mockResolvedValue({ data: { id: 99 } });
+    status = waiting;
+    mockPaywallFetch.mockImplementation((url: string) => {
+      if (url.startsWith("/onchain-options/")) return json({ xbtpay: false, static: true });
+      if (url.startsWith("/generate-onchain-payment")) return json(STATIC_INVOICE);
+      if (url.startsWith("/check-onchain-payment")) return json(status);
+      return json({});
+    });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  async function pay(over: Record<string, unknown> = {}) {
+    const view = renderModal(over);
+    if (over.phoneChoice) {
+      fireEvent.click(await screen.findByRole("radio", { name: /Pay for this consult/ }));
+      await clickContinue();
+    } else {
+      fireEvent.click(await screen.findByText(/Payment Mode in Bitcoin/i));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    }
+    await clickContinue();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", { name: /Proceed to payment/i }));
+    await screen.findByText("Send exactly");
+    return view;
+  }
+
+  it("shows a seen payment as booked, with the consultation time and the payment still confirming", async () => {
+    await pay({ embedded: false });
+    seen();
+    await poll();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    // The dialog header and the view's own label.
+    expect(screen.getAllByText("Payment sent")).toHaveLength(2);
+    expect(screen.getByText("Payment confirming.")).toBeInTheDocument();
+    const consultation = screen.getByText("Consultation").parentElement as HTMLElement;
+    expect(within(consultation).getByText(/9:00 AM – 9:50 AM/)).toBeInTheDocument();
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+    expect(screen.getByText("49,993 sats")).toBeInTheDocument();
+    expect(screen.getByText("On-chain, confirming")).toBeInTheDocument();
+    expect(screen.getByText("abc123")).toBeInTheDocument();
+    expect(screen.getByText("The Bitcoin transaction ID.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.queryByText("Payment detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your booking is confirmed.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+  });
+
+  it("drops the confirming note once the payment is in a block, without a reload", async () => {
+    await pay();
+    seen();
+    await poll();
+    expect(await screen.findByText("Payment confirming.")).toBeInTheDocument();
+    status = { ...status, status: "paid", paid: true };
+    await poll();
+    expect(await screen.findByText("Payment received")).toBeInTheDocument();
+    expect(screen.getByText("You're booked.")).toBeInTheDocument();
+    expect(screen.queryByText("Payment confirming.")).not.toBeInTheDocument();
+    expect(screen.getByText("On-chain")).toBeInTheDocument();
+  });
+
+  // The calendar looks the time up among the free slots, which the booked slot has just left.
+  it("keeps the consultation time when the page loses the selected slot", async () => {
+    const { rerender } = await pay();
+    seen();
+    await poll();
+    await screen.findByText("You're booked.");
+    rerender(
+      <ThemeProvider theme={lightTheme}>
+        <PaymentModal embedded isOpen onClose={() => {}} lawyerId="7"
+          selectedDate={START} timeSlotDisplay="" slotStartTime={START} slotEndTime={END} />
+      </ThemeProvider>,
+    );
+    const consultation = screen.getByText("Consultation").parentElement as HTMLElement;
+    expect(within(consultation).getByText(/9:00 AM – 9:50 AM/)).toBeInTheDocument();
+  });
+
+  it("on a phone, shows a seen payment as booked and hands it on as confirming", async () => {
+    const onPaymentSuccess = jest.fn().mockResolvedValue(undefined);
+    await pay({ phoneChoice: true, onPaymentSuccess });
+    seen();
+    await poll();
+    expect(await screen.findByText("You're booked.")).toBeInTheDocument();
+    expect(screen.getByText("Payment confirming.")).toBeInTheDocument();
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onPaymentSuccess).toHaveBeenCalledTimes(1));
+    expect(onPaymentSuccess).toHaveBeenCalledWith({ amountSats: 49993, paidVia: null, confirming: true });
   });
 });
