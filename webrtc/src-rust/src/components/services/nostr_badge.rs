@@ -109,10 +109,13 @@
 //! it can only choose to broadcast that it accepts an award that already
 //! exists.
 
+use std::collections::{HashMap, HashSet};
+
 use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use super::badge_relay_delivery::{relay_results, RelayResult};
 use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
 use super::org_relays::host_relays;
@@ -215,86 +218,61 @@ pub struct PublishedBadge {
     pub event_id: String,
     pub nip58_award_event_id: Option<String>,
     pub nip58_badge_coordinate: Option<String>,
+    /// What each configured relay answered to the kind-30777 event.
+    pub relays: Vec<RelayResult>,
 }
 
-/// Build, sign, and publish (or supersede) the Host-authored, addressable
-/// lawyer badge for `lawyer_npub` with `status`. Does not touch the database
-/// except to check whether a NIP-58 award was already sent — callers persist
-/// the result via [`record_publish_success`].
-pub async fn try_publish_badge(
-    pool: &PgPool,
-    lawyer_npub: &str,
-    status: &str,
-    reviewed_override: Option<Option<String>>,
-) -> Result<PublishedBadge, BadgeError> {
+/// A client signed with the Host key, kept for one drain of the outbox and connected by
+/// [`connect_badge_relays`]. Opening one per badge cost a full set of relay handshakes per
+/// lawyer; at 10,000 claims that was most of the queue's time.
+pub fn new_badge_client() -> Result<Client, BadgeError> {
     // Per-Host operator key. Absent in dev / unconfigured Hosts → nowhere to
     // publish yet (the platform badge still exists); do not fall back to any
     // other key.
     let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
+    Ok(Client::new(keys))
+}
 
+pub async fn connect_badge_relays(client: &Client) {
     // Always includes the kernel's defaults, which the frontend also reads (exact URLs, incl.
     // trailing slash), so a published badge appears after refresh.
-    let relays = host_relays();
-
-    let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
-        .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
-
-    // The badge's wire format (tags, `d` = the lawyer's hex key, status values) is the kernel's.
-    // ["x", <watermark hash, else reviewed hash>] of the latest approved submission, on `revoked`
-    // too: lets anyone holding the stamped copy (or the original files) confirm they are what was
-    // approved. Absent for lawyers approved before encrypted submissions. A read error retries: publishing without the tag
-    // would replace an event that has it.
-    // A retired row (the key was re-linked) carries its own hash: the old key no longer maps to a
-    // user to look it up from.
-    let reviewed = match reviewed_override {
-        Some(hash) => hash,
-        None => latest_reviewed_hash(pool, lawyer_npub)
-            .await
-            .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?,
-    };
-
-    // NIP-40 expiration on active badges: renewal window from the last signed-challenge login,
-    // so a lawyer who stops logging in drops off relays' view of the badge on their own.
-    let mut expires_at = None;
-    if status == "active" {
-        let renewed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
-            "SELECT lar.last_renewed_at FROM lawyer_approval_requests lar
-             JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
-        )
-        .bind(lawyer_npub)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| BadgeError::Retryable(format!("failed to read last_renewed_at: {e}")))?
-        .flatten();
-        let base = renewed.unwrap_or_else(chrono::Utc::now).timestamp();
-        expires_at = Some(badge_expiration_unix(base, renewal_window_secs()).max(0) as u64);
-    }
-
-    let event = build_badge(
-        &keys,
-        &lawyer_pubkey,
-        status,
-        reviewed.as_deref(),
-        expires_at,
-    )
-    .map_err(BadgeError::Permanent)?;
-    let event_id_hex = event.id.to_hex();
-
-    // Publish to the configured relays.
-    let client = Client::new(keys.clone());
-    for relay in &relays {
-        if let Err(e) = client.add_relay(relay).await {
+    for relay in host_relays() {
+        if let Err(e) = client.add_relay(relay.as_str()).await {
             warn!(relay = %relay, error = %e, "failed to add relay");
         }
     }
     client.connect().await;
+}
 
-    if let Err(e) = client.send_event(event).await {
-        client.disconnect().await.ok();
-        return Err(BadgeError::Retryable(format!(
-            "failed to publish badge event to relays: {e}"
-        )));
-    }
+/// Build, sign, and publish (or supersede) the Host-authored, addressable
+/// lawyer badge for `lawyer_npub` with `status`, through the drain's `client`. Does not touch the
+/// database except to check whether a NIP-58 award was already sent — callers persist
+/// the result via [`record_publish_success`].
+pub async fn try_publish_badge(
+    pool: &PgPool,
+    client: &Client,
+    lawyer_npub: &str,
+    status: &str,
+    reviewed_override: Option<Option<String>>,
+) -> Result<PublishedBadge, BadgeError> {
+    let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
+    let relays = host_relays();
+    let event = build_lawyer_badge(pool, &keys, lawyer_npub, status, reviewed_override).await?;
+    let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
+        .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
+    let event_id_hex = event.id.to_hex();
+
+    // Err only when no relay accepted it; the whole badge then backs off and retries.
+    let output = client.send_event(event).await.map_err(|e| {
+        BadgeError::Retryable(format!("failed to publish badge event to relays: {e}"))
+    })?;
+    let success: HashSet<String> = output.success.iter().map(|u| u.to_string()).collect();
+    let failed: HashMap<String, Option<String>> = output
+        .failed
+        .iter()
+        .map(|(u, e)| (u.to_string(), e.clone()))
+        .collect();
+    let relay_report = relay_results(&relays, &success, &failed);
 
     // NIP-58 dual-publish, additive to the kind-30777 event above — see the
     // module doc. Only attempted on the "active" path: a kind-8 award cannot
@@ -342,14 +320,84 @@ pub async fn try_publish_badge(
         }
     }
 
-    client.disconnect().await.ok();
-
     info!(npub = lawyer_npub, event_id = %event_id_hex, status, "published lawyer badge to Nostr");
     Ok(PublishedBadge {
         event_id: event_id_hex,
         nip58_award_event_id,
         nip58_badge_coordinate,
+        relays: relay_report,
     })
+}
+
+/// Re-sends only the kind-30777 event to one relay that missed it. The NIP-58 events are not
+/// retried per relay: they are extras, and the kind-8 award must never be sent twice.
+pub async fn try_publish_badge_to_relay(
+    pool: &PgPool,
+    client: &Client,
+    lawyer_npub: &str,
+    status: &str,
+    reviewed_override: Option<Option<String>>,
+    relay_url: &str,
+) -> Result<(), BadgeError> {
+    let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
+    let event = build_lawyer_badge(pool, &keys, lawyer_npub, status, reviewed_override).await?;
+    client
+        .send_event_to([relay_url], event)
+        .await
+        .map(|_| ())
+        .map_err(|e| BadgeError::Retryable(e.to_string()))
+}
+
+/// The signed kind-30777 event for the lawyer's current state.
+async fn build_lawyer_badge(
+    pool: &PgPool,
+    keys: &Keys,
+    lawyer_npub: &str,
+    status: &str,
+    reviewed_override: Option<Option<String>>,
+) -> Result<Event, BadgeError> {
+    let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
+        .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
+
+    // The badge's wire format (tags, `d` = the lawyer's hex key, status values) is the kernel's.
+    // ["x", <watermark hash, else reviewed hash>] of the latest approved submission, on `revoked`
+    // too: lets anyone holding the stamped copy (or the original files) confirm they are what was
+    // approved. Absent for lawyers approved before encrypted submissions. A read error retries: publishing without the tag
+    // would replace an event that has it.
+    // A retired row (the key was re-linked) carries its own hash: the old key no longer maps to a
+    // user to look it up from.
+    let reviewed = match reviewed_override {
+        Some(hash) => hash,
+        None => latest_reviewed_hash(pool, lawyer_npub)
+            .await
+            .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?,
+    };
+
+    // NIP-40 expiration on active badges: renewal window from the last signed-challenge login,
+    // so a lawyer who stops logging in drops off relays' view of the badge on their own.
+    let mut expires_at = None;
+    if status == "active" {
+        let renewed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+            "SELECT lar.last_renewed_at FROM lawyer_approval_requests lar
+             JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
+        )
+        .bind(lawyer_npub)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| BadgeError::Retryable(format!("failed to read last_renewed_at: {e}")))?
+        .flatten();
+        let base = renewed.unwrap_or_else(chrono::Utc::now).timestamp();
+        expires_at = Some(badge_expiration_unix(base, renewal_window_secs()).max(0) as u64);
+    }
+
+    build_badge(
+        keys,
+        &lawyer_pubkey,
+        status,
+        reviewed.as_deref(),
+        expires_at,
+    )
+    .map_err(BadgeError::Permanent)
 }
 
 /// The `x` value: `watermark_hash` of the lawyer's most recently approved submission, falling

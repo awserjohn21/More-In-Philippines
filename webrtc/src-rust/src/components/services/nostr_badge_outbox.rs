@@ -9,6 +9,11 @@
 //! transient relay failure at approval time no longer permanently loses the publish.
 //! Revocation (`lawyer_revocation`) sets `revoked_at` and re-queues the row; the worker then
 //! publishes `status: revoked` for it.
+//!
+//! A badge stays `delivered` once any relay takes it (login renewal and the watermark re-send
+//! requeue only `delivered` rows); what each relay answered lives in
+//! `account_badge_relay_deliveries`, and relays that missed are retried on later sweeps, after
+//! new badges. One relay connection is kept for a whole drain and closed when the queue empties.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,9 +21,15 @@ use rand::Rng;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use nostr_sdk::Client;
+
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::badge_relay_delivery::{
+    claim_due_retries, next_state, record_full_publish, record_relay, ClientSlot, DueRetry,
+};
 use crate::components::services::nostr_badge::{
-    record_publish_success, try_publish_badge, BadgeError,
+    connect_badge_relays, new_badge_client, record_publish_success, try_publish_badge,
+    try_publish_badge_to_relay, BadgeError,
 };
 
 const POLL_MS: u64 = 30_000;
@@ -79,16 +90,38 @@ async fn worker_loop(pool: PgPool, poll_ms: u64, batch: i64, max_attempts: i32) 
         Err(e) => error!("[nostr_badge_outbox] failed to reset stranded in_flight rows: {e}"),
     }
 
+    let mut slot = ClientSlot::default();
     loop {
-        match sweep(&pool, batch, max_attempts, poll_ms).await {
-            Ok(0) => tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await,
+        match sweep(&pool, &mut slot, batch, max_attempts, poll_ms).await {
+            Ok(0) => {
+                release(&mut slot).await;
+                tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await
+            }
             Ok(_) => {}
             Err(e) => {
                 error!("[nostr_badge_outbox] sweep failed: {e}");
+                release(&mut slot).await;
                 tokio::time::sleep(std::time::Duration::from_millis(poll_ms * 2)).await;
             }
         }
     }
+}
+
+/// The queue is empty: close the relay connections until there is work again.
+async fn release(slot: &mut ClientSlot<Client>) {
+    if let Some(client) = slot.take() {
+        client.disconnect().await.ok();
+    }
+}
+
+/// The drain's client, connecting it on first use.
+async fn drain_client(slot: &mut ClientSlot<Client>) -> Result<&Client, BadgeError> {
+    if slot.is_empty() {
+        let client = new_badge_client()?;
+        connect_badge_relays(&client).await;
+        slot.ensure(|| client);
+    }
+    slot.get().ok_or(BadgeError::Unconfigured)
 }
 
 async fn reset_stranded_in_flight(pool: &PgPool) -> Result<u64, sqlx::Error> {
@@ -106,6 +139,7 @@ async fn reset_stranded_in_flight(pool: &PgPool) -> Result<u64, sqlx::Error> {
 /// there's more work queued.
 async fn sweep(
     pool: &PgPool,
+    slot: &mut ClientSlot<Client>,
     batch: i64,
     max_attempts: i32,
     poll_ms: u64,
@@ -150,28 +184,81 @@ async fn sweep(
     .fetch_all(pool)
     .await?;
 
-    if rows.is_empty() {
+    // New badges first; a relay that missed an earlier one waits its turn behind them, and is
+    // never retried inline, where a dead relay would add its timeout to every badge.
+    let retries = claim_due_retries(pool, batch).await?;
+    if rows.is_empty() && retries.is_empty() {
         return Ok(0);
     }
-    let count = rows.len();
+    let count = rows.len() + retries.len();
+
+    let client = match drain_client(slot).await {
+        Ok(c) => c,
+        Err(_) => {
+            for row in rows {
+                if let Err(e) = revert_to_pending_unconfigured(pool, row.id, poll_ms).await {
+                    error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to revert unconfigured row to pending");
+                }
+            }
+            return Ok(count);
+        }
+    };
 
     for row in rows {
-        deliver_one(pool, row, max_attempts, poll_ms).await;
+        deliver_one(pool, client, row, max_attempts, poll_ms).await;
+        tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
+    }
+    for retry in retries {
+        retry_relay(pool, client, retry, max_attempts).await;
         tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
     }
 
     Ok(count)
 }
 
-async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u64) {
+async fn retry_relay(pool: &PgPool, client: &Client, retry: DueRetry, max_attempts: i32) {
+    let status = if retry.revoked { "revoked" } else { "active" };
+    let reviewed_override = retry.retired.then(|| retry.retired_reviewed_hash.clone());
+    let outcome = try_publish_badge_to_relay(
+        pool,
+        client,
+        &retry.npub,
+        status,
+        reviewed_override,
+        &retry.relay_url,
+    )
+    .await;
+    let error = match &outcome {
+        Ok(()) => None,
+        Err(BadgeError::Retryable(m) | BadgeError::Permanent(m)) => Some(m.as_str()),
+        // The key vanished mid-drain; leave the lease to run out rather than burn an attempt.
+        Err(BadgeError::Unconfigured) => return,
+    };
+    let state = next_state(retry.attempts, outcome.is_ok(), max_attempts);
+    if let Err(e) = record_relay(pool, retry.badge_id, &retry.relay_url, state, error).await {
+        error!(error = ?e, badge_id = retry.badge_id, relay = %retry.relay_url, "[nostr_badge_outbox] failed to record relay retry");
+    }
+}
+
+async fn deliver_one(
+    pool: &PgPool,
+    client: &Client,
+    row: BadgeRow,
+    max_attempts: i32,
+    poll_ms: u64,
+) {
     let status = if row.revoked { "revoked" } else { "active" };
     let reviewed_override = row.retired.then(|| row.retired_reviewed_hash.clone());
-    match try_publish_badge(pool, &row.npub, status, reviewed_override).await {
+    match try_publish_badge(pool, client, &row.npub, status, reviewed_override).await {
         Ok(published) => {
             let event_id = published.event_id.clone();
             if let Err(e) = record_publish_success(pool, row.id, &published).await {
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to record delivered badge");
                 return;
+            }
+            if let Err(e) = record_full_publish(pool, row.id, &published.relays, max_attempts).await
+            {
+                error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to record per-relay results");
             }
             log_event(
                 pool,
