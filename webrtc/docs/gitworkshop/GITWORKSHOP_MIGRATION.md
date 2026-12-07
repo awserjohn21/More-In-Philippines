@@ -514,9 +514,10 @@ private repository on the `MoreInLaw` GitHub account:
 | Team repository | GitHub backup |
 |---|---|
 | `MoreInLaw-Online` | `MoreInLaw/MoreInLaw-Online` |
-| `MoreInLaw-Offline` | `MoreInLaw/MoreInLaw-Offline` |
+| `MoreInLaw-Offline` (its main line is `main-dev`) | `MoreInLaw/MoreInLaw-Offline`, branch `main-dev` |
 
-- Only `main`; no other branch, tag or `history`.
+- Only the main line (`main`, or the third word of a `GITHUB_BACKUP_REPOS`
+  line); no other branch, tag or `history`.
 - **It never forces.** If GitHub's `main` is not part of the team's `main`
   (someone committed on GitHub, or `main` was rewritten), that repository is
   not sent and the run fails in `journalctl -u github-backup`; the other one

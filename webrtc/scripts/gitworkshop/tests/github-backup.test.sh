@@ -71,6 +71,13 @@ t_only_main_is_backed_up() {
     || fail "$(git -C "$T/gh-a.git" for-each-ref)"
 }
 
+t_a_named_branch_is_backed_up_under_its_own_name() {
+  git -C "$T/work-b" push -q "$T/team-b.git" main:main-dev
+  GITHUB_BACKUP_REPOS="$T/team-b.git $T/gh-b.git main-dev" backup || { fail "$(cat "$T/out")"; return; }
+  [[ "$(git -C "$T/gh-b.git" for-each-ref --format='%(refname)')" == refs/heads/main-dev ]] \
+    || fail "$(git -C "$T/gh-b.git" for-each-ref)"
+}
+
 # Someone committed on GitHub directly: the backup must not overwrite it, and the other
 # repository must still be backed up.
 t_a_diverged_backup_is_refused_and_left_alone() {
