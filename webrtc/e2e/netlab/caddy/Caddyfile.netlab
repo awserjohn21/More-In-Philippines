@@ -1,10 +1,18 @@
-# The lab's copy of the website front door: production's own routes (caddy/routes.caddy, mounted
-# unchanged) behind a lab certificate, so the bots load the app exactly as users do.
+# The lab's copy of the website front door: production's own routes (caddy/routes.caddy) and relay
+# rule (caddy/turn-relay.caddy), mounted unchanged, behind lab certificates, so the bots load the
+# app and reach the relay exactly as users do.
 {
 	auto_https off
+	import /etc/caddy/turn-relay.caddy
 }
 
 app.lab.test:443 {
 	tls /certs/app.pem /certs/app-key.pem
 	import /etc/caddy/routes.caddy
+}
+
+# Loads the relay's certificate for turn-relay.caddy; deployments get theirs from Let's Encrypt.
+turn.lab.test:443 {
+	tls /certs/turn.pem /certs/turn-key.pem
+	respond 404
 }

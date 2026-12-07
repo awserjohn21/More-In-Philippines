@@ -32,6 +32,10 @@ use storage::MdkMemoryStorage;
 // this crate hold its own extra handle to the same underlying state instead.
 mod storage;
 
+/// `mlsTransport.ts` matches "the person who sent it is not in the room" to drop such an
+/// invitation quietly instead of reporting a failed join; keep that phrase.
+const INVITER_NOT_IN_ROOM: &str = "invitation refused: the person who sent it is not in the room";
+
 const KIND_KEY_PACKAGE_ADDRESSABLE: u16 = 30443;
 const KIND_CHAT_MESSAGE: u16 = 9;
 
@@ -322,49 +326,19 @@ impl MlsEngine {
     /// (Combines `process_welcome` + `accept_welcome`: the intermediate `Welcome`
     /// is an internal MDK type that would otherwise have to cross the wasm
     /// boundary, so joining in one call keeps the boundary to Nostr JSON only.)
+    ///
+    /// Refused with [`INVITER_NOT_IN_ROOM`] when the welcome's sender is not a member of the
+    /// room it builds. The member list is whatever the builder wrote, so such a room can
+    /// claim anyone (H-06). The caller must pass the rumor its gift wrap's seal authenticated:
+    /// that is what makes the sender trustworthy.
     #[wasm_bindgen(js_name = joinGroup)]
     pub fn join_group(
         &self,
         welcome_rumor_json: &str,
         wrapper_event_id_hex: &str,
     ) -> Result<String, JsError> {
-        let rumor: UnsignedEvent = serde_json::from_str(welcome_rumor_json).map_err(err)?;
-        let wrapper_event_id = if wrapper_event_id_hex.is_empty() {
-            EventId::all_zeros()
-        } else {
-            EventId::from_hex(wrapper_event_id_hex).map_err(err)?
-        };
-        // Use the welcome `process_welcome` itself returns, rather than
-        // re-querying the pending list and taking `first()`. That old approach
-        // had two distinct failure modes, both observed live:
-        //
-        //  1. `first()` is not necessarily the welcome just processed -- with
-        //     more than one welcome pending it would accept an unrelated
-        //     conversation's welcome and return ITS group id, silently wiring
-        //     this join to the wrong group.
-        //  2. `process_welcome` is idempotent by wrapper event id: for a
-        //     welcome it has already processed it returns the STORED welcome,
-        //     which is no longer `Pending` (it was accepted the first time).
-        //     The pending list is then empty and the old code failed with "no
-        //     pending welcome" -- permanently, since the processed-welcome
-        //     record is part of the persisted (IndexedDB snapshot) state, so
-        //     every retry and every reload hit the same dead end. A welcome
-        //     re-delivered from a relay's backlog is completely normal, so
-        //     this made a duplicate delivery poison the conversation.
-        //
-        // Accepting only while still `Pending` keeps a re-delivered welcome
-        // idempotent: it resolves to the group already joined instead of
-        // erroring. A genuinely-failed welcome still surfaces as mdk's own
-        // `WelcomePreviouslyFailed`, carrying the real reason, rather than
-        // being masked as an empty-list error.
-        let welcome = self
-            .mdk
-            .process_welcome(&wrapper_event_id, &rumor)
-            .map_err(err)?;
-        if welcome.state == WelcomeState::Pending {
-            self.mdk.accept_welcome(&welcome).map_err(err)?;
-        }
-        Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
+        self.join_welcome(welcome_rumor_json, wrapper_event_id_hex)
+            .map_err(err)
     }
 
     /// Adds devices (one key package each) to an existing group: another device of either
@@ -512,13 +486,19 @@ impl MlsEngine {
     /// groups for multiple peers (AD-65 M2 phase 4/6) — if this app ever adds
     /// groups with non-admin members, this stops being a reliable membership
     /// signal and a real membership field would be needed instead.
+    ///
+    /// Leaves out rooms whose inviter is not a member (see `rooms_with_an_outside_inviter`):
+    /// every chat path finds its room here, so a room someone built while posing as the peer
+    /// is never adopted, and one planted before `join_group` refused them disappears.
     #[wasm_bindgen(js_name = getGroups)]
     pub fn get_groups(&self) -> Result<String, JsError> {
+        let posed = self.rooms_with_an_outside_inviter();
         let groups: Vec<serde_json::Value> = self
             .mdk
             .get_groups()
             .map_err(err)?
             .into_iter()
+            .filter(|g| !posed.contains(&group_id_hex(&g.mls_group_id)))
             .map(|g| {
                 json!({
                     "mlsGroupId": group_id_hex(&g.mls_group_id),
@@ -641,6 +621,81 @@ impl MlsEngine {
             .media_manager(group_id)
             .create_imeta_tag(&attachment.upload, url);
         serde_json::to_value(&tag).map(|v| v.to_string()).map_err(err)
+    }
+}
+
+impl MlsEngine {
+    fn join_welcome(
+        &self,
+        welcome_rumor_json: &str,
+        wrapper_event_id_hex: &str,
+    ) -> Result<String, String> {
+        let rumor: UnsignedEvent =
+            serde_json::from_str(welcome_rumor_json).map_err(|e| e.to_string())?;
+        let wrapper_event_id = if wrapper_event_id_hex.is_empty() {
+            EventId::all_zeros()
+        } else {
+            EventId::from_hex(wrapper_event_id_hex).map_err(|e| e.to_string())?
+        };
+        // Use the welcome `process_welcome` itself returns, rather than
+        // re-querying the pending list and taking `first()`. That old approach
+        // had two distinct failure modes, both observed live:
+        //
+        //  1. `first()` is not necessarily the welcome just processed -- with
+        //     more than one welcome pending it would accept an unrelated
+        //     conversation's welcome and return ITS group id, silently wiring
+        //     this join to the wrong group.
+        //  2. `process_welcome` is idempotent by wrapper event id: for a
+        //     welcome it has already processed it returns the STORED welcome,
+        //     which is no longer `Pending` (it was accepted the first time).
+        //     The pending list is then empty and the old code failed with "no
+        //     pending welcome" -- permanently, since the processed-welcome
+        //     record is part of the persisted (IndexedDB snapshot) state, so
+        //     every retry and every reload hit the same dead end. A welcome
+        //     re-delivered from a relay's backlog is completely normal, so
+        //     this made a duplicate delivery poison the conversation.
+        //
+        // Accepting only while still `Pending` keeps a re-delivered welcome
+        // idempotent: it resolves to the group already joined instead of
+        // erroring. A genuinely-failed welcome still surfaces as mdk's own
+        // `WelcomePreviouslyFailed`, carrying the real reason, rather than
+        // being masked as an empty-list error.
+        let welcome = self
+            .mdk
+            .process_welcome(&wrapper_event_id, &rumor)
+            .map_err(|e| e.to_string())?;
+        if welcome.state == WelcomeState::Pending {
+            self.mdk
+                .accept_welcome(&welcome)
+                .map_err(|e| e.to_string())?;
+        }
+        // Checked after accepting because mdk keeps its welcome preview private, so members
+        // can't be read before. A refused room stays stored, and `get_groups` hides it.
+        // A redelivery comes back Accepted and is refused again here.
+        let members = self
+            .mdk
+            .get_members(&welcome.mls_group_id)
+            .map_err(|e| e.to_string())?;
+        if !members.contains(&welcome.welcomer) {
+            return Err(INVITER_NOT_IN_ROOM.to_owned());
+        }
+        Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
+    }
+
+    /// Rooms joined from a welcome whose sender is not among the members: built by someone
+    /// posing as a member, whether refused by `join_welcome` or planted before that check.
+    /// Read from the stored welcomes, an LRU of `DEFAULT_CACHE_SIZE`: after that many later
+    /// invitations an old planted room's record can be evicted and the room listed again.
+    fn rooms_with_an_outside_inviter(&self) -> std::collections::HashSet<String> {
+        self.storage
+            .all_welcomes()
+            .into_iter()
+            .filter(|w| w.state == WelcomeState::Accepted)
+            .filter(|w| {
+                matches!(self.mdk.get_members(&w.mls_group_id), Ok(members) if !members.contains(&w.welcomer))
+            })
+            .map(|w| group_id_hex(&w.mls_group_id))
+            .collect()
     }
 }
 
@@ -1289,6 +1344,127 @@ mod tests {
             (ok_received + ok_own_again) as u128 * save_ms
         );
         let _ = ok_own;
+    }
+
+    /// A room an outsider built while claiming `lawyer_hex`, holding `victim`, and its welcome
+    /// re-authored to the outsider's own key, as the sealed gift wrap forces it to be.
+    fn forged_room_for(victim: &TestEngine, lawyer_hex: &str) -> (MlsEngine, String, String) {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let fake_lawyer = MlsEngine::create_for_pubkey(lawyer_hex).unwrap();
+        let built = fake_lawyer
+            .create_group(
+                &victim.create_key_package(relays.clone()).unwrap(),
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let built: serde_json::Value = serde_json::from_str(&built).unwrap();
+        let mut rumor: UnsignedEvent =
+            serde_json::from_str(built["welcomeRumors"][0].as_str().unwrap()).unwrap();
+        rumor.pubkey = Keys::generate().public_key();
+        rumor.id = None;
+        rumor.ensure_id();
+        (
+            fake_lawyer,
+            built["mlsGroupId"].as_str().unwrap().to_owned(),
+            serde_json::to_string(&rumor).unwrap(),
+        )
+    }
+
+    fn listed_group_ids(engine: &MlsEngine) -> Vec<String> {
+        let groups: serde_json::Value =
+            serde_json::from_str(&engine.get_groups().unwrap()).unwrap();
+        groups
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["mlsGroupId"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    // H-06: the welcome's sender is authenticated by its seal, but the member list is whatever
+    // the builder wrote. A sender who is not a member is an outsider posing as a member.
+    #[test]
+    fn a_welcome_from_someone_who_is_not_in_the_room_is_not_a_room_with_the_claimed_peer() {
+        let victim = TestEngine::new(Keys::generate());
+        let lawyer_hex = Keys::generate().public_key().to_hex();
+        let (_, group_id, welcome) = forged_room_for(&victim, &lawyer_hex);
+
+        let refused = victim
+            .join_welcome(&welcome, &EventId::all_zeros().to_hex())
+            .expect_err("an outsider's room must not be joined");
+        assert_eq!(refused, INVITER_NOT_IN_ROOM);
+        // mlsTransport.ts matches this phrase to skip the invitation quietly.
+        assert!(refused.contains("the person who sent it is not in the room"));
+        assert!(!listed_group_ids(&victim).contains(&group_id));
+    }
+
+    #[test]
+    fn the_same_refused_welcome_delivered_again_is_still_refused() {
+        let victim = TestEngine::new(Keys::generate());
+        let lawyer_hex = Keys::generate().public_key().to_hex();
+        let (_, group_id, welcome) = forged_room_for(&victim, &lawyer_hex);
+        let wrapper = Keys::generate().public_key().to_hex();
+
+        assert_eq!(
+            victim.join_welcome(&welcome, &wrapper),
+            Err(INVITER_NOT_IN_ROOM.to_owned())
+        );
+        assert_eq!(
+            victim.join_welcome(&welcome, &wrapper),
+            Err(INVITER_NOT_IN_ROOM.to_owned())
+        );
+        assert!(!listed_group_ids(&victim).contains(&group_id));
+    }
+
+    // A room planted before this check existed was accepted without it; it must stop being a
+    // room the app can find, including after the engine is restored from a snapshot.
+    #[test]
+    fn a_room_joined_before_this_check_is_hidden_after_a_reload() {
+        let victim_keys = Keys::generate();
+        let victim = TestEngine::new(victim_keys.clone());
+        let lawyer_hex = Keys::generate().public_key().to_hex();
+        let (_, group_id, welcome) = forged_room_for(&victim, &lawyer_hex);
+        let rumor: UnsignedEvent = serde_json::from_str(&welcome).unwrap();
+        let planted = victim
+            .mdk
+            .process_welcome(&EventId::all_zeros(), &rumor)
+            .unwrap();
+        victim.mdk.accept_welcome(&planted).unwrap();
+
+        let restored = MlsEngine::create_for_pubkey_with_snapshot(
+            &victim_keys.public_key().to_hex(),
+            &victim.export_snapshot().unwrap(),
+        )
+        .unwrap();
+        assert!(!listed_group_ids(&victim).contains(&group_id));
+        assert!(!listed_group_ids(&restored).contains(&group_id));
+    }
+
+    #[test]
+    fn a_room_built_by_the_other_person_is_still_listed_for_the_joiner() {
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
+        let room = room_between(&alice, &bob);
+
+        let groups: serde_json::Value = serde_json::from_str(&bob.get_groups().unwrap()).unwrap();
+        let listed = groups
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["mlsGroupId"] == room.as_str())
+            .expect("the other person's room is listed");
+        let mut members: Vec<&str> = listed["memberPubkeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap())
+            .collect();
+        members.sort();
+        let (a, b) = (alice.public_key_hex(), bob.public_key_hex());
+        let mut expected = vec![a.as_str(), b.as_str()];
+        expected.sort();
+        assert_eq!(members, expected);
     }
 
     fn content_of(processed: &str) -> String {

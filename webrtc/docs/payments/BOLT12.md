@@ -56,8 +56,7 @@ LN_NODE_TLS_CERT_PATH=/run/secrets/lnd-tls.cert   # the node's self-signed tls.c
 Unset means Lightning offers are off: the card is crossed out for clients and the Wallet's
 Test offer answers `BOLT12_OFF`.
 
-`docker-compose.deploy.yaml` does not pass these to the paywall yet, and the macaroon and
-certificate need a mount. Add both before enabling offers on a deployed server.
+On a deployed server, put the key and certificate in `secrets/ln-node/` next to `docker-compose.deploy.yaml` (the paywall reads them at `/run/secrets/ln-node/`), then set the three settings above in `.env.deploy` and restart the paywall.
 
 ## Known issue: invoices time out when the node has several peers
 

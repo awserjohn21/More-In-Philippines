@@ -8,6 +8,18 @@ use nostr::EventId;
 
 use super::MdkMemoryStorage;
 
+impl MdkMemoryStorage {
+    /// Every stored welcome, any state. `iter` (not `get`) so reading leaves LRU order alone.
+    pub(crate) fn all_welcomes(&self) -> Vec<Welcome> {
+        self.inner
+            .read()
+            .welcomes_cache
+            .iter()
+            .map(|(_, w)| w.clone())
+            .collect()
+    }
+}
+
 impl WelcomeStorage for MdkMemoryStorage {
     fn save_welcome(&self, welcome: Welcome) -> Result<(), WelcomeError> {
         validate_welcome_fields(

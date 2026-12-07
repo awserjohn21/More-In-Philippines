@@ -4,8 +4,10 @@
 #
 # Here the load balancer terminates HTTPS and holds the certificate, then forwards plain HTTP
 # to this VM on port 80 over Google's network. So:
-#   - no automatic HTTPS: no certificate lives on this VM, and ACME couldn't reach it anyway,
-#     since DNS points at the load balancer;
+#   - the website's certificate never lives on this VM (ACME couldn't reach it anyway, since DNS
+#     points at the load balancer). The only certificate here is the video relay's, for
+#     turn.<domain>, whose DNS points at this VM itself (turn-relay.caddy). Redirects stay off:
+#     nothing here should ever send a browser from :80 to :443;
 #   - the site address is `:80`, not the domain: Google's health checks don't send the domain as
 #     the Host header, so a domain-keyed site would answer them with nothing and the load
 #     balancer would mark the VM unhealthy;
@@ -14,10 +16,11 @@
 #     http. Without it the backend would believe every request was plain HTTP (Blossom
 #     descriptor URLs, blossom.rs base_url()). Anyone else's X-Forwarded-* is still replaced.
 {
-	auto_https off
+	auto_https disable_redirects
 	servers {
 		trusted_proxies static 130.211.0.0/22 35.191.0.0/16
 	}
+	import /etc/caddy/turn-relay.caddy
 }
 
 :80 {
@@ -25,4 +28,18 @@
 	# never try plain HTTP. No includeSubDomains: other subdomains aren't ours to promise for.
 	header Strict-Transport-Security "max-age=31536000"
 	import /etc/caddy/routes.caddy
+}
+
+# Exists only so Caddy obtains and renews the relay's certificate; connections for this name are
+# handed to coturn by turn-relay.caddy before they reach any site. TLS-ALPN on 443 is the only
+# challenge that can reach this VM: port 80 is open to Google's load balancer alone. 443 itself
+# carries no website here, so a visitor naming the site on this VM's address gets no certificate
+# and no page, and Cloud Armor is not bypassed.
+turn.{$DEPLOY_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	respond 404
 }
