@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies every db/migrations/*.sql file the VM's database hasn't had yet, in version order.
 #
-# Runs on the deploy VM, as root, from /opt/autodrafter -- called by deploy-roll.sh, never by
+# Runs on the deploy VM, as root, in the folder above its own -- called by deploy-roll.sh, never by
 # hand in normal use. Each file runs in its own transaction together with the row that records
 # it in `deploy_migrations`, so a failed migration leaves no trace and stops the deploy before
 # any container changes.
@@ -14,7 +14,7 @@
 # (this script supplies the transaction), and keep them additive so rolling back an image can
 # still run against the new schema.
 set -euo pipefail
-cd /opt/autodrafter
+cd "$(dirname "$0")/.."
 
 psql_db() {
   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy \
