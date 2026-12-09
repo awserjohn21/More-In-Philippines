@@ -31,7 +31,6 @@ set -euo pipefail
 
 # shellcheck source=deploy-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/deploy-lib.sh"
-SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?$'
 
 repo="$TEAM_REPO" stage=alpha summary="" args=()
 while [[ $# -gt 0 ]]; do

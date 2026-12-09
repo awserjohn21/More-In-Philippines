@@ -2,9 +2,10 @@
 #
 # Offline tests for the backup step at the top of deploy-roll.sh: the wait for
 # a Postgres that is still recovering from a crash. docker and sleep are fakes
-# on PATH, deploy-roll.sh runs from a copy in a temporary folder (it cds to
-# /opt/autodrafter), and a stub deploy-migrate.sh exits 42 so the run stops
-# right after the backup. Nothing touches a real server or database.
+# on PATH, deploy-roll.sh runs from an unchanged copy in a temporary folder (it
+# works in the folder above its own, so a Standard setup server can live
+# anywhere), and a stub deploy-migrate.sh exits 42 so the run stops right after
+# the backup. Nothing touches a real server or database.
 #
 # Usage:
 #   bash webrtc/scripts/deploy/tests/deploy-roll.test.sh [name-filter]
@@ -48,7 +49,7 @@ EOF
 
 make_server_dir() {
   mkdir -p "$T/srv/scripts"
-  sed "s#/opt/autodrafter#$T/srv#" "$SCRIPT" >"$T/srv/scripts/deploy-roll.sh"
+  cp "$SCRIPT" "$T/srv/scripts/deploy-roll.sh"
   printf 'exit "${FAKE_MIGRATE_EXIT:-42}"\n' >"$T/srv/scripts/deploy-migrate.sh"
   printf 'DEPLOY_DOMAIN=test.example.invalid\nAR_HOST=registry.example.invalid/p/r\n' >"$T/srv/.env.deploy"
 }

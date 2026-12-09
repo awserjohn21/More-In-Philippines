@@ -2,9 +2,10 @@
 //! reads what to publish from this instance's settings. When "Publish registration" fails or
 //! the organization never shows up elsewhere, a setting named here is missing or malformed.
 //!
-//! This runs when a Host presses "republish" on its own instance. The registration's format and
-//! the checks on one read back from a relay are shared by every instance and live in the
-//! `moreinlaw-kernel` crate (MoreInLaw-Kernel repo, `src/registration.rs`); change them there, never here.
+//! This runs when a Host presses "republish" on its own instance, and at every start on a
+//! Standard setup server. The registration's format and the checks on one read back from a relay
+//! are shared by every instance and live in the `moreinlaw-kernel` crate (MoreInLaw-Kernel repo,
+//! `src/registration.rs`); change them there, never here.
 
 use nostr_sdk::prelude::*;
 
@@ -32,6 +33,26 @@ pub async fn publish_host_registration() -> Result<Event, ApiError> {
         .await
         .map_err(ApiError::Internal)?;
     Ok(event)
+}
+
+/// Whether to publish at every start (`HOST_REGISTRATION_ON_START=true`). The Standard setup's
+/// installer sets it, because a new site has no admin yet to press "republish"; our own servers
+/// leave it unset, so the test server never lists itself.
+pub fn publish_on_start<F>(get: F) -> bool
+where
+    F: Fn(&str) -> Option<String>,
+{
+    get("HOST_REGISTRATION_ON_START").is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+/// Publishes once at start and logs the outcome on one `[REGISTRATION]` line, which install.sh
+/// reads back to tell the Host whether the firm can be found. Never fatal: the site serves either way.
+pub async fn publish_registration_at_start() {
+    match publish_host_registration().await {
+        Ok(event) => tracing::info!("[REGISTRATION] published at startup ({})", event.id),
+        // Worded without "published": install.sh treats a line containing it as success.
+        Err(e) => tracing::warn!("[REGISTRATION] startup publish failed: {e}"),
+    }
 }
 
 /// Reads the registration a Host's own environment describes (`HOST_ORG_SLUG`, `HOST_ORG_NAME`,
@@ -175,5 +196,23 @@ mod tests {
         let got = input_from_lookup(env).unwrap();
         assert_eq!(got.api_url, None);
         assert_eq!(got.geohash, None);
+    }
+
+    #[test]
+    fn publish_on_start_only_when_switched_on() {
+        let with = |v: Option<&'static str>| {
+            move |k: &str| {
+                (k == "HOST_REGISTRATION_ON_START")
+                    .then_some(v)
+                    .flatten()
+                    .map(String::from)
+            }
+        };
+        assert!(publish_on_start(with(Some("true"))));
+        assert!(publish_on_start(with(Some(" TRUE "))));
+        assert!(!publish_on_start(with(None)));
+        assert!(!publish_on_start(with(Some(""))));
+        assert!(!publish_on_start(with(Some("false"))));
+        assert!(!publish_on_start(with(Some("1"))));
     }
 }

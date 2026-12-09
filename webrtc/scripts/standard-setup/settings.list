@@ -1,0 +1,99 @@
+# Every setting a Standard setup server's .env.deploy can hold, one per line: KEY|kind|note.
+# install.sh writes the file from this list and update.sh checks a running server against the
+# list of the version it moves to. tests/settings-parity.test.sh fails when the compose file reads
+# a setting that is not listed here, so a new one is sorted before it ships.
+#
+# Kinds:
+#   generate  a random secret, `openssl rand -hex 32`. update.sh adds a missing one by itself.
+#   derive    install.sh works it out from an answer or from the server. update.sh stops on a missing one.
+#   ask       install.sh asks the Host. update.sh stops on a missing one and names it.
+#   admin     the first admin, written only on the path the Host chose; never required.
+#   optional  left out by install.sh; the guide lists what each one turns on.
+#   ours      only on our own servers, or set per deploy by deploy-roll.sh; never on a Host.
+#
+# The two Nostr keys are plain hex: the backend's key parser takes hex as well as nsec1.
+
+POSTGRES_PASSWORD|generate|database password, shared by db, backend and paywall
+JWT_SECRET|generate|session signing key, shared by backend, paywall, yjs and peerjs
+CHAT_ENCRYPTION_KEY|generate|encrypts stored chat and lawyers' wallet keys; never rotate
+PROBONO_CODE_HMAC_KEY|generate|pro bono codes are derived from it; never rotate
+TURN_SHARED_SECRET|generate|video relay credentials, shared by backend and coturn
+HOST_OPERATOR_NSEC|generate|this Host's Nostr identity: signs badges and the registration
+EVIDENCE_MASTER_KEY|generate|wraps lawyers' verification files; losing it makes them unreadable
+EVIDENCE_SERVICE_NSEC|generate|key the phone app encrypts verification files to
+ROLL_NUMBER_HMAC_KEY|generate|links a lawyer's new account to an old one; never rotate
+
+DEPLOY_DOMAIN|ask|the site's domain; turn.<domain> must point at the same server
+STORAGE_ENDPOINT_URL|ask|S3-compatible endpoint
+STORAGE_REGION|ask|storage region (auto for Cloudflare R2)
+STORAGE_ACCESS_KEY_ID|ask|storage key ID
+STORAGE_SECRET_ACCESS_KEY|ask|storage key secret
+HOST_ORG_NAME|ask|the firm's name, shown to other organizations
+
+TURN_PUBLIC_IP|derive|public IP, confirmed by the Host
+TURN_INTERNAL_IP|derive|the server's own address on its network
+AR_HOST|derive|where the images come from
+HOST_ORG_URL|derive|https://<domain>
+HOST_ORG_SLUG|derive|the firm name, lower case, a-z 0-9 and -
+HOST_REGISTRATION_ON_START|derive|true: the backend publishes the registration at every start
+STORAGE_MEDIA_BUCKET|derive|bucket name
+STORAGE_DOCUMENT_BUCKET|derive|bucket name
+STORAGE_IDENTITY_BUCKET|derive|bucket name
+STORAGE_MESSAGING_BUCKET|derive|bucket name
+BACKUP_BUCKET|derive|bucket for the nightly database backup
+
+BOOTSTRAP_SUPER_ADMIN_NPUB|admin|the admin's npub, when the admin already has a Nostr account
+ADMIN_CLAIM_CODE_SHA256|admin|hash of the one-time claim code; the code itself is never stored
+ADMIN_CLAIM_EXPIRES_AT|admin|when the claim code stops working, Unix seconds
+
+HOST_ORG_GEOHASH|optional|lets the app sort organizations by distance
+HOST_API_URL|optional|default https://<domain>/backend
+HOST_BADGE_RELAYS|optional|extra relays for badges and the registration
+HOST_BADGE_NAME|optional|the badge other Nostr apps show; all four HOST_BADGE_* or none
+HOST_BADGE_DESCRIPTION|optional|see HOST_BADGE_NAME
+HOST_BADGE_IMAGE_URL|optional|see HOST_BADGE_NAME
+HOST_BADGE_THUMB_URL|optional|see HOST_BADGE_NAME
+LOGIN_REQUIRE_SERVER_TAG|optional|true refuses logins signed for another site; needs HOST_ORG_URL
+LOG_FORMAT|optional|json for one JSON object per log line
+CORS_ALLOWED_ORIGINS|optional|default https://<domain>; list every domain the site is served from
+WEB_LAWYER_SIGNUP|optional|false turns off the old web lawyer signup
+EVIDENCE_MASTER_KEY_VERSION|optional|key rotation
+EVIDENCE_MASTER_KEY_V1|optional|key rotation
+EVIDENCE_SERVICE_KEY_VERSION|optional|key rotation
+EVIDENCE_SERVICE_NSEC_PREV|optional|key rotation
+PAYMENTS_ENABLED|optional|paid booking; off means pro bono codes only
+ONCHAIN_PAYMENT_MODE|optional|payments: xbtpay or static
+ONCHAIN_NETWORK|optional|payments
+ONCHAIN_REQUIRED_CONFIRMATIONS|optional|payments
+ONCHAIN_POLL_SECONDS|optional|payments
+ONCHAIN_MAX_AMOUNT_OFFSET_SATS|optional|payments
+ONCHAIN_EXPIRED_AMOUNT_HOLD_HOURS|optional|payments
+XBTPAY_URL|optional|payments
+XBTPAY_CREATE_USER_KEY|optional|payments
+XBTPAY_INVITE_DELIVERY|optional|payments
+ELECTRUM_URL|optional|payments
+ELECTRUM_TLS_VALIDATE|optional|payments
+BTCPAY_URL|optional|payments
+BTCPAY_API_KEY|optional|payments
+BTCPAY_STORE_ID|optional|payments
+PLATFORM_WALLET|optional|payments
+PLATFORM_FEE_PERCENTAGE|optional|payments
+LN_NODE_REST_URL|optional|payments: Lightning offers
+LN_NODE_MACAROON_PATH|optional|payments: Lightning offers
+LN_NODE_TLS_CERT_PATH|optional|payments: Lightning offers
+
+AUTODRAFTER_SECRET|ours|maintainer instance only
+REGISTRY_RELAYS|ours|maintainer instance only
+REGISTRY_SYNC_SECS|ours|maintainer instance only
+CHUNK_BUCKET|ours|our drafting-helper chunks
+CHUNK_SIGNING_SA|ours|our drafting-helper chunks
+R2_ACCOUNT_ID|ours|our Android download
+R2_ACCESS_KEY_ID|ours|our Android download
+R2_SECRET_ACCESS_KEY|ours|our Android download
+R2_BUCKET|ours|our Android download
+CADDYFILE|ours|production behind Google's load balancer
+DB_INIT_FILE|ours|the default is right for every server
+BTCPAY_SSRF_ALLOW_HOSTS|ours|test server only
+VITE_WEB_LAWYER_SIGNUP|ours|build argument; the images are already built
+APP_VERSION|ours|set per deploy by deploy-roll.sh
+IMAGE_TAG|ours|set per deploy by deploy-roll.sh

@@ -77,6 +77,9 @@ use crate::components::api::session_events::record_session_event;
 // Certificate of Indigency queue as redundant once screening became lawyer-owned, and this
 // merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
 // would sit behind a guard that fails closed.
+use crate::components::api::admin_claim::{
+    admin_claim_status, redeem_admin_claim, AdminClaimConfig,
+};
 use crate::components::api::bug_testing::simulate_server_error;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
@@ -151,6 +154,9 @@ use crate::components::services::attachment_lifecycle::start_attachment_lifecycl
 use crate::components::services::booking_reminder::start_booking_reminder_worker;
 use crate::components::services::bug_log;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
+use crate::components::services::host_registration::{
+    publish_on_start, publish_registration_at_start,
+};
 use crate::components::services::host_registry::{start_host_registry_worker, MaintainerInstance};
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
@@ -354,6 +360,10 @@ async fn main() -> std::io::Result<()> {
     // Before anything else touches the pool: a database created from db/schema.sql has no
     // accounts, and no other path can make the first super admin.
     bootstrap_super_admin(&pool).await;
+    let admin_claim = AdminClaimConfig::from_env();
+    if publish_on_start(|k| std::env::var(k).ok()) {
+        tokio::spawn(publish_registration_at_start());
+    }
 
     // One hub for every worker: built outside `app_factory`, which runs once per worker thread,
     // or each worker would hold its own hub and miss the listener's events.
@@ -585,6 +595,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(event_hub.clone()))
             .app_data(web::Data::new(MaintainerInstance(is_maintainer)))
+            .app_data(web::Data::new(admin_claim.clone()))
             .app_data(tab_access_cache.clone())
             .app_data(approval_cache.clone())
             // 10 MB, not the 2 MB default. Its original reason, inline ticket screenshots, is gone;
@@ -839,6 +850,17 @@ async fn main() -> std::io::Result<()> {
                             }))
                             .route("/redeem", web::post().to(redeem_invite))
                             .route("/{token}", web::get().to(get_invite)),
+                    )
+                    // The Standard setup's one-time first-admin link (install.sh). Public, and
+                    // rate-limited like the invites: the code is the only thing guarding it.
+                    .service(
+                        web::scope("/admin-claim")
+                            .wrap(from_fn({
+                                let l = invite_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route("/status", web::get().to(admin_claim_status))
+                            .route("/redeem", web::post().to(redeem_admin_claim)),
                     )
                     // Runtime on/off toggle for the automated lawyer-cleanup worker
                     .service(

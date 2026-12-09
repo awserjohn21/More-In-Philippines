@@ -107,6 +107,15 @@ services:
       # variable goes inert the moment the first one exists — so a lost key means hand-written
       # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
+      # The other first-admin path, for a Standard setup admin with no Nostr account yet:
+      # scripts/standard-setup/install.sh stores only the one-time code's hash and its expiry, and
+      # /claim-admin accepts it while no host account exists. Unset on our own servers.
+      ADMIN_CLAIM_CODE_SHA256: ${ADMIN_CLAIM_CODE_SHA256:-}
+      ADMIN_CLAIM_EXPIRES_AT: ${ADMIN_CLAIM_EXPIRES_AT:-}
+      # "true" publishes this Host's registration at every start; written by the Standard setup's
+      # install.sh, because no admin exists yet to press "republish". Unset on our own servers so
+      # the test server never lists itself.
+      HOST_REGISTRATION_ON_START: ${HOST_REGISTRATION_ON_START:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.

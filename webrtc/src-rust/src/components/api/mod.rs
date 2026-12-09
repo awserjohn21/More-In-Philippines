@@ -4,6 +4,7 @@ pub mod account_admin;
 pub mod account_country;
 pub mod account_sessions;
 pub mod account_tour;
+pub mod admin_claim;
 pub mod affidavit_screening;
 #[cfg(test)]
 mod affidavit_screening_db_tests;

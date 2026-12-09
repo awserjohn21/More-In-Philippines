@@ -14,14 +14,22 @@
 # must never reach a server. Every server starts from db/prod-schema.sql (docker-compose.deploy.yaml's
 # DB_INIT_FILE default), and only when its database volume is empty.
 #
+# Mode "standard" is a firm's own server (scripts/standard-setup/publish-images.sh puts it in the
+# setup image): the same core plus install.sh, update.sh and the S3 backup, without our
+# Google-only backup and logging agent, and with VERSION and REGISTRY files naming the release it
+# belongs to and where its images are, so install.sh needs neither built in.
+#
 # Usage: bash webrtc/scripts/make-deploy-bundle.sh <output.tgz> [test|production]
+#        bash webrtc/scripts/make-deploy-bundle.sh <output.tgz> standard <version> <registry>
 set -euo pipefail
 
-OUT="${1:?usage: make-deploy-bundle.sh <output.tgz> [test|production]}"
+USAGE="usage: make-deploy-bundle.sh <output.tgz> [test|production] | <output.tgz> standard <version> <registry>"
+OUT="${1:?$USAGE}"
 MODE="${2:-test}"
 case "$MODE" in
   test | production) ;;
-  *) echo "Unknown mode \"$MODE\": use test or production." >&2; exit 1 ;;
+  standard) VERSION="${3:?$USAGE}" REGISTRY="${4:?$USAGE}" ;;
+  *) echo "Unknown mode \"$MODE\": use test, production or standard." >&2; exit 1 ;;
 esac
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac # absolute, since the tar below changes directory
 
@@ -33,12 +41,23 @@ files=(
   db/prod-schema.sql
   scripts/deploy-migrate.sh
   scripts/deploy-roll.sh
-  scripts/backup-to-gcs.sh
-  deploy/systemd
-  deploy/ops-agent
 )
+extra=()
+if [ "$MODE" = standard ]; then
+  files+=(scripts/standard-setup)
+  # The tests stay home, and publishing images is the maintainer's job, not the Host's.
+  excludes=(--exclude=scripts/standard-setup/tests --exclude=scripts/standard-setup/publish-images.sh)
+  STAGE=$(mktemp -d)
+  trap 'rm -rf -- "$STAGE"' EXIT
+  echo "v${VERSION#v}" >"$STAGE/VERSION"
+  echo "$REGISTRY" >"$STAGE/REGISTRY"
+  extra=(-C "$STAGE" VERSION REGISTRY)
+else
+  files+=(scripts/backup-to-gcs.sh deploy/systemd deploy/ops-agent)
+  excludes=()
+fi
 
 # webrtc/* lands at the bundle's top level; the root db/migrations lands at db/migrations, which
 # is where deploy-migrate.sh reads it from on the VM.
-tar czf "$OUT" -C webrtc "${files[@]}" -C .. db/migrations
+tar czf "$OUT" "${excludes[@]}" -C webrtc "${files[@]}" -C .. db/migrations "${extra[@]}"
 echo "==> $OUT ($MODE, $(du -h "$OUT" | cut -f1))"
