@@ -1,0 +1,20 @@
+# Runs github-backup.sh once (github-backup.timer starts it every 15 minutes). As the
+# autodeploy user, with the fine-grained token in ~/.config/github-backup/token (mode 600).
+[Unit]
+Description=Back up the team repositories' main to private GitHub repositories
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=autodeploy
+Group=autodeploy
+WorkingDirectory=/home/autodeploy
+Environment=PATH=/home/autodeploy/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/autodeploy/deploy/github-backup.sh
+# Each read and push is bounded at 5 minutes by the script; this only catches a run the
+# script itself failed to bound.
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

@@ -27,8 +27,9 @@ setup_test() {
   git config --global user.email tester@example.invalid
 
   git init -q "$T/team"
-  mkdir -p "$T/team/keep"
+  mkdir -p "$T/team/keep" "$T/team/db/migrations"
   echo "registry" >"$T/team/maintainer-only.txt"
+  echo "SELECT 1;" >"$T/team/db/migrations/001_first.sql"
   printf 'one\nREGISTRY=on\n' >"$T/team/keep/config"
   git -C "$T/team" add -A && git -C "$T/team" commit -q -m "first"
   git init -q --bare "$T/team.git"
@@ -97,6 +98,19 @@ t_the_copy_is_stripped_and_checked() {
   grep -q "^check " "$T/calls" || fail "check-ph not run"
 }
 
+t_the_copy_has_no_migrations() {
+  restart || return
+  [[ -z "$(git -C "$T/ph.git" ls-tree main db/migrations)" ]] || fail "db/migrations was sent"
+}
+
+# prod-schema.sql is built by replaying db/migrations, so they may go only after it.
+t_prod_schema_is_built_before_migrations_go() {
+  printf '#!/usr/bin/env bash\n[[ -d db/migrations ]] && echo "regen with migrations" >>"$T/calls"\nexit 0\n' >"$T/fake-regen"
+  chmod +x "$T/fake-regen"
+  PH_REGEN_CMD="$T/fake-regen" restart || return
+  grep -q "^regen with migrations" "$T/calls" || fail "regenerated without db/migrations"
+}
+
 t_the_commit_is_the_team_npubs() {
   restart || return
   [[ "$(git -C "$T/ph.git" log -1 --format='%an %ae %cn %ce' main)" == "$TEAM_NPUB $TEAM_NPUB $TEAM_NPUB $TEAM_NPUB" ]] \
@@ -161,6 +175,32 @@ t_a_failed_check_is_final_and_sends_nothing() {
 t_an_unreachable_ph_is_worth_trying_again() {
   PH_URL="$T/missing.git" ph --push --restart main; local s=$?
   [[ $s == 4 ]] || fail "exit $s: $(cat "$T/out")"
+}
+
+# git runs git-remote-hang for a hang:: address; it never answers, like the stuck relay of
+# 2026-12-04 that held every run until systemd killed it at 30 minutes.
+hang_helper() {
+  mkdir -p "$T/bin"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$T/bin/git-remote-hang"
+  chmod +x "$T/bin/git-remote-hang"
+  export PATH="$T/bin:$PATH" PH_NET_TIMEOUT=2
+}
+
+t_a_hung_ph_clone_times_out_worth_trying_again() {
+  hang_helper
+  local start=$SECONDS
+  PH_URL="hang::x" ph --push --restart main; local s=$?
+  [[ $s == 4 ]] || { fail "exit $s: $(cat "$T/out")"; return; }
+  (( SECONDS - start < 20 )) || fail "took $((SECONDS - start))s"
+}
+
+t_a_hung_team_fetch_times_out_worth_trying_again() {
+  hang_helper
+  local start=$SECONDS
+  TEAM_REPO_URL="hang::x" ph --push --restart main; local s=$?
+  [[ $s == 4 ]] || { fail "exit $s: $(cat "$T/out")"; return; }
+  (( SECONDS - start < 20 )) || fail "took $((SECONDS - start))s"
+  [[ $(ph_main) == "$OLD_PH" ]] || fail "main moved"
 }
 
 t_without_push_nothing_is_sent() {

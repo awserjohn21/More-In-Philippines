@@ -9,7 +9,9 @@
 #      nothing unpublished can reach the copy.
 #   2. strip/delete.txt and strip/online-to-ph.patch take out what only MoreInLaw's maintainer
 #      instance uses: the organization registry and the Android download ledger.
-#   3. schema.sql and prod-schema.sql are regenerated, and check-ph.sh checks the result.
+#   3. schema.sql and prod-schema.sql are regenerated, db/migrations is removed (a fork starts
+#      its database from prod-schema.sql; a release does not update one it already has), and
+#      check-ph.sh checks the result.
 #   4. The commit's parents are More-In-Philippines' main and <rev>: its history carries
 #      MoreInLaw's, and a fork merges each release without force. --restart makes <rev> the only
 #      parent and replaces main by force, for when MoreInLaw's history was rewritten and the two
@@ -31,8 +33,9 @@
 # refused, worth trying again; 5 the strip or check-ph.sh failed, which needs a person; 1 any
 # other refusal. auto-to-philippines.sh retries only 4.
 #
-# Settings: TEAM_REPO_URL and PH_URL name the two repositories. PH_STRIP_DIR, PH_REGEN_CMD and
-# PH_CHECK_CMD replace the strip, the Docker regeneration and check-ph.sh, for the tests.
+# Settings: TEAM_REPO_URL and PH_URL name the two repositories. PH_NET_TIMEOUT (seconds, default
+# 300) bounds each read of them. PH_STRIP_DIR, PH_REGEN_CMD and PH_CHECK_CMD replace the strip,
+# the Docker regeneration and check-ph.sh, for the tests.
 #
 # Needs Docker (make-prod-schema.sh) and push access to More-In-Philippines as a maintainer.
 
@@ -42,6 +45,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEAM_REPO_URL="${TEAM_REPO_URL:-nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online}"
 PH_URL="${PH_URL:-nostr://npub1aq73egkudsuqap0vr3fpqmk776dwknxvtuttszhuhy7hxeffsxastym0jc/relay.ngit.dev/More-In-Philippines}"
 STRIP="${PH_STRIP_DIR:-$HERE/strip}"
+NET_TIMEOUT="${PH_NET_TIMEOUT:-300}"
 # The same author identity to-gitworkshop.sh gives MoreInLaw's one commit.
 TEAM_NPUB="npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v"
 die() { echo "to-philippines: $*" >&2; exit 1; }
@@ -73,12 +77,17 @@ else
   ph="$work/ph"
 fi
 
+# A relay that accepts the connection and never answers held every run on 2026-12-04 until
+# systemd killed it, which recorded nothing; a timeout turns that into a retry. The push is not
+# bounded: cut off midway it may have landed, and retrying that needs its own design.
+net() { timeout --kill-after=10 "$NET_TIMEOUT" "$@"; }
+
 echo "Reading More-In-Philippines' main"
-git clone -q "$PH_URL" "$ph" 2>/dev/null || { [[ -n "$out" ]] && rm -rf "$ph"; retry "could not clone $PH_URL"; }
+net git clone -q "$PH_URL" "$ph" 2>/dev/null || { [[ -n "$out" ]] && rm -rf "$ph"; retry "could not clone $PH_URL within ${NET_TIMEOUT}s"; }
 ph_main="$(git -C "$ph" rev-parse -q --verify HEAD || true)"
 
 echo "Reading MoreInLaw's main"
-git -C "$ph" fetch -q "$TEAM_REPO_URL" main || retry "could not read main of $TEAM_REPO_URL"
+net git -C "$ph" fetch -q "$TEAM_REPO_URL" main || retry "could not read main of $TEAM_REPO_URL within ${NET_TIMEOUT}s"
 team_main="$(git -C "$ph" rev-parse FETCH_HEAD)"
 if ! git -C "$ph" cat-file -e "$source_commit^{commit}" 2>/dev/null \
    || ! git -C "$ph" merge-base --is-ancestor "$source_commit" "$team_main"; then
@@ -118,6 +127,11 @@ else
   (cd "$ph/webrtc" && bash scripts/make-prod-schema.sh >"$work/prod-schema.log" 2>&1) \
     || { tail -20 "$work/prod-schema.log" >&2; broken "make-prod-schema.sh failed"; }
 fi
+
+# Only now: prod-schema.sql above is built by replaying them. A fork starts its database from
+# prod-schema.sql, and a release does not update a database it already has.
+git -C "$ph" rm -r -q -f --ignore-unmatch -- db/migrations
+rm -rf -- "$ph/db/migrations"
 
 "${PH_CHECK_CMD:-$HERE/check-ph.sh}" "$ph" || broken "the copy failed check-ph.sh (above), so nothing was committed"
 

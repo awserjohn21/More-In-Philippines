@@ -503,6 +503,42 @@ webrtc/scripts/gitworkshop/to-github.sh --push --onto main nostr://… git@githu
   not start from GitHub's single commit, is refused before anything is sent.
 - Tests: `bash webrtc/scripts/gitworkshop/tests/to-github.test.sh` (offline).
 
+### Automatic backup
+
+Since 2026-12-07 the user chose a plain backup over the rewritten mirror
+(option A): `webrtc/scripts/gitworkshop/github-backup.sh`, run every 15
+minutes on serverlan by `github-backup.timer` as `autodeploy`, copies each
+team repository's `main` **unchanged** (same commit ids, npub authors) to a
+private repository on the `MoreInLaw` GitHub account:
+
+| Team repository | GitHub backup |
+|---|---|
+| `MoreInLaw-Online` | `MoreInLaw/MoreInLaw-Online` |
+| `MoreInLaw-Offline` (its main line is `main-dev`) | `MoreInLaw/MoreInLaw-Offline`, branch `main-dev` |
+| `MoreInLaw-Download` | `MoreInLaw/MoreInLaw.net` (since 2026-12-09; its GitHub-made LICENSE-only first commit was replaced once, by hand, the user's choice) |
+
+- Only the main line (`main`, or the third word of a `GITHUB_BACKUP_REPOS`
+  line); no other branch, tag or `history`.
+- **It never forces.** If GitHub's `main` is not part of the team's `main`
+  (someone committed on GitHub, or `main` was rewritten), that repository is
+  not sent and the run fails in `journalctl -u github-backup`; the other one
+  still goes.
+- Each read and push gives up after 5 minutes, so a stuck relay fails one
+  run instead of holding the timer.
+- **Sign-in:** a fine-grained token on the `MoreInLaw` account, limited to
+  the two repositories, *Contents: Read and write*, in
+  `/home/autodeploy/.config/github-backup/token` (mode 600). Git reads it
+  through a credential helper, never a URL. When it expires every run fails
+  with a 401 until a new one is put there.
+- Actions are off on both GitHub repositories.
+- Install: copy the script to `/home/autodeploy/deploy/` and the two units
+  from `webrtc/scripts/deploy/systemd/` to `/etc/systemd/system/`, then
+  `systemctl enable --now github-backup.timer`. Seed the mirrors in
+  `~/.local/state/github-backup/<repo>.git` from a local clone first: a
+  first read of a whole `main` from the relay does not fit in 5 minutes.
+- Tests: `bash webrtc/scripts/gitworkshop/tests/github-backup.test.sh`
+  (offline).
+
 ## Rollback
 
 To write before migration day. Until then nothing has moved, and GitHub is

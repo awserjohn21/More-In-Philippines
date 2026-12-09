@@ -27,6 +27,9 @@ ledger). Every other feature, including your own branding, is here.
 New releases arrive as one commit on `main`, "release from MoreInLaw <commit>". Merge it into your
 fork to update.
 
+This repository has no `db/migrations`: a release does not update a database you already run.
+Start it, or rebuild it, from `webrtc/db/prod-schema.sql`.
+
 > ## 📖 The real documentation is one level down
 >
 > This page is a landing page. Setup, architecture, testing and every feature live in:
