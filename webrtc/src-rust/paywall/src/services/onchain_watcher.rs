@@ -521,7 +521,7 @@ async fn apply(db: &Pool<Postgres>, action: &Action) -> Result<(), sqlx::Error> 
 /// can't lapse while the payment confirms or before the client gets back to the booking page.
 /// Only touches the paying client's own pending hold; a hold already turned into a booking, or
 /// released, is left alone. Log-and-continue: the payment is recorded either way.
-async fn extend_hold(db: &Pool<Postgres>, slot_id: Option<i64>, client_id: Option<i64>) {
+pub(crate) async fn extend_hold(db: &Pool<Postgres>, slot_id: Option<i64>, client_id: Option<i64>) {
     let (Some(slot_id), Some(client_id)) = (slot_id, client_id) else {
         return;
     };

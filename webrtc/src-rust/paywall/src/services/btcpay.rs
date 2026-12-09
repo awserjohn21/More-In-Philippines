@@ -1132,6 +1132,25 @@ pub struct BtcPayOnchainPayment {
     pub payment_hash: Option<String>,
     #[sqlx(default)]
     pub receipt_preimage: Option<String>,
+    #[sqlx(default)]
+    pub slot_id: Option<i64>,
+    #[sqlx(default)]
+    pub paid_via: Option<String>,
+    /// Set only on bridge rows (migration 145), which are recognised by this being Some.
+    #[sqlx(default)]
+    pub bridge_hold_invoice: Option<String>,
+    #[sqlx(default)]
+    pub bridge_incoming_msat: Option<i64>,
+    #[sqlx(default)]
+    pub bridge_outgoing_msat: Option<i64>,
+    #[sqlx(default)]
+    pub bridge_spread: Option<f64>,
+    #[sqlx(default)]
+    pub bridge_cltv_delta: Option<i32>,
+    #[sqlx(default)]
+    pub bridge_status: Option<String>,
+    #[sqlx(default)]
+    pub settled_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 // ==================== Database Operations ====================
@@ -1241,6 +1260,41 @@ pub async fn mark_bolt12_paid(
     Ok(res.rows_affected() > 0)
 }
 
+/// Marks a bridge row paid once the lawyer's XBT invoice settled (or the bridge's preimage
+/// proves it). Returns true only on the unpaid -> paid edge, so a retried pass or a second
+/// watcher never notifies twice. A refunded or expired row never turns paid: the bridge gave
+/// the client's BTC back, so no settled preimage can exist for it. The lawyer gets the whole
+/// fee: the bridge's spread is on top.
+pub async fn mark_bridge_paid(
+    db: &Pool<Postgres>,
+    payment_id: i32,
+    preimage_hex: &str,
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        r#"
+        UPDATE btcpay_onchain_payments
+        SET paid = TRUE,
+            paid_at = COALESCE(paid_at, now()),
+            settled_at = COALESCE(settled_at, now()),
+            txid = payment_hash,
+            paid_via = 'bridge',
+            bridge_status = 'paid',
+            receipt_preimage = $2,
+            amount_received_sats = expected_amount_sats,
+            lawyer_amount_sats = expected_amount_sats,
+            platform_fee_sats = 0
+        WHERE id = $1 AND bridge_hold_invoice IS NOT NULL AND paid IS NOT TRUE
+          AND bridge_status IN ('quoted', 'funded')
+        "#,
+    )
+    .bind(payment_id)
+    .bind(preimage_hex)
+    .execute(db)
+    .await?;
+
+    Ok(res.rows_affected() > 0)
+}
+
 pub async fn get_btcpay_onchain_payment(
     db: &Pool<Postgres>,
     payment_id: i32,
@@ -1253,7 +1307,10 @@ pub async fn get_btcpay_onchain_payment(
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
                created_at, paid_at, forwarded_at, expires_at, watch_status,
-               expected_amount_sats, bolt12_invoice, payment_hash, receipt_preimage
+               expected_amount_sats, bolt12_invoice, payment_hash, receipt_preimage,
+               slot_id, paid_via, bridge_hold_invoice, bridge_incoming_msat,
+               bridge_outgoing_msat, bridge_spread::float8 AS bridge_spread, bridge_cltv_delta,
+               bridge_status, settled_at
         FROM btcpay_onchain_payments
         WHERE id = $1
         "#,
