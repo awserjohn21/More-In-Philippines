@@ -9,7 +9,9 @@
 #      nothing unpublished can reach the copy.
 #   2. strip/delete.txt and strip/online-to-ph.patch take out what only MoreInLaw's maintainer
 #      instance uses: the organization registry and the Android download ledger.
-#   3. schema.sql and prod-schema.sql are regenerated, and check-ph.sh checks the result.
+#   3. schema.sql and prod-schema.sql are regenerated, db/migrations is removed (a fork starts
+#      its database from prod-schema.sql; a release does not update one it already has), and
+#      check-ph.sh checks the result.
 #   4. The commit's parents are More-In-Philippines' main and <rev>: its history carries
 #      MoreInLaw's, and a fork merges each release without force. --restart makes <rev> the only
 #      parent and replaces main by force, for when MoreInLaw's history was rewritten and the two
@@ -125,6 +127,11 @@ else
   (cd "$ph/webrtc" && bash scripts/make-prod-schema.sh >"$work/prod-schema.log" 2>&1) \
     || { tail -20 "$work/prod-schema.log" >&2; broken "make-prod-schema.sh failed"; }
 fi
+
+# Only now: prod-schema.sql above is built by replaying them. A fork starts its database from
+# prod-schema.sql, and a release does not update a database it already has.
+git -C "$ph" rm -r -q -f --ignore-unmatch -- db/migrations
+rm -rf -- "$ph/db/migrations"
 
 "${PH_CHECK_CMD:-$HERE/check-ph.sh}" "$ph" || broken "the copy failed check-ph.sh (above), so nothing was committed"
 
