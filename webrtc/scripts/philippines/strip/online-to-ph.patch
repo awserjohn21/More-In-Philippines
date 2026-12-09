@@ -14,7 +14,7 @@ diff --git a/README.md b/README.md
 index 60f2946fd..2d6b52808 100644
 --- a/README.md
 +++ b/README.md
-@@ -7,6 +7,26 @@ a shared dashboard to approve lawyers and review legal-aid applications.
+@@ -7,6 +7,29 @@ a shared dashboard to approve lawyers and review legal-aid applications.
  Built with **React** and **Rust**. Sign-in is a keypair, not a password, and the private chat is
  end-to-end encrypted.
  
@@ -37,6 +37,9 @@ index 60f2946fd..2d6b52808 100644
 +
 +New releases arrive as one commit on `main`, "release from MoreInLaw <commit>". Merge it into your
 +fork to update.
++
++This repository has no `db/migrations`: a release does not update a database you already run.
++Start it, or rebuild it, from `webrtc/db/prod-schema.sql`.
 +
  > ## 📖 The real documentation is one level down
  >
