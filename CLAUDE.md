@@ -336,8 +336,3 @@ actually done and every check that could not be run.
   review; 2 at once only for genuinely parallel work with both approved; more
   only if I approve. Keep each scoped to the current task, and verify its
   output before using it.
-
-### Reporting
-
-- **Friday:** a demo-ready summary of the week's completed, validated work,
-  short and in plain English someone who doesn't read code can follow.
