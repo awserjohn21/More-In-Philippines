@@ -539,6 +539,8 @@ pub async fn release_slot(
     // A hold whose static-address payment has already been seen stays held: the client has
     // paid, so backing out of the modal (or a stray release) must not hand their slot to
     // someone else. The booking completes when they return; the hold lasts until the slot.
+    // A bridge payment is protected from 'funded' on: the client's BTC is held and the lawyer
+    // can still be paid from it, so the slot must not go to someone else meanwhile.
     // A released hold's unpaid static-address request is cancelled in the same statement, so
     // its unique amount is free for the lawyer's next booking at once instead of staying
     // reserved until it expires. A payment sent after this is not matched to the booking.
@@ -551,7 +553,8 @@ pub async fn release_slot(
                 AND NOT EXISTS (
                     SELECT 1 FROM public.btcpay_onchain_payments p
                      WHERE p.slot_id = lawyer_time_slots.id
-                       AND p.watch_status IN ('seen', 'confirmed'))
+                       AND (p.watch_status IN ('seen', 'confirmed')
+                            OR p.bridge_status IN ('funded', 'paid')))
             RETURNING id
         )
         UPDATE public.btcpay_onchain_payments p

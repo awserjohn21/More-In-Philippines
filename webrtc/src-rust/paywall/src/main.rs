@@ -108,6 +108,22 @@ async fn main() -> std::io::Result<()> {
         eprintln!("[onchain watcher] not started: ELECTRUM_URL / ONCHAIN_NETWORK not set");
     }
 
+    // Lawyers' own BTC-to-XBT bridges. Its first pass also catches up on payments that settled
+    // while the server was down.
+    if config.bridge_enabled {
+        let db_clone = db.pool.clone();
+        let poll = std::time::Duration::from_secs(config.bridge_poll_seconds);
+        tokio::spawn(async move {
+            loop {
+                eprintln!("[bridge watcher] task started");
+                services::bridge_watcher::bridge_watcher(db_clone.clone(), poll).await;
+                eprintln!("[bridge watcher] task exited unexpectedly — restarting in 5s");
+                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+            }
+        });
+    }
+    let bridge_cache = web::Data::new(handlers::bridge::BridgeInfoCache::default());
+
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
     config.print_startup_info(use_https);
@@ -124,6 +140,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(config.clone()))
             .app_data(web::Data::new(ln_node.clone()))
             .app_data(web::Data::new(db.clone()))
+            .app_data(bridge_cache.clone())
             .configure(configure_routes)
             .service(Files::new("/", "./frontend").index_file("index.html"))
     };
