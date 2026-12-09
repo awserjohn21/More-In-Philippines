@@ -136,6 +136,13 @@ class PlainVersionTag(Base):
         self.assertEqual(test["sha"], HEAD)
 
 
+class Releases(Base):
+    def test_the_publish_list_reaches_the_page(self):
+        releases = {"versions": [{"tag": "v0.9.7", "published": True}], "latest": "v0.9.7", "registry": "r", "error": None}
+        snap = self.snap([], ci("ci-success.json"), test_version="v0.9.7", releases=releases)
+        self.assertEqual(self.state(snap)["releases"], releases)
+
+
 class TestServer(Base):
     def test_up_to_date_after_an_auto_deploy(self):
         snap = self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00") + idle_run("2026-10-30T09:46:00+08:00"),

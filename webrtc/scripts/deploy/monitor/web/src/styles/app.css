@@ -212,6 +212,7 @@ a.tile{cursor:pointer} a.tile:hover .tile-v{color:var(--accent)}
 .rows a.cover{position:absolute;inset:0;z-index:0} .rows li>*:not(.cover){position:relative;z-index:1;pointer-events:none} .rows li>.act,.rows li>.act *{pointer-events:auto}
 .rows .empty{display:block;color:var(--text-muted);font-size:13.5px}
 .rows.wide>li{grid-template-columns:16px minmax(0,1fr) auto auto}
+.rows.releases time{align-self:center}
 .rows details summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--text);text-decoration:underline;text-underline-offset:3px;pointer-events:auto;margin-top:4px}
 .rows details summary::-webkit-details-marker{display:none}
 .rows details{pointer-events:auto}
@@ -280,6 +281,9 @@ a.tile{cursor:pointer} a.tile:hover .tile-v{color:var(--accent)}
 .btn.primary{background:var(--press);border-color:var(--press);color:var(--press-fg)}
 .btn.primary:hover{background:color-mix(in oklab,var(--press) 85%,black)}
 .btn.danger{color:var(--danger);border-color:var(--danger)}
+/* Evergreen for a press that only shows a command: inviting, and never mistaken for red's "this acts". */
+.btn.go{background:var(--success);border-color:var(--success);color:var(--bg)}
+.btn.go:hover{background:color-mix(in oklab,var(--success) 85%,black);color:var(--bg)}
 .btn.danger:hover{background:var(--danger);color:var(--press-fg)}
 .btn.danger-fill{background:var(--danger);border-color:var(--danger);color:var(--press-fg)}
 .btn[disabled]{opacity:.4;cursor:not-allowed}.btn[disabled]:hover{background:transparent;color:var(--text)}
