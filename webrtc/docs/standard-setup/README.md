@@ -51,7 +51,8 @@ Where this is:
 - **Office machine:** forward the same ports on your router to the machine, and open them in
   the machine's own firewall if it has one.
 
-The installer cannot test these from inside the server, so it reminds you and asks before going on.
+The setup page in step 5 tests them from your browser, all but TCP 3478, which you confirm
+yourself. The installer in the terminal cannot test them, so it reminds you and asks before going on.
 
 ## Step 3: point your domain at the server
 
@@ -79,7 +80,7 @@ Write down four things: the **endpoint URL**, the **region**, the **access key I
 | AWS S3 | `https://s3.<region>.amazonaws.com` | for example `eu-west-1` | IAM → Users → a user for MoreInLaw → Security credentials → Create access key |
 | Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com` | `auto` | R2 → Manage API tokens → a token with Admin Read & Write |
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com` | the region in the endpoint, for example `us-west-004` | App Keys → Add a New Application Key, for all buckets |
-| Google Cloud Storage | `https://storage.googleapis.com` | for example `asia-southeast1` | Cloud Storage → Settings → Interoperability → an HMAC key for a service account with Storage Admin |
+| Google Cloud Storage | `https://storage.googleapis.com` | for example `asia-southeast1`; the buckets are made there (`auto` leaves Google's default, the US) | Cloud Storage → Settings → Interoperability → an HMAC key for a service account with Storage Admin |
 | DigitalOcean Spaces | `https://<region>.digitaloceanspaces.com` | for example `sgp1` | API → Spaces Keys → Generate New Key |
 | MinIO | your MinIO address | `us-east-1` unless you set another | an access key whose policy allows creating buckets |
 
@@ -94,10 +95,34 @@ On the server:
 ```bash
 sudo mkdir -p /opt/moreinlaw
 sudo docker run --rm asia-southeast1-docker.pkg.dev/moreinlaw-public-images/moreinlaw/setup:latest | sudo tar xz -C /opt/moreinlaw
-sudo /opt/moreinlaw/scripts/standard-setup/install.sh
+sudo /opt/moreinlaw/scripts/standard-setup/install.sh --web
 ```
 
-The installer asks:
+It checks the server, then prints a one-time link such as
+`http://203.0.113.10/#code=ABCD-EFGH-JKMN-PQRS`. Open it in a browser on your own computer. The
+browser warns that the connection is not private: that is expected, because the setup page uses a
+temporary certificate until MoreInLaw gets its own. Choose **Advanced**, then **Proceed** (in Safari:
+**Show Details**, then **visit this website**). If the page does not open within two minutes, ports
+80 and 443 are still closed (step 2); the same link works as soon as they are open.
+
+The page asks, one screen at a time, for your firm's name and how the admin signs in, the domain,
+your storage and the server's public IP. It offers Google Cloud Storage and DigitalOcean Spaces,
+each with a list of its regions; for any other provider, use the installer in the terminal (below). It shows the two DNS records to add, then tests
+the firewall from your browser. Every port must pass before it goes on. If the video ports show
+**Blocked** although they are open, your own network may block them: test from another
+connection, such as a phone hotspot.
+
+Then it checks the DNS records and the storage key, makes the buckets, and shows the admin link
+and the settings file (step 6). **Start MoreInLaw** closes the page and starts the site. The
+server's terminal shows the rest and ends with **Done.**
+
+Only the first browser that opens the link can use the page. It closes after an hour without
+that browser, or on Ctrl+C in the terminal.
+
+### In the terminal instead
+
+Without `--web` (and with `--web` on a server without python3), the installer asks in the
+terminal:
 
 1. the domain, such as `moreinlaw.yourfirm.com`;
 2. the storage endpoint, region, access key ID and secret (the secret is not shown as you type);
@@ -115,7 +140,8 @@ HTTPS certificates, turns on nightly backups and ends with **Done.**
 
 ## Step 6: save your settings file
 
-`/opt/moreinlaw/.env.deploy` holds every key of your site. **Save a copy off the server now**,
+`/opt/moreinlaw/.env.deploy` holds every key of your site; the setup page offers it as a download
+before it starts MoreInLaw. **Save a copy off the server now**,
 somewhere only you can reach, such as your password manager. Without it, stored chats and
 lawyers' verification files can never be read again if the server is lost.
 
