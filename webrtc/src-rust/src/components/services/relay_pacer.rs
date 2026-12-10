@@ -1,7 +1,8 @@
 //! Keeps this server under every relay's write limit, so no relay bans its address. Each relay
-//! gets its own allowance of events a minute; one that answers "rate-limited" or "banned" is left
-//! alone until it should have forgiven us. This runs whenever a badge or the roster is published;
-//! when it fails, badges stop appearing on one relay for an hour or more.
+//! gets its own allowance of events a minute, all relays together share one overall allowance,
+//! and a relay that answers "rate-limited" or "banned" is left alone until it should have
+//! forgiven us. This runs whenever a badge or the roster is published; when it fails, badges stop
+//! appearing on one relay for an hour or more.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -49,6 +50,12 @@ pub fn cool_down(refusal: Refusal) -> Option<Duration> {
     }
 }
 
+/// Events a minute from this server to all relays together. Every relay sees the same address,
+/// and the per-relay limits add up to 114 a minute, more than this server should ever push at
+/// once.
+const OVERALL_PER_MINUTE: u32 = 60;
+
+#[derive(Clone, Copy)]
 struct Bucket {
     tokens: f64,
     at: Instant,
@@ -56,6 +63,7 @@ struct Bucket {
 
 pub struct Pacer {
     started: Instant,
+    overall: Bucket,
     buckets: HashMap<String, Bucket>,
     cooling_until: HashMap<String, Instant>,
     definition_sent: HashSet<String>,
@@ -69,8 +77,8 @@ fn key(url: &str) -> String {
 /// number, so no 60-second window ever holds more: noteguard counts a sliding minute, and a
 /// bucket holding a full minute that also refills a full minute let twice through. A burst of
 /// two lets a badge and its NIP-58 award leave together.
-fn shape(url: &str) -> (f64, f64) {
-    let per_minute = policy_for(url).per_minute as f64;
+fn shape_for(per_minute: u32) -> (f64, f64) {
+    let per_minute = per_minute as f64;
     let burst = if per_minute >= 10.0 {
         2.0
     } else {
@@ -79,11 +87,28 @@ fn shape(url: &str) -> (f64, f64) {
     (burst, (per_minute - burst).max(0.0) / 60.0)
 }
 
+fn shape(url: &str) -> (f64, f64) {
+    shape_for(policy_for(url).per_minute)
+}
+
+fn refill(bucket: Bucket, (burst, rate): (f64, f64), now: Instant) -> f64 {
+    let elapsed = now.saturating_duration_since(bucket.at).as_secs_f64();
+    (bucket.tokens + elapsed * rate).min(burst)
+}
+
+fn wait_for_one(tokens: f64, rate: f64) -> Duration {
+    Duration::from_secs_f64(((1.0 - tokens) / rate).max(0.0))
+}
+
 impl Pacer {
     /// Every relay starts empty, so a backend restarting in a loop sends nothing extra.
     pub fn new(started: Instant) -> Self {
         Self {
             started,
+            overall: Bucket {
+                tokens: 0.0,
+                at: started,
+            },
             buckets: HashMap::new(),
             cooling_until: HashMap::new(),
             definition_sent: HashSet::new(),
@@ -91,13 +116,15 @@ impl Pacer {
     }
 
     fn tokens(&self, url: &str, now: Instant) -> f64 {
-        let (burst, rate) = shape(url);
-        let (tokens, at) = match self.buckets.get(&key(url)) {
-            Some(b) => (b.tokens, b.at),
-            None => (0.0, self.started),
-        };
-        let elapsed = now.saturating_duration_since(at).as_secs_f64();
-        (tokens + elapsed * rate).min(burst)
+        let bucket = self.buckets.get(&key(url)).copied().unwrap_or(Bucket {
+            tokens: 0.0,
+            at: self.started,
+        });
+        refill(bucket, shape(url), now)
+    }
+
+    fn overall_tokens(&self, now: Instant) -> f64 {
+        refill(self.overall, shape_for(OVERALL_PER_MINUTE), now)
     }
 
     fn cooling(&self, url: &str, now: Instant) -> Option<Duration> {
@@ -107,7 +134,9 @@ impl Pacer {
             .filter(|d| !d.is_zero())
     }
 
-    /// Takes one event's allowance, or says how long until there is one.
+    /// Takes one event's allowance from the relay and from the overall cap, or says how long
+    /// until both have one. Neither is spent unless both have room, so a relay held back by the
+    /// overall cap keeps its own room for when the cap refills.
     pub fn try_take(&mut self, url: &str, now: Instant) -> Result<(), Duration> {
         if let Some(wait) = self.cooling(url, now) {
             return Err(wait);
@@ -116,8 +145,10 @@ impl Pacer {
         if rate <= 0.0 {
             return Err(BANNED_COOL_DOWN);
         }
+        let (_, overall_rate) = shape_for(OVERALL_PER_MINUTE);
         let tokens = self.tokens(url, now);
-        if tokens >= 1.0 {
+        let overall = self.overall_tokens(now);
+        if tokens >= 1.0 && overall >= 1.0 {
             self.buckets.insert(
                 key(url),
                 Bucket {
@@ -125,9 +156,13 @@ impl Pacer {
                     at: now,
                 },
             );
+            self.overall = Bucket {
+                tokens: overall - 1.0,
+                at: now,
+            };
             Ok(())
         } else {
-            Err(Duration::from_secs_f64((1.0 - tokens) / rate))
+            Err(wait_for_one(tokens, rate).max(wait_for_one(overall, overall_rate)))
         }
     }
 
@@ -149,7 +184,11 @@ impl Pacer {
         if self.cooling(url, now).is_some() {
             return 0;
         }
-        self.tokens(url, now).floor() as u32
+        self.tokens(url, now).min(self.overall_tokens(now)).floor() as u32
+    }
+
+    pub fn available_overall(&self, now: Instant) -> u32 {
+        self.overall_tokens(now).floor() as u32
     }
 
     /// The NIP-58 badge definition is the same event for every badge, so each relay needs it once
@@ -206,6 +245,98 @@ mod tests {
                 "{relay}: still sends at close to its rate"
             );
         }
+    }
+
+    fn max_in_any_minute(sent: &[Instant]) -> usize {
+        (0..sent.len())
+            .map(|i| {
+                sent[i..]
+                    .iter()
+                    .take_while(|t| t.duration_since(sent[i]) < Duration::from_secs(60))
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn never_more_than_overall_per_minute_across_relays() {
+        let relays = crate::components::services::relay_policy::publish_order(&[]);
+        let relays: Vec<String> = relays
+            .into_iter()
+            .chain(
+                [
+                    "wss://relay.primal.net",
+                    "wss://nos.lol",
+                    "wss://nostr.mom",
+                    "wss://offchain.pub",
+                ]
+                .map(String::from),
+            )
+            .collect();
+        let t0 = Instant::now();
+        let mut p = Pacer::new(t0);
+        let mut all: Vec<Instant> = Vec::new();
+        let mut each: HashMap<&str, Vec<Instant>> = HashMap::new();
+        for step in 0..6_000 {
+            let now = t0 + Duration::from_millis(step * 100);
+            for relay in &relays {
+                if p.try_take(relay, now).is_ok() {
+                    all.push(now);
+                    each.entry(relay).or_default().push(now);
+                }
+            }
+        }
+        assert!(max_in_any_minute(&all) <= OVERALL_PER_MINUTE as usize);
+        assert!(
+            all.len() >= (OVERALL_PER_MINUTE as usize - 2) * 9,
+            "{}",
+            all.len()
+        );
+        for (relay, sent) in each {
+            assert!(max_in_any_minute(&sent) <= policy_for(relay).per_minute as usize);
+        }
+    }
+
+    #[test]
+    fn overall_cap_does_not_spend_a_relays_token_when_full() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(t0);
+        let snort = "wss://relay.snort.social";
+        let later = t0 + Duration::from_secs(10);
+        p.overall = Bucket {
+            tokens: 0.0,
+            at: later,
+        };
+        assert!(p.try_take(snort, later).is_err());
+        assert!(
+            p.buckets.get(&key(snort)).is_none(),
+            "snort's room untouched"
+        );
+        assert_eq!(p.available(snort, later), 0);
+        let refilled = later + Duration::from_secs(2);
+        assert!(p.try_take(snort, refilled).is_ok());
+    }
+
+    #[test]
+    fn wait_is_the_longer_of_relay_and_overall() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(t0);
+        // At start every bucket is empty: damus (5/min) waits longer than the overall cap.
+        let damus_wait = p.try_take(DAMUS, t0).unwrap_err();
+        assert!(damus_wait > Duration::from_secs(10), "{damus_wait:?}");
+        // snort has room but the overall bucket is empty: the overall wait wins.
+        let later = t0 + Duration::from_secs(10);
+        p.overall = Bucket {
+            tokens: 0.0,
+            at: later,
+        };
+        let snort_wait = p.try_take("wss://relay.snort.social", later).unwrap_err();
+        let overall_wait = Duration::from_secs_f64(60.0 / (OVERALL_PER_MINUTE as f64 - 2.0));
+        assert!(
+            snort_wait.abs_diff(overall_wait) < Duration::from_millis(1),
+            "{snort_wait:?} vs {overall_wait:?}"
+        );
     }
 
     #[test]

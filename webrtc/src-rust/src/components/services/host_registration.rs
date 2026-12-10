@@ -90,11 +90,12 @@ where
     Ok(input)
 }
 
-/// Peers read our badges from these, so relays that refuse our events are left out. Own relays
+/// Peers read our badges from these, so relays we don't publish to (candidates, and relays that
+/// refuse our events) are left out. Own relays
 /// are filtered before the kernel fills the slots, so a refusing one never takes a slot.
 /// Until the kernel drops its dead defaults, only this app leaves them out.
 fn listed_relays(own: &[String]) -> Vec<String> {
-    let takes_ours = |r: &String| policy_for(r).skip.is_none();
+    let takes_ours = |r: &String| policy_for(r).tier.is_used();
     let own: Vec<String> = own.iter().filter(|r| takes_ours(r)).cloned().collect();
     registration_relays(&own)
         .into_iter()
@@ -167,12 +168,17 @@ mod tests {
             "HOST_ORG_NAME" => Some("main-org".to_string()),
             "HOST_ORG_URL" => Some("https://main-org.example".to_string()),
             "HOST_BADGE_RELAYS" => {
-                Some("wss://relay.coinos.io,wss://relay.fountain.fm".to_string())
+                Some("wss://relay.coinos.io,wss://relay.fountain.fm,wss://own.example".to_string())
             }
             _ => None,
         };
         let got = input_from_lookup(env).unwrap();
-        assert_eq!(got.relays[0], "wss://relay.fountain.fm");
+        assert_eq!(got.relays[0], "wss://own.example");
+        assert!(
+            !got.relays.iter().any(|r| r == "wss://relay.fountain.fm"),
+            "candidates are not listed: {:?}",
+            got.relays
+        );
         assert!(
             got.relays.iter().all(|r| !REFUSING.contains(&r.as_str())),
             "{:?}",

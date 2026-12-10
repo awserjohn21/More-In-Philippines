@@ -257,13 +257,24 @@ async fn sweep(
 /// relay with no room is not touched, so its rows simply wait in the table.
 async fn claim_ready_retries(pool: &PgPool, batch: i64) -> Result<Vec<DueRetry>, sqlx::Error> {
     let mut claimed = Vec::new();
+    // Each relay's room also counts the overall cap, which all relays share, so what one relay
+    // claims comes off the next one's.
+    let mut overall = pacer()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .available_overall(Instant::now()) as i64;
     for relay in publish_order(&host_relays()) {
+        if overall <= 0 {
+            break;
+        }
         let room = pacer()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .available(&relay, Instant::now()) as i64;
         if room > 0 {
-            claimed.extend(claim_due_retries_for(pool, &relay, room.min(batch)).await?);
+            let due = claim_due_retries_for(pool, &relay, room.min(batch).min(overall)).await?;
+            overall -= due.len() as i64;
+            claimed.extend(due);
         }
     }
     Ok(claimed)

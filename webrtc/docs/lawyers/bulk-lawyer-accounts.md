@@ -145,11 +145,18 @@ Its noteguard filter allows a few notes a minute per IP, and after enough refusa
 bans the IP for an hour by default, possibly at Cloudflare as well. So publishing now goes one
 relay at a time:
 
-- **Order and limits** live in `services/relay_policy.rs`: relay.snort.social first, then primal,
-  relay.nostr.net, damus, nos.lol and nostr.mom, each with its events per minute and its size and tag
-  limits. relay.nostrplebs.com, nostr.oxtr.dev, nostr-pub.wellorder.net and relay.coinos.io
-  are skipped, each with its reason; offchain.pub took a badge on 12-09 and is used again. A relay from `HOST_BADGE_RELAYS` that the table doesn't list gets
-  5 a minute, 64 KB and 1,000 tags.
+- **Tiers, order and limits** live in `services/relay_policy.rs`, each relay with its events
+  per minute and its size and tag limits (owner's decision, 2026-12-10):
+  - **core**, always used even when not configured, in this order: relay.snort.social,
+    relay.nostr.net, relay.damus.io, relay.nostrcheck.me;
+  - **backup**, after core: relay.primal.net, nos.lol, nostr.mom, offchain.pub, then any relay
+    from `HOST_BADGE_RELAYS` the table doesn't list (5 a minute, 64 KB, 1,000 tags);
+  - **candidate**, never used until re-verified on several days: relay.fountain.fm,
+    relay.ditto.pub, nostr.bitcoiner.social, nostr.data.haus;
+  - **skip**, each with its reason: relay.nostrplebs.com, nostr.oxtr.dev,
+    nostr-pub.wellorder.net, relay.coinos.io.
+- **One overall cap.** All relays together get at most 60 events a minute from this server
+  (`relay_pacer.rs`), on top of each relay's own limit; the per-relay limits add up to 114.
 - **Revocations go first.** A revoked badge is sent before new badges, and its copies before
   every other copy, on every relay. During a claim wave, new badges would otherwise take each
   relay's room and leave a revoked lawyer showing as active for hours.
