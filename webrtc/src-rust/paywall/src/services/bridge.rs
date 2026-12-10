@@ -392,6 +392,9 @@ pub enum SwapState {
     Expired,
     /// Held BTC given back (the lawyer's node never took the XBT payment).
     Aborted,
+    /// Held BTC given back after the payment to the lawyer failed (e.g. their invoice was
+    /// cancelled).
+    Failed,
     Other(String),
 }
 
@@ -405,6 +408,7 @@ pub fn parse_swap(v: &Value) -> SwapState {
         },
         "expired" => SwapState::Expired,
         "aborted" => SwapState::Aborted,
+        "failed" => SwapState::Failed,
         other => SwapState::Other(other.to_string()),
     }
 }
@@ -865,6 +869,7 @@ mod tests {
         assert_eq!(parse_swap(&json!({"state":"offered"})), SwapState::Offered);
         assert_eq!(parse_swap(&json!({"state":"funded"})), SwapState::Funded);
         assert_eq!(parse_swap(&json!({"state":"expired"})), SwapState::Expired);
+        assert_eq!(parse_swap(&json!({"state":"failed"})), SwapState::Failed);
         assert_eq!(
             parse_swap(&json!({"state":"aborted", "preimage":""})),
             SwapState::Aborted

@@ -24,7 +24,8 @@ pub enum BridgeAction {
         preimage_hex: String,
     },
     SetFunded,
-    /// The bridge gave the client's BTC back. Cancel the lawyer's XBT invoice too.
+    /// The bridge gave the client's BTC back (aborted or failed). Cancel the lawyer's XBT
+    /// invoice too.
     Refunded,
     /// Nobody paid the quote in time. Cancel the lawyer's XBT invoice too.
     Expired,
@@ -53,15 +54,15 @@ pub fn plan_bridge(
         }
     }
     // Funded is only what the client's screen shows, so an unreachable receiving node (the
-    // usual reason a swap sits funded) must not hide it. Aborted and expired are final on the
-    // bridge: it will never pay the lawyer's invoice after that, and the invoice expires by
-    // itself (XBT_INVOICE_EXPIRY_S), so the row closes even if the receiving node is down.
+    // usual reason a swap sits funded) must not hide it. Aborted, failed and expired are final
+    // on the bridge: it will never pay the lawyer's invoice after that, and the invoice expires
+    // by itself (XBT_INVOICE_EXPIRY_S), so the row closes even if the receiving node is down.
     let invoice_open = matches!(invoice, Some(InvoiceState::Open));
     match swap {
         Some(SwapState::Funded) if status == "quoted" && (invoice_open || invoice.is_none()) => {
             BridgeAction::SetFunded
         }
-        Some(SwapState::Aborted) => BridgeAction::Refunded,
+        Some(SwapState::Aborted) | Some(SwapState::Failed) => BridgeAction::Refunded,
         Some(SwapState::Expired) => BridgeAction::Expired,
         _ => BridgeAction::NoChange,
     }
@@ -394,6 +395,38 @@ mod tests {
         assert_eq!(
             plan_bridge(None, Some(&SwapState::Expired), HASH, "quoted"),
             BridgeAction::Expired
+        );
+    }
+
+    #[test]
+    fn failed_swap_is_refunded_even_when_receiving_node_is_down() {
+        for status in ["quoted", "funded"] {
+            assert_eq!(
+                plan_bridge(None, Some(&SwapState::Failed), HASH, status),
+                BridgeAction::Refunded
+            );
+            assert_eq!(
+                plan_bridge(
+                    Some(&InvoiceState::Canceled),
+                    Some(&SwapState::Failed),
+                    HASH,
+                    status
+                ),
+                BridgeAction::Refunded
+            );
+        }
+    }
+
+    #[test]
+    fn settled_invoice_beats_failed_swap() {
+        assert_eq!(
+            plan_bridge(
+                Some(&settled_inv(PRE)),
+                Some(&SwapState::Failed),
+                HASH,
+                "quoted"
+            ),
+            paid()
         );
     }
 
