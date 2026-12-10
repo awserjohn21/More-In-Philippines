@@ -30,11 +30,11 @@ use crate::components::structs::org_federation::*;
 
 // The wire format of coordinates, lists and peer auth is shared by every instance and lives in
 // the kernel crate; re-exported so callers of this module are unchanged.
+pub use moreinlaw_kernel::count::{verified_by_count, PeerList};
 pub use moreinlaw_kernel::lists::{
     build_org_set, build_verified_list, coord, parse_coord, parse_list, LIST_KIND, ORGS_SET_D,
     VERIFIED_SET_D,
 };
-pub use moreinlaw_kernel::count::{verified_by_count, PeerList};
 pub use moreinlaw_kernel::nip98::{nip98_header, verify_nip98};
 pub use moreinlaw_kernel::proof::{
     accept_registration, api_on_own_site, registration_for, NO_REGISTRATION_ERROR,
