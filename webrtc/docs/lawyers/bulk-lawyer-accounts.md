@@ -133,6 +133,20 @@ were sent afterwards.
 | nostr.bitcoiner.social, nostr.data.haus (not defaults) | yes | under 1,000 | 1,000: "event too large" | not probed |
 | relay.coinos.io (not a default) | "kind 30777 not allowed" | – | – | – |
 
+Re-run on 2026-12-10 (core relays and fountain.fm, same probe and pace):
+
+| Relay | Badge | Largest roster taken | Refused at | Pace taken (per min) |
+|---|---|---|---|---|
+| relay.snort.social | yes | 5,000 | 10,000 not sent (NIP-11 limit) | 30, no refusal |
+| relay.nostr.net | yes | 1,999 | 5,000 not sent (NIP-11 limit) | 30, no refusal |
+| relay.damus.io | yes | 5,000 | 10,000: "too many tags: 10001" | not probed (noteguard) |
+| relay.nostrcheck.me | yes | 1,999 | 5,000 not sent (NIP-11 limit) | 30, no refusal |
+| relay.fountain.fm | yes | 1,999 | 5,000: publish timed out | not reached |
+
+fountain.fm failed its first re-verification day (it took 10,000 on 12-09) and returned none of
+the probe's events at cleanup, so it stays a candidate. Deletions timed out on relay.nostr.net
+again; damus refused the cleanup connection once, then accepted a plain connection minutes later.
+
 The numbers in `services/relay_policy.rs` come from this table. Deletions were accepted everywhere
 except relay.snort.social and relay.nostr.net (publish timed out; re-send with
 `MODE=cleanup node relay-probe.mjs`, key in `docs/plan-docs/relay-probe-key.env`). Relays
