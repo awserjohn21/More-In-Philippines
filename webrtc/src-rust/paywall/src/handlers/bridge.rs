@@ -246,6 +246,29 @@ fn generate_json(p: &BtcPayOnchainPayment) -> Value {
     })
 }
 
+/// Whether this client already holds an open quote with this lawyer for another slot. Each
+/// bridge code allows only two unpaid quotes across all clients, so one client switching slots
+/// could otherwise fill the lawyer's bridge on their own.
+pub async fn other_open_quote(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    lawyer_id: i64,
+    slot_id: Option<i64>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM btcpay_onchain_payments \
+         WHERE client_id = $1 AND lawyer_id = $2 AND slot_id IS DISTINCT FROM $3 \
+           AND bridge_status IN ('quoted', 'funded') AND paid IS NOT TRUE \
+           AND expires_at + make_interval(secs => $4) > now())",
+    )
+    .bind(client_id)
+    .bind(lawyer_id as i32)
+    .bind(slot_id)
+    .bind(EXPIRED_GRACE_S as f64)
+    .fetch_one(pool)
+    .await
+}
+
 /// The bridge's JSON states the hash and amount separately from the invoice the client pays;
 /// decoding the invoice itself is what makes "the client's BTC is locked to the lawyer's XBT
 /// invoice" true rather than taken on the bridge's word.
@@ -331,6 +354,18 @@ pub async fn generate_bridge_payment(
             }
         }
         Ok(None) => {}
+        Err(e) => return db_error(e),
+    }
+    match other_open_quote(&db.pool, client_id, lawyer_id, slot_id).await {
+        Ok(true) => {
+            return error(
+                StatusCode::CONFLICT,
+                "BRIDGE_QUOTE_OPEN",
+                "Finish or wait for your other payment to this lawyer (about a minute).",
+                Value::Null,
+            )
+        }
+        Ok(false) => {}
         Err(e) => return db_error(e),
     }
 
