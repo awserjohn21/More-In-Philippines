@@ -1189,6 +1189,16 @@ async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String)
     }
 }
 
+/// The history route for a `btcpay_onchain_payments` row. BOLT12 and bridge payments share
+/// that table with on-chain ones, so the table alone would label them all "On-chain".
+pub(crate) fn history_rail(paid_via: Option<&str>, bridge_status: Option<&str>) -> &'static str {
+    match (paid_via, bridge_status) {
+        (Some("bridge"), _) | (_, Some(_)) => "bridge",
+        (Some("lightning"), _) => "bolt12",
+        _ => "onchain",
+    }
+}
+
 /// `GET /client-payments` — every payment the CALLING CLIENT has made, both rails.
 ///
 /// The Consultations page carried a "Payment History" section hardcoded to an empty array
@@ -1221,15 +1231,21 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
         SELECT p.*, u.npub AS lawyer_npub
         FROM (
             SELECT 'onchain' AS rail, id, lawyer_id,
+                   -- A bridge row's amount_received_sats is the lawyer's XBT; the client paid
+                   -- the BTC hold amount, rounded up as the Pay screen shows it.
+                   CASE WHEN bridge_status IS NOT NULL
+                        THEN (COALESCE(bridge_incoming_msat, 0) + 999) / 1000
                    -- An unpaid row has no amount received yet: a static request shows the
                    -- amount it asked for, and anything else 0 rather than failing the read.
-                   COALESCE(amount_received_sats, expected_amount_sats, 0) AS amount_sats,
-                   paid, created_at, paid_at
+                        ELSE COALESCE(amount_received_sats, expected_amount_sats, 0)
+                   END AS amount_sats,
+                   paid, created_at, paid_at, paid_via, bridge_status
             FROM btcpay_onchain_payments
             WHERE client_id = $1
             UNION ALL
             SELECT 'lightning' AS rail, id, lawyer_id,
-                   total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
+                   total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at,
+                   NULL::text, NULL::text
             FROM invoices
             WHERE client_id = $1
         ) p
@@ -1248,9 +1264,18 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
                 .into_iter()
                 .map(|r| {
                     let paid: bool = r.get("paid");
+                    let table: &str = r.get("rail");
+                    let rail = if table == "onchain" {
+                        history_rail(
+                            r.get::<Option<&str>, _>("paid_via"),
+                            r.get::<Option<&str>, _>("bridge_status"),
+                        )
+                    } else {
+                        table
+                    };
                     json!({
-                        "id": format!("{}-{}", r.get::<&str, _>("rail"), r.get::<i32, _>("id")),
-                        "rail": r.get::<&str, _>("rail"),
+                        "id": format!("{}-{}", table, r.get::<i32, _>("id")),
+                        "rail": rail,
                         "lawyer_id": r.get::<i32, _>("lawyer_id"),
                         "lawyer_npub": r.get::<Option<String>, _>("lawyer_npub"),
                         "amount_sats": r.get::<i64, _>("amount_sats"),
@@ -1273,6 +1298,16 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_rail_names_each_route() {
+        assert_eq!(history_rail(Some("bridge"), Some("paid")), "bridge");
+        // An unpaid bridge quote has no paid_via yet, only its bridge status.
+        assert_eq!(history_rail(None, Some("quoted")), "bridge");
+        assert_eq!(history_rail(Some("lightning"), None), "bolt12");
+        assert_eq!(history_rail(Some("onchain"), None), "onchain");
+        assert_eq!(history_rail(None, None), "onchain");
+    }
 
     #[test]
     fn btc_amounts_are_exact() {
