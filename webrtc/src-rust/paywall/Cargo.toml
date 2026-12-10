@@ -9,7 +9,9 @@ actix-cors = "0.6"
 actix-files = "0.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", features = ["json"] }
+# rustls-tls-manual-roots: lets services/bridge.rs hand reqwest a rustls config that pins the
+# lawyer's bridge / receiving node by certificate fingerprint (use_preconfigured_tls).
+reqwest = { version = "0.12", features = ["json", "rustls-tls-manual-roots"] }
 qrcode = "0.12"
 dotenv = "0.15"
 tokio = { version = "1", features = ["full"] }
@@ -26,6 +28,9 @@ lightning-invoice = "0.22"
 openssl = "0.10"
 sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "macros", "uuid", "chrono", "json"] }
 thiserror = "1"
+# Cert-pinned TLS to a lawyer's bridge and receiving node (services/bridge.rs). Provider passed
+# explicitly (ring): both ring and aws-lc-rs are in the graph, see the workspace Cargo.toml.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 nwc = "0.35"

@@ -39,6 +39,15 @@ HEAD_REF="${2:-}"
 MIG=db/migrations
 DUMP=webrtc/db/dump.sql
 
+# More-In-Philippines' copy leaves the migrations out (its forks start from prod-schema.sql), and
+# its CI runs this same job. MoreInLaw cannot lose the folder unnoticed: make-prod-schema.sh and
+# the deploy bundle both fail without it.
+if { [ -n "$HEAD_REF" ] && [ -z "$(git ls-tree "$HEAD_REF" "$MIG")" ]; } \
+   || { [ -z "$HEAD_REF" ] && [ ! -d "$MIG" ]; }; then
+  echo "==> no $MIG in this repository; nothing to check"
+  exit 0
+fi
+
 git cat-file -e "$BASE_REF^{commit}" 2> /dev/null \
   || { echo "!!! base ref '$BASE_REF' is not a commit here (fetch it first)" >&2; exit 2; }
 if [ -n "$HEAD_REF" ]; then

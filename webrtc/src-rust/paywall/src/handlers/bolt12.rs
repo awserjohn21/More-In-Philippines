@@ -580,6 +580,15 @@ mod tests {
             bolt12_invoice: Some("lni1exampleinvoice".to_string()),
             payment_hash: Some("aa".repeat(32)),
             receipt_preimage: if paid { Some("bb".repeat(32)) } else { None },
+            slot_id: None,
+            paid_via: None,
+            bridge_hold_invoice: None,
+            bridge_incoming_msat: None,
+            bridge_outgoing_msat: None,
+            bridge_spread: None,
+            bridge_cltv_delta: None,
+            bridge_status: None,
+            settled_at: None,
         }
     }
 

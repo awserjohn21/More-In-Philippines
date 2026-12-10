@@ -38,6 +38,7 @@ import MilBridgeNavigator, { BRIDGE_PATH } from '../Auth/MilBridgeNavigator';
 import BridgePage from '../Auth/BridgePage';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
+import ClaimAdminPage from '../Auth/ClaimAdminPage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import NotFoundPage from '../Misc/NotFoundPage';
@@ -299,6 +300,8 @@ function Main() {
 
         {/* Admin-provisioned account invites (Paralegal) */}
         <Route path='/accept-invite' element={<AcceptInvitePage />} />
+        {/* Public: a new site's first admin arrives here from the installer's one-time link. */}
+        <Route path='/claim-admin' element={<ClaimAdminPage />} />
 
         {/* Every authenticated route lives under this layout route so the
             mode-aware theme + CssBaseline (previously supplied inline by

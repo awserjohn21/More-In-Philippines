@@ -1,0 +1,15 @@
+# Runs moreinlaw-backup.service every night at 02:00 server time. install.sh installs and enables it.
+# Check:   systemctl list-timers moreinlaw-backup.timer
+# Run now: sudo systemctl start moreinlaw-backup.service
+# Logs:    journalctl -u moreinlaw-backup.service
+[Unit]
+Description=Nightly MoreInLaw database backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+# If the server was off at 02:00, run as soon as it is back instead of skipping that night.
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

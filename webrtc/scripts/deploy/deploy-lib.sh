@@ -17,6 +17,9 @@
 DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy.env}"
 PROG="$(basename "$0" .sh)"
 
+# A release version: SemVer without the v and without +build (Docker tags cannot hold "+").
+SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?$'
+
 die() { echo "$PROG: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 

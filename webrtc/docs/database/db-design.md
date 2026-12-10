@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-12-03, after `db/migrations/144_bolt12_payments.sql`.
+2026-12-09, after `db/migrations/145_lawyer_bridge.sql`.
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -118,6 +118,32 @@ CI check of the same structure.
 > Note: written by the paywall's `POST /xbtpay-account` ("Create my XBTPay account"), one row per
 > lawyer, so the button is offered once. XBTPay creates the user without a password; the lawyer
 > sets it through XBTPay's invitation link, which is never stored here.
+
+## **`lawyer_bridge_settings`** - a lawyer's own BTC Lightning to XBT Lightning bridge
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| enabled | boolean | NOT NULL | false |
+| bridge_code_enc | bytea | NOT NULL | |
+| recv_node_url | text | NOT NULL | |
+| recv_tls_cert_sha256 | text | | |
+| recv_invoice_macaroon_enc | bytea | NOT NULL | |
+| last_health_check_at | timestamptz | | |
+| updated_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id);
+- FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- CHECK `lawyer_bridge_settings_cert_check`: recv_tls_cert_sha256 is a colon-hex SHA-256
+  (`^([0-9A-F]{2}:){31}[0-9A-F]{2}$`), or it is NULL and recv_node_url is a v3 `.onion` address
+
+> Note: the lawyer runs the bridge (Lightning Fork bridgerpc, supervised BTC node) and a separate
+> receiving node; MoreInLaw holds no money. bridge_code_enc is the lawyer's quote-only bridge code
+> (it carries the bridge's REST URL and cert pin) and recv_invoice_macaroon_enc an invoices-only key
+> for the receiving node, both encrypted like the other wallet secrets. The paywall makes one XBT
+> BOLT11 per booking there and asks the bridge for the client's BTC hold invoice. A receiving node
+> reached over clearnet must be pinned by its cert fingerprint; an onion address authenticates
+> itself. last_health_check_at is the last bridge price check that answered open; the option is
+> greyed out when it is stale.
 
 ## **`lawyer_profiles`** - lawyer-specific profile data
 | Column | Type | Nullable | Default |
@@ -1401,13 +1427,26 @@ a fact about any individual invoice.
 | bolt12_invoice | text | | |
 | payment_hash | text | | |
 | receipt_preimage | text | | |
+| bridge_hold_invoice | text | | |
+| bridge_xbt_invoice | text | | |
+| bridge_incoming_msat | bigint | | |
+| bridge_outgoing_msat | bigint | | |
+| bridge_spread | numeric(6,5) | | |
+| bridge_cltv_delta | integer | | |
+| bridge_status | text | | |
+| settled_at | timestamptz | | |
 
 - PRIMARY KEY (id)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
   'confirmed', 'expired', 'cancelled')
-- CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning')
+- CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning',
+  'bridge')
+- CHECK `btcpay_onchain_payments_bridge_status_check`: bridge_status IS NULL OR IN ('quoted', 'funded',
+  'paid', 'expired', 'refunded', 'failed')
+- CHECK `btcpay_onchain_payments_bridge_fields_check`: a bridge row (bridge_hold_invoice set) has
+  watch_status NULL, a payment_hash, a bridge_status, and forwarded = TRUE
 - CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
   expected_amount_sats and created_height, and forwarded = TRUE
 - CHECK `btcpay_onchain_payments_payment_hash_check`: payment_hash IS NULL OR payment_hash ~
@@ -1417,6 +1456,7 @@ a fact about any individual invoice.
   expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
 - UNIQUE INDEX `btcpay_onchain_payments_payment_hash_key` on (payment_hash) WHERE payment_hash IS
   NOT NULL
+- INDEX `ix_btcpay_onchain_payments_bridge_open` on (id) WHERE bridge_status IN ('quoted', 'funded')
 
 > Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
 > (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
@@ -1428,7 +1468,14 @@ a fact about any individual invoice.
 > 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
 > 144 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
 > NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
-> receipt_preimage is recorded once the client's receipt matches.
+> receipt_preimage is recorded once the client's receipt matches. Migration 145 adds bridge rows,
+> recognised by bridge_hold_invoice IS NOT NULL: the client pays the BTC hold invoice from the
+> lawyer's own bridge, which pays the lawyer's XBT invoice (bridge_xbt_invoice) on the same
+> payment_hash. Only the paywall sets paid (paid_via 'bridge'), when that XBT invoice settles; the
+> browser then books as on every other rail. bridge_status 'funded' means the client's BTC is held
+> by the bridge while the lawyer's XBT invoice is still unpaid; 'refunded' means the bridge gave the
+> client's BTC back (lawyer's node offline). watch_status stays NULL so the static watcher never
+> scans them, and forwarded is TRUE for the same reason as static rows.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.

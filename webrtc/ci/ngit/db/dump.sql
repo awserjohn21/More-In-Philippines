@@ -7288,3 +7288,50 @@ ALTER TABLE public.btcpay_onchain_payments
 CREATE UNIQUE INDEX IF NOT EXISTS btcpay_onchain_payments_payment_hash_key
     ON public.btcpay_onchain_payments (payment_hash)
     WHERE payment_hash IS NOT NULL;
+
+-- Mirror of db/migrations/145_lawyer_bridge.sql. Lawyer-run BTC Lightning -> XBT Lightning bridge:
+-- lawyer_bridge_settings (quote-only bridge code, receiving node + invoice-only key, cert pin unless
+-- onion) and bridge columns on btcpay_onchain_payments (rows with bridge_hold_invoice set).
+CREATE TABLE IF NOT EXISTS public.lawyer_bridge_settings (
+    lawyer_id             integer PRIMARY KEY REFERENCES public.lawyer_profiles(user_id) ON DELETE CASCADE,
+    enabled               boolean NOT NULL DEFAULT FALSE,
+    bridge_code_enc       bytea NOT NULL,
+    recv_node_url         text NOT NULL,
+    recv_tls_cert_sha256  text,
+    recv_invoice_macaroon_enc bytea NOT NULL,
+    last_health_check_at  timestamptz,
+    updated_at            timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT lawyer_bridge_settings_cert_check CHECK (
+        (recv_tls_cert_sha256 IS NOT NULL AND recv_tls_cert_sha256 ~ '^([0-9A-F]{2}:){31}[0-9A-F]{2}$')
+        OR (recv_tls_cert_sha256 IS NULL AND recv_node_url ~ '^https?://[a-z2-7]{56}\.onion(:[0-9]+)?/?$'))
+);
+
+ALTER TABLE public.btcpay_onchain_payments
+    ADD COLUMN IF NOT EXISTS bridge_hold_invoice text,
+    ADD COLUMN IF NOT EXISTS bridge_xbt_invoice text,
+    ADD COLUMN IF NOT EXISTS bridge_incoming_msat bigint,
+    ADD COLUMN IF NOT EXISTS bridge_outgoing_msat bigint,
+    ADD COLUMN IF NOT EXISTS bridge_spread numeric(6,5),
+    ADD COLUMN IF NOT EXISTS bridge_cltv_delta integer,
+    ADD COLUMN IF NOT EXISTS bridge_status text,
+    ADD COLUMN IF NOT EXISTS settled_at timestamptz;
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_bridge_status_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_bridge_status_check
+        CHECK (bridge_status IS NULL OR bridge_status IN ('quoted','funded','paid','expired','refunded','failed'));
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_bridge_fields_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_bridge_fields_check
+        CHECK (bridge_hold_invoice IS NULL OR (watch_status IS NULL AND payment_hash IS NOT NULL
+           AND bridge_status IS NOT NULL AND forwarded IS TRUE));
+
+ALTER TABLE public.btcpay_onchain_payments DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_paid_via_check;
+ALTER TABLE public.btcpay_onchain_payments ADD CONSTRAINT btcpay_onchain_payments_paid_via_check
+    CHECK (paid_via IS NULL OR paid_via IN ('onchain', 'lightning', 'bridge'));
+
+CREATE INDEX IF NOT EXISTS ix_btcpay_onchain_payments_bridge_open
+    ON public.btcpay_onchain_payments (id) WHERE bridge_status IN ('quoted','funded');
