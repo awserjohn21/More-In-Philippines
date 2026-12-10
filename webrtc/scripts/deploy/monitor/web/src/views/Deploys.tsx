@@ -70,6 +70,38 @@ export function Pipe({ actions }: { actions?: boolean }) {
   </div>
 }
 
+function releaseLine(v: Any): [Kind, string] {
+  const pre = v.prerelease ? ' · pre-release' : ''
+  if (v.published == null) return ['warning', 'Registry not answering' + pre]
+  return v.published ? ['success', 'Published' + pre] : ['neutral', 'Not published' + pre]
+}
+
+// Production versions and whether firms on the Standard setup can install them. The button only
+// gives the command: publishing needs a key to the public registry, and dev-1 holds none.
+function Releases() {
+  const { state } = useApp()
+  const acts = useActs()
+  const r = state.releases
+  if (!r || !r.versions) return null
+  const vs: Any[] = r.versions
+  return <>
+    <h3 className="sec">Publish images <span className="muted">for Standard setup firms · {vs.length}</span></h3>
+    <p className="note">The newest production versions made with the Standard setup (v tags only, never test-v). New firms install the one marked setup:latest.</p>
+    <ul className="rows wide releases">{vs.length ? vs.map((v) => {
+      const [kind, line] = releaseLine(v)
+      return <li key={v.tag}>
+        <St kind={kind} />
+        <div><b><code>{v.tag}</code> {v.subject}{v.latest && <> <span className="pill ok">setup:latest</span></>}</b>
+          <span>{line}</span></div>
+        <time>{v.date && <Ago iso={v.date} />}</time>
+        {v.publishable && v.published === false
+          ? <span className="act"><button className="btn sm go" type="button" onClick={() => acts.publish(v)}>Publish…</button></span>
+          : <span />}
+      </li>
+    }) : <li><span className="empty">No version made with the Standard setup yet.</span></li>}</ul>
+  </>
+}
+
 export function Deploys({ hash }: { hash: string }) {
   const { state, canAct } = useApp()
   const acts = useActs()
@@ -89,6 +121,8 @@ export function Deploys({ hash }: { hash: string }) {
       items={pipe.phases.map((s: Any) => ({ label: s.label, cls: s.state === 'todo' ? '' : s.state, secs: s.typical_secs, t: s.state === 'todo' ? 'usually ' + dur(s.typical_secs) : s.state === 'current' ? 'since ' + clock(s.started) : 'done' }))} />
       : lastTest && <Phases title={<>Last test deploy{lastTest.duration_secs != null ? ', ' + dur(lastTest.duration_secs) : ''}</>}
         items={lastTest.steps.map((s: Any) => ({ label: s.label, cls: s.state, secs: s.secs, t: s.secs != null ? dur(s.secs) : '' }))} />}
+
+    <Releases />
 
     <h3 className="sec">History <span className="muted">{deploys.length}</span></h3>
     <ul className="rows wide">{deploys.length ? deploys.map((d, i) => {
