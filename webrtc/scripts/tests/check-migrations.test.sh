@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Offline tests for check-migrations.sh's non-Docker guards: missing db/migrations fails loudly,
-# and a base branch without db/migrations (PH before migrations returned) still reaches check 3.
+# a base branch without db/migrations still reaches check 3, and audit_logs_category_check must
+# keep the x_ firm-category arm.
 #
 # Usage:
 #   bash webrtc/scripts/tests/check-migrations.test.sh [name-filter]
@@ -23,7 +24,15 @@ setup_test() {
   git init -q "$T/repo"
   mkdir -p "$T/repo/webrtc/db" "$T/repo/webrtc/ci/ngit/db" \
     "$T/repo/webrtc/postman/collections" "$T/repo/webrtc/ci/ngit/postman/collections"
-  echo "-- dump" >"$T/repo/webrtc/db/dump.sql"
+  cat >"$T/repo/webrtc/db/dump.sql" <<'EOF'
+CREATE TABLE public.audit_logs (
+    category character varying(20) NOT NULL,
+    CONSTRAINT audit_logs_category_check CHECK (
+        category IN ('auth','account_admin','ticket','sla','badge','session','attachment','other')
+        OR category ~ '^x_[a-z0-9_]+$'
+    )
+);
+EOF
   cp "$T/repo/webrtc/db/dump.sql" "$T/repo/webrtc/ci/ngit/db/dump.sql"
   echo "{}" >"$T/repo/webrtc/postman/collections/auth.json"
   cp "$T/repo/webrtc/postman/collections/auth.json" "$T/repo/webrtc/ci/ngit/postman/collections/auth.json"
@@ -51,6 +60,37 @@ t_a_base_without_migrations_does_not_fail_before_check_3() {
   mkdir -p "$T/repo/db/migrations" && echo "SELECT 1;" >"$T/repo/db/migrations/001_first.sql"
   run main && { fail "passed without docker: $(cat "$T/out")"; return; }
   grep -q "new: 001_first.sql" "$T/out" || fail "stopped before listing new migrations: $(cat "$T/out")"
+}
+
+t_an_audit_category_check_without_the_x_arm_fails() {
+  mkdir -p "$T/repo/db/migrations" && echo "SELECT 1;" >"$T/repo/db/migrations/001_first.sql"
+  git -C "$T/repo" add db/migrations && git -C "$T/repo" commit -q -m "add migrations"
+  cat >"$T/repo/webrtc/db/dump.sql" <<'EOF'
+CREATE TABLE public.audit_logs (
+    category character varying(20) NOT NULL,
+    CONSTRAINT audit_logs_category_check CHECK (category IN ('auth','other'))
+);
+EOF
+  cp "$T/repo/webrtc/db/dump.sql" "$T/repo/webrtc/ci/ngit/db/dump.sql"
+  git -C "$T/repo" commit -qam "drop x_ arm"
+  run main HEAD && { fail "passed without x_ arm: $(cat "$T/out")"; return; }
+  grep -q "audit_logs_category_check" "$T/out" || fail "did not report missing x_ arm: $(cat "$T/out")"
+}
+
+t_a_later_alter_dropping_the_x_arm_fails() {
+  mkdir -p "$T/repo/db/migrations" && echo "SELECT 1;" >"$T/repo/db/migrations/001_first.sql"
+  git -C "$T/repo" add db/migrations && git -C "$T/repo" commit -q -m "add migrations"
+  cat >>"$T/repo/webrtc/db/dump.sql" <<'EOF'
+ALTER TABLE public.audit_logs DROP CONSTRAINT IF EXISTS audit_logs_category_check;
+ALTER TABLE public.audit_logs ADD CONSTRAINT audit_logs_category_check
+    CHECK (
+        category IN ('auth','account_admin','ticket','sla','badge','session','attachment','other')
+    );
+EOF
+  cp "$T/repo/webrtc/db/dump.sql" "$T/repo/webrtc/ci/ngit/db/dump.sql"
+  git -C "$T/repo" commit -qam "alter drops x_ arm"
+  run main HEAD && { fail "passed when later ALTER dropped x_ arm: $(cat "$T/out")"; return; }
+  grep -q "audit_logs_category_check" "$T/out" || fail "did not catch later ALTER dropping x_ arm: $(cat "$T/out")"
 }
 
 run_tests() {

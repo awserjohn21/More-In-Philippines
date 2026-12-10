@@ -84,6 +84,38 @@ else
 fi
 postman_same || fail "$POSTMAN and $CI_POSTMAN differ. They are the same made-up files: make every change in both."
 
+# Any rewrite of audit_logs_category_check that drops the x_ firm-category arm would break every
+# firm update that already has x_* rows in audit_logs. Check the LAST definition in dump.sql
+# (mirror blocks at the end of dump.sql override the inline CREATE TABLE constraint).
+if ! head_show "$DUMP" | python3 -c '
+import re, sys
+sql = re.sub(r"--[^\n]*", "", sys.stdin.read())
+pat = re.compile(r"\bCONSTRAINT\s+audit_logs_category_check\s+CHECK\s*\(", re.I)
+matches = list(pat.finditer(sql))
+if not matches:
+    sys.exit(1)
+i = matches[-1].end()
+depth, in_str = 1, False
+start = i
+while i < len(sql) and depth > 0:
+    ch = sql[i]
+    if ch == "'"'"'":
+        if in_str and i + 1 < len(sql) and sql[i + 1] == "'"'"'":
+            i += 2
+            continue
+        in_str = not in_str
+    elif not in_str:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+    i += 1
+expr = sql[start:i - 1]
+sys.exit(0 if "^x_[a-z0-9_]+$" in expr else 1)
+'; then
+  fail "$DUMP audit_logs_category_check is missing the ^x_[a-z0-9_]+$ firm-category arm (migration 146). Keep both our full category union and the x_ arm."
+fi
+
 # --- 1. migrations already on the base branch are untouched ---------------------------------
 for name in $(base_sql); do
   want=$(git rev-parse "$BASE:$MIG/$name")
