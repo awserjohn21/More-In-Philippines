@@ -1,7 +1,8 @@
 //! Watches bridge payments and marks a booking paid once the lawyer has received it.
 //! If it stops, a client who paid over the bridge waits on "waiting for payment" and can't book.
-//! This runs in the background every few seconds while the bridge is switched on, and once at
-//! startup to catch up on payments that settled while the server was down.
+//! This runs in the background every few seconds (even with BRIDGE_ENABLED off, so quotes
+//! already open still settle), and its first pass catches up on payments that settled while
+//! the server was down.
 //!
 //! It never books: like the static watcher it only sets `paid` and keeps the client's slot
 //! held, and the browser books as on every other rail. Payment proof is the preimage of the
