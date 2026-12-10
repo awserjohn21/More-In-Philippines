@@ -1,16 +1,16 @@
 diff --git a/.ngit/act/workflows/ci.yml b/.ngit/act/workflows/ci.yml
-index 30ccdf28..c8f7fa46 100644
+index 95d1131f..20c5bbea 100644
 --- a/.ngit/act/workflows/ci.yml
 +++ b/.ngit/act/workflows/ci.yml
-@@ -117,7 +117,6 @@ jobs:
+@@ -119,7 +119,6 @@ jobs:
            DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
            JWT_SECRET=$(openssl rand -hex 32)
            USE_HTTPS=false
 -          AUTODRAFTER_SECRET=$(openssl rand -hex 32)
            CHAT_ENCRYPTION_KEY=$(openssl rand -hex 32)
            PROBONO_CODE_HMAC_KEY=$(openssl rand -hex 32)
-           EOF
-@@ -160,8 +159,8 @@ jobs:
+           CLAIM_CODE_HMAC_KEY=$(openssl rand -hex 32)
+@@ -167,8 +166,8 @@ jobs:
      if: ${{ !cancelled() }}
      runs-on: ubuntu-24.04
      env:
@@ -205,7 +205,7 @@ index 6732931c..13cf5e42 100644
  | Logs: `signature does not verify` on yjs/peerjs | `JWT_SECRET` differs between services | All three read the same `.env.deploy` value. Recreate them all. |
  | https://morein.ph: 502 / no healthy upstream | Health check hasn't caught up, or the site is down on the VM | Wait 2 minutes. Then on the VM: `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/` should print `200`. If it does, suspect the `allow-lb-to-prod` firewall rule. |
 diff --git a/webrtc/.env.deploy.example b/webrtc/.env.deploy.example
-index a6646499..89eb41ac 100644
+index de598e87..856b304f 100644
 --- a/webrtc/.env.deploy.example
 +++ b/webrtc/.env.deploy.example
 @@ -29,16 +29,8 @@ POSTGRES_PASSWORD=<generate a real password — openssl rand -hex 16>
@@ -238,7 +238,7 @@ index a6646499..89eb41ac 100644
  # 32-byte (64-char hex) chat encryption-at-rest key. Generate: openssl rand -hex 32
  CHAT_ENCRYPTION_KEY=<64-char hex>
 diff --git a/webrtc/.env.example b/webrtc/.env.example
-index eafeafdd..39ce4520 100644
+index 61c9772e..99eb38ae 100644
 --- a/webrtc/.env.example
 +++ b/webrtc/.env.example
 @@ -1,15 +1,12 @@
@@ -260,7 +260,7 @@ index eafeafdd..39ce4520 100644
  # MAINTAINER_NPUB=npub1...
  
  # Per-Host operator key for verified-lawyer badge (kind 30777) attestation signing, and for
-@@ -63,9 +60,7 @@ HOST_ORG_NAME="Gaming Firm"
+@@ -67,9 +64,7 @@ HOST_ORG_NAME="Gaming Firm"
  # HOST_ORG_PICTURE=https://<host-domain>/logo.png   # logo in the registration; default: the Branding logo (HOST_API_URL + /api/host_branding/logo)
  # FEDERATION_SYNC_SECS=3600   # how often this instance reads other organizations from the relays and publishes its list
  # LOGIN_REQUIRE_SERVER_TAG=true   # refuse logins whose server tag is missing or names another origin than HOST_ORG_URL; needs HOST_ORG_URL; leave off until every app build signs one
@@ -293,7 +293,7 @@ index 84ab0d22..a982edce 100644
  | **npub / nsec** | A Nostr public key (shareable) and private key (never leaves the device) |
  | **Operator key** | `HOST_OPERATOR_NSEC`: the signing key of a deployment, held in its server's `.env` and never typed in. It signs lawyer badges, the roster and the deployment's registration for the directory (kind 30779). It is not the Host's login key. See [Host login account vs `HOST_OPERATOR_NSEC`](docs/badges/host-setup.md#host-login-account-vs-host_operator_nsec) |
 diff --git a/webrtc/ci/ngit/db/dump.sql b/webrtc/ci/ngit/db/dump.sql
-index 0486b8c0..e5be0f44 100644
+index f979b4d1..9af9dadd 100644
 --- a/webrtc/ci/ngit/db/dump.sql
 +++ b/webrtc/ci/ngit/db/dump.sql
 @@ -6303,44 +6303,7 @@ ALTER TABLE public.affidavit_screening_submissions
@@ -363,7 +363,7 @@ index 0486b8c0..e5be0f44 100644
  -- ---------------------------------------------------------------------------
  -- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
 diff --git a/webrtc/db/dump.sql b/webrtc/db/dump.sql
-index 0486b8c0..e5be0f44 100644
+index f979b4d1..9af9dadd 100644
 --- a/webrtc/db/dump.sql
 +++ b/webrtc/db/dump.sql
 @@ -6303,44 +6303,7 @@ ALTER TABLE public.affidavit_screening_submissions
@@ -433,7 +433,7 @@ index 0486b8c0..e5be0f44 100644
  -- ---------------------------------------------------------------------------
  -- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
 diff --git a/webrtc/docker-compose.deploy.yaml b/webrtc/docker-compose.deploy.yaml
-index f24fa58e..2f65a090 100644
+index 464d573c..450a7585 100644
 --- a/webrtc/docker-compose.deploy.yaml
 +++ b/webrtc/docker-compose.deploy.yaml
 @@ -83,10 +83,6 @@ services:
@@ -479,7 +479,7 @@ index f24fa58e..2f65a090 100644
        LOG_FORMAT: ${LOG_FORMAT:-}
        # Bucket the chunk-sync CI job publishes to; GET /api/vd/chunk presigns links into it.
        # Empty = unset: the endpoint answers 204 (no chunks yet).
-@@ -250,7 +239,6 @@ services:
+@@ -253,7 +242,6 @@ services:
        DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
        USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
        JWT_SECRET: ${JWT_SECRET}
@@ -488,7 +488,7 @@ index f24fa58e..2f65a090 100644
        # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
        PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
 diff --git a/webrtc/docker-compose.yaml b/webrtc/docker-compose.yaml
-index 2c654b9a..0ae54534 100644
+index 1296c4c3..4e67676d 100644
 --- a/webrtc/docker-compose.yaml
 +++ b/webrtc/docker-compose.yaml
 @@ -43,7 +43,6 @@ services:
@@ -498,15 +498,15 @@ index 2c654b9a..0ae54534 100644
 -      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
        CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
        PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-} # 64-hex; empty disables issuing (503), the Postman pro bono legs need it set
-       # Chat-attachment lifecycle sweeper (services/attachment_lifecycle.rs, AD-101 Phase 6).
-@@ -116,7 +115,6 @@ services:
+       # 64-hex each; empty turns bulk lawyer accounts off (503), and the invites leg needs both set.
+@@ -119,7 +118,6 @@ services:
        DATABASE_URL: ${DATABASE_URL}
        USE_HTTPS: "false"
        JWT_SECRET: ${JWT_SECRET}
 -      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
        PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
- 
-   # 3. Newman Testing Service (New)
+       CLAIM_CODE_HMAC_KEY: ${CLAIM_CODE_HMAC_KEY:-}
+       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
 diff --git a/webrtc/docs/COMPLETE_SETUP_GUIDE.md b/webrtc/docs/COMPLETE_SETUP_GUIDE.md
 index 7048cbc5..797dc2fc 100644
 --- a/webrtc/docs/COMPLETE_SETUP_GUIDE.md
@@ -550,7 +550,7 @@ index 41d44ca1..8230fafc 100644
  EOF
  ```
 diff --git a/webrtc/docs/badges/host-setup.md b/webrtc/docs/badges/host-setup.md
-index 249c603d..a7602ab8 100644
+index 14b6d7ea..8e09ed5f 100644
 --- a/webrtc/docs/badges/host-setup.md
 +++ b/webrtc/docs/badges/host-setup.md
 @@ -57,7 +57,7 @@ them. Both belong to an MIL - Online instance, not to a person's account: nobody
@@ -645,7 +645,7 @@ index fefb01bb..bc5d609b 100644
  ## 2. Start a local Postgres container
  
 diff --git a/webrtc/docs/database/db-design.md b/webrtc/docs/database/db-design.md
-index 69240208..356ff328 100644
+index 205b7bed..03e34dc0 100644
 --- a/webrtc/docs/database/db-design.md
 +++ b/webrtc/docs/database/db-design.md
 @@ -19,32 +19,26 @@ headings, so every table, including combined ones, keeps that heading format.
@@ -695,7 +695,7 @@ index 69240208..356ff328 100644
  
  # Profile-related tables
  
-@@ -647,21 +641,6 @@ kind-30000 group roster (which accounts this Host vouches for).
+@@ -652,21 +646,6 @@ kind-30000 group roster (which accounts this Host vouches for).
  > Note: `component` is free text matching a `service_status_samples.component` key, or NULL for an
  > incident that affects the whole service. Incidents are entered by hand (SQL) for now.
  
@@ -717,7 +717,7 @@ index 69240208..356ff328 100644
  ## **`evidence_deletion_queue`** — storage objects waiting until the bucket will let them be deleted.
  
  | Column | Type | Nullable | Default |
-@@ -687,51 +666,6 @@ kind-30000 group roster (which accounts this Host vouches for).
+@@ -692,51 +671,6 @@ kind-30000 group roster (which accounts this Host vouches for).
  
  # Organizations & federation
  
@@ -858,7 +858,7 @@ index fc08acd4..5d73a9dd 100644
 +The maintainer registry (kind 30778) runs on MoreInLaw's maintainer instance only, from
 +MoreInLaw's own repository; this copy applies to it and reads it, but does not include it.
 diff --git a/webrtc/scripts/README.md b/webrtc/scripts/README.md
-index 171d241b..ffc21299 100644
+index a1af4e0b..3e57ad03 100644
 --- a/webrtc/scripts/README.md
 +++ b/webrtc/scripts/README.md
 @@ -10,7 +10,7 @@ One-time local setup so a new machine can run the integration test suite
@@ -871,7 +871,7 @@ index 171d241b..ffc21299 100644
  5. Builds the backend Docker image once, so the first real test run isn't also
     paying for that build time
 diff --git a/webrtc/scripts/setup-docker.sh b/webrtc/scripts/setup-docker.sh
-index 3c67915f..015fc2f4 100644
+index 7c458fab..b62ff7d5 100644
 --- a/webrtc/scripts/setup-docker.sh
 +++ b/webrtc/scripts/setup-docker.sh
 @@ -40,7 +40,6 @@ else
@@ -881,15 +881,15 @@ index 3c67915f..015fc2f4 100644
 -  autodrafter_secret="$(openssl rand -hex 32)"
    chat_encryption_key="$(openssl rand -hex 32)"
  probono_code_hmac_key="$(openssl rand -hex 32)"
- 
-@@ -63,7 +62,6 @@ DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
+   claim_code_hmac_key="$(openssl rand -hex 32)"
+@@ -65,7 +64,6 @@ DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
  
  JWT_SECRET=local-test-secret
  USE_HTTPS=false
 -AUTODRAFTER_SECRET=${autodrafter_secret}
  CHAT_ENCRYPTION_KEY=${chat_encryption_key}
  PROBONO_CODE_HMAC_KEY=${probono_code_hmac_key}
- EOF
+ CLAIM_CODE_HMAC_KEY=${claim_code_hmac_key}
 diff --git a/webrtc/src-rust/src/components/api/host_org_directory.rs b/webrtc/src-rust/src/components/api/host_org_directory.rs
 index a5aa63ce..771dd2a5 100644
 --- a/webrtc/src-rust/src/components/api/host_org_directory.rs
@@ -943,7 +943,7 @@ index a5aa63ce..771dd2a5 100644
          event_id: event.id.to_hex(),
      }))
 diff --git a/webrtc/src-rust/src/components/api/mod.rs b/webrtc/src-rust/src/components/api/mod.rs
-index fc02d1ed..662fc943 100644
+index dc558749..f72c2d38 100644
 --- a/webrtc/src-rust/src/components/api/mod.rs
 +++ b/webrtc/src-rust/src/components/api/mod.rs
 @@ -8,7 +8,6 @@ pub mod admin_claim;
@@ -959,14 +959,14 @@ index fc02d1ed..662fc943 100644
  pub mod host_identity;
  pub mod host_org_directory;
 -pub mod host_registry;
- pub mod lawyer_cleanup_settings;
- pub mod lawyer_onboarding;
- pub mod lawyer_previous_account;
+ pub mod lawyer_batches;
+ pub mod lawyer_claim;
+ #[cfg(test)]
 diff --git a/webrtc/src-rust/src/components/services/mod.rs b/webrtc/src-rust/src/components/services/mod.rs
-index 14650ad7..3eff8185 100644
+index bd94c45e..95ac2e3e 100644
 --- a/webrtc/src-rust/src/components/services/mod.rs
 +++ b/webrtc/src-rust/src/components/services/mod.rs
-@@ -17,8 +17,6 @@ pub mod evidence_keys;
+@@ -19,8 +19,6 @@ pub mod evidence_keys;
  pub mod gcs_signer;
  pub mod guest_link;
  pub mod host_registration;
@@ -975,7 +975,7 @@ index 14650ad7..3eff8185 100644
  pub mod identity_store;
  pub mod lawyer_cleanup_worker;
  pub mod lawyer_renewal;
-@@ -30,7 +28,6 @@ pub mod message_crypto;
+@@ -32,7 +30,6 @@ pub mod message_crypto;
  pub mod nostr_badge;
  pub mod nostr_badge_outbox;
  pub mod nostr_keys;
@@ -984,7 +984,7 @@ index 14650ad7..3eff8185 100644
  pub mod notifications;
  pub mod org_federation;
 diff --git a/webrtc/src-rust/src/components/services/nostr_badge.rs b/webrtc/src-rust/src/components/services/nostr_badge.rs
-index 0606fdcb..17fe482c 100644
+index 7e2df704..09b29d4d 100644
 --- a/webrtc/src-rust/src/components/services/nostr_badge.rs
 +++ b/webrtc/src-rust/src/components/services/nostr_badge.rs
 @@ -9,8 +9,8 @@
@@ -1096,7 +1096,7 @@ index 5dfc8d93..2c9dfa5f 100644
 +    None
  }
 diff --git a/webrtc/src-rust/src/components/structs/mod.rs b/webrtc/src-rust/src/components/structs/mod.rs
-index 09baa27f..223738f2 100644
+index 38e3e391..5d37382b 100644
 --- a/webrtc/src-rust/src/components/structs/mod.rs
 +++ b/webrtc/src-rust/src/components/structs/mod.rs
 @@ -10,7 +10,6 @@ pub mod host_branding;
@@ -1104,14 +1104,14 @@ index 09baa27f..223738f2 100644
  pub mod host_identity;
  pub mod host_org_directory;
 -pub mod host_organizations;
+ pub mod lawyer_batches;
  pub mod matters;
  pub mod notifications;
- pub mod org_federation;
 diff --git a/webrtc/src-rust/src/main.rs b/webrtc/src-rust/src/main.rs
-index 2d94ee4a..0ee92b54 100644
+index 8668641f..3740bce5 100644
 --- a/webrtc/src-rust/src/main.rs
 +++ b/webrtc/src-rust/src/main.rs
-@@ -142,11 +142,6 @@ use crate::components::api::host_group_roster::{
+@@ -147,11 +147,6 @@ use crate::components::api::host_group_roster::{
  };
  use crate::components::api::host_identity::get_host_identity;
  use crate::components::api::host_org_directory::{get_org_directory, republish_host_org_directory};
@@ -1123,7 +1123,7 @@ index 2d94ee4a..0ee92b54 100644
  use crate::components::api::org_federation as org_federation_api;
  use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
  use crate::components::services::approval_cache::ApprovalCache;
-@@ -157,12 +152,10 @@ use crate::components::services::challenge_sweeper::start_challenge_sweeper;
+@@ -162,12 +157,10 @@ use crate::components::services::challenge_sweeper::start_challenge_sweeper;
  use crate::components::services::host_registration::{
      publish_on_start, publish_registration_at_start,
  };
@@ -1133,10 +1133,10 @@ index 2d94ee4a..0ee92b54 100644
  use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
  use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 -use crate::components::services::nostr_keys::maintainer_secret_state;
+ use crate::components::services::nostr_roster::start_roster_debounce_worker;
  use crate::components::services::org_federation::start_federation_worker;
  use crate::components::services::screening_retention::start_screening_retention_worker;
- use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
-@@ -298,16 +291,6 @@ async fn main() -> std::io::Result<()> {
+@@ -304,16 +297,6 @@ async fn main() -> std::io::Result<()> {
      // Determine if HTTPS should be used
      let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
  
@@ -1153,9 +1153,9 @@ index 2d94ee4a..0ee92b54 100644
      crate::components::authentication::global_auth::validate_login_server_policy()
          .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
  
-@@ -410,12 +393,6 @@ async fn main() -> std::io::Result<()> {
-     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
+@@ -419,12 +402,6 @@ async fn main() -> std::io::Result<()> {
      start_nostr_badge_outbox_worker(pool.clone());
+     start_roster_debounce_worker(pool.clone());
  
 -    // Keeps the organization registry current: reads Host applications from the relays and
 -    // proves their addresses. Maintainer instance only.
@@ -1166,7 +1166,7 @@ index 2d94ee4a..0ee92b54 100644
      // Org federation: every instance reads the other organizations' registrations from relays
      // and publishes its own set. Idles until the operator key and relays are configured.
      start_federation_worker(pool.clone());
-@@ -594,7 +571,6 @@ async fn main() -> std::io::Result<()> {
+@@ -603,7 +580,6 @@ async fn main() -> std::io::Result<()> {
              .app_data(web::Data::new(probono_key.clone()))
              .app_data(web::Data::new(pool.clone()))
              .app_data(web::Data::new(event_hub.clone()))
@@ -1174,7 +1174,7 @@ index 2d94ee4a..0ee92b54 100644
              .app_data(web::Data::new(admin_claim.clone()))
              .app_data(tab_access_cache.clone())
              .app_data(approval_cache.clone())
-@@ -641,12 +617,6 @@ async fn main() -> std::io::Result<()> {
+@@ -650,12 +626,6 @@ async fn main() -> std::io::Result<()> {
                      .route("/relays", web::get().to(relays))
                      // Open: the status page must load when sign-in is what is down.
                      .configure(crate::components::api::status::configure)
@@ -1187,7 +1187,7 @@ index 2d94ee4a..0ee92b54 100644
                      // Open by necessity: both are reached during signup, before a token
                      // exists. Handler docs state what that leaves exposed.
                      .route("/upload", web::post().to(get_upload_url))
-@@ -893,33 +863,6 @@ async fn main() -> std::io::Result<()> {
+@@ -915,33 +885,6 @@ async fn main() -> std::io::Result<()> {
                                  web::post().to(republish_host_org_directory),
                              ),
                      )
@@ -1221,7 +1221,7 @@ index 2d94ee4a..0ee92b54 100644
                      // Org federation. Host side: the Federation panel's list, verifications and peers.
                      .service(
                          web::scope("/host/federation")
-@@ -963,15 +906,10 @@ async fn main() -> std::io::Result<()> {
+@@ -985,15 +928,10 @@ async fn main() -> std::io::Result<()> {
                          web::resource("/federation/verifications")
                              .route(web::get().to(org_federation_api::get_verifications)),
                      )
@@ -1239,7 +1239,7 @@ index 2d94ee4a..0ee92b54 100644
                      // registered unauthenticated below, since the login page is branded too.
                      .service(
 diff --git a/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx b/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
-index c39f556a..8132095a 100644
+index dcbd0b93..7fc3dc8f 100644
 --- a/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
 +++ b/webrtc/src/__tests__/hostdashboard/AccountsPage.test.tsx
 @@ -18,7 +18,6 @@ jest.mock("../../components/Utils/AlertContext", () => ({
@@ -1260,7 +1260,7 @@ index c39f556a..8132095a 100644
          return Promise.resolve({
            data: { current_member_count: 65, last_event_id: null, last_published_at: null, member_count: 0 },
 diff --git a/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx b/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
-index 4113d4c5..81257abe 100644
+index 36b21c87..b18dc329 100644
 --- a/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
 +++ b/webrtc/src/components/SuperAdmin/Accounts/AccountsPage.tsx
 @@ -5,7 +5,6 @@ import AccountRosterPanel from "./AccountRosterPanel";
@@ -1270,9 +1270,9 @@ index 4113d4c5..81257abe 100644
 -import HostOrganizationsPanel from "./HostOrganizationsPanel";
  import InviteDialog from "./InviteDialog";
  import InvitesPanel from "./InvitesPanel";
- 
-@@ -97,10 +96,7 @@ function AccountsPage() {
-       )}
+ import LawyerAccountsPanel from "./LawyerAccountsPanel";
+@@ -102,10 +101,7 @@ function AccountsPage() {
+       {section === "lawyers" && <LawyerAccountsPanel />}
  
        {section === "orgs" && (
 -        <>
