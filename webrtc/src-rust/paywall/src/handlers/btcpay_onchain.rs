@@ -1191,10 +1191,15 @@ async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String)
 
 /// The history route for a `btcpay_onchain_payments` row. BOLT12 and bridge payments share
 /// that table with on-chain ones, so the table alone would label them all "On-chain".
-pub(crate) fn history_rail(paid_via: Option<&str>, bridge_status: Option<&str>) -> &'static str {
+pub(crate) fn history_rail(
+    paid_via: Option<&str>,
+    bridge_status: Option<&str>,
+    bolt12: bool,
+) -> &'static str {
     match (paid_via, bridge_status) {
         (Some("bridge"), _) | (_, Some(_)) => "bridge",
         (Some("lightning"), _) => "bolt12",
+        _ if bolt12 => "bolt12",
         _ => "onchain",
     }
 }
@@ -1239,13 +1244,14 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
                    -- amount it asked for, and anything else 0 rather than failing the read.
                         ELSE COALESCE(amount_received_sats, expected_amount_sats, 0)
                    END AS amount_sats,
-                   paid, created_at, paid_at, paid_via, bridge_status
+                   paid, created_at, paid_at, paid_via, bridge_status,
+                   bolt12_invoice IS NOT NULL AS is_bolt12
             FROM btcpay_onchain_payments
             WHERE client_id = $1
             UNION ALL
             SELECT 'lightning' AS rail, id, lawyer_id,
                    total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at,
-                   NULL::text, NULL::text
+                   NULL::text, NULL::text, FALSE
             FROM invoices
             WHERE client_id = $1
         ) p
@@ -1269,6 +1275,7 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
                         history_rail(
                             r.get::<Option<&str>, _>("paid_via"),
                             r.get::<Option<&str>, _>("bridge_status"),
+                            r.get::<bool, _>("is_bolt12"),
                         )
                     } else {
                         table
@@ -1301,12 +1308,13 @@ mod tests {
 
     #[test]
     fn history_rail_names_each_route() {
-        assert_eq!(history_rail(Some("bridge"), Some("paid")), "bridge");
-        // An unpaid bridge quote has no paid_via yet, only its bridge status.
-        assert_eq!(history_rail(None, Some("quoted")), "bridge");
-        assert_eq!(history_rail(Some("lightning"), None), "bolt12");
-        assert_eq!(history_rail(Some("onchain"), None), "onchain");
-        assert_eq!(history_rail(None, None), "onchain");
+        assert_eq!(history_rail(Some("bridge"), Some("paid"), false), "bridge");
+        // Unpaid rows have no paid_via yet: a bridge quote has its status, a BOLT12 row its invoice.
+        assert_eq!(history_rail(None, Some("quoted"), false), "bridge");
+        assert_eq!(history_rail(None, None, true), "bolt12");
+        assert_eq!(history_rail(Some("lightning"), None, true), "bolt12");
+        assert_eq!(history_rail(Some("onchain"), None, false), "onchain");
+        assert_eq!(history_rail(None, None, false), "onchain");
     }
 
     #[test]
