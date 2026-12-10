@@ -498,6 +498,10 @@ impl BridgeClient {
         })
     }
 
+    pub fn url(&self) -> &str {
+        &self.base
+    }
+
     pub async fn info(&self) -> Result<BridgeInfo, BridgeError> {
         let req = self
             .http
@@ -570,6 +574,10 @@ impl RecvNodeClient {
     }
 
     /// A plain BOLT11 for the lawyer's fee. Returns (bolt11, payment hash hex).
+    pub fn url(&self) -> &str {
+        &self.base
+    }
+
     pub async fn add_invoice(
         &self,
         sats: i64,

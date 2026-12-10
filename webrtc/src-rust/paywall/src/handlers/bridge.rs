@@ -20,7 +20,9 @@ use crate::services::bridge::{
     decode_bridge_code, is_onion, open_lawyer_bridge, parse_cert_fingerprint, BridgeClient,
     BridgeCode, BridgeError, BridgeInfo, LawyerBridge, RecvNodeClient,
 };
-use crate::services::btcpay::{get_btcpay_onchain_payment, BtcPayOnchainPayment};
+use crate::services::btcpay::{
+    get_btcpay_onchain_payment, validate_public_http_url, BtcPayOnchainPayment,
+};
 
 /// The options call runs on every payment-screen open; an offline bridge must not make each
 /// one wait out the 5 s timeout, so failures are cached as well.
@@ -189,7 +191,10 @@ pub async fn bridge_options_json(
         Some(info) => info,
         None => {
             let info = match settings.open() {
-                Ok(b) => b.bridge.info().await,
+                Ok(b) => match check_public_hosts(b.bridge.url(), b.recv.url()).await {
+                    Ok(()) => b.bridge.info().await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             if let Err(e) = &info {
@@ -381,6 +386,14 @@ pub async fn generate_bridge_payment(
             return error(status, e.code, &e.message, Value::Null);
         }
     };
+    if let Err(e) = check_public_hosts(lb.bridge.url(), lb.recv.url()).await {
+        tracing::warn!(
+            lawyer_id,
+            code = e.code,
+            "lawyer's bridge address is private"
+        );
+        return error(StatusCode::CONFLICT, e.code, OFFLINE_MSG, Value::Null);
+    }
 
     let memo = match slot_id {
         Some(id) => format!("MoreInLaw booking {id}"),
@@ -560,6 +573,21 @@ fn canonical_fp(pin: &[u8; 32]) -> String {
 
 /// Every check that needs neither the database nor the network. No private-address check on
 /// the two URLs yet (dev7, U2, 2026-12-10): add one before production.
+/// Both addresses are lawyer-set and MoreInLaw's server connects to them. The certificate pin
+/// stops any request reaching a wrong host, but the connection attempt alone could still probe
+/// the server's private network. Checked again on each quote, since DNS can change after saving.
+async fn check_public_hosts(bridge_url: &str, recv_url: &str) -> Result<(), BridgeError> {
+    const PRIVATE: &str =
+        "This address points inside a private network. Use your node's public address.";
+    if validate_public_http_url(bridge_url).await.is_err() {
+        return Err(refuse("BRIDGE_URL_PRIVATE", PRIVATE));
+    }
+    if validate_public_http_url(recv_url).await.is_err() {
+        return Err(refuse("RECV_URL_PRIVATE", PRIVATE));
+    }
+    Ok(())
+}
+
 fn check_settings(input: &SettingsInput, has_row: bool) -> Result<CheckedSettings, BridgeError> {
     let code = input.bridge_code.trim();
     let code = if code.is_empty() {
@@ -833,6 +861,24 @@ pub async fn save_bridge_settings(
         Ok(c) => c,
         Err(e) => return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null),
     };
+    // A blank code keeps the stored one, whose address must pass the same check.
+    let stored = match load_settings(&db, lawyer_id as i64).await {
+        Ok(s) => s,
+        Err(e) => return db_failed(e),
+    };
+    let Some((code, _)) = probe_secrets(&checked, stored.as_ref()) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CRYPTO_DECRYPT_FAILED",
+            "Could not read your stored bridge settings. Paste the code and key again.",
+            Value::Null,
+        );
+    };
+    if let Ok(c) = decode_bridge_code(&code) {
+        if let Err(e) = check_public_hosts(&c.url, &checked.recv_url).await {
+            return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
+        }
+    }
 
     let encrypted = crate::encrypt::load_key().and_then(|key| {
         let enc = |s: &Option<String>| {
@@ -973,6 +1019,12 @@ pub async fn probe_bridge(
         );
     };
 
+    let bridge_url = decode_bridge_code(&code).map(|c| c.url);
+    if let Ok(url) = &bridge_url {
+        if let Err(e) = check_public_hosts(url, &checked.recv_url).await {
+            return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
+        }
+    }
     let info = match decode_bridge_code(&code).and_then(|c| BridgeClient::new(&c)) {
         Ok(b) => b.info().await,
         Err(e) => Err(e),
@@ -1002,6 +1054,34 @@ mod tests {
     /// A real BTC hold invoice the regtest bridge gave for a 3,000 sat XBT booking.
     const HOLD: &str = "lnbcrt30450n1p433tqepp5wv43mnz3gxgnkgx5ag8k3c3g4xxfjaefclw55dtpcz6244gvl9xqdqjfsezqurpd9jzqun4dccqza2xqzjcsp5lqdt2fhys956mr4syzwuh6l8le9k98x9ddyt29ws5v0sgl4hlvcs9qxpqysgqpkeuvggvtnek64t4np36wucp7vru7q56z2dt32xwagle57snnq456cgfndsjqr9ksamyw6as4w240tj3g8f4a2gnvgtzh4sujzraeegq8dth80";
     const HOLD_HASH: &str = "732b1dcc5141913b20d4ea0f68e228a98c997729c7dd4a3561c0b4aad50cf94c";
+
+    #[tokio::test]
+    async fn private_hosts_are_refused() {
+        let public = "https://203.0.113.5:8080";
+        assert!(check_public_hosts(public, public).await.is_ok());
+        for private in [
+            "https://127.0.0.1:8080",
+            "https://10.0.0.5:8080",
+            "https://192.168.1.17:10009",
+            "https://172.25.0.5:8080",
+            "https://169.254.169.254",
+        ] {
+            let e = check_public_hosts(private, public).await.unwrap_err();
+            assert_eq!(e.code, "BRIDGE_URL_PRIVATE", "{private}");
+            let e = check_public_hosts(public, private).await.unwrap_err();
+            assert_eq!(e.code, "RECV_URL_PRIVATE", "{private}");
+        }
+    }
+
+    // The only test that sets BTCPAY_SSRF_ALLOW_HOSTS, with a host no other test checks, so
+    // tests running in parallel can't see each other's answer change.
+    #[tokio::test]
+    async fn allow_listed_test_host_passes() {
+        std::env::set_var("BTCPAY_SSRF_ALLOW_HOSTS", "10.9.8.7");
+        let r = check_public_hosts("https://10.9.8.7:8080", "https://203.0.113.5:8080").await;
+        std::env::remove_var("BTCPAY_SSRF_ALLOW_HOSTS");
+        assert!(r.is_ok());
+    }
 
     #[test]
     fn hold_invoice_must_match_hash_and_amount() {
