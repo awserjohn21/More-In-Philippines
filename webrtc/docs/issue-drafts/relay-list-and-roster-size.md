@@ -38,6 +38,11 @@ not in this app:
 
 ## 📜 Notes
 
+- **Until the kernel changes, only this app leaves the dead defaults out.** Its relay policy skips
+  relay.nostrplebs.com, nostr-pub.wellorder.net and nostr.oxtr.dev for badges, the roster and the
+  Host registration. Other instances still publish to them. Once the kernel drops them, remove
+  those three skip entries.
+
 - **Why relay.damus.io banned us.** It runs strfry with the noteguard write policy, which limits
   writes (about 6 notes a minute) and, per its operator, times out or IP-blocks senders who keep
   hitting the limit. The test broke that: several large events in seconds, reconnecting after
