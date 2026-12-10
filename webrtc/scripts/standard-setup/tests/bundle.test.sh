@@ -32,7 +32,8 @@ test_standard_carries_what_install_and_update_need() {
     scripts/deploy-roll.sh scripts/deploy-migrate.sh VERSION REGISTRY \
     scripts/standard-setup/settings.list scripts/standard-setup/install.sh \
     scripts/standard-setup/update.sh scripts/standard-setup/backup.sh scripts/standard-setup/lib.sh \
-    scripts/standard-setup/systemd/moreinlaw-backup.timer; do
+    scripts/standard-setup/systemd/moreinlaw-backup.timer \
+    scripts/standard-setup/web/setup_web.py scripts/standard-setup/web/index.html; do
     has "$f" || fail "missing $f" || return 1
   done
   grep -q '^db/migrations/.*\.sql$' "$T/list" || fail "no migrations"
