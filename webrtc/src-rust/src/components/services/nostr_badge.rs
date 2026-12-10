@@ -110,15 +110,19 @@
 //! exists.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
-use super::badge_relay_delivery::{relay_results, RelayResult};
+use super::badge_relay_delivery::{choose_primary, relay_results, RelayResult};
 use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
 use super::org_relays::host_relays;
+use super::relay_pacer::{classify, cool_down, pacer};
+use super::relay_policy::publish_order;
 use moreinlaw_kernel::badge::build_badge;
 use moreinlaw_kernel::params::NIP58_DEFINITION_SLUG;
 
@@ -211,6 +215,9 @@ pub enum BadgeError {
     Permanent(String),
     /// Transient — a relay/network failure. The outbox retries with backoff.
     Retryable(String),
+    /// Every relay is at its limit or asked us to wait; nothing failed. The outbox puts the
+    /// badge back for this long without counting an attempt.
+    Paced(Duration),
 }
 
 /// Result of a successful publish, for the caller to persist.
@@ -218,8 +225,10 @@ pub struct PublishedBadge {
     pub event_id: String,
     pub nip58_award_event_id: Option<String>,
     pub nip58_badge_coordinate: Option<String>,
-    /// What each configured relay answered to the kind-30777 event.
+    /// What each relay tried answered to the kind-30777 event.
     pub relays: Vec<RelayResult>,
+    /// Relays not tried yet: each gets its copy later, at its own pace.
+    pub copies: Vec<String>,
 }
 
 /// A client signed with the Host key, kept for one drain of the outbox and connected by
@@ -236,7 +245,7 @@ pub fn new_badge_client() -> Result<Client, BadgeError> {
 pub async fn connect_badge_relays(client: &Client) {
     // Always includes the kernel's defaults, which the frontend also reads (exact URLs, incl.
     // trailing slash), so a published badge appears after refresh.
-    for relay in host_relays() {
+    for relay in publish_order(&host_relays()) {
         if let Err(e) = client.add_relay(relay.as_str()).await {
             warn!(relay = %relay, error = %e, "failed to add relay");
         }
@@ -256,29 +265,75 @@ pub async fn try_publish_badge(
     reviewed_override: Option<Option<String>>,
 ) -> Result<PublishedBadge, BadgeError> {
     let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
-    let relays = host_relays();
+    let order = publish_order(&host_relays());
     let event = build_lawyer_badge(pool, &keys, lawyer_npub, status, reviewed_override).await?;
     let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
         .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
     let event_id_hex = event.id.to_hex();
 
-    // Err only when no relay accepted it; the whole badge then backs off and retries.
-    let output = client.send_event(event).await.map_err(|e| {
-        BadgeError::Retryable(format!("failed to publish badge event to relays: {e}"))
-    })?;
-    let success: HashSet<String> = output.success.iter().map(|u| u.to_string()).collect();
-    let failed: HashMap<String, Option<String>> = output
-        .failed
+    // One relay at a time, in priority order, each only while it has room: sending to every
+    // relay at once is what got this server's address banned by a noteguard relay. The others
+    // get their copy from the outbox's retry pass, at their own pace.
+    let mut tried: HashSet<String> = HashSet::new();
+    let mut failed: HashMap<String, Option<String>> = HashMap::new();
+    let primary = loop {
+        let next = choose_primary(
+            &order,
+            &tried,
+            &mut pacer().lock().unwrap_or_else(PoisonError::into_inner),
+            Instant::now(),
+        );
+        let relay = match next {
+            Ok(relay) => relay,
+            Err(wait) => {
+                let all_asked_to_wait = failed
+                    .values()
+                    .all(|e| cool_down(classify(e.as_deref().unwrap_or(""))).is_some());
+                return Err(if all_asked_to_wait {
+                    BadgeError::Paced(wait)
+                } else {
+                    BadgeError::Retryable(format!(
+                        "no relay took the badge: {}",
+                        failed
+                            .iter()
+                            .map(|(r, e)| format!("{r}: {}", e.as_deref().unwrap_or("?")))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ))
+                });
+            }
+        };
+        tried.insert(relay.clone());
+        match client.send_event_to([relay.as_str()], event.clone()).await {
+            Ok(_) => break relay,
+            Err(e) => {
+                let message = e.to_string();
+                pacer()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .refused(&relay, classify(&message), Instant::now());
+                failed.insert(relay, Some(message));
+            }
+        }
+    };
+    let tried_in_order: Vec<String> = order
         .iter()
-        .map(|(u, e)| (u.to_string(), e.clone()))
+        .filter(|r| tried.contains(*r))
+        .cloned()
         .collect();
-    let relay_report = relay_results(&relays, &success, &failed);
+    let copies: Vec<String> = order
+        .iter()
+        .filter(|r| !tried.contains(*r))
+        .cloned()
+        .collect();
+    let success: HashSet<String> = [primary.clone()].into();
+    let relay_report = relay_results(&tried_in_order, &success, &failed);
 
     // NIP-58 dual-publish, additive to the kind-30777 event above — see the
     // module doc. Only attempted on the "active" path: a kind-8 award cannot
     // be un-awarded, so there is nothing to (re)send on "revoked". Failures
     // here are logged but don't fail the overall publish — kind 30777 above
-    // already succeeded and is what gates everything.
+    // already succeeded and is what gates everything. Both go to the primary relay only.
     let mut nip58_award_event_id: Option<String> = None;
     let mut nip58_badge_coordinate: Option<String> = None;
     if status == "active" {
@@ -293,17 +348,53 @@ pub async fn try_publish_badge(
         .unwrap_or(None);
 
         if let Some(definition) = build_badge_definition(&keys) {
-            if client.send_event(definition.clone()).await.is_ok() {
+            // The definition is the same event for every badge, so it goes to each relay once per
+            // process, inside the relay's allowance like every other event. No room, or refused:
+            // the NIP-58 layer waits for the next badge or renewal on that relay.
+            let needs_definition = pacer()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .needs_definition(&primary);
+            let definition_ok = if !needs_definition {
+                true
+            } else if pacer()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .try_take(&primary, Instant::now())
+                .is_err()
+            {
+                false
+            } else {
+                let sent = client
+                    .send_event_to([primary.as_str()], definition.clone())
+                    .await
+                    .is_ok();
+                if sent {
+                    pacer()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .definition_sent(&primary);
+                }
+                sent
+            };
+            if definition_ok {
                 nip58_badge_coordinate = Some(
                     Coordinate::new(Kind::BadgeDefinition, keys.public_key())
                         .identifier(NIP58_DEFINITION_SLUG)
                         .to_string(),
                 );
 
-                if already_awarded != Some(true) {
+                // No room: the award is not recorded, so the next republish (renewal) sends it.
+                let send_award = already_awarded != Some(true)
+                    && pacer()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .try_take(&primary, Instant::now())
+                        .is_ok();
+                if send_award {
                     if let Some(award) = build_badge_award(&keys, &definition, lawyer_pubkey) {
                         let award_id_hex = award.id.to_hex();
-                        match client.send_event(award).await {
+                        match client.send_event_to([primary.as_str()], award).await {
                             Ok(_) => nip58_award_event_id = Some(award_id_hex),
                             Err(e) => {
                                 error!(error = %e, npub = lawyer_npub, "failed to publish NIP-58 badge award")
@@ -326,6 +417,7 @@ pub async fn try_publish_badge(
         nip58_award_event_id,
         nip58_badge_coordinate,
         relays: relay_report,
+        copies,
     })
 }
 

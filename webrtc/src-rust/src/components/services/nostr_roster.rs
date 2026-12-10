@@ -8,6 +8,9 @@
 //!
 //! Signing and relay model exactly mirror the kind-30777 lawyer badge (`nostr_badge.rs`):
 //! signed with `HOST_OPERATOR_NSEC`, published to the shared default relays plus `HOST_BADGE_RELAYS`. No new env vars.
+//! Each relay gets it only if the roster fits that relay's size and tag limits and the relay
+//! has room under its rate limit (`relay_policy`, `relay_pacer`); a Host with more than about
+//! 5,000 members sees "The roster is too large for every relay."
 //!
 //! Two ways to trigger a republish:
 //! - **Automatic**, via `mark_roster_dirty()` — called from the same account-lifecycle
@@ -29,6 +32,9 @@
 //! See `webrtc/docs/nostr/nostr-nips-and-kinds.md` for the full kind/NIP inventory, including
 //! the note on kind 30000 already being (mis)used by the experimental WebRTC-signaling path.
 
+use std::sync::PoisonError;
+use std::time::Instant;
+
 use chrono::{DateTime, Utc};
 use moreinlaw_kernel::roster::{build_roster, MAX_ROSTER_MEMBERS};
 use nostr_sdk::prelude::*;
@@ -37,6 +43,8 @@ use tracing::{error, info, warn};
 
 use super::nostr_keys::host_operator_keys;
 use super::org_relays::host_relays;
+use super::relay_pacer::{classify, pacer, Refusal};
+use super::relay_policy::{fits, policy_for, publish_order};
 use crate::components::errors::ApiError;
 use crate::components::structs::host_group_roster::HostGroupRosterMember;
 
@@ -127,6 +135,12 @@ pub fn start_roster_debounce_worker(pool: PgPool) {
 const DEFAULT_DEBOUNCE_SECS: u64 = 60;
 const POLL_SECS: u64 = 10;
 
+/// Whether a relay should get this roster later: it had no room, or asked us to wait, or could
+/// not be reached. A refusal on content (too large, not allowed) would refuse again.
+fn roster_needs_republish(skipped_for_room: bool, refusals: &[Refusal]) -> bool {
+    skipped_for_room || refusals.iter().any(|r| *r != Refusal::Other)
+}
+
 /// One check of the dirty flag. Returns true when a publish failed, so the worker waits a full
 /// debounce before retrying instead of hitting dead relays every tick.
 async fn debounce_pass(pool: &PgPool, debounce: chrono::Duration) -> bool {
@@ -204,7 +218,7 @@ pub async fn publish_host_group_roster(
         )
     })?;
 
-    let relays = host_relays();
+    let relays = publish_order(&host_relays());
 
     let members = fetch_roster_members(pool).await?;
 
@@ -224,18 +238,72 @@ pub async fn publish_host_group_roster(
     })?;
     let event_id_hex = event.id.to_hex();
 
+    // A relay refuses an event over its size or tag limit, and some drop the connection for it,
+    // so the roster goes only to relays it fits; past ~5,000 members that is none.
+    let (bytes, tags) = (event.as_json().len(), event.tags().len());
+    let targets: Vec<String> = relays
+        .into_iter()
+        .filter(|relay| {
+            let fit = fits(&policy_for(relay), bytes, tags);
+            if !fit {
+                info!(relay = %relay, bytes, tags, "[HOST_GROUP_ROSTER] roster too large for this relay, skipped");
+            }
+            fit
+        })
+        .collect();
+    if targets.is_empty() {
+        error!(
+            bytes,
+            tags, "[HOST_GROUP_ROSTER] roster too large for every relay"
+        );
+        return Err(ApiError::Internal(
+            "The roster is too large for every relay.".to_string(),
+        ));
+    }
+
     let client = Client::new(keys.clone());
-    for relay in &relays {
+    for relay in &targets {
         if let Err(e) = client.add_relay(relay).await {
             warn!(relay = %relay, error = %e, "[HOST_GROUP_ROSTER] failed to add relay");
         }
     }
     client.connect().await;
-    let publish_result = client.send_event(event).await;
+    let mut accepted = 0;
+    let mut skipped_for_room = false;
+    let mut refusals = Vec::new();
+    for relay in &targets {
+        let room = pacer()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_take(relay, Instant::now());
+        if room.is_err() {
+            skipped_for_room = true;
+            info!(relay = %relay, "[HOST_GROUP_ROSTER] relay at its limit, skipped until the next publish");
+            continue;
+        }
+        match client.send_event_to([relay.as_str()], event.clone()).await {
+            Ok(_) => accepted += 1,
+            Err(e) => {
+                let message = e.to_string();
+                warn!(relay = %relay, error = %message, "[HOST_GROUP_ROSTER] relay refused the roster");
+                let refusal = classify(&message);
+                pacer()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .refused(relay, refusal, Instant::now());
+                refusals.push(refusal);
+            }
+        }
+    }
     client.disconnect().await.ok();
+    if accepted > 0 && roster_needs_republish(skipped_for_room, &refusals) {
+        // The debounce worker cleared the flag before calling this, so this mark survives and
+        // the relays that missed get the roster after the next debounce.
+        mark_roster_dirty(pool).await;
+    }
 
-    if let Err(e) = publish_result {
-        error!(error = %e, "[HOST_GROUP_ROSTER] failed to publish roster event to relays");
+    if accepted == 0 {
+        error!("[HOST_GROUP_ROSTER] no relay took the roster");
         return Err(ApiError::Internal(
             "Failed to publish the roster to relays.".to_string(),
         ));
@@ -294,6 +362,17 @@ mod tests {
             t0 + Duration::seconds(60),
             debounce
         ));
+    }
+
+    #[test]
+    fn roster_republishes_when_a_relay_had_no_room() {
+        use super::super::relay_pacer::Refusal;
+        assert!(!roster_needs_republish(false, &[]));
+        assert!(!roster_needs_republish(false, &[Refusal::Other]));
+        assert!(roster_needs_republish(true, &[]));
+        assert!(roster_needs_republish(false, &[Refusal::RateLimited]));
+        assert!(roster_needs_republish(false, &[Refusal::Unreachable]));
+        assert!(roster_needs_republish(false, &[Refusal::Banned]));
     }
 
     #[test]

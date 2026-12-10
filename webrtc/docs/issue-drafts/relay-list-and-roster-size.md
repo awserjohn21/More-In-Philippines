@@ -21,17 +21,18 @@ not in this app:
 - [ ] Every relay in `DEFAULT_RELAYS` accepts a badge (kind 30777 plus the NIP-58 definition and
       award) from a fresh key, checked from the production server, not only a dev machine.
 - [ ] Unusable relays are removed or replaced, and the reason for each change is recorded next to
-      the list.
+      the list. (Partly done: the app now skips the refusing relays and records why, in its relay
+      policy table; the kernel list itself is unchanged.)
 - [ ] A Host-group roster of 10,000 members is accepted by at least three default relays: either
       split across several events (for example 1,500 members each, with a part number in the `d`
       tag) or the cap lowered to what the relays take.
 - [ ] Every roster reader (the Host panel here, and any reader in the other app) reads the new
       shape; the kind, `d` tag and `p` tag rules stay shared through the kernel.
 - [ ] The Host panel's "The roster lists X of N members" notice matches the new cap.
-- [ ] The badge outbox paces writes per relay so it stays under each relay's limit (damus about
+- [x] The badge outbox paces writes per relay so it stays under each relay's limit (damus about
       6 notes a minute per IP), and backs off a relay that answers `banned:` instead of retrying it
       every sweep.
-- [ ] The relay test is re-run and its tables in `bulk-lawyer-accounts.md` are updated.
+- [x] The relay test is re-run and its tables in `bulk-lawyer-accounts.md` are updated.
 - [ ] The test events from 2026-12-07 are cleaned up: deletions re-sent for the badge test key
       (kept out of git with a cleanup script), and relay.damus.io retried once its ban lifts.
 
@@ -41,7 +42,8 @@ not in this app:
   writes (about 6 notes a minute) and, per its operator, times out or IP-blocks senders who keep
   hitting the limit. The test broke that: several large events in seconds, reconnecting after
   each, then the badge test kept sending to it after the first `banned:` answer, which likely
-  extended the ban. The same thing will happen in production: the outbox sends about 55 events a
+  extended the ban. The ban was temporary: by 2026-12-09 the same IP could connect, read and
+  write again (exact length unknown, under two days). The same thing will happen in production: the outbox sends about 55 events a
   minute during a claim wave, so the server's IP would get banned by damus. Its NIP-11 limit
   (1 MB) suggests it takes larger rosters; retest from the server, one connection, slowly.
 - Deletions cannot be sent for the two roster test keys: they were generated in memory and not

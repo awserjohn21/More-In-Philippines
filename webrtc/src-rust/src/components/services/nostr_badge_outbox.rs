@@ -12,10 +12,14 @@
 //!
 //! A badge stays `delivered` once any relay takes it (login renewal and the watermark re-send
 //! requeue only `delivered` rows); what each relay answered lives in
-//! `account_badge_relay_deliveries`, and relays that missed are retried on later sweeps, after
-//! new badges. One relay connection is kept for a whole drain and closed when the queue empties.
+//! `account_badge_relay_deliveries`. A new badge goes to one relay first (relay.snort.social while
+//! it has room); every other relay gets a copy on later sweeps, never faster than its own limit
+//! (`relay_policy`, `relay_pacer`), because noteguard relays IP-ban a server that keeps hitting it.
+//! One relay connection is kept for a whole drain and closed when the queue empties.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::PoisonError;
+use std::time::Instant;
 
 use rand::Rng;
 use sqlx::PgPool;
@@ -25,14 +29,19 @@ use nostr_sdk::Client;
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_relay_delivery::{
-    claim_due_retries, next_state, record_full_publish, record_relay, ClientSlot, DueRetry,
+    claim_due_retries_for, copies_due, record_full_publish, record_relay, state_after, ClientSlot,
+    DueRetry, RelayState,
 };
 use crate::components::services::nostr_badge::{
     connect_badge_relays, new_badge_client, record_publish_success, try_publish_badge,
     try_publish_badge_to_relay, BadgeError,
 };
+use crate::components::services::org_relays::host_relays;
+use crate::components::services::relay_pacer::{classify, pacer};
+use crate::components::services::relay_policy::publish_order;
 
 const POLL_MS: u64 = 30_000;
+const COPY_POLL_MS: u64 = 5_000;
 const BATCH: i64 = 10;
 const MAX_ATTEMPTS: i32 = 8;
 /// Upper bound on the exponential backoff, so a long relay/config outage doesn't push a retry
@@ -94,6 +103,11 @@ async fn worker_loop(pool: PgPool, poll_ms: u64, batch: i64, max_attempts: i32) 
     loop {
         match sweep(&pool, &mut slot, batch, max_attempts, poll_ms).await {
             Ok(0) => {
+                if copies_due(&pool).await.unwrap_or(false) {
+                    tokio::time::sleep(std::time::Duration::from_millis(COPY_POLL_MS.min(poll_ms)))
+                        .await;
+                    continue;
+                }
                 release(&mut slot).await;
                 tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await
             }
@@ -186,7 +200,7 @@ async fn sweep(
 
     // New badges first; a relay that missed an earlier one waits its turn behind them, and is
     // never retried inline, where a dead relay would add its timeout to every badge.
-    let retries = claim_due_retries(pool, batch).await?;
+    let retries = claim_ready_retries(pool, batch).await?;
     if rows.is_empty() && retries.is_empty() {
         return Ok(0);
     }
@@ -216,7 +230,38 @@ async fn sweep(
     Ok(count)
 }
 
+/// Copies and retries due on each relay, at most as many as the relay has room for right now; a
+/// relay with no room is not touched, so its rows simply wait in the table.
+async fn claim_ready_retries(pool: &PgPool, batch: i64) -> Result<Vec<DueRetry>, sqlx::Error> {
+    let mut claimed = Vec::new();
+    for relay in publish_order(&host_relays()) {
+        let room = pacer()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .available(&relay, Instant::now()) as i64;
+        if room > 0 {
+            claimed.extend(claim_due_retries_for(pool, &relay, room.min(batch)).await?);
+        }
+    }
+    Ok(claimed)
+}
+
 async fn retry_relay(pool: &PgPool, client: &Client, retry: DueRetry, max_attempts: i32) {
+    // New badges in the same sweep may have used the room counted at claim time.
+    let room = pacer()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .try_take(&retry.relay_url, Instant::now());
+    if let Err(wait) = room {
+        let state = RelayState::Deferred {
+            attempts: retry.attempts,
+            wait_secs: wait.as_secs().max(1) as i64,
+        };
+        if let Err(e) = record_relay(pool, retry.badge_id, &retry.relay_url, state, None).await {
+            error!(error = ?e, badge_id = retry.badge_id, relay = %retry.relay_url, "[nostr_badge_outbox] failed to defer relay copy");
+        }
+        return;
+    }
     let status = if retry.revoked { "revoked" } else { "active" };
     let reviewed_override = retry.retired.then(|| retry.retired_reviewed_hash.clone());
     let outcome = try_publish_badge_to_relay(
@@ -232,9 +277,15 @@ async fn retry_relay(pool: &PgPool, client: &Client, retry: DueRetry, max_attemp
         Ok(()) => None,
         Err(BadgeError::Retryable(m) | BadgeError::Permanent(m)) => Some(m.as_str()),
         // The key vanished mid-drain; leave the lease to run out rather than burn an attempt.
-        Err(BadgeError::Unconfigured) => return,
+        Err(BadgeError::Unconfigured | BadgeError::Paced(_)) => return,
     };
-    let state = next_state(retry.attempts, outcome.is_ok(), max_attempts);
+    if let Some(message) = error {
+        pacer()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refused(&retry.relay_url, classify(message), Instant::now());
+    }
+    let state = state_after(retry.attempts, error, max_attempts);
     if let Err(e) = record_relay(pool, retry.badge_id, &retry.relay_url, state, error).await {
         error!(error = ?e, badge_id = retry.badge_id, relay = %retry.relay_url, "[nostr_badge_outbox] failed to record relay retry");
     }
@@ -256,7 +307,14 @@ async fn deliver_one(
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to record delivered badge");
                 return;
             }
-            if let Err(e) = record_full_publish(pool, row.id, &published.relays, max_attempts).await
+            if let Err(e) = record_full_publish(
+                pool,
+                row.id,
+                &published.relays,
+                &published.copies,
+                max_attempts,
+            )
+            .await
             {
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to record per-relay results");
             }
@@ -293,11 +351,18 @@ async fn deliver_one(
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to revert unconfigured row to pending");
             }
         }
+        Err(BadgeError::Paced(wait)) => {
+            // Every relay is at its limit: not a failure, so no attempt and no error.
+            let wait_ms = wait.as_millis().max(1_000) as u64;
+            if let Err(e) = revert_to_pending_unconfigured(pool, row.id, wait_ms).await {
+                error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to put a paced badge back");
+            }
+        }
         Err(err) => {
             let (message, permanent) = match err {
                 BadgeError::Permanent(m) => (m, true),
                 BadgeError::Retryable(m) => (m, false),
-                BadgeError::Unconfigured => unreachable!("handled above"),
+                BadgeError::Unconfigured | BadgeError::Paced(_) => unreachable!("handled above"),
             };
             let attempts = row.nostr_delivery_attempts;
             let abandon = permanent || attempts >= max_attempts;

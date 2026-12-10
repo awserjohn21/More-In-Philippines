@@ -106,3 +106,69 @@ on a schema-only database (no real users):
 
 Only 3 of the 10 defaults took every badge (primal, snort.social, mostly relay.nostr.net). Replacing
 the dead, whitelisted and web-of-trust relays in `DEFAULT_RELAYS` is a kernel change, not PR 1.
+
+## Relay test from serverlan (2026-12-09)
+
+Run from serverlan with a throwaway key (`docs/plan-docs/relay-probe.mjs`, gitignored). serverlan
+shares the office's public address with the dev machine, so this measures the office address,
+not the production VM. One connection per relay, relays one after another, 15 s between test
+events, and a relay dropped at its first refusal, so no relay saw two refusals in a row. Rate
+steps went 6, 15 and then 30 events a minute; damus was not rate-probed (noteguard). Deletions
+were sent afterwards.
+
+| Relay | Badge | Largest roster taken | Refused at | Pace taken (per min) |
+|---|---|---|---|---|
+| relay.snort.social | yes | 1,999 | 5,000: publish timed out (took 5,000 on 12-07) | 30, no refusal |
+| relay.primal.net | yes | 1,999 | 5,000: "too many tags: 5001" | timed out after 1-3 events at 6 |
+| relay.nostr.net | yes | 1,999 | 5,000 not sent (over its 256 KB NIP-11 limit) | 30, no refusal |
+| relay.damus.io | yes | 5,000 | 10,000: "too many tags: 10001" | not probed (noteguard) |
+| offchain.pub | yes (refused on 12-07) | under 1,000 | 1,000: "event too large" (~64 KB) | not probed |
+| nos.lol, nostr.mom | – | – | connection failed | – |
+| relay.nostrplebs.com | "needs a Nostr Plebs NIP-05" | – | – | – |
+| nostr.oxtr.dev | "No space left on device" | – | – | – |
+| nostr-pub.wellorder.net | – | – | connection failed | – |
+| relay.fountain.fm (not a default) | yes | 10,000 | – | 30, no refusal |
+| relay.ditto.pub (not a default) | yes | 5,000 | 10,000: publish timed out | not probed |
+| relay.nostrcheck.me (not a default) | yes | 1,999 | 5,000 not sent (2,000-tag NIP-11 limit) | 30, no refusal |
+| nostr.bitcoiner.social, nostr.data.haus (not defaults) | yes | under 1,000 | 1,000: "event too large" | not probed |
+| relay.coinos.io (not a default) | "kind 30777 not allowed" | – | – | – |
+
+The numbers in `services/relay_policy.rs` come from this table. Deletions were accepted everywhere
+except relay.snort.social and relay.nostr.net (publish timed out; re-send with
+`MODE=cleanup node relay-probe.mjs`, key in `docs/plan-docs/relay-probe-key.env`). Relays
+that failed to connect could not be cleaned.
+
+## Relay pacing
+
+Sending every badge to every relay at once got this server's address banned by relay.damus.io.
+Its noteguard filter allows a few notes a minute per IP, and after enough refusals in a row it
+bans the IP for an hour by default, possibly at Cloudflare as well. So publishing now goes one
+relay at a time:
+
+- **Order and limits** live in `services/relay_policy.rs`: relay.snort.social first, then primal,
+  relay.nostr.net, damus, nos.lol and nostr.mom, each with its events per minute and its size and tag
+  limits. relay.nostrplebs.com, nostr.oxtr.dev, nostr-pub.wellorder.net and relay.coinos.io
+  are skipped, each with its reason; offchain.pub took a badge on 12-09 and is used again. A relay from `HOST_BADGE_RELAYS` that the table doesn't list gets
+  5 a minute, 64 KB and 1,000 tags.
+- **A badge** goes to the first relay with room (snort while it has room, then the next).
+  The badge is `delivered` as soon as that relay accepts it. Every other relay gets a copy
+  through `account_badge_relay_deliveries`, sent only when that relay has room, so the Host
+  panel's relay retry count includes these copies during a wave. At 4 a minute, damus's copies of
+  10,000 badges take about 42 hours.
+- **Refusals**: `rate-limited` waits 60 s and `banned` waits an hour; neither counts as an
+  attempt. A relay that is not connected or times out also waits 60 s, but that does count. Any other refusal counts toward "partial", as before.
+- **NIP-58**: the definition goes to each relay once per process, and the award goes to the
+  first relay only. That makes 2 events on the first relay and 1 on each copy relay, instead of
+  3 on every relay.
+- **Roster**: sent only to relays it fits and that have room. Above about 5,000 members it fits
+  none, and the Host sees "The roster is too large for every relay." A relay skipped for lack of
+  room, or that asked us to wait, gets the roster after the next debounce. Splitting the roster into
+  several events is the kernel task.
+- **No minute ever holds more than a relay's number.** Each relay may send 2 events at once
+  (a badge and its NIP-58 award) if its number is 10 or more, otherwise 1, and the rest of the
+  minute refills only what is left. So damus gets at most 5 in any 60 s (4 a minute steady),
+  under noteguard's ~6. The NIP-58 definition takes an allowance too. While copies wait, the
+  outbox checks every 5 s instead of every 30 s. A model of a 200-badge wave (owner page)
+  had no refusals.
+- Allowances live in memory, one set per backend process, and start empty after a restart.
+  Two backend replicas would each pace on their own.

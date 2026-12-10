@@ -40,6 +40,8 @@ pub mod org_relays;
 pub mod probono_code;
 pub mod rate_limit;
 pub mod refunds;
+pub mod relay_pacer;
+pub mod relay_policy;
 pub mod roll_number;
 pub mod screening_retention;
 pub mod session_doc_store;
