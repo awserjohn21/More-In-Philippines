@@ -122,10 +122,6 @@ webrtc/gitworkshop-history-authors.txt
 .claude/*
 !.claude/skills/
 !.claude/agents/
-.claude/skills/graphify/
-
-# Ignore all generated knowledge graph outputs
-graphify-out/
 
 # Postman desktop app's local Git-sync export (per-request YAML mirror of
 # webrtc/postman/collection.json, generated automatically when the app is connected to this

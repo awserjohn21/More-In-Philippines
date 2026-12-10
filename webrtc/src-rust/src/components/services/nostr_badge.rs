@@ -270,8 +270,14 @@ pub async fn try_publish_badge(
         expires_at = Some(badge_expiration_unix(base, renewal_window_secs()).max(0) as u64);
     }
 
-    let event = build_badge(&keys, &lawyer_pubkey, status, reviewed.as_deref(), expires_at)
-        .map_err(BadgeError::Permanent)?;
+    let event = build_badge(
+        &keys,
+        &lawyer_pubkey,
+        status,
+        reviewed.as_deref(),
+        expires_at,
+    )
+    .map_err(BadgeError::Permanent)?;
     let event_id_hex = event.id.to_hex();
 
     // Publish to the configured relays.
