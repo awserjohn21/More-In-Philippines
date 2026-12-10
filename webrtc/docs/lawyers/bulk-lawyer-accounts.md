@@ -150,6 +150,9 @@ relay at a time:
   limits. relay.nostrplebs.com, nostr.oxtr.dev, nostr-pub.wellorder.net and relay.coinos.io
   are skipped, each with its reason; offchain.pub took a badge on 12-09 and is used again. A relay from `HOST_BADGE_RELAYS` that the table doesn't list gets
   5 a minute, 64 KB and 1,000 tags.
+- **Revocations go first.** A revoked badge is sent before new badges, and its copies before
+  every other copy, on every relay. During a claim wave, new badges would otherwise take each
+  relay's room and leave a revoked lawyer showing as active for hours.
 - **A badge** goes to the first relay with room (snort while it has room, then the next).
   The badge is `delivered` as soon as that relay accepts it. Every other relay gets a copy
   through `account_badge_relay_deliveries`, sent only when that relay has room, so the Host

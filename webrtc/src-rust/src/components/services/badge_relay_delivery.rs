@@ -244,7 +244,7 @@ pub async fn claim_due_retries_for(
              WHERE d.status = 'pending' AND d.next_attempt_at <= now()
                AND d.relay_url = $2
                AND b.nostr_delivery_status = 'delivered'
-             ORDER BY d.next_attempt_at
+             ORDER BY (b.revoked_at IS NOT NULL) DESC, d.next_attempt_at
              LIMIT $1
              FOR UPDATE OF d SKIP LOCKED),
          claimed AS (
@@ -519,6 +519,68 @@ mod tests {
         );
         assert_eq!(on_b.len(), 1);
         assert_eq!((on_b[0].badge_id, on_b[0].attempts), (ids[0], 0));
+    }
+
+    /// Needs a Postgres with the schema loaded:
+    /// `DATABASE_URL=... cargo test --bins claim_due_retries_for -- --ignored`
+    #[actix_web::test]
+    #[ignore]
+    async fn claim_due_retries_for_puts_revoked_first() {
+        let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        let relay = "wss://revoked-first.pacing-test.example";
+        let mut ids = Vec::new();
+        for (i, revoked) in [(0, false), (1, true)] {
+            let npub = format!("npub1revokedcopy{i}");
+            sqlx::query("INSERT INTO users (npub) VALUES ($1) ON CONFLICT DO NOTHING")
+                .bind(&npub)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO account_badges (id, npub, badge_type, badge_image,
+                     nostr_delivery_status, revoked_at)
+                 VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM account_badges), $1, 'lawyer', '',
+                         'delivered', CASE WHEN $2 THEN now() END)
+                 RETURNING id",
+            )
+            .bind(&npub)
+            .bind(revoked)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            record_relay(&pool, id, relay, COPY, None).await.unwrap();
+            ids.push(id);
+        }
+        // The active copy has waited longer, so due order alone would pick it.
+        sqlx::query(
+            "UPDATE account_badge_relay_deliveries SET next_attempt_at = now() - interval '1 hour'
+             WHERE badge_id = $1",
+        )
+        .bind(ids[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let claimed = claim_due_retries_for(&pool, relay, 1).await.unwrap();
+        sqlx::query("DELETE FROM account_badge_relay_deliveries WHERE badge_id = ANY($1)")
+            .bind(&ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM account_badges WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM users WHERE npub LIKE 'npub1revokedcopy%'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(claimed.len(), 1);
+        assert!(claimed[0].revoked, "the revoked copy goes first");
     }
 
     #[test]

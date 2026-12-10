@@ -15,6 +15,7 @@
 //! `account_badge_relay_deliveries`. A new badge goes to one relay first (relay.snort.social while
 //! it has room); every other relay gets a copy on later sweeps, never faster than its own limit
 //! (`relay_policy`, `relay_pacer`), because noteguard relays IP-ban a server that keeps hitting it.
+//! Revocations take each relay's room first, so a revoked lawyer leaves relays before new ones arrive.
 //! One relay connection is kept for a whole drain and closed when the queue empties.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -148,6 +149,57 @@ async fn reset_stranded_in_flight(pool: &PgPool) -> Result<u64, sqlx::Error> {
     Ok(result.rows_affected())
 }
 
+enum Work {
+    Publish(BadgeRow),
+    Copy(DueRetry),
+}
+
+/// A revoked lawyer must leave every relay before anyone new arrives: during a claim wave, new
+/// badges' first sends fall through to every relay once snort is full and would take all their
+/// room, so revocations go first and new badges before the remaining copies.
+fn sweep_order(rows: Vec<BadgeRow>, retries: Vec<DueRetry>) -> Vec<Work> {
+    let (revoked_rows, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.revoked);
+    let (revoked_copies, copies): (Vec<_>, Vec<_>) = retries.into_iter().partition(|c| c.revoked);
+    revoked_rows
+        .into_iter()
+        .map(Work::Publish)
+        .chain(revoked_copies.into_iter().map(Work::Copy))
+        .chain(rows.into_iter().map(Work::Publish))
+        .chain(copies.into_iter().map(Work::Copy))
+        .collect()
+}
+
+async fn claim_badges(pool: &PgPool, batch: i64) -> Result<Vec<BadgeRow>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE account_badges SET
+            nostr_delivery_status = 'in_flight',
+            nostr_last_attempt_at = NOW(),
+            nostr_delivery_attempts = nostr_delivery_attempts + 1
+         WHERE id IN (
+             SELECT b.id FROM account_badges b
+             WHERE b.badge_type = 'lawyer'
+               AND b.nostr_delivery_status IN ('pending', 'failed')
+               AND b.nostr_next_attempt_at <= NOW()
+               AND (b.revoked_at IS NULL
+                    -- a revoked row is published only while it is the npub's newest lawyer row
+                    OR NOT EXISTS (
+                        SELECT 1 FROM account_badges n
+                        WHERE COALESCE(n.retired_npub, n.npub) = COALESCE(b.retired_npub, b.npub)
+                          AND n.badge_type = 'lawyer'
+                          AND (n.revoked_at IS NULL OR n.id > b.id)))
+             ORDER BY (b.revoked_at IS NOT NULL) DESC, b.nostr_next_attempt_at
+             LIMIT $1
+             FOR UPDATE OF b SKIP LOCKED
+         )
+         RETURNING id, COALESCE(retired_npub, npub) AS npub, nostr_delivery_attempts,
+                   (revoked_at IS NOT NULL) AS revoked, (retired_npub IS NOT NULL) AS retired,
+                   retired_reviewed_hash",
+    )
+    .bind(batch)
+    .fetch_all(pool)
+    .await
+}
+
 /// Claims up to `batch` due rows, publishes each one, and writes the outcome back. Returns the
 /// number of rows claimed this cycle so the caller can poll immediately instead of sleeping when
 /// there's more work queued.
@@ -169,37 +221,9 @@ async fn sweep(
         return Ok(0);
     }
 
-    let rows: Vec<BadgeRow> = sqlx::query_as(
-        "UPDATE account_badges SET
-            nostr_delivery_status = 'in_flight',
-            nostr_last_attempt_at = NOW(),
-            nostr_delivery_attempts = nostr_delivery_attempts + 1
-         WHERE id IN (
-             SELECT b.id FROM account_badges b
-             WHERE b.badge_type = 'lawyer'
-               AND b.nostr_delivery_status IN ('pending', 'failed')
-               AND b.nostr_next_attempt_at <= NOW()
-               AND (b.revoked_at IS NULL
-                    -- a revoked row is published only while it is the npub's newest lawyer row
-                    OR NOT EXISTS (
-                        SELECT 1 FROM account_badges n
-                        WHERE COALESCE(n.retired_npub, n.npub) = COALESCE(b.retired_npub, b.npub)
-                          AND n.badge_type = 'lawyer'
-                          AND (n.revoked_at IS NULL OR n.id > b.id)))
-             ORDER BY b.nostr_next_attempt_at
-             LIMIT $1
-             FOR UPDATE OF b SKIP LOCKED
-         )
-         RETURNING id, COALESCE(retired_npub, npub) AS npub, nostr_delivery_attempts,
-                   (revoked_at IS NOT NULL) AS revoked, (retired_npub IS NOT NULL) AS retired,
-                   retired_reviewed_hash",
-    )
-    .bind(batch)
-    .fetch_all(pool)
-    .await?;
+    let rows = claim_badges(pool, batch).await?;
 
-    // New badges first; a relay that missed an earlier one waits its turn behind them, and is
-    // never retried inline, where a dead relay would add its timeout to every badge.
+    // Delivered in `sweep_order`. A relay that missed an earlier badge is never retried inline, where a dead relay would add its timeout to every badge.
     let retries = claim_ready_retries(pool, batch).await?;
     if rows.is_empty() && retries.is_empty() {
         return Ok(0);
@@ -218,12 +242,11 @@ async fn sweep(
         }
     };
 
-    for row in rows {
-        deliver_one(pool, client, row, max_attempts, poll_ms).await;
-        tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
-    }
-    for retry in retries {
-        retry_relay(pool, client, retry, max_attempts).await;
+    for work in sweep_order(rows, retries) {
+        match work {
+            Work::Publish(row) => deliver_one(pool, client, row, max_attempts, poll_ms).await,
+            Work::Copy(retry) => retry_relay(pool, client, retry, max_attempts).await,
+        }
         tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
     }
 
@@ -523,5 +546,115 @@ mod tests {
         assert!(backoff_secs(0) <= 2);
         assert!(backoff_secs(3) >= 8 && backoff_secs(3) <= 10);
         assert!(backoff_secs(20) <= MAX_BACKOFF_SECS);
+    }
+
+    fn row(id: i64, revoked: bool) -> BadgeRow {
+        BadgeRow {
+            id,
+            npub: format!("npub{id}"),
+            nostr_delivery_attempts: 1,
+            revoked,
+            retired: false,
+            retired_reviewed_hash: None,
+        }
+    }
+
+    fn copy(badge_id: i64, revoked: bool) -> DueRetry {
+        DueRetry {
+            badge_id,
+            relay_url: "wss://relay.damus.io".into(),
+            attempts: 0,
+            npub: format!("npub{badge_id}"),
+            revoked,
+            retired: false,
+            retired_reviewed_hash: None,
+        }
+    }
+
+    fn ids(work: &[Work]) -> Vec<(char, i64)> {
+        work.iter()
+            .map(|w| match w {
+                Work::Publish(r) => ('P', r.id),
+                Work::Copy(c) => ('C', c.badge_id),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn revocations_go_first_in_a_sweep() {
+        let work = sweep_order(
+            vec![row(1, false), row(2, true)],
+            vec![copy(3, false), copy(4, true)],
+        );
+        assert_eq!(ids(&work), [('P', 2), ('C', 4), ('P', 1), ('C', 3)]);
+    }
+
+    #[test]
+    fn sweep_order_keeps_due_order_within_a_group() {
+        let work = sweep_order(
+            vec![row(1, false), row(2, false)],
+            vec![copy(3, false), copy(4, false)],
+        );
+        assert_eq!(ids(&work), [('P', 1), ('P', 2), ('C', 3), ('C', 4)]);
+    }
+
+    /// Needs a Postgres with the schema loaded:
+    /// `DATABASE_URL=... cargo test --bins claim_badges_puts -- --ignored`
+    #[actix_web::test]
+    #[ignore]
+    async fn claim_badges_puts_revocations_first() {
+        let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        // Everything else due would be claimed too; park it so only these two compete.
+        sqlx::query(
+            "UPDATE account_badges SET nostr_next_attempt_at = now() + interval '1 day'
+             WHERE nostr_delivery_status IN ('pending', 'failed')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut ids = Vec::new();
+        for (i, revoked) in [(0, false), (1, true)] {
+            let npub = format!("npub1revokefirst{i}");
+            sqlx::query("INSERT INTO users (npub) VALUES ($1) ON CONFLICT DO NOTHING")
+                .bind(&npub)
+                .execute(&pool)
+                .await
+                .unwrap();
+            // dump.sql's id sequence trails its rows, so the id is picked here.
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO account_badges (id, npub, badge_type, badge_image,
+                     nostr_delivery_status, nostr_next_attempt_at, revoked_at)
+                 VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM account_badges), $1, 'lawyer', '',
+                         'pending', now() - make_interval(mins => 10 - $2),
+                         CASE WHEN $3 THEN now() END)
+                 RETURNING id",
+            )
+            .bind(&npub)
+            .bind(i)
+            .bind(revoked)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+
+        let claimed = claim_badges(&pool, 1).await.unwrap();
+        sqlx::query("DELETE FROM account_badges WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM users WHERE npub LIKE 'npub1revokefirst%'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(
+            claimed[0].id, ids[1],
+            "the newer but revoked badge is claimed first"
+        );
     }
 }
