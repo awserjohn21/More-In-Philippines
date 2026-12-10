@@ -13,6 +13,11 @@
 # Run again after fixing one: it reuses the saved settings and asks nothing again.
 # docs/standard-setup/README.md is the Host's guide.
 #
+# A first run at a keyboard asks whether to go on in the browser or here; these skip the question:
+#   --web              the same install from a browser: checks the server, then starts the setup
+#                      page (web/setup_web.py) and prints the link to open
+#   --terminal         the questions here, as before
+#   --answers FILE     the answers as KEY=VALUE lines instead of questions (the setup page's run)
 #   --new-claim-link   a fresh one-time admin link, while no admin exists yet
 #
 # MIL_ROOT, MIL_REGISTRY, MIL_VERSION and MIL_SYSTEMD_DIR override the server folder, the image
@@ -30,6 +35,10 @@ ALL_BUCKET_KEYS=("${APP_BUCKET_KEYS[@]}" BACKUP_BUCKET)
 CLAIM_CODE=""
 RUN_AGAIN="sudo $MIL_ROOT/scripts/standard-setup/install.sh"
 NO_ANSWER_FIX="run it in a terminal, not from a pipe"
+PYTHON="${MIL_PYTHON:-python3}"
+ANSWERS=0
+WEB=0
+OFFER_WEB=1
 
 # Prompts go to stderr so $(ask ...) captures only the answer.
 ask() {
@@ -67,8 +76,13 @@ preflight() {
   disk=$(df -Pm "$MIL_ROOT" | awk 'NR == 2 { print $4 }')
   ((disk >= 20000)) || stop "$(gb "$disk") GB free on $MIL_ROOT; MoreInLaw needs 20 GB" \
     "free up space or grow the disk" "df -h $MIL_ROOT" "$RUN_AGAIN"
-  # Only before the first start: from then on MoreInLaw's own containers hold these ports.
-  if [[ "$fresh" == 1 ]]; then
+  if [[ $WEB == 1 && -f "$ENV_FILE" ]] && dc ps --status running --services 2>/dev/null | grep -qx web; then
+    stop "MoreInLaw is already running here, so the setup page cannot use its ports" \
+      "run the installer without --web" "" "$RUN_AGAIN"
+  fi
+  # Only before the first start: from then on MoreInLaw's own containers hold these ports. Under
+  # the setup page (MIL_WEB) the page holds them, having checked them with --web first.
+  if [[ ($fresh == 1 || $WEB == 1) && "${MIL_WEB:-}" != 1 ]]; then
     for port in 80 443 3478; do
       ! ss -Hltnu | awk '{ print $5 }' | grep -qE "[:.]$port\$" ||
         stop "port $port is used by another program" "stop it, for example: systemctl disable --now nginx" \
@@ -79,7 +93,8 @@ preflight() {
     "unpack the setup image into $MIL_ROOT (see the guide)" "ls $MIL_ROOT/VERSION" "$RUN_AGAIN"
   [[ -n "${MIL_REGISTRY:-}" || -f "$MIL_ROOT/REGISTRY" ]] || stop "$MIL_ROOT/REGISTRY is missing" \
     "unpack the setup image into $MIL_ROOT again (see the guide)" "ls $MIL_ROOT/REGISTRY" "$RUN_AGAIN"
-  ok "root, x86_64, Docker running, $(gb "$mem") GB memory, $((disk / 1024)) GB free"
+  PREFLIGHT_SUMMARY="root, x86_64, Docker running, $(gb "$mem") GB memory, $((disk / 1024)) GB free"
+  ok "$PREFLIGHT_SUMMARY"
 }
 
 storage_name() {
@@ -108,56 +123,120 @@ valid_ipv4() {
   for part in $1; do ((part <= 255)) || return 1; done
 }
 
-ask_questions() {
+# The rule for each answer, shared by the questions and --answers. Each sets A to the cleaned
+# answer, or fails with WRONG set to what to tell the Host.
+rule_domain() {
+  A=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's#^https?://##; s#/+$##; s/^ +//; s/ +$//')
+  [[ "$A" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] ||
+    { WRONG="\"$A\" is not a domain name. Type only the name, such as moreinlaw.yourfirm.com."; return 1; }
+}
+rule_endpoint() {
+  A=${1%/}
+  [[ "$A" =~ ^https?://[^[:space:]]+$ ]] ||
+    { WRONG="The endpoint starts with https://, such as https://<account>.r2.cloudflarestorage.com."; return 1; }
+}
+rule_region() {
+  A=$1
+  [[ "$A" =~ ^[a-z0-9-]+$ ]] || { WRONG="The region is a short name such as eu-west-1, us-east-1 or auto."; return 1; }
+}
+rule_key_id() {
+  A=$1
+  [[ -n "$A" && "$A" != *[[:space:]]* ]] || { WRONG="The key ID is one word, with no spaces."; return 1; }
+}
+rule_key_secret() {
+  A=$1
+  [[ -n "$A" ]] || { WRONG="The secret cannot be empty."; return 1; }
+}
+rule_npub() {
+  A=${1// /}
+  [[ -z "$A" || "$A" =~ ^npub1[02-9ac-hj-np-z]{58}$ ]] ||
+    { WRONG="That is not an npub (npub1 followed by 58 letters and digits). Press Enter if unsure."; return 1; }
+}
+rule_firm() {
+  A=$(printf '%s' "$1" | sed -E 's/^ +//; s/ +$//')
+  [[ -n "$A" && ${#A} -le 120 && ! "$A" =~ [[:cntrl:]] ]] || { WRONG="The name is 1 to 120 characters."; return 1; }
+}
+rule_public_ip() {
+  A=${1// /}
+  valid_ipv4 "$A" || { WRONG="\"$A\" is not an IPv4 address such as 203.0.113.10."; return 1; }
+}
+
+# $1 the question, $2 its rule, $3 "secret" to hide the typing. Asks until the rule passes; sets A.
+ask_until() {
   local a
   while :; do
-    a=$(ask "Site domain, for example moreinlaw.yourfirm.com: ")
-    a=$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]' | sed -E 's#^https?://##; s#/+$##; s/^ +//; s/ +$//')
-    [[ "$a" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && { DOMAIN="$a"; break; }
-    echo "    \"$a\" is not a domain name. Type only the name, such as moreinlaw.yourfirm.com." >&2
+    if [[ ${3:-} == secret ]]; then a=$(ask_secret "$1"); else a=$(ask "$1"); fi
+    "$2" "$a" && return
+    echo "    $WRONG" >&2
   done
-  while :; do
-    a=$(ask "Storage endpoint URL, for example https://s3.eu-west-1.amazonaws.com: ")
-    a=${a%/}
-    [[ "$a" =~ ^https?://[^[:space:]]+$ ]] && { ENDPOINT="$a"; break; }
-    echo "    The endpoint starts with https://, such as https://<account>.r2.cloudflarestorage.com." >&2
-  done
+}
+
+ask_questions() {
+  ask_until "Site domain, for example moreinlaw.yourfirm.com: " rule_domain
+  DOMAIN=$A
+  ask_until "Storage endpoint URL, for example https://s3.eu-west-1.amazonaws.com: " rule_endpoint
+  ENDPOINT=$A
   [[ "$ENDPOINT" == https://* ]] || note_warn "the endpoint is plain http: use that only for storage inside your own network"
-  while :; do
-    a=$(ask "Storage region (auto for Cloudflare R2): ")
-    [[ "$a" =~ ^[a-z0-9-]+$ ]] && { REGION="$a"; break; }
-    echo "    The region is a short name such as eu-west-1, us-east-1 or auto." >&2
-  done
-  while :; do
-    a=$(ask "Storage access key ID: ")
-    [[ -n "$a" && "$a" != *[[:space:]]* ]] && { KEY_ID="$a"; break; }
-    echo "    The key ID is one word, with no spaces." >&2
-  done
-  while :; do
-    a=$(ask_secret "Storage secret key (hidden as you type): ")
-    [[ -n "$a" ]] && { KEY_SECRET="$a"; break; }
-    echo "    The secret cannot be empty." >&2
-  done
-  while :; do
-    a=$(ask "Admin's npub (Enter to skip and get a claim link instead): ")
-    a=${a// /}
-    [[ -z "$a" || "$a" =~ ^npub1[02-9ac-hj-np-z]{58}$ ]] && { NPUB="$a"; break; }
-    echo "    That is not an npub (npub1 followed by 58 letters and digits). Press Enter if unsure." >&2
-  done
-  while :; do
-    a=$(ask "Firm name (other organizations see it): ")
-    a=$(printf '%s' "$a" | sed -E 's/^ +//; s/ +$//')
-    [[ -n "$a" && ${#a} -le 120 && ! "$a" =~ [[:cntrl:]] ]] && { FIRM="$a"; break; }
-    echo "    The name is 1 to 120 characters." >&2
-  done
+  ask_until "Storage region (auto for Cloudflare R2): " rule_region
+  REGION=$A
+  ask_until "Storage access key ID: " rule_key_id
+  KEY_ID=$A
+  ask_until "Storage secret key (hidden as you type): " rule_key_secret secret
+  KEY_SECRET=$A
+  ask_until "Admin's npub (Enter to skip and get a claim link instead): " rule_npub
+  NPUB=$A
+  ask_until "Firm name (other organizations see it): " rule_firm
+  FIRM=$A
+}
+
+load_answers() {
+  local line key
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    key=${line%%=*}
+    case "$key" in
+      DOMAIN | ENDPOINT | REGION | KEY_ID | KEY_SECRET | NPUB | FIRM | PUBLIC_IP | PORTS_CONFIRMED)
+        printf -v "ANSWER_$key" '%s' "${line#*=}" ;;
+    esac
+  done <"$1"
+  ANSWERS=1
+}
+
+# Nobody is at the keyboard to ask again, so a wrong answer stops.
+take_answer() {
+  local var="ANSWER_$1"
+  "$2" "${!var-}" || stop "$1 in the answers: $WRONG" "correct the answer" "" "$RUN_AGAIN"
+}
+
+answer_questions() {
+  take_answer DOMAIN rule_domain
+  DOMAIN=$A
+  take_answer ENDPOINT rule_endpoint
+  ENDPOINT=$A
+  [[ "$ENDPOINT" == https://* ]] || note_warn "the endpoint is plain http: use that only for storage inside your own network"
+  take_answer REGION rule_region
+  REGION=$A
+  take_answer KEY_ID rule_key_id
+  KEY_ID=$A
+  take_answer KEY_SECRET rule_key_secret
+  KEY_SECRET=$A
+  take_answer NPUB rule_npub
+  NPUB=$A
+  take_answer FIRM rule_firm
+  FIRM=$A
+}
+
+detect_public_ip() {
+  local ip
+  ip=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null ||
+    curl -fsS --max-time 5 https://checkip.amazonaws.com 2>/dev/null || true)
+  ip=$(printf '%s' "$ip" | tr -d '[:space:]')
+  valid_ipv4 "$ip" && printf '%s' "$ip"
+  return 0
 }
 
 confirm_public_ip() {
   local detected a
-  detected=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null ||
-    curl -fsS --max-time 5 https://checkip.amazonaws.com 2>/dev/null || true)
-  detected=$(printf '%s' "$detected" | tr -d '[:space:]')
-  valid_ipv4 "$detected" || detected=""
+  detected=$(detect_public_ip)
   while :; do
     if [[ -n "$detected" ]]; then
       a=$(ask "Public IP (providers often hide it; see your console) [$detected]: ")
@@ -165,9 +244,8 @@ confirm_public_ip() {
     else
       a=$(ask "Public IP (it could not be detected; see your provider's console): ")
     fi
-    a=${a// /}
-    valid_ipv4 "$a" && { PUBLIC_IP="$a"; break; }
-    echo "    \"$a\" is not an IPv4 address such as 203.0.113.10." >&2
+    rule_public_ip "$a" && { PUBLIC_IP="$A"; break; }
+    echo "    $WRONG" >&2
   done
 }
 
@@ -188,6 +266,13 @@ check_dns() {
 }
 
 confirm_ports() {
+  if [[ $ANSWERS == 1 ]]; then
+    [[ "${ANSWER_PORTS_CONFIRMED:-}" == yes ]] || stop "ports not confirmed open" \
+      "open TCP 80 and 443, TCP and UDP 3478, and UDP 49152-50175 in your provider's firewall" \
+      "your provider's firewall page" "$RUN_AGAIN"
+    ok "ports open (confirmed)"
+    return
+  fi
   step_break
   cat >&2 <<EOF
   Open these in your provider's firewall (the installer can't check them):
@@ -263,6 +348,15 @@ gcs_cors_json() {
 
 create_bucket() {
   local bucket="$1" out
+  # Google Cloud makes a bucket created without a location in its US multi-region, whatever
+  # region the key signs with; "auto" names no location, so it keeps that default.
+  if [[ "$STORAGE_ENDPOINT_URL" == *storage.googleapis.com* && "$STORAGE_REGION" != auto ]]; then
+    out=$(s3 s3api create-bucket --bucket "$bucket" --create-bucket-configuration "LocationConstraint=$STORAGE_REGION" 2>&1) &&
+      return 0
+    grep -q BucketAlreadyOwnedByYou <<<"$out" && return 0
+    detail "could not create $bucket: $(first_error "$out")"
+    return 1
+  fi
   out=$(s3 s3api create-bucket --bucket "$bucket" 2>&1) && return 0
   grep -q BucketAlreadyOwnedByYou <<<"$out" && return 0
   # AWS outside us-east-1 wants the region named again in the request; others refuse it.
@@ -323,6 +417,12 @@ manual_buckets() {
     plain "       $(gcs_cors_json STORAGE_MEDIA_BUCKET)"
     plain "       $(gcs_cors_json STORAGE_MESSAGING_BUCKET)"
   fi
+  local names="" rules=()
+  for key in "${ALL_BUCKET_KEYS[@]}"; do names+="${names:+,}$(env_get "$key")"; done
+  rules=("$(cors_json STORAGE_MEDIA_BUCKET)" "$(cors_json STORAGE_MESSAGING_BUCKET)")
+  [[ "$STORAGE_ENDPOINT_URL" != *storage.googleapis.com* ]] ||
+    rules+=("$(gcs_cors_json STORAGE_MEDIA_BUCKET)" "$(gcs_cors_json STORAGE_MESSAGING_BUCKET)")
+  emit buckets "$names" "${rules[@]}"
   ask "3. Press Enter here when they're ready. The guide shows where, for each provider. " >/dev/null
 }
 
@@ -455,12 +555,58 @@ new_claim_link() {
   plain "  https://$DOMAIN/claim-admin?code=$CLAIM_CODE"
 }
 
+choose_mode() {
+  local a
+  step_break
+  cat >&2 <<'EOF'
+  How do you want to set up MoreInLaw?
+    1. In your web browser (easier, recommended)
+    2. Here in the terminal
+EOF
+  while :; do
+    a=$(ask "Choose 1 or 2 [1]: ")
+    case "${a// /}" in
+      "" | 1) WEB=1 && return ;;
+      2) return ;;
+    esac
+    echo "    Type 1 for the browser or 2 for the terminal." >&2
+  done
+}
+
+# Runs in place of this script from here on; the page runs install.sh --answers itself.
+start_web() {
+  step_break
+  exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/web/setup_web.py" --summary "$PREFLIGHT_SUMMARY" \
+    --version "$1" --ip "$(detect_public_ip)" --internal-ip "$(internal_ip)"
+}
+
+# The setup page shows the admin link and the settings file, then frees ports 80 and 443 for the
+# app and sends "go". Until then nothing starts.
+hand_over() {
+  local npub go
+  if [[ -n "$CLAIM_CODE" ]]; then
+    emit claim "https://$DOMAIN/claim-admin?code=$CLAIM_CODE"
+  elif npub=$(env_get BOOTSTRAP_SUPER_ADMIN_NPUB); then
+    emit admin "$npub"
+  fi
+  emit settings "$ENV_FILE"
+  emit handover "https://$DOMAIN"
+  IFS= read -r go || stop "the setup page closed before Start" "open the setup page again" "" "$RUN_AGAIN --web"
+  [[ "$go" == go ]] || stop "the setup page sent \"$go\" instead of go" "open the setup page again" "" "$RUN_AGAIN --web"
+}
+
 main() {
   ui_init
   case "${1:-}" in
     --new-claim-link) new_claim_link; return ;;
+    --web) WEB=1 ;;
+    --terminal) OFFER_WEB=0 ;;
+    --answers)
+      [[ -r "${2:-}" ]] || stop "--answers needs a file it can read" "give the answers file's path" "" "$RUN_AGAIN"
+      load_answers "$2"
+      ;;
     "") ;;
-    *) stop "unknown option $1" "the only option is --new-claim-link" "" "$RUN_AGAIN" ;;
+    *) stop "unknown option $1" "the options are --web, --terminal, --answers FILE and --new-claim-link" "" "$RUN_AGAIN" ;;
   esac
   local version fresh=1 missing
   [[ ! -f "$ENV_FILE" ]] || {
@@ -471,15 +617,38 @@ main() {
   printf '%sMoreInLaw installer%s %s%s%s%s\n\n' "$C_BOLD" "$C_RESET" "$C_DIM" "${version:+$version · }" "$MIL_ROOT" "$C_RESET"
   preflight "$fresh"
   version="${MIL_VERSION:-$(cat "$MIL_ROOT/VERSION")}"
+  # Only a person at a keyboard on a first run is asked: piped answers, --answers and a re-run
+  # (settings saved, nothing left to ask) carry on here as before.
+  if [[ $WEB == 0 && $OFFER_WEB == 1 && $ANSWERS == 0 && $fresh == 1 && -t 0 ]]; then
+    if command -v "$PYTHON" >/dev/null; then
+      choose_mode
+    else
+      note_warn "python3 is not installed, so the installer asks its questions here"
+    fi
+  fi
+  if [[ $WEB == 1 ]]; then
+    command -v "$PYTHON" >/dev/null || WEB=0
+    [[ $WEB == 0 ]] || start_web "$version"
+    note_warn "python3 is not installed, so the installer asks its questions here instead"
+  fi
 
   step 2 "Setup details"
   if [[ $fresh == 1 ]]; then
-    step_break
-    ask_questions
+    if [[ $ANSWERS == 1 ]]; then
+      answer_questions
+    else
+      step_break
+      ask_questions
+    fi
     ok "$DOMAIN, $(storage_name "$ENDPOINT") storage, $([[ -n "$NPUB" ]] && echo "admin npub" || echo "admin claim link")"
     step 3 "Public IP"
-    step_break
-    confirm_public_ip
+    if [[ $ANSWERS == 1 ]]; then
+      take_answer PUBLIC_IP rule_public_ip
+      PUBLIC_IP=$A
+    else
+      step_break
+      confirm_public_ip
+    fi
     INTERNAL_IP=$(internal_ip)
     valid_ipv4 "$INTERNAL_IP" || stop "can't find this server's network address" \
       "check the server's network settings" "ip -4 route get 1.1.1.1" "$RUN_AGAIN"
@@ -515,6 +684,7 @@ main() {
 
   # A re-run cannot reprint the old code (only its hash is kept), so it makes a new one.
   env_has BOOTSTRAP_SUPER_ADMIN_NPUB || new_claim_code
+  [[ -z "${MIL_EVENT_FD:-}" ]] || hand_over
 
   step 7 Start
   start_app "$version"

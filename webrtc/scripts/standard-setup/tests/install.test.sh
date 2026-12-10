@@ -52,6 +52,7 @@ if [[ "$args" == *" amazon/aws-cli:"* ]]; then
   exit 0
 fi
 case "$args" in
+  *" ps "*) echo "${FAKE_RUNNING:-}"; exit 0 ;;
   *" pg_isready "*) exit 0 ;;
   *" psql "*"role = 'host'"*) echo "${FAKE_HOSTS:-0}"; exit 0 ;;
   *" logs "*) echo "backend-1 | [REGISTRATION] published at startup"; exit 0 ;;
@@ -96,6 +97,7 @@ make_server_dir() {
   mkdir -p "$T/srv/scripts/standard-setup/systemd" "$T/systemd"
   cp "$SETUP"/install.sh "$SETUP"/lib.sh "$SETUP"/settings.list "$T/srv/scripts/standard-setup/"
   cp "$SETUP"/systemd/* "$T/srv/scripts/standard-setup/systemd/"
+  cp -r "$SETUP"/web "$T/srv/scripts/standard-setup/"
   printf 'echo "deploy-roll $*" >>"$T/calls"\nexit "${FAKE_ROLL_EXIT:-0}"\n' >"$T/srv/scripts/deploy-roll.sh"
   echo v1.2.0 >"$T/srv/VERSION"
   echo registry.example.invalid/p/public >"$T/srv/REGISTRY"
@@ -190,6 +192,14 @@ test_on_google_cloud_the_upload_rule_is_set_without_a_pause() {
   ! called 'put-bucket-cors' || fail "also tried the S3 form" || return 1
   [[ $(calls | grep -c 'gcs-cors secret on stdin') -eq 4 ]] || fail "the key did not go on stdin" || return 1
   ! calls | grep -- '--aws-sigv4' | grep -q SECRETKEY || fail "the secret was on curl's command line"
+}
+
+# Without a location Google Cloud makes the bucket in its US multi-region, whatever the region.
+test_google_cloud_buckets_are_made_in_the_chosen_region() {
+  ENDPOINT=https://storage.googleapis.com REGION_ANSWER=asia-southeast1 answers_install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  [[ $(calls | grep -c 'create-bucket .*LocationConstraint=asia-southeast1') -eq 5 ]] ||
+    fail "buckets not placed in asia-southeast1: $(calls | grep create-bucket)"
 }
 
 test_a_refused_google_cloud_rule_still_falls_back_to_the_pause() {
@@ -425,6 +435,200 @@ test_a_stop_after_settings_says_they_are_kept() {
   rerun FAKE_PROBE_FAIL="$(envv STORAGE_MEDIA_BUCKET)"
   [[ $STATUS -ne 0 ]] || fail "went on with a broken bucket" || return 1
   grep -q 'STOPPED  Your settings are saved' <<<"$OUT" || fail "does not say the settings are kept: $OUT"
+}
+
+# The setup page's run: answers from a file, the page's feed on fd 3 into $T/events, and stdin
+# carrying what the page sends (FEED, "go" by default).
+answers_file() {
+  printf '%s\n' "DOMAIN=${DOMAIN_ANSWER:-moreinlaw.firmb.example}" "ENDPOINT=${ENDPOINT:-https://s3.example.invalid}" \
+    "REGION=${REGION_ANSWER:-auto}" "KEY_ID=KEYID" "KEY_SECRET=SECRETKEY" "NPUB=${1-}" "FIRM=${FIRM:-Firm B Law}" \
+    "PUBLIC_IP=${IP_ANSWER:-$IP}" "PORTS_CONFIRMED=${PORTS:-yes}" >"$T/answers.env"
+}
+
+answers_install_with() {
+  answers_file "$1"
+  shift
+  OUT=$(PATH="$T/bin:$PATH" T="$T" MIL_SYSTEMD_DIR="$T/systemd" bash "$T/srv/scripts/standard-setup/install.sh" \
+    --answers "$T/answers.env" "$@" </dev/null 2>&1)
+  STATUS=$?
+}
+
+web_install_with() {
+  answers_file "$1"
+  OUT=$(printf '%b' "${FEED-go\n}" | PATH="$T/bin:$PATH" T="$T" MIL_SYSTEMD_DIR="$T/systemd" MIL_WEB=1 MIL_EVENT_FD=3 \
+    bash "$T/srv/scripts/standard-setup/install.sh" --answers "$T/answers.env" 2>&1 3>"$T/events")
+  STATUS=$?
+}
+
+field() { awk -F'\t' -v k="$1" -v n="$2" '$1 == k { print $n; exit }' "$T/events"; }
+
+test_an_answers_file_installs_without_asking() {
+  answers_install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT" || return 1
+  ! grep -qE 'Site domain|Are they open|Public IP \(' <<<"$OUT" || fail "asked a question: $OUT" || return 1
+  [[ "$(envv TURN_PUBLIC_IP)" == "$IP" && "$(envv BOOTSTRAP_SUPER_ADMIN_NPUB)" == "$NPUB" ]] || fail "answers not saved" || return 1
+  ! called '^curl.*ipify' || fail "looked the public IP up although it was answered"
+}
+
+test_a_wrong_answer_stops_and_names_it() {
+  DOMAIN_ANSWER="not a domain" answers_install_with "$NPUB"
+  [[ $STATUS -ne 0 ]] || fail "installed with a wrong domain" || return 1
+  grep -q 'DOMAIN.*is not a domain name' <<<"$OUT" || fail "did not name the answer: $OUT" || return 1
+  [[ ! -e "$T/srv/.env.deploy" ]] || fail "wrote .env.deploy" || return 1
+  assert_stop_tail
+}
+
+test_answers_without_the_ports_confirmed_stop() {
+  PORTS=no answers_install_with "$NPUB"
+  [[ $STATUS -ne 0 ]] || fail "installed with the ports unconfirmed" || return 1
+  grep -q 'ports not confirmed open' <<<"$OUT" || fail "$OUT" || return 1
+  ! called 'amazon/aws-cli' || fail "touched storage" || return 1
+  assert_stop_tail
+}
+
+test_the_setup_page_gets_every_step_on_its_feed() {
+  web_install_with ""
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -qx $'step\t1\tServer' "$T/events" || fail "no step 1: $(cat "$T/events")" || return 1
+  grep -qx $'ok\tmoreinlaw.firmb.example and turn.moreinlaw.firmb.example point at 203.0.113.10' "$T/events" ||
+    fail "no DNS result: $(cat "$T/events")" || return 1
+  grep -qx $'handover\thttps://moreinlaw.firmb.example' "$T/events" || fail "no handover: $(cat "$T/events")" || return 1
+  local link
+  link=$(grep -oE 'https://moreinlaw\.firmb\.example/claim-admin\?code=[0-9A-Z-]+' <<<"$OUT" | head -n 1)
+  [[ -n "$link" && "$(field claim 2)" == "$link" ]] || fail "the page's claim link is not the printed one: $(field claim 2) vs $link" || return 1
+  [[ "$(field settings 2)" == "$T/srv/.env.deploy" ]] || fail "settings event: $(field settings 2)" || return 1
+  grep -q '^\[1/9\] Server' <<<"$OUT" || fail "the terminal lost its steps: $OUT"
+}
+
+test_nothing_starts_until_the_setup_page_says_go() {
+  FEED="" web_install_with "$NPUB"
+  [[ $STATUS -ne 0 ]] || fail "went on without go" || return 1
+  ! called '^deploy-roll' || fail "started the app" || return 1
+  [[ -f "$T/srv/.env.deploy" ]] || fail "settings not kept" || return 1
+  [[ "$(field admin 2)" == "$NPUB" ]] || fail "the admin's npub was not sent: $(cat "$T/events")" || return 1
+  [[ "$(field stop 2)" == "the setup page closed before Start" ]] || fail "no stop event: $(cat "$T/events")"
+}
+
+test_a_stop_reaches_the_setup_page_with_its_fix() {
+  FAKE_DNS_moreinlaw_firmb_example=198.51.100.7 web_install_with "$NPUB"
+  [[ $STATUS -ne 0 ]] || fail "installed with the domain pointing elsewhere" || return 1
+  [[ "$(field stop 2)" == *198.51.100.7* ]] || fail "what: $(field stop 2)" || return 1
+  [[ "$(field stop 3)" == "change its A record"* ]] || fail "fix: $(field stop 3)" || return 1
+  [[ "$(field stop 4)" == "getent ahostsv4 moreinlaw.firmb.example" ]] || fail "check: $(field stop 4)" || return 1
+  [[ "$(field stop 5)" == "Try again on this page" ]] || fail "then: $(field stop 5)" || return 1
+  [[ "$(field stop 6)" == "Nothing was changed on this server." ]] || fail "status: $(field stop 6)"
+}
+
+test_buckets_made_by_hand_wait_for_the_setup_page() {
+  FAKE_CREATE_FAIL=1 FEED='ready\ngo\n' web_install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  [[ "$(field buckets 2)" == *"$(envv BACKUP_BUCKET)"* ]] || fail "bucket names not sent: $(cat "$T/events")" || return 1
+  [[ "$(field buckets 3)" == *AllowedOrigins* ]] || fail "upload rule not sent: $(cat "$T/events")"
+}
+
+# The setup page holds 80 and 443 itself while it runs the install.
+test_the_setup_page_run_leaves_the_port_check_to_the_page() {
+  FAKE_LISTEN="tcp LISTEN 0 511 0.0.0.0:443 0.0.0.0:*" web_install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "the page's own port stopped it: $OUT"
+}
+
+test_web_is_refused_while_moreinlaw_runs() {
+  install_with "$NPUB"
+  FAKE_RUNNING=web run_install --web
+  [[ $STATUS -ne 0 ]] || fail "opened the setup page over a running MoreInLaw" || return 1
+  grep -q 'already running' <<<"$OUT" || fail "$OUT" || return 1
+  assert_stop_tail
+}
+
+test_web_checks_the_server_then_opens_the_setup_page() {
+  printf '#!/usr/bin/env bash\necho "python $*" >>"$T/calls"\n' >"$T/bin/fakepy"
+  chmod +x "$T/bin/fakepy"
+  MIL_PYTHON="$T/bin/fakepy" run_install --web
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  called "^python $T/srv/scripts/standard-setup/web/setup_web.py --summary root, x86_64" || fail "page not started: $(calls)" || return 1
+  called '--ip 203.0.113.10' || fail "detected IP not passed: $(calls)" || return 1
+  ! called 'amazon/aws-cli' || fail "went past the server checks"
+}
+
+test_web_without_python_asks_in_the_terminal() {
+  MIL_PYTHON=/nonexistent/python3 install_with "$NPUB" --web
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q 'python3 is not installed' <<<"$OUT" || fail "did not say why: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT"
+}
+
+# A pty, so the installer sees a person at a keyboard; what it reads still comes from $1.
+# ARGS are passed to install.sh.
+tty_run() {
+  local input="$1"
+  shift
+  OUT=$(printf '%s' "$input" | env -u NO_COLOR SHELL=/bin/bash TERM=dumb PATH="$T/bin:$PATH" T="$T" MIL_SYSTEMD_DIR="$T/systemd" "$@" \
+    script -qec "bash '$T/srv/scripts/standard-setup/install.sh' ${ARGS:-}" /dev/null | tr -d '\r')
+  STATUS=$?
+}
+
+fake_python() {
+  printf '#!/usr/bin/env bash\necho "python $*" >>"$T/calls"\n' >"$T/bin/fakepy"
+  chmod +x "$T/bin/fakepy"
+}
+
+test_a_first_run_at_a_keyboard_offers_the_browser_by_default() {
+  have_pty || return 0
+  fake_python
+  tty_run $'\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q 'How do you want to set up MoreInLaw?' <<<"$OUT" || fail "no choice offered: $OUT" || return 1
+  called "^python $T/srv/scripts/standard-setup/web/setup_web.py" || fail "Enter did not open the setup page: $(calls)"
+}
+
+test_choosing_the_terminal_asks_the_questions_here() {
+  have_pty || return 0
+  fake_python
+  tty_run "2"$'\n'"$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT" || return 1
+  ! called '^python' || fail "opened the setup page although 2 was chosen"
+}
+
+test_a_wrong_choice_is_asked_again() {
+  have_pty || return 0
+  fake_python
+  tty_run $'3\n1\n' MIL_PYTHON="$T/bin/fakepy"
+  grep -q 'Type 1 for the browser or 2 for the terminal' <<<"$OUT" || fail "no complaint about 3: $OUT" || return 1
+  called '^python' || fail "the second answer did not open the setup page: $(calls)"
+}
+
+test_piped_answers_are_never_offered_the_choice() {
+  install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice to a pipe: $OUT"
+}
+
+test_a_rerun_at_a_keyboard_is_not_offered_the_choice() {
+  have_pty || return 0
+  install_with "$NPUB"
+  fake_python
+  tty_run $'y\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "re-run failed, $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice on a re-run: $OUT"
+}
+
+test_the_terminal_flag_skips_the_choice() {
+  have_pty || return 0
+  fake_python
+  ARGS=--terminal tty_run "$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice despite --terminal: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT"
+}
+
+test_without_python_a_keyboard_run_says_why_and_asks_here() {
+  have_pty || return 0
+  tty_run "$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON=/nonexistent/python3
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered a browser it cannot start: $OUT" || return 1
+  grep -q 'python3 is not installed' <<<"$OUT" || fail "did not say why: $OUT"
 }
 
 run_test() {

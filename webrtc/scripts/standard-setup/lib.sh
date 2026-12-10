@@ -38,6 +38,7 @@ ui_init() {
 }
 
 step() {
+  emit step "$1" "$2"
   step_break
   printf '%s%-*s%s' "$C_BOLD" "$RESULT_COL" "[$1/$STEP_TOTAL] $2" "$C_RESET"
   STEP_OPEN=1 IN_STEP=1
@@ -58,10 +59,22 @@ _result() {
   if [[ -n "$2" ]]; then printf '%s%s%s %s\n' "$1" "$2" "$C_RESET" "$3"; else printf '%s\n' "$3"; fi
 }
 
-ok() { _result "$C_GREEN" ✔ "$1"; }
-note_warn() { _result "$C_YELLOW" ▲ "$C_YELLOW$1$C_RESET"; }
+ok() { emit ok "$1" && _result "$C_GREEN" ✔ "$1"; }
+note_warn() { emit warn "$1" && _result "$C_YELLOW" ▲ "$C_YELLOW$1$C_RESET"; }
 
-detail() { _result "" "" "$1"; }
+detail() { emit detail "$1" && _result "" "" "$1"; }
+
+# The setup page's feed (web/setup_web.py passes the descriptor in MIL_EVENT_FD): one line per
+# event, fields split by tabs, so a tab or newline inside a field would split it.
+emit() {
+  [[ -n "${MIL_EVENT_FD:-}" ]] || return 0
+  local f line=""
+  for f in "$@"; do
+    f=${f//$'\t'/ }
+    line+=${f//$'\n'/ }$'\t'
+  done
+  printf '%s\n' "${line%$'\t'}" >&"$MIL_EVENT_FD"
+}
 
 # For whatever a Host may copy (the claim link, the upload rule): a colour code would go along.
 plain() {
@@ -72,6 +85,10 @@ plain() {
 # $1 what went wrong, $2 the fix, $3 how to check it (empty: nothing to check), $4 what to run
 # next. Ends the run.
 stop() {
+  local again="$4"
+  # The page has its own Try again button; a sudo command line would mean nothing there.
+  [[ -z "${RUN_AGAIN:-}" ]] || again=${again/#"$RUN_AGAIN"/Try again on this page}
+  emit stop "$1" "$2" "$3" "$again" "$STOP_STATUS"
   _result "$C_RED" ✖ "$1"
   echo
   printf '%s STOPPED %s %s\n' "$C_STOP" "$C_RESET" "$STOP_STATUS"
