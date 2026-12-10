@@ -73,7 +73,15 @@ async fn init_test_db() -> Pool<Postgres> {
             paid_via TEXT,
             bolt12_invoice TEXT,
             payment_hash TEXT,
-            receipt_preimage TEXT
+            receipt_preimage TEXT,
+            slot_id BIGINT,
+            bridge_hold_invoice TEXT,
+            bridge_incoming_msat BIGINT,
+            bridge_outgoing_msat BIGINT,
+            bridge_spread NUMERIC(6,5),
+            bridge_cltv_delta INTEGER,
+            bridge_status TEXT,
+            settled_at TIMESTAMPTZ
         )
         "#,
     )

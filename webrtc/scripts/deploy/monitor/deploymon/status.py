@@ -46,6 +46,7 @@ class Snapshot:
     manual_runs: list = field(default_factory=list)
     # Plain release/test version labels (e.g. "v0.9.7") resolved to full commit SHAs.
     tag_shas: dict = field(default_factory=dict)
+    releases: dict = field(default_factory=dict)
 
 
 def sha_from_label(label):
@@ -410,6 +411,7 @@ def build_state(snap: Snapshot, est: Estimator):
         "pipeline": pipeline,
         "servers": {"test": test, "production": production},
         "deploys": b.deploys(),
+        "releases": snap.releases,
         "warnings": b.warnings,
         "meta": snap.meta,
     }

@@ -3512,9 +3512,9 @@ dependencies = [
 
 [[package]]
 name = "moreinlaw-kernel"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1015b717655c29d8e8140c540275b4d222d8417ec54292096ae24765e0ed2954"
+checksum = "d9eafa699452056effdd23fa036e8cba983d694c88c45a88bdaed84bfb97b528"
 dependencies = [
  "base64 0.21.7",
  "nostr 0.33.0",
@@ -4195,6 +4195,7 @@ dependencies = [
  "qrcode 0.12.0",
  "rand 0.8.7",
  "reqwest",
+ "rustls 0.23.42",
  "serde",
  "serde_json",
  "sha2 0.10.9",

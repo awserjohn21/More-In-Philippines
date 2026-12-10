@@ -72,6 +72,11 @@ pub struct Config {
 
     // Platform Lightning node for BOLT12 decode and fetchinvoice (read-only; never pays).
     pub ln_node: Option<LnNodeConfig>,
+
+    // BRIDGE_ENABLED: lawyers' own BTC-to-XBT bridges (services/bridge.rs). Off by default so a
+    // deploy changes nothing until a server opts in; off also keeps the bridge watcher stopped.
+    pub bridge_enabled: bool,
+    pub bridge_poll_seconds: u64,
 }
 
 /// Connection settings for the platform's BOLT12 Lightning node (decode and fetchinvoice only).
@@ -102,6 +107,7 @@ impl Config {
             payments_enabled(),
         )?;
         let ln_node = ln_node_settings(|name| env::var(name).ok())?;
+        let (bridge_enabled, bridge_poll_seconds) = bridge_settings(|name| env::var(name).ok())?;
 
         // Platform fee is being phased out: the fee is now forced to 0 in the payment
         // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
@@ -136,6 +142,8 @@ impl Config {
             onchain,
             onchain_static,
             ln_node,
+            bridge_enabled,
+            bridge_poll_seconds,
         })
     }
 
@@ -164,6 +172,11 @@ impl Config {
         match &self.ln_node {
             Some(ln) => tracing::info!("bolt12: on ({})", ln.rest_url),
             None => tracing::info!("bolt12: off (LN_NODE_REST_URL not set)"),
+        }
+        if self.bridge_enabled {
+            tracing::info!("bridge: on (watcher every {} s)", self.bridge_poll_seconds);
+        } else {
+            tracing::info!("bridge: off (BRIDGE_ENABLED not true)");
         }
         println!(
             "🔑 XBTPay account button: {}",
@@ -414,6 +427,32 @@ fn onchain_static_mode(
         }
         other => other,
     }
+}
+
+/// Bridge settings (BRIDGE_ENABLED, BRIDGE_POLL_SECONDS). A typo fails startup rather than
+/// silently leaving the bridge off (or on).
+fn bridge_settings(get: impl Fn(&str) -> Option<String>) -> Result<(bool, u64), String> {
+    let enabled = match get("BRIDGE_ENABLED").as_deref().map(str::trim) {
+        None | Some("") | Some("false") => false,
+        Some("true") => true,
+        Some(other) => {
+            return Err(format!(
+                "BRIDGE_ENABLED must be true or false, not {other:?}"
+            ))
+        }
+    };
+    let poll = match get("BRIDGE_POLL_SECONDS").as_deref().map(str::trim) {
+        None | Some("") => 3,
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if n >= 1 => n,
+            _ => {
+                return Err(format!(
+                    "BRIDGE_POLL_SECONDS must be a whole number of seconds >= 1, not {v:?}"
+                ))
+            }
+        },
+    };
+    Ok((enabled, poll))
 }
 
 /// Settings for the platform's BOLT12 Lightning node. All unset means off (None). Setting the URL
@@ -734,6 +773,21 @@ mod tests {
         let pairs: &'static [(&str, &str)] = &[("ONCHAIN_PAYMENT_MODE", "lightning")];
         assert!(onchain_static_mode(env_of(pairs), true, true).is_err());
         assert!(!onchain_static_mode(env_of(pairs), true, false).unwrap());
+    }
+
+    #[test]
+    fn bridge_is_off_by_default_and_strict() {
+        assert_eq!(bridge_settings(env_of(&[])).unwrap(), (false, 3));
+        assert_eq!(
+            bridge_settings(env_of(&[
+                ("BRIDGE_ENABLED", "true"),
+                ("BRIDGE_POLL_SECONDS", "5")
+            ]))
+            .unwrap(),
+            (true, 5)
+        );
+        assert!(bridge_settings(env_of(&[("BRIDGE_ENABLED", "yes")])).is_err());
+        assert!(bridge_settings(env_of(&[("BRIDGE_POLL_SECONDS", "0")])).is_err());
     }
 
     #[test]

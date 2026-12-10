@@ -60,15 +60,6 @@ export function useActs() {
     },
     prod(sha: string) {
       const cmds = sha ? prodCommands(sha) : null
-      const copy = (id: string, btn: HTMLButtonElement) => {
-        const input = document.getElementById(id) as HTMLInputElement
-        const fallback = () => { input.select(); btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it' }
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(input.value).then(() => { btn.textContent = 'Copied' }, fallback)
-        } else {
-          fallback()
-        }
-      }
       open({ title: 'Deploy to production',
         body: () => <>
           <p>Production is deployed by hand from a maintainer's own computer, never from dev-1, which holds no production key.</p>
@@ -83,10 +74,45 @@ export function useActs() {
             : <p>The test server's commit is not known right now, so there is no command to give.</p>}
         </> })
     },
+    publish(v: Any) {
+      const cmds = publishCommands(v.tag.replace(/^v/, ''))
+      const registry = state.releases && state.releases.registry
+      open({ title: 'Publish ' + v.tag + ' for firms',
+        body: () => <>
+          <p><span className="mono">{(v.sha || '').slice(0, 8)}</span>{v.subject && <> <strong>{v.subject}</strong></>}</p>
+          <p>Firms' images are published by hand from a maintainer's own computer, never from dev-1, which holds no key to the public registry.</p>
+          <p>Run one of these from the repository, signed in to Google Cloud (<code>gcloud auth login</code>), with <code>PUBLIC_AR_HOST</code> and <code>PUBLIC_IMAGES_PUBLISHER_SA</code> in your deploy.env.
+            It acts as public-images-publisher, which can only publish.
+            It copies the four images{registry && <> to <span className="mono">{registry}</span></>} and builds the setup image.{' '}
+            {v.prerelease ? <>This is a pre-release, so <strong>setup:latest</strong> stays where it was.</>
+              : <>Last, <strong>setup:latest</strong> moves to it, so every new firm installs {v.tag}.</>}</p>
+          <label htmlFor="publish-cmd-cached">With local mirror cache (faster after first run)</label>
+          <div className="cmd"><input id="publish-cmd-cached" readOnly value={cmds.cached} aria-label="Cached publish command" />
+            <button className="btn" type="button" onClick={(e) => copy('publish-cmd-cached', e.currentTarget)}>Copy</button></div>
+          <label htmlFor="publish-cmd">Without cache (fresh clone)</label>
+          <div className="cmd"><input id="publish-cmd" readOnly value={cmds.uncached} aria-label="Uncached publish command" />
+            <button className="btn" type="button" onClick={(e) => copy('publish-cmd', e.currentTarget)}>Copy</button></div>
+        </> })
+    },
+  }
+}
+
+function copy(id: string, btn: HTMLButtonElement) {
+  const input = document.getElementById(id) as HTMLInputElement
+  const fallback = () => { input.select(); btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy it' }
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(input.value).then(() => { btn.textContent = 'Copied' }, fallback)
+  } else {
+    fallback()
   }
 }
 
 export function prodCommands(sha: string): { cached: string; uncached: string } {
   const uncached = 'webrtc/scripts/deploy/deploy-production.sh ' + sha
+  return { cached: 'GITWORKSHOP_CACHE=$HOME/.cache/gitworkshop-mirror ' + uncached, uncached }
+}
+
+export function publishCommands(version: string): { cached: string; uncached: string } {
+  const uncached = 'webrtc/scripts/standard-setup/publish-images.sh ' + version
   return { cached: 'GITWORKSHOP_CACHE=$HOME/.cache/gitworkshop-mirror ' + uncached, uncached }
 }

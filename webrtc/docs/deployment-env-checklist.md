@@ -41,6 +41,7 @@ probably deserves a startup warning.
 | `CHAT_ENCRYPTION_KEY` | Startup asserts it |
 | `DEPLOY_DOMAIN` | Caddy cannot route |
 | `BOOTSTRAP_SUPER_ADMIN_NPUB` | First boot only, and **no account can administer the instance without it**. List two, comma-separated — nothing in the app creates a second super admin, and this goes inert once one exists |
+| `ADMIN_CLAIM_CODE_SHA256`, `ADMIN_CLAIM_EXPIRES_AT` | Standard setup only, the other first-admin path: written by `scripts/standard-setup/install.sh` when no npub was given. Unset, `/claim-admin` answers 404 `CLAIM_NOT_CONFIGURED`; malformed, the claim stays closed |
 
 ## Silently degrade — check these specifically
 
@@ -48,6 +49,7 @@ probably deserves a startup warning.
 |---|---|---|
 | `STORAGE_*` / `AWS_*` | Chat attachments and session documents are written **inside the container**, which has no volume, and are destroyed by the next deploy. Uploads succeed; reads work until then | **Data loss** |
 | `HOST_OPERATOR_NSEC`, `HOST_BADGE_*` | Lawyer Nostr badges queue as `pending` forever. Platform badges still work, so nothing looks broken | Feature silently off |
+| `HOST_REGISTRATION_ON_START` | Standard setup only: `true` publishes the registration at every start and logs one `[REGISTRATION]` line. Unset (our servers), nothing is published until someone presses "republish" | Feature silently off |
 | `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` | "Publish registration" fails with a message, but nothing else does: the organization simply never appears in the app. Relays are always the shared defaults plus optional `HOST_BADGE_RELAYS`. Optional: `HOST_API_URL` (defaults to `HOST_ORG_URL` + `/backend`) and `HOST_ORG_GEOHASH` (unset means no `g` tag, so no "nearest" sorting) | Feature silently off |
 | `HOST_ORG_URL` **not matching the address people browse** | Only matters once `LOGIN_REQUIRE_SERVER_TAG` is on: then every web login is refused with `SERVER_MISMATCH`, because the browser signs its own origin and the server compares it with `HOST_ORG_URL`. With the switch off, `HOST_ORG_URL` is not compared at login. Check it matches the address people browse before switching on. Leave `HOST_ORG_URL` unset on local dev machines | **Nobody can sign in, once enforcement is on** |
 | `LOGIN_REQUIRE_SERVER_TAG=true` without an `HOST_ORG_URL` that Publish registration accepts (https origin, no path, no trailing slash) | The backend refuses to start. With the switch off, a bad `HOST_ORG_URL` does not stop the boot | Fails loud |

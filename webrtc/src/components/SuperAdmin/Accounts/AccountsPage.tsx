@@ -7,17 +7,20 @@ import HostGroupRosterPanel from "./HostGroupRosterPanel";
 import FederationPanel from "./FederationPanel";
 import InviteDialog from "./InviteDialog";
 import InvitesPanel from "./InvitesPanel";
+import LawyerAccountsPanel from "./LawyerAccountsPanel";
 
-type Section = "people" | "orgs" | "publishing";
+type Section = "people" | "lawyers" | "orgs" | "publishing";
 
 const SECTIONS: { key: Section; label: string; short: string }[] = [
   { key: "people", label: "People", short: "People" },
+  { key: "lawyers", label: "Lawyer accounts", short: "Lawyers" },
   { key: "orgs", label: "Organizations", short: "Orgs" },
   { key: "publishing", label: "Publishing", short: "Publishing" },
 ];
 
 /**
- * The Host's Accounts tab: inviting and managing paralegals (People), reviewing the Hosts that
+ * The Host's Accounts tab: inviting and managing paralegals (People), creating lawyer accounts in
+ * bulk for lawyers to claim (Lawyer accounts), reviewing the Hosts that
  * applied to the MoreInLaw directory (Organizations), and what this Host publishes to Nostr
  * (Publishing). Super-Admin-only in the tab eligibility ceiling, since every part of it hands
  * out or takes away standing.
@@ -42,7 +45,7 @@ function AccountsPage() {
   );
 
   return (
-    <Box sx={{ maxWidth: 1180 }}>
+    <Box sx={{ maxWidth: 1180, "@media (min-width: 2560px)": { maxWidth: 1400, mx: "auto" } }}>
       <HostPageHeader
         title="Accounts"
         eyebrow="Provisioning"
@@ -94,6 +97,8 @@ function AccountsPage() {
           )}
         </>
       )}
+
+      {section === "lawyers" && <LawyerAccountsPanel />}
 
       {section === "orgs" && (
         <FederationPanel />

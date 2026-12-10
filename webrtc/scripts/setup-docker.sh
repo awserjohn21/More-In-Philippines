@@ -42,6 +42,8 @@ else
   # string ever sits in a tracked file for a secret scanner to (falsely) flag.
   chat_encryption_key="$(openssl rand -hex 32)"
 probono_code_hmac_key="$(openssl rand -hex 32)"
+  claim_code_hmac_key="$(openssl rand -hex 32)"
+  roll_number_hmac_key="$(openssl rand -hex 32)"
 
   cat > .env.test <<EOF
 # Local integration-test env — used ONLY by \`docker compose --env-file .env.test up\`.
@@ -64,6 +66,8 @@ JWT_SECRET=local-test-secret
 USE_HTTPS=false
 CHAT_ENCRYPTION_KEY=${chat_encryption_key}
 PROBONO_CODE_HMAC_KEY=${probono_code_hmac_key}
+CLAIM_CODE_HMAC_KEY=${claim_code_hmac_key}
+ROLL_NUMBER_HMAC_KEY=${roll_number_hmac_key}
 EOF
 fi
 

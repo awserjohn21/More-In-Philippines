@@ -4,7 +4,7 @@
 //! when a lawyer's wallet details are checked on saving in the "Wallet" tab.
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use qrcode::{render::svg, QrCode};
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::config::Config;
@@ -416,6 +416,7 @@ pub(crate) enum OnchainMethod {
     Static,
     Store,
     Bolt12,
+    Bridge,
 }
 
 /// The client's pick on the payment screen. Older clients send none and get the server's
@@ -430,6 +431,7 @@ pub(crate) fn choose_method(
         Some("static") => Ok(OnchainMethod::Static),
         Some("xbtpay") => Ok(OnchainMethod::Store),
         Some("bolt12") => Ok(OnchainMethod::Bolt12),
+        Some("bridge") => Ok(OnchainMethod::Bridge),
         Some(_) => Err(()),
     }
 }
@@ -528,19 +530,22 @@ pub async fn get_onchain_options(
     req: HttpRequest,
     db: web::Data<Database>,
     config: web::Data<Config>,
+    bridge_cache: web::Data<crate::handlers::bridge::BridgeInfoCache>,
     path: web::Path<i64>,
 ) -> impl Responder {
     if let Err(e) = crate::auth::check_auth_bearer(&req) {
         return e.error_response();
     }
     if !crate::payments_gate::payments_enabled() {
-        return HttpResponse::Ok().json(json!({"xbtpay": false, "static": false, "bolt12": false}));
+        return HttpResponse::Ok()
+            .json(json!({"xbtpay": false, "static": false, "bolt12": false, "bridge": false}));
     }
+    let lawyer_id = path.into_inner();
     let row = match sqlx::query(
         "SELECT btcpay_store_id, btcpay_api_key_enc, onchain_address, bolt12_offer \
          FROM lawyer_payment_methods WHERE user_id = $1",
     )
-    .bind(path.into_inner())
+    .bind(lawyer_id)
     .fetch_optional(&db.pool)
     .await
     {
@@ -571,7 +576,13 @@ pub async fn get_onchain_options(
         config.onchain.is_some(),
     );
     let bolt12 = config.ln_node.is_some() && has_text("bolt12_offer");
-    HttpResponse::Ok().json(json!({"xbtpay": xbtpay, "static": static_address, "bolt12": bolt12}))
+    let mut answer = json!({"xbtpay": xbtpay, "static": static_address, "bolt12": bolt12});
+    let bridge =
+        crate::handlers::bridge::bridge_options_json(&db, &bridge_cache, &config, lawyer_id).await;
+    if let (Some(a), Value::Object(b)) = (answer.as_object_mut(), bridge) {
+        a.extend(b);
+    }
+    HttpResponse::Ok().json(answer)
 }
 
 #[post("/generate-onchain-payment")]
@@ -635,6 +646,19 @@ pub async fn generate_onchain_payment(
         };
         return crate::handlers::bolt12::generate_bolt12_payment(
             &db, client, client_id, lawyer_id, slot_id,
+        )
+        .await;
+    }
+    if method == OnchainMethod::Bridge {
+        if !config.bridge_enabled {
+            return HttpResponse::Conflict().json(json!({
+                "error": "Paying through a lawyer's bridge isn't available on this server.",
+                "code": "BRIDGE_OFF",
+                "details": null
+            }));
+        }
+        return crate::handlers::bridge::generate_bridge_payment(
+            &db, client_id, lawyer_id, slot_id,
         )
         .await;
     }
@@ -791,6 +815,15 @@ pub async fn check_onchain_payment(
             "error": "You are not the owner of this payment.",
             "code": "NOT_OWNER"
         }));
+    }
+
+    // Bridge rows: the bridge watcher keeps them current, so this is a database read. Answered
+    // even with BRIDGE_ENABLED off, so a payment started before a switch-off still shows.
+    if payment.bridge_hold_invoice.is_some() {
+        return HttpResponse::Ok().json(crate::handlers::bridge::bridge_status_json(
+            &payment,
+            chrono::Utc::now(),
+        ));
     }
 
     // Static-address rows are answered from the database whatever the current mode, so a
@@ -1156,6 +1189,21 @@ async fn probe_xbtpay_store(xbtpay_url: &str, store_id: String, api_key: String)
     }
 }
 
+/// The history route for a `btcpay_onchain_payments` row. BOLT12 and bridge payments share
+/// that table with on-chain ones, so the table alone would label them all "On-chain".
+pub(crate) fn history_rail(
+    paid_via: Option<&str>,
+    bridge_status: Option<&str>,
+    bolt12: bool,
+) -> &'static str {
+    match (paid_via, bridge_status) {
+        (Some("bridge"), _) | (_, Some(_)) => "bridge",
+        (Some("lightning"), _) => "bolt12",
+        _ if bolt12 => "bolt12",
+        _ => "onchain",
+    }
+}
+
 /// `GET /client-payments` — every payment the CALLING CLIENT has made, both rails.
 ///
 /// The Consultations page carried a "Payment History" section hardcoded to an empty array
@@ -1188,15 +1236,22 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
         SELECT p.*, u.npub AS lawyer_npub
         FROM (
             SELECT 'onchain' AS rail, id, lawyer_id,
+                   -- A bridge row's amount_received_sats is the lawyer's XBT; the client paid
+                   -- the BTC hold amount, rounded up as the Pay screen shows it.
+                   CASE WHEN bridge_status IS NOT NULL
+                        THEN (COALESCE(bridge_incoming_msat, 0) + 999) / 1000
                    -- An unpaid row has no amount received yet: a static request shows the
                    -- amount it asked for, and anything else 0 rather than failing the read.
-                   COALESCE(amount_received_sats, expected_amount_sats, 0) AS amount_sats,
-                   paid, created_at, paid_at
+                        ELSE COALESCE(amount_received_sats, expected_amount_sats, 0)
+                   END AS amount_sats,
+                   paid, created_at, paid_at, paid_via, bridge_status,
+                   bolt12_invoice IS NOT NULL AS is_bolt12
             FROM btcpay_onchain_payments
             WHERE client_id = $1
             UNION ALL
             SELECT 'lightning' AS rail, id, lawyer_id,
-                   total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
+                   total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at,
+                   NULL::text, NULL::text, FALSE
             FROM invoices
             WHERE client_id = $1
         ) p
@@ -1215,9 +1270,19 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
                 .into_iter()
                 .map(|r| {
                     let paid: bool = r.get("paid");
+                    let table: &str = r.get("rail");
+                    let rail = if table == "onchain" {
+                        history_rail(
+                            r.get::<Option<&str>, _>("paid_via"),
+                            r.get::<Option<&str>, _>("bridge_status"),
+                            r.get::<bool, _>("is_bolt12"),
+                        )
+                    } else {
+                        table
+                    };
                     json!({
-                        "id": format!("{}-{}", r.get::<&str, _>("rail"), r.get::<i32, _>("id")),
-                        "rail": r.get::<&str, _>("rail"),
+                        "id": format!("{}-{}", table, r.get::<i32, _>("id")),
+                        "rail": rail,
                         "lawyer_id": r.get::<i32, _>("lawyer_id"),
                         "lawyer_npub": r.get::<Option<String>, _>("lawyer_npub"),
                         "amount_sats": r.get::<i64, _>("amount_sats"),
@@ -1240,6 +1305,17 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_rail_names_each_route() {
+        assert_eq!(history_rail(Some("bridge"), Some("paid"), false), "bridge");
+        // Unpaid rows have no paid_via yet: a bridge quote has its status, a BOLT12 row its invoice.
+        assert_eq!(history_rail(None, Some("quoted"), false), "bridge");
+        assert_eq!(history_rail(None, None, true), "bolt12");
+        assert_eq!(history_rail(Some("lightning"), None, true), "bolt12");
+        assert_eq!(history_rail(Some("onchain"), None, false), "onchain");
+        assert_eq!(history_rail(None, None, false), "onchain");
+    }
 
     #[test]
     fn btc_amounts_are_exact() {
@@ -1303,6 +1379,18 @@ mod xbtpay_choice_tests {
         assert_eq!(
             choose_method(Some("bolt12"), true),
             Ok(OnchainMethod::Bolt12)
+        );
+    }
+
+    #[test]
+    fn choose_method_accepts_bridge() {
+        assert_eq!(
+            choose_method(Some("bridge"), false),
+            Ok(OnchainMethod::Bridge)
+        );
+        assert_eq!(
+            choose_method(Some("bridge"), true),
+            Ok(OnchainMethod::Bridge)
         );
     }
 

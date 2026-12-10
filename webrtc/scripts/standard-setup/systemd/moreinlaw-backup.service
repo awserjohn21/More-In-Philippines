@@ -1,0 +1,15 @@
+# Nightly database backup to the backups bucket (scripts/standard-setup/backup.sh). Installed and
+# started by install.sh, which replaces @ROOT@ with the server folder; see moreinlaw-backup.timer.
+[Unit]
+Description=MoreInLaw nightly database backup
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash @ROOT@/scripts/standard-setup/backup.sh
+# Stay out of the way of live calls and page loads while it runs.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h

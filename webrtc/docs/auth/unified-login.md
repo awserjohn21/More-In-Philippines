@@ -358,7 +358,7 @@ npub** — then log back in with the original nsec.
 5. Frontend: `jest.config.cjs` transform fix → `nostrLogin.ts` → `loginPolicy.ts` + `applyLoginSideEffects.ts` → `silentReauth.ts` + `ProtectedRoute` rewire. *Steps up to here leave the app fully working even if the backend isn't deployed.*
 6. Frontend: `UnifiedLogin.tsx` + `RedirectToLogin.tsx` + `GuestOnlyRoute` prop + `Routes.tsx` swap; delete the five pages; repair the test suites.
 7. Frontend: pending-key slot + `/signup` chooser + supplied-key branches in `CGenerateKey.tsx` and `accountCreation.tsx`. *Independent of steps 5-6; can land in parallel.*
-8. Postman folder + doc-comment cleanups. `graphify update .`
+8. Postman folder + doc-comment cleanups.
 
 ## Deliberately out of scope (file as follow-ups)
 
@@ -435,7 +435,7 @@ Everything from step 3 of the commit order onward:
    `USER_NOT_FOUND` with no frontend hand-off behind it.
 7. The `jest.config.cjs` `transformIgnorePatterns` fix, all new Jest suites, the repair of the
    already-red `AdminLogin.test.tsx` / `CLogin.test.tsx` / `RouteGuards.test.tsx`, the Postman
-   `Unified_login` folder, and `graphify update .`.
+   `Unified_login` folder.
 
 ## Next action
 
@@ -502,7 +502,7 @@ transform entry with `allowJs` — no new dependencies. A third, separate blocke
   from now exist, so this is assembly rather than design.
 - **Step 7**: signup-accepts-an-existing-key.
 - **Step 8**: new Jest suites (`nostrLogin`, `loginPolicy`, `applyLoginSideEffects`,
-  `silentReauth`, `UnifiedLogin`), the Postman `Unified_login` folder, `graphify update .`.
+  `silentReauth`, `UnifiedLogin`), the Postman `Unified_login` folder.
 
 ## Next action
 
@@ -571,7 +571,7 @@ no test coverage of any login path at all.
    gates usable NIP-07 for staff — the button is now visible to them, but their session will die
    at the 1h access-token expiry with no stored nsec to re-auth from. **This is a real gap the
    unified page just exposed.**
-5. Postman `Unified_login` folder; `graphify update .`.
+5. Postman `Unified_login` folder.
 
 ---
 
@@ -658,8 +658,7 @@ pages, leaving zero login coverage. Five new suites now cover every module writt
 
 Unchanged from the end of Session 4: signup-accepts-an-existing-key (the `USER_NOT_FOUND`
 hand-off still lands on a signup flow that discards the pasted key), the backend refresh fix
-(blocks usable NIP-07 for staff), the legacy-handler-to-wrapper refactor, and the Postman folder
-+ `graphify update .`.
+(blocks usable NIP-07 for staff), the legacy-handler-to-wrapper refactor, and the Postman folder.
 
 ## Next action
 
@@ -714,7 +713,7 @@ turned up nothing. The actual extension-signing path already exists at
 ## Still not started
 
 Backend refresh fix (blocks usable NIP-07 for staff), the legacy-handler-to-wrapper refactor, and
-the Postman folder + `graphify update .`. Unchanged from the end of Session 5.
+the Postman folder. Unchanged from the end of Session 5.
 
 ## Next action
 
@@ -772,8 +771,7 @@ refresh cookie the same way lawyer/client always have been.
 
 The legacy-handler-to-wrapper refactor (pure maintainability cleanup, no user-facing behavior
 change — tech_admin_auth.rs and paralegal_auth.rs still inline ~450 lines of duplicated login
-flow that `gate_and_issue_session` could absorb) and the Postman `Unified_login` folder +
-`graphify update .`.
+flow that `gate_and_issue_session` could absorb) and the Postman `Unified_login` folder.
 
 ## Next action
 
@@ -853,11 +851,6 @@ diff` that splicing the folder into the collection JSON touched only the two int
 spots — the new folder and the one stale-description edit — nothing else in the 10,000+ line
 file was reformatted or reordered.
 
-## `graphify update .`
-
-Run — 3412 nodes, 7523 edges, 252 communities. Curated graph backed up automatically before the
-rebuild.
-
 ## Status: plan complete
 
 Every item from the original commit order has landed:
@@ -870,7 +863,7 @@ Every item from the original commit order has landed:
    `applyLoginSideEffects.ts`, `silentReauth.ts` (Session 2)
 6. ✅ `UnifiedLogin.tsx` + routing + deletion of the five legacy pages (Session 3)
 7. ✅ Signup-accepts-existing-key (Session 6)
-8. ✅ Postman folder + `graphify update .` (Session 8)
+8. ✅ Postman folder (Session 8)
 
 Plus, beyond the original plan: a full Jest suite for every new login module (Session 5, 60
 tests) and a signup-flow test suite (Session 6, 7 tests) — there was no login test coverage at
