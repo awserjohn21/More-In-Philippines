@@ -8,14 +8,18 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use actix_web::http::StatusCode;
-use actix_web::HttpResponse;
+use actix_web::{get, post, web, HttpRequest, HttpResponse, ResponseError};
 use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::config::Config;
 use crate::database::Database;
 use crate::handlers::btcpay_onchain::qr_svg;
-use crate::services::bridge::{open_lawyer_bridge, BridgeError, BridgeInfo, LawyerBridge};
+use crate::handlers::xbtpay_account::is_approved_lawyer;
+use crate::services::bridge::{
+    decode_bridge_code, is_onion, open_lawyer_bridge, parse_cert_fingerprint, BridgeClient,
+    BridgeCode, BridgeError, BridgeInfo, LawyerBridge, RecvNodeClient,
+};
 use crate::services::btcpay::{get_btcpay_onchain_payment, BtcPayOnchainPayment};
 
 /// The options call runs on every payment-screen open; an offline bridge must not make each
@@ -46,6 +50,12 @@ impl BridgeInfoCache {
         map.get(&lawyer_id)
             .filter(|(at, _)| at.elapsed() < INFO_TTL)
             .map(|(_, info)| info.clone())
+    }
+
+    pub fn forget(&self, lawyer_id: i64) {
+        if let Ok(mut map) = self.0.lock() {
+            map.remove(&lawyer_id);
+        }
     }
 
     fn put(&self, lawyer_id: i64, info: Result<BridgeInfo, BridgeError>) {
@@ -453,6 +463,486 @@ pub fn bridge_status_json(p: &BtcPayOnchainPayment, now: chrono::DateTime<chrono
     v
 }
 
+/// What the Wallet tab sends. A blank code or macaroon on a later save keeps the stored one.
+#[derive(serde::Deserialize, Default)]
+pub struct SettingsInput {
+    #[serde(default)]
+    bridge_code: String,
+    #[serde(default)]
+    recv_node_url: String,
+    #[serde(default)]
+    recv_tls_cert_sha256: String,
+    #[serde(default)]
+    recv_invoice_macaroon: String,
+    #[serde(default)]
+    enabled: bool,
+}
+
+#[derive(Debug)]
+struct CheckedSettings {
+    /// `None` = keep the stored code.
+    code: Option<String>,
+    recv_url: String,
+    recv_pin: [u8; 32],
+    /// Upper-case colon hex: the 145 CHECK refuses lower case.
+    recv_fp: String,
+    /// `None` = keep the stored macaroon.
+    recv_mac: Option<String>,
+    enabled: bool,
+}
+
+fn refuse(code: &'static str, message: &str) -> BridgeError {
+    BridgeError {
+        code,
+        message: message.to_string(),
+        refusal: None,
+    }
+}
+
+fn canonical_fp(pin: &[u8; 32]) -> String {
+    pin.iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// Every check that needs neither the database nor the network. No private-address check on
+/// the two URLs yet (dev7, U2, 2026-12-10): add one before production.
+fn check_settings(input: &SettingsInput, has_row: bool) -> Result<CheckedSettings, BridgeError> {
+    let code = input.bridge_code.trim();
+    let code = if code.is_empty() {
+        if !has_row {
+            return Err(refuse(
+                "BRIDGE_CODE_REQUIRED",
+                "Paste the bridge code from your bridge node.",
+            ));
+        }
+        None
+    } else {
+        BridgeClient::new(&decode_bridge_code(code)?)?;
+        Some(code.to_string())
+    };
+
+    let recv_url = input.recv_node_url.trim().trim_end_matches('/').to_string();
+    let parsed = url::Url::parse(&recv_url).map_err(|_| {
+        refuse(
+            "RECV_URL_INVALID",
+            "Enter your receiving node's address, like https://203.0.113.5:8080.",
+        )
+    })?;
+    if is_onion(&recv_url) {
+        return Err(refuse(
+            "BRIDGE_ONION_UNSUPPORTED",
+            "Onion (Tor) addresses aren't supported yet. Use the node's https address and certificate.",
+        ));
+    }
+    if parsed.scheme() != "https" {
+        return Err(refuse(
+            "RECV_URL_INVALID",
+            "Your receiving node's address must start with https://.",
+        ));
+    }
+
+    let recv_pin = parse_cert_fingerprint(&input.recv_tls_cert_sha256).ok_or_else(|| {
+        refuse(
+            "RECV_PIN_INVALID",
+            "The certificate fingerprint must be 32 pairs like AB:CD:… (64 characters 0-9, A-F).",
+        )
+    })?;
+
+    let mac = input.recv_invoice_macaroon.trim();
+    let recv_mac = if mac.is_empty() {
+        if !has_row {
+            return Err(refuse(
+                "RECV_MACAROON_REQUIRED",
+                "Paste your receiving node's invoice-only key (macaroon, in hex).",
+            ));
+        }
+        None
+    } else {
+        RecvNodeClient::new(&recv_url, Some(recv_pin), mac)?;
+        Some(mac.to_ascii_lowercase())
+    };
+
+    Ok(CheckedSettings {
+        code,
+        recv_fp: canonical_fp(&recv_pin),
+        recv_url,
+        recv_pin,
+        recv_mac,
+        enabled: input.enabled,
+    })
+}
+
+struct StoredView {
+    enabled: bool,
+    code_enc: Vec<u8>,
+    recv_url: String,
+    recv_fp: Option<String>,
+    last_health_check_at: Option<chrono::DateTime<chrono::Utc>>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// The only shape the Wallet tab ever gets back. It must never carry the code or macaroon:
+/// the code's macaroon can quote on the lawyer's bridge, the other can make invoices.
+fn settings_view(row: &StoredView, code: Option<&BridgeCode>) -> Value {
+    json!({
+        "configured": true,
+        "enabled": row.enabled,
+        "label": code.map(|c| c.label.clone()),
+        "bridge_url": code.map(|c| c.url.clone()),
+        "recv_node_url": row.recv_url,
+        "recv_tls_cert_sha256": row.recv_fp,
+        "last_health_check_at": row.last_health_check_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+async fn load_view(db: &Database, lawyer_id: i32) -> Result<Option<Value>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT enabled, bridge_code_enc, recv_node_url, recv_tls_cert_sha256, \
+                last_health_check_at, updated_at \
+         FROM lawyer_bridge_settings WHERE lawyer_id = $1",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await?;
+    Ok(row.map(|r| {
+        let stored = StoredView {
+            enabled: r.get("enabled"),
+            code_enc: r.get("bridge_code_enc"),
+            recv_url: r.get("recv_node_url"),
+            recv_fp: r.get("recv_tls_cert_sha256"),
+            last_health_check_at: r.get("last_health_check_at"),
+            updated_at: r.get("updated_at"),
+        };
+        // Label and address are only shown to the lawyer; an unreadable code just hides them.
+        let code = crate::encrypt::load_key()
+            .ok()
+            .and_then(|k| crate::encrypt::decrypt_api_key(&k, &stored.code_enc).ok())
+            .and_then(|c| decode_bridge_code(&c).ok());
+        settings_view(&stored, code.as_ref())
+    }))
+}
+
+fn db_failed(e: sqlx::Error) -> HttpResponse {
+    tracing::error!(error = %e, "bridge settings database error");
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "DB_ERROR",
+        "Something went wrong. Try again.",
+        Value::Null,
+    )
+}
+
+/// Auth, then the live approval check (a token minted before approval would still say lawyer).
+async fn approved_lawyer_id(req: &HttpRequest, db: &Database) -> Result<i32, HttpResponse> {
+    let claims = crate::auth::check_auth_bearer(req).map_err(|e| e.error_response())?;
+    match is_approved_lawyer(db, claims.user_id).await {
+        Ok(true) => Ok(claims.user_id),
+        Ok(false) => Err(error(
+            StatusCode::FORBIDDEN,
+            "NOT_LAWYER",
+            "Only an approved lawyer can set up a bridge.",
+            Value::Null,
+        )),
+        Err(e) => Err(db_failed(e)),
+    }
+}
+
+fn bridge_off() -> HttpResponse {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "BRIDGE_OFF",
+        "Bitcoin Lightning bridges are not enabled on this server.",
+        Value::Null,
+    )
+}
+
+/// Shows the lawyer's saved bridge setup in Profile Wallet, without any key.
+/// If it fails, the bridge card looks empty or says it can't load. This runs when a lawyer
+/// opens the Wallet tab.
+#[get("/bridge-settings")]
+pub async fn get_bridge_settings(
+    req: HttpRequest,
+    config: web::Data<Config>,
+    db: web::Data<Database>,
+) -> HttpResponse {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let approved = match is_approved_lawyer(&db, claims.user_id).await {
+        Ok(a) => a,
+        Err(e) => return db_failed(e),
+    };
+    let settings = if approved {
+        match load_view(&db, claims.user_id).await {
+            Ok(v) => v,
+            Err(e) => return db_failed(e),
+        }
+    } else {
+        None
+    };
+    HttpResponse::Ok().json(json!({
+        "available": config.bridge_enabled,
+        "approved": approved,
+        "settings": settings,
+    }))
+}
+
+/// A new code or node address hasn't been checked yet, so its last good check is cleared.
+const UPDATE_SETTINGS_SQL: &str = "UPDATE lawyer_bridge_settings SET \
+       enabled = $2, \
+       bridge_code_enc = COALESCE($3, bridge_code_enc), \
+       last_health_check_at = CASE WHEN $3 IS NULL AND recv_node_url = $4 \
+                                   THEN last_health_check_at END, \
+       recv_node_url = $4, \
+       recv_tls_cert_sha256 = $5, \
+       recv_invoice_macaroon_enc = COALESCE($6, recv_invoice_macaroon_enc), \
+       updated_at = now() \
+     WHERE lawyer_id = $1";
+
+const INSERT_SETTINGS_SQL: &str = "INSERT INTO lawyer_bridge_settings \
+       (lawyer_id, enabled, bridge_code_enc, recv_node_url, recv_tls_cert_sha256, \
+        recv_invoice_macaroon_enc, updated_at) \
+     VALUES ($1, $2, $3, $4, $5, $6, now()) \
+     ON CONFLICT (lawyer_id) DO UPDATE SET \
+       enabled = EXCLUDED.enabled, bridge_code_enc = EXCLUDED.bridge_code_enc, \
+       recv_node_url = EXCLUDED.recv_node_url, \
+       recv_tls_cert_sha256 = EXCLUDED.recv_tls_cert_sha256, \
+       recv_invoice_macaroon_enc = EXCLUDED.recv_invoice_macaroon_enc, \
+       last_health_check_at = NULL, updated_at = now()";
+
+/// One save from the Wallet tab, secrets already encrypted; `None` keeps the stored one.
+pub struct SettingsRow<'a> {
+    pub enabled: bool,
+    pub code_enc: Option<Vec<u8>>,
+    pub recv_url: &'a str,
+    pub recv_fp: &'a str,
+    pub mac_enc: Option<Vec<u8>>,
+}
+
+pub async fn store_settings(
+    pool: &sqlx::PgPool,
+    lawyer_id: i32,
+    has_row: bool,
+    row: &SettingsRow<'_>,
+) -> Result<(), sqlx::Error> {
+    // Postgres checks NOT NULL on the inserted row before ON CONFLICT, so a save that keeps the
+    // stored keys (blank fields) can't be one upsert: it updates. A first save has both keys
+    // (check_settings requires them); ON CONFLICT covers two tabs saving it at once.
+    let sql = if has_row {
+        UPDATE_SETTINGS_SQL
+    } else {
+        INSERT_SETTINGS_SQL
+    };
+    sqlx::query(sql)
+        .bind(lawyer_id)
+        .bind(row.enabled)
+        .bind(&row.code_enc)
+        .bind(row.recv_url)
+        .bind(row.recv_fp)
+        .bind(&row.mac_enc)
+        .execute(pool)
+        .await
+        .map(|_| ())
+}
+
+/// Saves the lawyer's bridge code and receiving node from Profile Wallet, keys encrypted.
+/// If it fails, the card says which field is wrong (code, address, fingerprint or key).
+/// This runs when a lawyer presses Save on the bridge card or turns the bridge on or off.
+#[post("/bridge-settings")]
+pub async fn save_bridge_settings(
+    req: HttpRequest,
+    config: web::Data<Config>,
+    db: web::Data<Database>,
+    cache: web::Data<BridgeInfoCache>,
+    body: web::Json<SettingsInput>,
+) -> HttpResponse {
+    let lawyer_id = match approved_lawyer_id(&req, &db).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !config.bridge_enabled {
+        return bridge_off();
+    }
+    let has_row = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM lawyer_bridge_settings WHERE lawyer_id = $1)",
+    )
+    .bind(lawyer_id)
+    .fetch_one(&db.pool)
+    .await
+    {
+        Ok(b) => b,
+        Err(e) => return db_failed(e),
+    };
+    let checked = match check_settings(&body, has_row) {
+        Ok(c) => c,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null),
+    };
+
+    let encrypted = crate::encrypt::load_key().and_then(|key| {
+        let enc = |s: &Option<String>| {
+            s.as_deref()
+                .map(|v| crate::encrypt::encrypt_api_key(&key, v))
+                .transpose()
+        };
+        Ok((enc(&checked.code)?, enc(&checked.recv_mac)?))
+    });
+    let (code_enc, mac_enc) = match encrypted {
+        Ok(pair) => pair,
+        Err(e) => {
+            tracing::error!(error = %e, "encrypting bridge settings failed");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "CRYPTO_ENCRYPT_FAILED",
+                "Could not store the bridge settings. Try again.",
+                Value::Null,
+            );
+        }
+    };
+
+    let row = SettingsRow {
+        enabled: checked.enabled,
+        code_enc,
+        recv_url: &checked.recv_url,
+        recv_fp: &checked.recv_fp,
+        mac_enc,
+    };
+    let saved = store_settings(&db.pool, lawyer_id, has_row, &row).await;
+    if let Err(e) = saved {
+        return db_failed(e);
+    }
+    // Otherwise the Pay screen keeps the old bridge's answer for up to INFO_TTL.
+    cache.forget(lawyer_id as i64);
+
+    match load_view(&db, lawyer_id).await {
+        Ok(settings) => HttpResponse::Ok().json(json!({
+            "available": true,
+            "approved": true,
+            "settings": settings,
+        })),
+        Err(e) => db_failed(e),
+    }
+}
+
+/// The Test button's answer: bridge open or why not, whether the lawyer's fee fits its limits,
+/// and whether the receiving node took the key.
+fn probe_answer(
+    info: &Result<BridgeInfo, BridgeError>,
+    node: &Result<(), BridgeError>,
+    fee_sats: Option<i64>,
+) -> Value {
+    let bridge = match info {
+        Ok(i) => json!({
+            "ok": i.open,
+            "code": if i.open { None } else { Some(i.refusal_code.clone()) },
+            "reason": if i.open { None } else { Some(i.refusal.clone()) },
+            "spread": i.spread,
+            "min_sats": i.min_msat / 1000,
+            "max_sats": i.max_msat / 1000,
+        }),
+        Err(e) => json!({"ok": false, "code": e.code, "reason": e.message}),
+    };
+    let fee = match (info, fee_sats) {
+        (Ok(i), Some(f)) if i.open => {
+            let (ok, why) = bridge_option(f, info);
+            json!({"ok": ok, "fee_sats": f, "code": why.as_ref().map(|(c, _)| *c),
+                   "reason": why.map(|(_, t)| t)})
+        }
+        _ => Value::Null,
+    };
+    let node = match node {
+        Ok(()) => json!({"ok": true}),
+        Err(e) => json!({"ok": false, "code": e.code, "reason": e.message}),
+    };
+    let ok = bridge["ok"] == json!(true)
+        && node["ok"] == json!(true)
+        && fee.get("ok").is_none_or(|v| v == &json!(true));
+    json!({"ok": ok, "bridge": bridge, "node": node, "fee": fee})
+}
+
+/// Test on a blank code or key uses the stored one, so a saved setup can be tested without
+/// pasting its secrets again. `None` when a stored secret is needed but can't be read.
+fn probe_secrets(checked: &CheckedSettings, stored: Option<&Settings>) -> Option<(String, String)> {
+    let stored_secret = |pick: fn(&Settings) -> &[u8]| {
+        let key = crate::encrypt::load_key().ok()?;
+        crate::encrypt::decrypt_api_key(&key, pick(stored?)).ok()
+    };
+    let code = checked
+        .code
+        .clone()
+        .or_else(|| stored_secret(|s| s.code_enc.as_slice()))?;
+    let mac = checked
+        .recv_mac
+        .clone()
+        .or_else(|| stored_secret(|s| s.recv_mac_enc.as_slice()))?;
+    Some((code, mac))
+}
+
+/// Tests the lawyer's bridge and receiving node from Profile Wallet without making an invoice.
+/// If it fails, the card says the bridge is closed or offline, the fee is out of its limits,
+/// or the node refused the key. This runs when a lawyer presses Test on the bridge card.
+#[post("/probe-bridge")]
+pub async fn probe_bridge(
+    req: HttpRequest,
+    config: web::Data<Config>,
+    db: web::Data<Database>,
+    body: web::Json<SettingsInput>,
+) -> HttpResponse {
+    let lawyer_id = match approved_lawyer_id(&req, &db).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !config.bridge_enabled {
+        return bridge_off();
+    }
+    let stored = match load_settings(&db, lawyer_id as i64).await {
+        Ok(s) => s,
+        Err(e) => return db_failed(e),
+    };
+    let checked = match check_settings(&body, stored.is_some()) {
+        Ok(c) => c,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null),
+    };
+    let tests_stored = checked.code.is_none()
+        && checked.recv_mac.is_none()
+        && stored.as_ref().is_some_and(|s| {
+            s.recv_url == checked.recv_url && s.recv_fp.as_deref() == Some(&checked.recv_fp)
+        });
+    let secrets = probe_secrets(&checked, stored.as_ref());
+    let Some((code, mac)) = secrets else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CRYPTO_DECRYPT_FAILED",
+            "Could not read your stored bridge settings. Paste the code and key again.",
+            Value::Null,
+        );
+    };
+
+    let info = match decode_bridge_code(&code).and_then(|c| BridgeClient::new(&c)) {
+        Ok(b) => b.info().await,
+        Err(e) => Err(e),
+    };
+    let node = match RecvNodeClient::new(&checked.recv_url, Some(checked.recv_pin), &mac) {
+        Ok(r) => r.check_key().await,
+        Err(e) => Err(e),
+    };
+    let fee = fee_sats(&db, lawyer_id as i64).await.ok().flatten();
+    let answer = probe_answer(&info, &node, fee);
+
+    if tests_stored && answer["bridge"]["ok"] == json!(true) {
+        let _ = sqlx::query(
+            "UPDATE lawyer_bridge_settings SET last_health_check_at = now() WHERE lawyer_id = $1",
+        )
+        .bind(lawyer_id)
+        .execute(&db.pool)
+        .await;
+    }
+    HttpResponse::Ok().json(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,5 +1063,129 @@ mod tests {
         assert_eq!(v["lawyer_receives_sats"], 3_000);
         assert_eq!(v["bridge_fee_sats"], 45);
         assert_eq!(v["mode"], "bridge");
+    }
+
+    const PIN: &str = "CE:D3:3A:76:E0:90:E6:86:DE:09:EC:FD:21:EC:B3:93:14:66:C6:D3:E4:AF:51:64:EF:E2:95:39:8B:98:3C:4A";
+    const MAC: &str = "0201036C6E6402F801030A10";
+
+    fn code(url: &str, cert: Option<&str>) -> String {
+        use base64::Engine;
+        let v = json!({"cert": cert, "label": "Laptop bridge", "macaroon": "0201036c6e64",
+                       "node": "03ab", "url": url, "v": 1});
+        format!(
+            "lfbridge:{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+        )
+    }
+
+    fn input() -> SettingsInput {
+        SettingsInput {
+            bridge_code: code("https://127.0.0.1:18280", Some(PIN)),
+            recv_node_url: "https://127.0.0.1:18281/".into(),
+            recv_tls_cert_sha256: PIN.to_lowercase(),
+            recv_invoice_macaroon: MAC.into(),
+            enabled: true,
+        }
+    }
+
+    fn refused(i: &SettingsInput, has_row: bool) -> &'static str {
+        check_settings(i, has_row).unwrap_err().code
+    }
+
+    #[test]
+    fn good_settings_are_normalised() {
+        let c = check_settings(&input(), false).unwrap();
+        assert_eq!(c.recv_url, "https://127.0.0.1:18281");
+        assert_eq!(c.recv_fp, PIN, "the 145 CHECK only takes upper case");
+        assert_eq!(c.recv_mac.as_deref(), Some("0201036c6e6402f801030a10"));
+        assert!(c.code.is_some() && c.enabled);
+    }
+
+    #[test]
+    fn bad_fields_are_refused_with_their_own_code() {
+        let mut i = input();
+        i.bridge_code = "lfbridgeXYZ".into();
+        assert_eq!(refused(&i, false), "BRIDGE_CODE_INVALID");
+
+        let mut i = input();
+        let onion = format!("https://{}.onion", "a".repeat(56));
+        i.bridge_code = code(&onion, None);
+        assert_eq!(refused(&i, false), "BRIDGE_ONION_UNSUPPORTED");
+
+        let mut i = input();
+        i.recv_node_url = "http://127.0.0.1:18281".into();
+        assert_eq!(refused(&i, false), "RECV_URL_INVALID");
+
+        let mut i = input();
+        i.recv_node_url = onion;
+        assert_eq!(refused(&i, false), "BRIDGE_ONION_UNSUPPORTED");
+
+        let mut i = input();
+        i.recv_tls_cert_sha256 = "CE:D3".into();
+        assert_eq!(refused(&i, false), "RECV_PIN_INVALID");
+
+        let mut i = input();
+        i.recv_invoice_macaroon = "not hex".into();
+        assert_eq!(refused(&i, false), "RECV_MACAROON_INVALID");
+    }
+
+    #[test]
+    fn blank_secrets_are_required_first_then_kept() {
+        let mut i = input();
+        i.bridge_code.clear();
+        assert_eq!(refused(&i, false), "BRIDGE_CODE_REQUIRED");
+        i.bridge_code = input().bridge_code;
+        i.recv_invoice_macaroon = "  ".into();
+        assert_eq!(refused(&i, false), "RECV_MACAROON_REQUIRED");
+
+        i.bridge_code.clear();
+        let kept = check_settings(&i, true).unwrap();
+        assert!(kept.code.is_none() && kept.recv_mac.is_none());
+    }
+
+    #[test]
+    fn settings_view_never_carries_a_secret() {
+        let stored = StoredView {
+            enabled: true,
+            code_enc: vec![1, 2, 3],
+            recv_url: "https://127.0.0.1:18281".into(),
+            recv_fp: Some(PIN.into()),
+            last_health_check_at: None,
+            updated_at: chrono::Utc::now(),
+        };
+        let decoded = decode_bridge_code(&code("https://127.0.0.1:18280", Some(PIN))).unwrap();
+        let text = settings_view(&stored, Some(&decoded)).to_string();
+        assert!(text.contains("Laptop bridge") && text.contains("18280"));
+        for secret in ["macaroon", "bridge_code", "0201036c6e64", "code_enc"] {
+            assert!(!text.contains(secret), "{secret} leaked");
+        }
+    }
+
+    #[test]
+    fn probe_answer_needs_bridge_node_and_fee() {
+        let node_ok: Result<(), BridgeError> = Ok(());
+        let a = probe_answer(&Ok(info(true)), &node_ok, Some(3_000));
+        assert_eq!(a["ok"], true);
+        assert_eq!(
+            (a["bridge"]["min_sats"].clone(), a["fee"]["ok"].clone()),
+            (json!(1_000), json!(true))
+        );
+
+        let a = probe_answer(&Ok(info(true)), &node_ok, Some(500));
+        assert_eq!(
+            (a["ok"].clone(), a["fee"]["code"].clone()),
+            (json!(false), json!("FEE_TOO_LOW"))
+        );
+
+        let a = probe_answer(&Ok(info(false)), &node_ok, Some(3_000));
+        assert_eq!(a["bridge"]["code"], "price_unavailable");
+        assert!(a["fee"].is_null() && a["ok"] == false);
+
+        let key_refused = Err(refuse("RECV_KEY_REFUSED", "no"));
+        let a = probe_answer(&Ok(info(true)), &key_refused, Some(3_000));
+        assert_eq!(
+            (a["ok"].clone(), a["node"]["code"].clone()),
+            (json!(false), json!("RECV_KEY_REFUSED"))
+        );
     }
 }
