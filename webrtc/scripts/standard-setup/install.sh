@@ -13,8 +13,10 @@
 # Run again after fixing one: it reuses the saved settings and asks nothing again.
 # docs/standard-setup/README.md is the Host's guide.
 #
+# A first run at a keyboard asks whether to go on in the browser or here; these skip the question:
 #   --web              the same install from a browser: checks the server, then starts the setup
 #                      page (web/setup_web.py) and prints the link to open
+#   --terminal         the questions here, as before
 #   --answers FILE     the answers as KEY=VALUE lines instead of questions (the setup page's run)
 #   --new-claim-link   a fresh one-time admin link, while no admin exists yet
 #
@@ -36,6 +38,7 @@ NO_ANSWER_FIX="run it in a terminal, not from a pipe"
 PYTHON="${MIL_PYTHON:-python3}"
 ANSWERS=0
 WEB=0
+OFFER_WEB=1
 
 # Prompts go to stderr so $(ask ...) captures only the answer.
 ask() {
@@ -552,6 +555,24 @@ new_claim_link() {
   plain "  https://$DOMAIN/claim-admin?code=$CLAIM_CODE"
 }
 
+choose_mode() {
+  local a
+  step_break
+  cat >&2 <<'EOF'
+  How do you want to set up MoreInLaw?
+    1. In your web browser (easier, recommended)
+    2. Here in the terminal
+EOF
+  while :; do
+    a=$(ask "Choose 1 or 2 [1]: ")
+    case "${a// /}" in
+      "" | 1) WEB=1 && return ;;
+      2) return ;;
+    esac
+    echo "    Type 1 for the browser or 2 for the terminal." >&2
+  done
+}
+
 # Runs in place of this script from here on; the page runs install.sh --answers itself.
 start_web() {
   step_break
@@ -579,12 +600,13 @@ main() {
   case "${1:-}" in
     --new-claim-link) new_claim_link; return ;;
     --web) WEB=1 ;;
+    --terminal) OFFER_WEB=0 ;;
     --answers)
       [[ -r "${2:-}" ]] || stop "--answers needs a file it can read" "give the answers file's path" "" "$RUN_AGAIN"
       load_answers "$2"
       ;;
     "") ;;
-    *) stop "unknown option $1" "the options are --web, --answers FILE and --new-claim-link" "" "$RUN_AGAIN" ;;
+    *) stop "unknown option $1" "the options are --web, --terminal, --answers FILE and --new-claim-link" "" "$RUN_AGAIN" ;;
   esac
   local version fresh=1 missing
   [[ ! -f "$ENV_FILE" ]] || {
@@ -595,6 +617,15 @@ main() {
   printf '%sMoreInLaw installer%s %s%s%s%s\n\n' "$C_BOLD" "$C_RESET" "$C_DIM" "${version:+$version · }" "$MIL_ROOT" "$C_RESET"
   preflight "$fresh"
   version="${MIL_VERSION:-$(cat "$MIL_ROOT/VERSION")}"
+  # Only a person at a keyboard on a first run is asked: piped answers, --answers and a re-run
+  # (settings saved, nothing left to ask) carry on here as before.
+  if [[ $WEB == 0 && $OFFER_WEB == 1 && $ANSWERS == 0 && $fresh == 1 && -t 0 ]]; then
+    if command -v "$PYTHON" >/dev/null; then
+      choose_mode
+    else
+      note_warn "python3 is not installed, so the installer asks its questions here"
+    fi
+  fi
   if [[ $WEB == 1 ]]; then
     command -v "$PYTHON" >/dev/null || WEB=0
     [[ $WEB == 0 ]] || start_web "$version"

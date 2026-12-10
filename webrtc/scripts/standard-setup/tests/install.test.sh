@@ -558,6 +558,79 @@ test_web_without_python_asks_in_the_terminal() {
   grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT"
 }
 
+# A pty, so the installer sees a person at a keyboard; what it reads still comes from $1.
+# ARGS are passed to install.sh.
+tty_run() {
+  local input="$1"
+  shift
+  OUT=$(printf '%s' "$input" | env -u NO_COLOR SHELL=/bin/bash TERM=dumb PATH="$T/bin:$PATH" T="$T" MIL_SYSTEMD_DIR="$T/systemd" "$@" \
+    script -qec "bash '$T/srv/scripts/standard-setup/install.sh' ${ARGS:-}" /dev/null | tr -d '\r')
+  STATUS=$?
+}
+
+fake_python() {
+  printf '#!/usr/bin/env bash\necho "python $*" >>"$T/calls"\n' >"$T/bin/fakepy"
+  chmod +x "$T/bin/fakepy"
+}
+
+test_a_first_run_at_a_keyboard_offers_the_browser_by_default() {
+  have_pty || return 0
+  fake_python
+  tty_run $'\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q 'How do you want to set up MoreInLaw?' <<<"$OUT" || fail "no choice offered: $OUT" || return 1
+  called "^python $T/srv/scripts/standard-setup/web/setup_web.py" || fail "Enter did not open the setup page: $(calls)"
+}
+
+test_choosing_the_terminal_asks_the_questions_here() {
+  have_pty || return 0
+  fake_python
+  tty_run "2"$'\n'"$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT" || return 1
+  ! called '^python' || fail "opened the setup page although 2 was chosen"
+}
+
+test_a_wrong_choice_is_asked_again() {
+  have_pty || return 0
+  fake_python
+  tty_run $'3\n1\n' MIL_PYTHON="$T/bin/fakepy"
+  grep -q 'Type 1 for the browser or 2 for the terminal' <<<"$OUT" || fail "no complaint about 3: $OUT" || return 1
+  called '^python' || fail "the second answer did not open the setup page: $(calls)"
+}
+
+test_piped_answers_are_never_offered_the_choice() {
+  install_with "$NPUB"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice to a pipe: $OUT"
+}
+
+test_a_rerun_at_a_keyboard_is_not_offered_the_choice() {
+  have_pty || return 0
+  install_with "$NPUB"
+  fake_python
+  tty_run $'y\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "re-run failed, $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice on a re-run: $OUT"
+}
+
+test_the_terminal_flag_skips_the_choice() {
+  have_pty || return 0
+  fake_python
+  ARGS=--terminal tty_run "$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON="$T/bin/fakepy"
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered the choice despite --terminal: $OUT" || return 1
+  grep -q '^Done\.' <<<"$OUT" || fail "no Done: $OUT"
+}
+
+test_without_python_a_keyboard_run_says_why_and_asks_here() {
+  have_pty || return 0
+  tty_run "$(answers "$NPUB")"$'\n\n\n\n\n' MIL_PYTHON=/nonexistent/python3
+  [[ $STATUS -eq 0 ]] || fail "expected success, got $STATUS: $OUT" || return 1
+  ! grep -q 'How do you want' <<<"$OUT" || fail "offered a browser it cannot start: $OUT" || return 1
+  grep -q 'python3 is not installed' <<<"$OUT" || fail "did not say why: $OUT"
+}
+
 run_test() {
   local name="$1"
   [[ -z "${FILTER:-}" || "$name" == *"$FILTER"* ]] || return 0
