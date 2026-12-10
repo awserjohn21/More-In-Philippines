@@ -623,15 +623,26 @@ impl RecvNodeClient {
         ))
     }
 
-    /// The Wallet tab's Test: proves the address, certificate pin and key work without making
-    /// an invoice. A random hash is never found, so "unable to locate invoice" means the node
-    /// accepted the key. A key that can also read channel balances could spend, so it is refused:
-    /// MoreInLaw must only ever be able to make and read invoices.
-    pub async fn check_key(&self) -> Result<(), BridgeError> {
+    /// Whether the node answers and accepts the key, without making an invoice. A random hash
+    /// is never found, so "unable to locate invoice" means the node is up and took the key.
+    /// Any other error (`RECV_UNREACHABLE`, `RECV_ERROR`, `RECV_BAD_REPLY`) is returned as is.
+    pub async fn ping(&self) -> Result<(), BridgeError> {
         let hash = hex::encode(rand::random::<[u8; 32]>());
         match self.lookup(&hash).await {
-            Ok(_) => {}
-            Err(e) if e.code == "RECV_ERROR" && e.message.contains("unable to locate invoice") => {}
+            Ok(_) => Ok(()),
+            Err(e) if e.code == "RECV_ERROR" && e.message.contains("unable to locate invoice") => {
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The Wallet tab's Test: proves the address, certificate pin and key work (`ping`). A key
+    /// that can also read channel balances could spend, so it is refused: MoreInLaw must only
+    /// ever be able to make and read invoices.
+    pub async fn check_key(&self) -> Result<(), BridgeError> {
+        match self.ping().await {
+            Ok(()) => {}
             Err(e) if e.code == "RECV_ERROR" => {
                 return Err(BridgeError::new(
                     "RECV_KEY_REFUSED",
