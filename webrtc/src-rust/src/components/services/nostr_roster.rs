@@ -376,9 +376,11 @@ mod tests {
     }
 
     #[test]
-    fn roster_panel_reports_cap_when_over_10000() {
-        assert_eq!(listed_member_count(9_999), 9_999);
-        assert_eq!(listed_member_count(10_000), 10_000);
-        assert_eq!(listed_member_count(12_345), 10_000);
+    fn roster_panel_reports_the_kernel_cap() {
+        // The cap is the kernel's: 10,000 in 0.5.1, back to 2,000 in 0.6.0.
+        let cap = MAX_ROSTER_MEMBERS as i64;
+        assert_eq!(listed_member_count(cap - 1), cap - 1);
+        assert_eq!(listed_member_count(cap), cap);
+        assert_eq!(listed_member_count(cap + 2_345), cap);
     }
 }

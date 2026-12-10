@@ -38,8 +38,8 @@ the feature off: the Host routes and the claim answer 503.
 
 ## Roster size
 
-The Host-group roster is one Nostr event listing up to `MAX_ROSTER_MEMBERS` (10,000, from the
-kernel) as `p` tags, about 72 bytes each: 143 KB at 2,000 members, 713 KB at 10,000. **No default
+The Host-group roster is one Nostr event listing up to `MAX_ROSTER_MEMBERS` (from the kernel: 2,000
+in 0.6.0, 10,000 in 0.5.1) as `p` tags, about 72 bytes each: 143 KB at 2,000 members, 713 KB at 10,000. **No default
 relay took a 10,000-member roster**, and most refuse one of 2,000 (see the relay test below), so a
 Host with more than about 2,000 members has a roster that most relays drop. Paged rosters are a
 separate kernel task.

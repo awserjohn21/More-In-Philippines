@@ -11,7 +11,7 @@ not in this app:
    policy (offchain.pub: web of trust; relay.nostrplebs.com: needs its own NIP-05), are broken
    (nostr.oxtr.dev: out of disk; nostr-pub.wellorder.net: HTTP 503) or could not be reached
    (nos.lol, nostr.mom). Badges and rosters therefore reach far fewer relays than the list suggests.
-2. **The roster outgrows every relay.** `MAX_ROSTER_MEMBERS` is 10,000, but no relay took a
+2. **The roster outgrows every relay.** `MAX_ROSTER_MEMBERS` was 10,000 in kernel 0.5.1 (2,000 again in 0.6.0), but no relay took a
    10,000-member roster (713 KB). primal and relay.nostr.net cap events at 2,000 tags (about 1,999
    members), snort.social at 512 KB (5,000 members took), offchain.pub at 64 KB. A Host with more
    than about 2,000 members publishes a roster most relays drop.
