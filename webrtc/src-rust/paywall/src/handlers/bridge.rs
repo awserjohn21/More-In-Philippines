@@ -246,6 +246,20 @@ fn generate_json(p: &BtcPayOnchainPayment) -> Value {
     })
 }
 
+/// The bridge's JSON states the hash and amount separately from the invoice the client pays;
+/// decoding the invoice itself is what makes "the client's BTC is locked to the lawyer's XBT
+/// invoice" true rather than taken on the bridge's word.
+fn hold_invoice_matches(hold_invoice: &str, hash_hex: &str, incoming_msat: u64) -> bool {
+    use std::str::FromStr;
+    match lightning_invoice::Invoice::from_str(hold_invoice) {
+        Ok(inv) => {
+            inv.payment_hash().to_string() == hash_hex
+                && inv.amount_milli_satoshis() == Some(incoming_msat)
+        }
+        Err(_) => false,
+    }
+}
+
 /// Makes the lawyer's XBT invoice for one booking, gets a BTC hold invoice for it from the
 /// lawyer's bridge and stores the row. A double-click or retry for the same slot gets the
 /// same open quote back: each bridge code allows only two unpaid quotes.
@@ -376,7 +390,10 @@ pub async fn generate_bridge_payment(
             );
         }
     };
-    if quote.hash_hex != hash || quote.outgoing_msat != (fee as u64) * 1000 {
+    if quote.hash_hex != hash
+        || quote.outgoing_msat != (fee as u64) * 1000
+        || !hold_invoice_matches(&quote.hold_invoice, &hash, quote.incoming_msat)
+    {
         tracing::error!(lawyer_id, "bridge quote doesn't match the lawyer's invoice");
         cancel().await;
         return error(
@@ -946,6 +963,24 @@ pub async fn probe_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real BTC hold invoice the regtest bridge gave for a 3,000 sat XBT booking.
+    const HOLD: &str = "lnbcrt30450n1p433tqepp5wv43mnz3gxgnkgx5ag8k3c3g4xxfjaefclw55dtpcz6244gvl9xqdqjfsezqurpd9jzqun4dccqza2xqzjcsp5lqdt2fhys956mr4syzwuh6l8le9k98x9ddyt29ws5v0sgl4hlvcs9qxpqysgqpkeuvggvtnek64t4np36wucp7vru7q56z2dt32xwagle57snnq456cgfndsjqr9ksamyw6as4w240tj3g8f4a2gnvgtzh4sujzraeegq8dth80";
+    const HOLD_HASH: &str = "732b1dcc5141913b20d4ea0f68e228a98c997729c7dd4a3561c0b4aad50cf94c";
+
+    #[test]
+    fn hold_invoice_must_match_hash_and_amount() {
+        assert!(hold_invoice_matches(HOLD, HOLD_HASH, 3_045_000));
+        let other_hash = HOLD_HASH.replace("732b", "0000");
+        assert!(!hold_invoice_matches(HOLD, &other_hash, 3_045_000));
+        assert!(!hold_invoice_matches(HOLD, HOLD_HASH, 3_044_000));
+        assert!(!hold_invoice_matches(
+            "lnbcrt1garbage",
+            HOLD_HASH,
+            3_045_000
+        ));
+        assert!(!hold_invoice_matches("", HOLD_HASH, 3_045_000));
+    }
 
     fn info(open: bool) -> BridgeInfo {
         BridgeInfo {
