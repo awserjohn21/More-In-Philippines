@@ -4,6 +4,10 @@ Entry point for anyone bringing up a new MoreInLaw (MoreInLaw - Online) instance
 a map to the detailed guides, not a duplicate of them; each linked doc is the source of
 truth for its section.
 
+> **A firm running MoreInLaw as we release it** (no code changes) does not need this page: the
+> Standard setup installs everything with one command. See
+> [standard-setup/README.md](standard-setup/README.md).
+
 ## 1. Infrastructure & app
 
 Get the app itself running (Node/Rust toolchains, database, TLS, all three WebSocket

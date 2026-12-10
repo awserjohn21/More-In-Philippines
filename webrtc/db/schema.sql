@@ -5800,6 +5800,73 @@ CREATE TABLE IF NOT EXISTS public.lawyer_xbtpay_accounts (
     created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 
+-- Mirror of db/migrations/143_lawyer_claim_codes.sql. Host-created lawyer accounts claimed with a
+-- one-time code (only its HMAC stored), keys retired by "Change my key", per-relay badge delivery,
+-- and the roster debounce flag.
+CREATE TABLE IF NOT EXISTS public.lawyer_account_batches (
+    id bigserial PRIMARY KEY,
+    label text NOT NULL,
+    created_by_user_id integer REFERENCES public.users(id) ON DELETE SET NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.provisioned_lawyer_accounts (
+    id bigserial PRIMARY KEY,
+    batch_id bigint NOT NULL REFERENCES public.lawyer_account_batches(id) ON DELETE CASCADE,
+    full_name text NOT NULL
+        CONSTRAINT provisioned_lawyer_accounts_full_name_check
+        CHECK (btrim(full_name) <> '' AND length(full_name) <= 200),
+    group_label text,
+    email text,
+    code_hmac text NOT NULL UNIQUE,
+    code_expires_at timestamp with time zone NOT NULL,
+    status text NOT NULL DEFAULT 'awaiting'
+        CONSTRAINT provisioned_lawyer_accounts_status_check
+        CHECK (status IN ('awaiting', 'claimed', 'revoked')),
+    roll_conflict_at timestamp with time zone,
+    roll_source text
+        CONSTRAINT provisioned_lawyer_accounts_roll_source_check
+        CHECK (roll_source IN ('ibp', 'typed')),
+    ibp_name_mismatch text,
+    unverified_roll_hmac text,
+    user_id integer REFERENCES public.users(id) ON DELETE SET NULL,
+    claimed_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_provisioned_lawyer_accounts_batch_status
+    ON public.provisioned_lawyer_accounts (batch_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_provisioned_lawyer_accounts_group
+    ON public.provisioned_lawyer_accounts (group_label);
+CREATE INDEX IF NOT EXISTS idx_provisioned_lawyer_accounts_name_prefix
+    ON public.provisioned_lawyer_accounts (lower(full_name) text_pattern_ops);
+
+CREATE TABLE IF NOT EXISTS public.retired_lawyer_keys (
+    npub text PRIMARY KEY,
+    user_id integer REFERENCES public.users(id) ON DELETE CASCADE,
+    retired_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.account_badge_relay_deliveries (
+    badge_id bigint NOT NULL REFERENCES public.account_badges(id) ON DELETE CASCADE,
+    relay_url text NOT NULL,
+    status text NOT NULL DEFAULT 'pending'
+        CONSTRAINT account_badge_relay_deliveries_status_check
+        CHECK (status IN ('pending', 'delivered', 'partial')),
+    attempts integer NOT NULL DEFAULT 0,
+    last_error text,
+    next_attempt_at timestamp with time zone NOT NULL DEFAULT now(),
+    delivered_at timestamp with time zone,
+    PRIMARY KEY (badge_id, relay_url)
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_badge_relay_deliveries_due
+    ON public.account_badge_relay_deliveries (next_attempt_at)
+    WHERE status = 'pending';
+
+ALTER TABLE public.host_group_roster_state
+    ADD COLUMN IF NOT EXISTS dirty_since timestamp with time zone;
+
 -- Mirror of db/migrations/144_bolt12_payments.sql. BOLT12 Lightning offer payment columns on
 -- btcpay_onchain_payments: bolt12_invoice (lni1...), payment_hash (64 lowercase hex, unique when
 -- set) and receipt_preimage (64 lowercase hex, set once the receipt matches).
@@ -5817,3 +5884,50 @@ ALTER TABLE public.btcpay_onchain_payments
 CREATE UNIQUE INDEX IF NOT EXISTS btcpay_onchain_payments_payment_hash_key
     ON public.btcpay_onchain_payments (payment_hash)
     WHERE payment_hash IS NOT NULL;
+
+-- Mirror of db/migrations/145_lawyer_bridge.sql. Lawyer-run BTC Lightning -> XBT Lightning bridge:
+-- lawyer_bridge_settings (quote-only bridge code, receiving node + invoice-only key, cert pin unless
+-- onion) and bridge columns on btcpay_onchain_payments (rows with bridge_hold_invoice set).
+CREATE TABLE IF NOT EXISTS public.lawyer_bridge_settings (
+    lawyer_id             integer PRIMARY KEY REFERENCES public.lawyer_profiles(user_id) ON DELETE CASCADE,
+    enabled               boolean NOT NULL DEFAULT FALSE,
+    bridge_code_enc       bytea NOT NULL,
+    recv_node_url         text NOT NULL,
+    recv_tls_cert_sha256  text,
+    recv_invoice_macaroon_enc bytea NOT NULL,
+    last_health_check_at  timestamptz,
+    updated_at            timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT lawyer_bridge_settings_cert_check CHECK (
+        (recv_tls_cert_sha256 IS NOT NULL AND recv_tls_cert_sha256 ~ '^([0-9A-F]{2}:){31}[0-9A-F]{2}$')
+        OR (recv_tls_cert_sha256 IS NULL AND recv_node_url ~ '^https?://[a-z2-7]{56}\.onion(:[0-9]+)?/?$'))
+);
+
+ALTER TABLE public.btcpay_onchain_payments
+    ADD COLUMN IF NOT EXISTS bridge_hold_invoice text,
+    ADD COLUMN IF NOT EXISTS bridge_xbt_invoice text,
+    ADD COLUMN IF NOT EXISTS bridge_incoming_msat bigint,
+    ADD COLUMN IF NOT EXISTS bridge_outgoing_msat bigint,
+    ADD COLUMN IF NOT EXISTS bridge_spread numeric(6,5),
+    ADD COLUMN IF NOT EXISTS bridge_cltv_delta integer,
+    ADD COLUMN IF NOT EXISTS bridge_status text,
+    ADD COLUMN IF NOT EXISTS settled_at timestamptz;
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_bridge_status_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_bridge_status_check
+        CHECK (bridge_status IS NULL OR bridge_status IN ('quoted','funded','paid','expired','refunded','failed'));
+
+ALTER TABLE public.btcpay_onchain_payments
+    DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_bridge_fields_check;
+ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_bridge_fields_check
+        CHECK (bridge_hold_invoice IS NULL OR (watch_status IS NULL AND payment_hash IS NOT NULL
+           AND bridge_status IS NOT NULL AND forwarded IS TRUE));
+
+ALTER TABLE public.btcpay_onchain_payments DROP CONSTRAINT IF EXISTS btcpay_onchain_payments_paid_via_check;
+ALTER TABLE public.btcpay_onchain_payments ADD CONSTRAINT btcpay_onchain_payments_paid_via_check
+    CHECK (paid_via IS NULL OR paid_via IN ('onchain', 'lightning', 'bridge'));
+
+CREATE INDEX IF NOT EXISTS ix_btcpay_onchain_payments_bridge_open
+    ON public.btcpay_onchain_payments (id) WHERE bridge_status IN ('quoted','funded');

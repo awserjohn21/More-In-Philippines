@@ -2,7 +2,8 @@
 # Rolls the deploy VM to one image tag: back up, migrate, swap backend/paywall/web/yjs/peerjs, health-check,
 # and put the previous tag back if the new one doesn't come up.
 #
-# Runs on the deploy VM, as root, from /opt/autodrafter. Called over the IAP tunnel by
+# Runs on the deploy VM, as root, in the folder above its own (/opt/autodrafter on our VMs, where
+# a Standard setup server puts it elsewhere). Called over the IAP tunnel by
 # scripts/deploy/deploy-test.sh and deploy-production.sh (tag = the deployed commit's SHA) and by
 # scripts/deploy/rollback.sh (tag = an earlier deployed SHA).
 #
@@ -15,7 +16,7 @@
 #
 # Usage: sudo bash /opt/autodrafter/scripts/deploy-roll.sh <image-tag> [release-label]
 set -euo pipefail
-cd /opt/autodrafter
+cd "$(dirname "$0")/.."
 
 NEW_TAG="${1:?usage: deploy-roll.sh <image-tag> [release-label]}"
 NEW_VERSION="${2:-$NEW_TAG}"

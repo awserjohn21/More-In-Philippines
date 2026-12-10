@@ -26,6 +26,7 @@ from .board import (KIND_ADVERT, KIND_LABEL, KINDS, Board, decode_npub, pr_renam
 from .estimate import Estimator
 from .history import History
 from .journal import parse_runs
+from .releases import ReleasesWatcher
 from .status import Snapshot, build_state, sha_from_label
 from .stream import RelayStream, nak_events
 from .workflow import add_needs, parse_jobs, run_list, workflow_key
@@ -103,6 +104,10 @@ class Config:
         self.git_servers = env("GIT_SERVERS", "relay.ngit.dev,gitnostr.com").split(",")
         # deploy-lib.sh's AR_HOST: where a deploy pushes its four images.
         self.registry_url = env("REGISTRY_URL", "https://asia-southeast1-docker.pkg.dev/v2/")
+        # publish-images.sh's PUBLIC_AR_HOST, which Standard setup firms install from; read without signing in.
+        self.public_registry_url = env("PUBLIC_REGISTRY_URL",
+                                       "https://asia-southeast1-docker.pkg.dev/v2/moreinlaw-public-images/moreinlaw/").rstrip("/") + "/"
+        self.releases_every = int(env("RELEASES_EVERY", "600"))
         # Rechecked this often only while the Connection tab is open; the history keeps relay_probe_every.
         self.live_every = int(env("CONNECTION_LIVE_EVERY", "30"))
         # Empty leaves the Docker tab saying it is not connected; compose sets it to the proxy.
@@ -179,6 +184,8 @@ class Monitor:
         self.clones = {repo_name(u): sources.Shallow(cfg.data / "workflows" / repo_name(u), sources.https_url_of(u))
                        for u in (cfg.repo, cfg.offline_repo)}
         self.ci = CiWatcher(self.repo, cfg.ci_poll_secs)
+        self.releases = ReleasesWatcher(self.repo, cfg.public_registry_url, cfg.releases_every)
+        self.tags_fetched_at = None
         self.state = {"warnings": [{"level": "info", "text": "Starting up; the first check is running."}]}
         self.hub = Hub()
         self.head = None
@@ -452,6 +459,17 @@ class Monitor:
             self.offline_head = sources.ls_remote_head(sources.https_url_of(cfg.offline_repo)) or self.offline_head
         except Exception as e:
             errors.append(f"gitworkshop (Offline): {e}")
+        # Tags otherwise arrive only with a new main commit or an unknown server version, so a release
+        # tagged between those would be missing from Publish images until one came.
+        if self.tags_fetched_at is None or clock.monotonic() - self.tags_fetched_at >= cfg.releases_every:
+            self.tags_fetched_at = clock.monotonic()
+            try:
+                self.repo.fetch_tags()
+                self.releases.wake.set()
+            except Exception as e:
+                errors.append(f"tags: {e}")
+        if self.releases.state.get("error"):
+            errors.append(self.releases.state["error"])
         self.board.prune(now - CI_HISTORY - timedelta(days=1))
         self.ci.watch(self.head)
         ci = self.ci.get(self.head)
@@ -553,6 +571,7 @@ class Monitor:
             servers=servers,
             history=self.history, counts=counts, audit=audit, shutdown_at=cfg.shutdown_at, tz=cfg.tz,
             repo_web=cfg.repo_web, ci_trigger=trigger, names=dict(self.names), tag_shas=tag_shas,
+            releases=self.releases.state,
             meta={"errors": errors, "audit_log": self.audit is not None, "poll_secs": cfg.poll_secs,
                   "shutdown_at": cfg.shutdown_at.strftime("%H:%M") if cfg.shutdown_at else None},
         )
@@ -721,6 +740,7 @@ def main():
     cfg = Config()
     monitor = Monitor(cfg)
     monitor.ci.start()
+    monitor.releases.start()
     monitor.stream.start()
     monitor.hub.publish(monitor.current())
     for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop, monitor.workflow_loop, monitor.act_loop,

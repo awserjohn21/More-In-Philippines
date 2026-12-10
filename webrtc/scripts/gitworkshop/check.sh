@@ -38,6 +38,8 @@ integration_leg() {
   local file="$1" name="${1%.json}" log="$LOGS/${1%.json}.log" profiles="" rc=0
   # The booking collections get a pro bono code from the paywall, so they need it as pro_bono.json does.
   case "$file" in pro_bono.json | booking.json | booking_payments.json) profiles=paywall ;; esac
+  # As CI: claims need roll linking on, but lawyer_verification.json checks it is off without the key.
+  if [ "$file" = invites.json ]; then export ROLL_NUMBER_HMAC_KEY="$(openssl rand -hex 32)"; else unset ROLL_NUMBER_HMAC_KEY; fi
   export COMPOSE_PROJECT_NAME="check-$$-$name" COLLECTION_FILE="$file" NEWMAN_DELAY_MS=1 COMPOSE_PROFILES="$profiles"
   docker compose --env-file "$ENVF" up --no-build --abort-on-container-exit --exit-code-from newman >"$log" 2>&1 || rc=$?
   docker compose --env-file "$ENVF" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -70,6 +72,7 @@ USE_HTTPS=false
 AUTODRAFTER_SECRET=$(openssl rand -hex 32)
 CHAT_ENCRYPTION_KEY=$(openssl rand -hex 32)
 PROBONO_CODE_HMAC_KEY=$(openssl rand -hex 32)
+CLAIM_CODE_HMAC_KEY=$(openssl rand -hex 32)
 EOF
   (
     cd "$WEBRTC" || exit 1

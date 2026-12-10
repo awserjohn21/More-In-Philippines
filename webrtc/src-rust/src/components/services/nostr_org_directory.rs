@@ -88,7 +88,9 @@ mod tests {
         ] {
             assert!(tags.iter().any(|t| *t == want), "missing {want:?}");
         }
-        assert!(tags.iter().any(|t| *t == vec!["p".to_string(), operator.public_key().to_hex()]));
+        assert!(tags
+            .iter()
+            .any(|t| *t == vec!["p".to_string(), operator.public_key().to_hex()]));
         assert!(build_withdrawal(&maintainer, &org, EntryStatus::Removed).is_ok());
     }
 }

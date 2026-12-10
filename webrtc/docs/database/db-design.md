@@ -1,7 +1,7 @@
 # Database structure
 
 The PostgreSQL schema as it stands, table by table. Last checked against the database on
-2026-12-03, after `db/migrations/144_bolt12_payments.sql`.
+2026-12-09, after `db/migrations/145_lawyer_bridge.sql` (143 included).
 
 The source of truth is `webrtc/db/schema.sql` with every `db/migrations/*.sql` replayed on top, in
 the order `webrtc/scripts/deploy-migrate.sh` uses (`sort -V`). To re-check this document after a
@@ -118,6 +118,32 @@ CI check of the same structure.
 > Note: written by the paywall's `POST /xbtpay-account` ("Create my XBTPay account"), one row per
 > lawyer, so the button is offered once. XBTPay creates the user without a password; the lawyer
 > sets it through XBTPay's invitation link, which is never stored here.
+
+## **`lawyer_bridge_settings`** - a lawyer's own BTC Lightning to XBT Lightning bridge
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| lawyer_id | integer | NOT NULL | |
+| enabled | boolean | NOT NULL | false |
+| bridge_code_enc | bytea | NOT NULL | |
+| recv_node_url | text | NOT NULL | |
+| recv_tls_cert_sha256 | text | | |
+| recv_invoice_macaroon_enc | bytea | NOT NULL | |
+| last_health_check_at | timestamptz | | |
+| updated_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (lawyer_id);
+- FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- CHECK `lawyer_bridge_settings_cert_check`: recv_tls_cert_sha256 is a colon-hex SHA-256
+  (`^([0-9A-F]{2}:){31}[0-9A-F]{2}$`), or it is NULL and recv_node_url is a v3 `.onion` address
+
+> Note: the lawyer runs the bridge (Lightning Fork bridgerpc, supervised BTC node) and a separate
+> receiving node; MoreInLaw holds no money. bridge_code_enc is the lawyer's quote-only bridge code
+> (it carries the bridge's REST URL and cert pin) and recv_invoice_macaroon_enc an invoices-only key
+> for the receiving node, both encrypted like the other wallet secrets. The paywall makes one XBT
+> BOLT11 per booking there and asks the bridge for the client's BTC hold invoice. A receiving node
+> reached over clearnet must be pinned by its cert fingerprint; an onion address authenticates
+> itself. last_health_check_at is the last bridge price check that answered open; the option is
+> greyed out when it is stale.
 
 ## **`lawyer_profiles`** - lawyer-specific profile data
 | Column | Type | Nullable | Default |
@@ -571,9 +597,14 @@ kind-30000 group roster (which accounts this Host vouches for).
 | last_published_at | timestamptz | | |
 | member_count | integer | NOT NULL | 0 |
 | updated_by_user_id | integer | | |
+| dirty_since | timestamptz | | |
 
 - PRIMARY KEY (id); CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
+
+> Note: `dirty_since` (migration 143) is set when an approval or revocation changes the roster. A
+> worker republishes at most once a minute while it is set, so a wave of claims does not republish
+> the whole roster once per lawyer.
 
 > Note: it holds no event *content*; the roster comes from the accounts table. Only what was last
 > published, and when, is stored, so a republish can tell whether it would be a no-op. Its old
@@ -1289,6 +1320,98 @@ backend authorization source.
 > retry-with-backoff pattern `support_tickets` uses for its GitHub outbox — publishing is
 > best-effort and must never block badge issuance itself.
 
+## **`account_badge_relay_deliveries`** — what each relay answered for each badge publish.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| badge_id | bigint | NOT NULL | |
+| relay_url | text | NOT NULL | |
+| status | text | NOT NULL | 'pending' |
+| attempts | integer | NOT NULL | 0 |
+| last_error | text | | |
+| next_attempt_at | timestamptz | NOT NULL | now() |
+| delivered_at | timestamptz | | |
+
+- PRIMARY KEY (badge_id, relay_url)
+- CHECK: status IN ('pending','delivered','partial')
+- FOREIGN KEY (badge_id) → account_badges(id) ON DELETE CASCADE
+- INDEX `idx_account_badge_relay_deliveries_due` ON (next_attempt_at) WHERE status = 'pending'
+
+> Note: added by migration 143. `account_badges` is marked `delivered` once any relay accepts, as
+> before, because login renewal and the watermark re-send requeue only `delivered` rows. A relay
+> that missed stays `pending` here and is retried on a later sweep, never inline, so a dead relay
+> cannot hold up the queue. After the last attempt it becomes `partial`. The Host page's badge
+> queue counts read this table.
+
+## **`lawyer_account_batches`** — one row per bulk upload of lawyer accounts by the Host.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | nextval(...) |
+| label | text | NOT NULL | |
+| created_by_user_id | integer | | |
+| created_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (id)
+- FOREIGN KEY (created_by_user_id) → users(id) ON DELETE SET NULL
+
+> Note: added by migration 143. Groups the accounts in `provisioned_lawyer_accounts` for the Host's
+> Accounts → Lawyer accounts list.
+
+## **`provisioned_lawyer_accounts`** — a lawyer account the Host created, waiting to be claimed with a one-time code.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | nextval(...) |
+| batch_id | bigint | NOT NULL | |
+| full_name | text | NOT NULL | |
+| group_label | text | | |
+| email | text | | |
+| code_hmac | text | NOT NULL | |
+| code_expires_at | timestamptz | NOT NULL | |
+| status | text | NOT NULL | 'awaiting' |
+| roll_conflict_at | timestamptz | | |
+| roll_source | text | | |
+| ibp_name_mismatch | text | | |
+| unverified_roll_hmac | text | | |
+| user_id | integer | | |
+| claimed_at | timestamptz | | |
+| created_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (id); UNIQUE (code_hmac)
+- CHECK: btrim(full_name) <> '' AND length(full_name) <= 200
+- CHECK: status IN ('awaiting','claimed','revoked')
+- CHECK: roll_source IN ('ibp','typed')
+- FOREIGN KEY (batch_id) → lawyer_account_batches(id) ON DELETE CASCADE
+- FOREIGN KEY (user_id) → users(id) ON DELETE SET NULL
+- INDEX on (batch_id, status, id); INDEX on (group_label); INDEX on (lower(full_name) text_pattern_ops) — name prefix search
+
+> Note: added by migration 143. The code itself is never stored, only its HMAC under
+> `CLAIM_CODE_HMAC_KEY`, so the table cannot be turned back into codes. No `users` row exists
+> until the lawyer claims; the claim creates an approved lawyer with the Host's name as the
+> verified name. "Expired" is not a status: it is computed from `code_expires_at` when read.
+> `roll_conflict_at` flags a claim refused because another account holds the roll number.
+> `roll_source` says where the claim's roll number came from: `ibp` when read from the QR on the
+> lawyer's IBP card and found in IBP's records, `typed` when the QR or IBP failed and the lawyer
+> typed it (the Host sees "Roll number not verified"). A typed roll, or one from a card
+> whose IBP name differs from the Host's, is kept in `unverified_roll_hmac`, never in `lawyer_profiles`,
+> so someone else's number cannot lock out the lawyer who later proves it with their own card. `ibp_name_mismatch` holds IBP's name only
+> when it differs from the Host's; nothing else from the IBP check is stored.
+
+## **`retired_lawyer_keys`** — npubs a lawyer replaced through "Change my key".
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| npub | text | NOT NULL | |
+| user_id | integer | | |
+| retired_at | timestamptz | NOT NULL | now() |
+
+- PRIMARY KEY (npub)
+- FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
+
+> Note: added by migration 143. `ensure_key_not_retired` refuses these npubs on every login and
+> signup path with `KEY_REPLACED`, so an old key cannot sign back in after a change.
+
 ## **`lawyer_cleanup_worker_config`** / **`lawyer_cleanup_breaker_episode`** — singleton
 config/circuit-breaker rows for a background lawyer-cleanup worker.
 
@@ -1401,13 +1524,26 @@ a fact about any individual invoice.
 | bolt12_invoice | text | | |
 | payment_hash | text | | |
 | receipt_preimage | text | | |
+| bridge_hold_invoice | text | | |
+| bridge_xbt_invoice | text | | |
+| bridge_incoming_msat | bigint | | |
+| bridge_outgoing_msat | bigint | | |
+| bridge_spread | numeric(6,5) | | |
+| bridge_cltv_delta | integer | | |
+| bridge_status | text | | |
+| settled_at | timestamptz | | |
 
 - PRIMARY KEY (id)
 - UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - CHECK `btcpay_onchain_payments_watch_status_check`: watch_status IN ('awaiting', 'seen',
   'confirmed', 'expired', 'cancelled')
-- CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning')
+- CHECK `btcpay_onchain_payments_paid_via_check`: paid_via IS NULL OR IN ('onchain', 'lightning',
+  'bridge')
+- CHECK `btcpay_onchain_payments_bridge_status_check`: bridge_status IS NULL OR IN ('quoted', 'funded',
+  'paid', 'expired', 'refunded', 'failed')
+- CHECK `btcpay_onchain_payments_bridge_fields_check`: a bridge row (bridge_hold_invoice set) has
+  watch_status NULL, a payment_hash, a bridge_status, and forwarded = TRUE
 - CHECK `btcpay_onchain_payments_watched_fields_check`: a watched row (watch_status set) has
   expected_amount_sats and created_height, and forwarded = TRUE
 - CHECK `btcpay_onchain_payments_payment_hash_check`: payment_hash IS NULL OR payment_hash ~
@@ -1417,6 +1553,7 @@ a fact about any individual invoice.
   expected_amount_sats) WHERE watch_status IN ('awaiting', 'seen')
 - UNIQUE INDEX `btcpay_onchain_payments_payment_hash_key` on (payment_hash) WHERE payment_hash IS
   NOT NULL
+- INDEX `ix_btcpay_onchain_payments_bridge_open` on (id) WHERE bridge_status IN ('quoted', 'funded')
 
 > Note: BTCPay rows have a btcpay_invoice_id and leave watch_status NULL. Static-address rows
 > (migration 125) have no invoice: the paywall's watcher matches a payment to the lawyer's own
@@ -1428,7 +1565,14 @@ a fact about any individual invoice.
 > 'onchain'), so a refund knows whether to ask the client for an address or an invoice. Migration
 > 144 adds BOLT12 offer rows, recognised by bolt12_invoice IS NOT NULL (with btcpay_invoice_id
 > NULL, address '' and watch_status NULL): payment_hash uniquely identifies the invoice and
-> receipt_preimage is recorded once the client's receipt matches.
+> receipt_preimage is recorded once the client's receipt matches. Migration 145 adds bridge rows,
+> recognised by bridge_hold_invoice IS NOT NULL: the client pays the BTC hold invoice from the
+> lawyer's own bridge, which pays the lawyer's XBT invoice (bridge_xbt_invoice) on the same
+> payment_hash. Only the paywall sets paid (paid_via 'bridge'), when that XBT invoice settles; the
+> browser then books as on every other rail. bridge_status 'funded' means the client's BTC is held
+> by the bridge while the lawyer's XBT invoice is still unpaid; 'refunded' means the bridge gave the
+> client's BTC back (lawyer's node offline). watch_status stays NULL so the static watcher never
+> scans them, and forwarded is TRUE for the same reason as static rows.
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
 tracking.

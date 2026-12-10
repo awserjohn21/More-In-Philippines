@@ -1,0 +1,9 @@
+# The Standard setup's files for one release, as an image so a firm's server gets them from the
+# same public registry as the app's images, with the same version tag. Built only by
+# scripts/standard-setup/publish-images.sh, from a context holding setup.tgz
+# (make-deploy-bundle.sh's standard mode). Running it prints the tarball:
+#   docker run --rm <registry>/setup:v1.2.0 | tar xz -C /opt/moreinlaw
+# No -t on that docker run: a terminal would mangle the binary stream.
+FROM busybox:1.36.1
+COPY setup.tgz /setup.tgz
+CMD ["cat", "/setup.tgz"]
