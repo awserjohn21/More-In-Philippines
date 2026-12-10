@@ -39,13 +39,10 @@ HEAD_REF="${2:-}"
 MIG=db/migrations
 DUMP=webrtc/db/dump.sql
 
-# More-In-Philippines' copy leaves the migrations out (its forks start from prod-schema.sql), and
-# its CI runs this same job. MoreInLaw cannot lose the folder unnoticed: make-prod-schema.sh and
-# the deploy bundle both fail without it.
-if { [ -n "$HEAD_REF" ] && [ -z "$(git ls-tree "$HEAD_REF" "$MIG")" ]; } \
-   || { [ -z "$HEAD_REF" ] && [ ! -d "$MIG" ]; }; then
-  echo "==> no $MIG in this repository; nothing to check"
-  exit 0
+if { [ -n "$HEAD_REF" ] && [ -z "$(git ls-tree --name-only "$HEAD_REF" "$MIG/" 2>/dev/null | awk '/\.sql$/')" ]; } \
+   || { [ -z "$HEAD_REF" ] && { [ ! -d "$MIG" ] || [ -z "$(find "$MIG" -maxdepth 1 -name '*.sql' -print -quit)" ]; }; }; then
+  echo "!!! $MIG is missing or has no .sql files" >&2
+  exit 1
 fi
 
 git cat-file -e "$BASE_REF^{commit}" 2> /dev/null \
@@ -54,7 +51,7 @@ if [ -n "$HEAD_REF" ]; then
   BASE=$(git merge-base "$BASE_REF" "$HEAD_REF")
   head_show() { git show "$HEAD_REF:$1"; }
   head_blob() { git rev-parse -q --verify "$HEAD_REF:$1" 2> /dev/null; }
-  head_sql() { git ls-tree --name-only "$HEAD_REF" "$MIG/" | grep '\.sql$' | xargs -rn1 basename; }
+  head_sql() { git ls-tree --name-only "$HEAD_REF" "$MIG/" | awk '/\.sql$/' | xargs -rn1 basename; }
   echo "==> checking $HEAD_REF against $(git log -1 --format='%h %s' "$BASE")"
 else
   BASE=$(git merge-base "$BASE_REF" HEAD)
@@ -63,7 +60,7 @@ else
   head_sql() { find "$MIG" -maxdepth 1 -name '*.sql' -printf '%f\n'; }
   echo "==> checking the working tree against $(git log -1 --format='%h %s' "$BASE")"
 fi
-base_sql() { git ls-tree --name-only "$BASE" "$MIG/" | grep '\.sql$' | xargs -rn1 basename; }
+base_sql() { git ls-tree --name-only "$BASE" "$MIG/" | awk '/\.sql$/' | xargs -rn1 basename; }
 
 failed=0
 fail() { echo "!!! $*" >&2; failed=1; }
