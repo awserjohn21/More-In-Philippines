@@ -571,14 +571,14 @@ fn canonical_fp(pin: &[u8; 32]) -> String {
         .join(":")
 }
 
-/// Every check that needs neither the database nor the network. No private-address check on
-/// the two URLs yet (dev7, U2, 2026-12-10): add one before production.
 /// Both addresses are lawyer-set and MoreInLaw's server connects to them. The certificate pin
 /// stops any request reaching a wrong host, but the connection attempt alone could still probe
-/// the server's private network. Checked again on each quote, since DNS can change after saving.
+/// the server's private network. Checked again on each quote, since DNS can change after saving;
+/// best effort only, as the HTTP client resolves the name again when it connects.
 async fn check_public_hosts(bridge_url: &str, recv_url: &str) -> Result<(), BridgeError> {
-    const PRIVATE: &str =
-        "This address points inside a private network. Use your node's public address.";
+    // A name that doesn't resolve fails the same check, so the text must cover both cases.
+    const PRIVATE: &str = "This address can't be found or points inside a private network. \
+         Use your node's public address.";
     if validate_public_http_url(bridge_url).await.is_err() {
         return Err(refuse("BRIDGE_URL_PRIVATE", PRIVATE));
     }
@@ -588,6 +588,19 @@ async fn check_public_hosts(bridge_url: &str, recv_url: &str) -> Result<(), Brid
     Ok(())
 }
 
+/// Save's address check. Turning the bridge off must always work, even when its node is gone
+/// and its address no longer resolves, or the lawyer couldn't switch off a broken bridge.
+async fn check_saved_hosts(checked: &CheckedSettings, code: &str) -> Result<(), BridgeError> {
+    if !checked.enabled {
+        return Ok(());
+    }
+    match decode_bridge_code(code) {
+        Ok(c) => check_public_hosts(&c.url, &checked.recv_url).await,
+        Err(_) => Ok(()),
+    }
+}
+
+/// Every check that needs neither the database nor the network.
 fn check_settings(input: &SettingsInput, has_row: bool) -> Result<CheckedSettings, BridgeError> {
     let code = input.bridge_code.trim();
     let code = if code.is_empty() {
@@ -874,10 +887,8 @@ pub async fn save_bridge_settings(
             Value::Null,
         );
     };
-    if let Ok(c) = decode_bridge_code(&code) {
-        if let Err(e) = check_public_hosts(&c.url, &checked.recv_url).await {
-            return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
-        }
+    if let Err(e) = check_saved_hosts(&checked, &code).await {
+        return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
     }
 
     let encrypted = crate::encrypt::load_key().and_then(|key| {
@@ -1236,6 +1247,19 @@ mod tests {
             recv_invoice_macaroon: MAC.into(),
             enabled: true,
         }
+    }
+
+    #[tokio::test]
+    async fn turning_the_bridge_off_skips_the_address_check() {
+        let mut off = input();
+        off.enabled = false;
+        let checked = check_settings(&off, false).unwrap();
+        let code = checked.code.clone().unwrap();
+        assert!(check_saved_hosts(&checked, &code).await.is_ok());
+
+        let checked = check_settings(&input(), false).unwrap();
+        let e = check_saved_hosts(&checked, &code).await.unwrap_err();
+        assert_eq!(e.code, "BRIDGE_URL_PRIVATE");
     }
 
     fn refused(i: &SettingsInput, has_row: bool) -> &'static str {
