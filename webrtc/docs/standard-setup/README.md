@@ -95,10 +95,11 @@ On the server:
 ```bash
 sudo mkdir -p /opt/moreinlaw
 sudo docker run --rm asia-southeast1-docker.pkg.dev/moreinlaw-public-images/moreinlaw/setup:latest | sudo tar xz -C /opt/moreinlaw
-sudo /opt/moreinlaw/scripts/standard-setup/install.sh --web
+sudo /opt/moreinlaw/scripts/standard-setup/install.sh
 ```
 
-It checks the server, then prints a one-time link such as
+It checks the server, then asks how you want to set up: press Enter for your web browser
+(`--web` skips the question). It prints a one-time link such as
 `http://203.0.113.10/#code=ABCD-EFGH-JKMN-PQRS`. Open it in a browser on your own computer. The
 browser warns that the connection is not private: that is expected, because the setup page uses a
 temporary certificate until MoreInLaw gets its own. Choose **Advanced**, then **Proceed** (in Safari:
@@ -121,8 +122,8 @@ that browser, or on Ctrl+C in the terminal.
 
 ### In the terminal instead
 
-Without `--web` (and with `--web` on a server without python3), the installer asks in the
-terminal:
+Choose 2 (or run it with `--terminal`) and the installer asks in the terminal. It does the same
+on a server without python3, and when its answers come from a pipe:
 
 1. the domain, such as `moreinlaw.yourfirm.com`;
 2. the storage endpoint, region, access key ID and secret (the secret is not shown as you type);
