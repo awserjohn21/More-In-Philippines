@@ -20,7 +20,9 @@ use crate::services::bridge::{
     decode_bridge_code, is_onion, open_lawyer_bridge, parse_cert_fingerprint, BridgeClient,
     BridgeCode, BridgeError, BridgeInfo, LawyerBridge, RecvNodeClient,
 };
-use crate::services::btcpay::{get_btcpay_onchain_payment, BtcPayOnchainPayment};
+use crate::services::btcpay::{
+    get_btcpay_onchain_payment, validate_public_http_url, BtcPayOnchainPayment,
+};
 
 /// The options call runs on every payment-screen open; an offline bridge must not make each
 /// one wait out the 5 s timeout, so failures are cached as well.
@@ -189,7 +191,10 @@ pub async fn bridge_options_json(
         Some(info) => info,
         None => {
             let info = match settings.open() {
-                Ok(b) => b.bridge.info().await,
+                Ok(b) => match check_public_hosts(b.bridge.url(), b.recv.url()).await {
+                    Ok(()) => b.bridge.info().await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             if let Err(e) = &info {
@@ -244,6 +249,43 @@ fn generate_json(p: &BtcPayOnchainPayment) -> Value {
         "payment_hash": p.payment_hash,
         "expires_at": p.expires_at,
     })
+}
+
+/// Whether this client already holds an open quote with this lawyer for another slot. Each
+/// bridge code allows only two unpaid quotes across all clients, so one client switching slots
+/// could otherwise fill the lawyer's bridge on their own.
+pub async fn other_open_quote(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    lawyer_id: i64,
+    slot_id: Option<i64>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM btcpay_onchain_payments \
+         WHERE client_id = $1 AND lawyer_id = $2 AND slot_id IS DISTINCT FROM $3 \
+           AND bridge_status IN ('quoted', 'funded') AND paid IS NOT TRUE \
+           AND expires_at + make_interval(secs => $4) > now())",
+    )
+    .bind(client_id)
+    .bind(lawyer_id as i32)
+    .bind(slot_id)
+    .bind(EXPIRED_GRACE_S as f64)
+    .fetch_one(pool)
+    .await
+}
+
+/// The bridge's JSON states the hash and amount separately from the invoice the client pays;
+/// decoding the invoice itself is what makes "the client's BTC is locked to the lawyer's XBT
+/// invoice" true rather than taken on the bridge's word.
+fn hold_invoice_matches(hold_invoice: &str, hash_hex: &str, incoming_msat: u64) -> bool {
+    use std::str::FromStr;
+    match lightning_invoice::Invoice::from_str(hold_invoice) {
+        Ok(inv) => {
+            inv.payment_hash().to_string() == hash_hex
+                && inv.amount_milli_satoshis() == Some(incoming_msat)
+        }
+        Err(_) => false,
+    }
 }
 
 /// Makes the lawyer's XBT invoice for one booking, gets a BTC hold invoice for it from the
@@ -319,6 +361,18 @@ pub async fn generate_bridge_payment(
         Ok(None) => {}
         Err(e) => return db_error(e),
     }
+    match other_open_quote(&db.pool, client_id, lawyer_id, slot_id).await {
+        Ok(true) => {
+            return error(
+                StatusCode::CONFLICT,
+                "BRIDGE_QUOTE_OPEN",
+                "Finish or wait for your other payment to this lawyer (about a minute).",
+                Value::Null,
+            )
+        }
+        Ok(false) => {}
+        Err(e) => return db_error(e),
+    }
 
     let lb = match settings.open() {
         Ok(lb) => lb,
@@ -332,6 +386,14 @@ pub async fn generate_bridge_payment(
             return error(status, e.code, &e.message, Value::Null);
         }
     };
+    if let Err(e) = check_public_hosts(lb.bridge.url(), lb.recv.url()).await {
+        tracing::warn!(
+            lawyer_id,
+            code = e.code,
+            "lawyer's bridge address is private"
+        );
+        return error(StatusCode::CONFLICT, e.code, OFFLINE_MSG, Value::Null);
+    }
 
     let memo = match slot_id {
         Some(id) => format!("MoreInLaw booking {id}"),
@@ -376,7 +438,10 @@ pub async fn generate_bridge_payment(
             );
         }
     };
-    if quote.hash_hex != hash || quote.outgoing_msat != (fee as u64) * 1000 {
+    if quote.hash_hex != hash
+        || quote.outgoing_msat != (fee as u64) * 1000
+        || !hold_invoice_matches(&quote.hold_invoice, &hash, quote.incoming_msat)
+    {
         tracing::error!(lawyer_id, "bridge quote doesn't match the lawyer's invoice");
         cancel().await;
         return error(
@@ -506,8 +571,36 @@ fn canonical_fp(pin: &[u8; 32]) -> String {
         .join(":")
 }
 
-/// Every check that needs neither the database nor the network. No private-address check on
-/// the two URLs yet (dev7, U2, 2026-12-10): add one before production.
+/// Both addresses are lawyer-set and MoreInLaw's server connects to them. The certificate pin
+/// stops any request reaching a wrong host, but the connection attempt alone could still probe
+/// the server's private network. Checked again on each quote, since DNS can change after saving;
+/// best effort only, as the HTTP client resolves the name again when it connects.
+async fn check_public_hosts(bridge_url: &str, recv_url: &str) -> Result<(), BridgeError> {
+    // A name that doesn't resolve fails the same check, so the text must cover both cases.
+    const PRIVATE: &str = "This address can't be found or points inside a private network. \
+         Use your node's public address.";
+    if validate_public_http_url(bridge_url).await.is_err() {
+        return Err(refuse("BRIDGE_URL_PRIVATE", PRIVATE));
+    }
+    if validate_public_http_url(recv_url).await.is_err() {
+        return Err(refuse("RECV_URL_PRIVATE", PRIVATE));
+    }
+    Ok(())
+}
+
+/// Save's address check. Turning the bridge off must always work, even when its node is gone
+/// and its address no longer resolves, or the lawyer couldn't switch off a broken bridge.
+async fn check_saved_hosts(checked: &CheckedSettings, code: &str) -> Result<(), BridgeError> {
+    if !checked.enabled {
+        return Ok(());
+    }
+    match decode_bridge_code(code) {
+        Ok(c) => check_public_hosts(&c.url, &checked.recv_url).await,
+        Err(_) => Ok(()),
+    }
+}
+
+/// Every check that needs neither the database nor the network.
 fn check_settings(input: &SettingsInput, has_row: bool) -> Result<CheckedSettings, BridgeError> {
     let code = input.bridge_code.trim();
     let code = if code.is_empty() {
@@ -781,6 +874,22 @@ pub async fn save_bridge_settings(
         Ok(c) => c,
         Err(e) => return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null),
     };
+    // A blank code keeps the stored one, whose address must pass the same check.
+    let stored = match load_settings(&db, lawyer_id as i64).await {
+        Ok(s) => s,
+        Err(e) => return db_failed(e),
+    };
+    let Some((code, _)) = probe_secrets(&checked, stored.as_ref()) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CRYPTO_DECRYPT_FAILED",
+            "Could not read your stored bridge settings. Paste the code and key again.",
+            Value::Null,
+        );
+    };
+    if let Err(e) = check_saved_hosts(&checked, &code).await {
+        return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
+    }
 
     let encrypted = crate::encrypt::load_key().and_then(|key| {
         let enc = |s: &Option<String>| {
@@ -921,6 +1030,12 @@ pub async fn probe_bridge(
         );
     };
 
+    let bridge_url = decode_bridge_code(&code).map(|c| c.url);
+    if let Ok(url) = &bridge_url {
+        if let Err(e) = check_public_hosts(url, &checked.recv_url).await {
+            return error(StatusCode::BAD_REQUEST, e.code, &e.message, Value::Null);
+        }
+    }
     let info = match decode_bridge_code(&code).and_then(|c| BridgeClient::new(&c)) {
         Ok(b) => b.info().await,
         Err(e) => Err(e),
@@ -946,6 +1061,52 @@ pub async fn probe_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real BTC hold invoice the regtest bridge gave for a 3,000 sat XBT booking.
+    const HOLD: &str = "lnbcrt30450n1p433tqepp5wv43mnz3gxgnkgx5ag8k3c3g4xxfjaefclw55dtpcz6244gvl9xqdqjfsezqurpd9jzqun4dccqza2xqzjcsp5lqdt2fhys956mr4syzwuh6l8le9k98x9ddyt29ws5v0sgl4hlvcs9qxpqysgqpkeuvggvtnek64t4np36wucp7vru7q56z2dt32xwagle57snnq456cgfndsjqr9ksamyw6as4w240tj3g8f4a2gnvgtzh4sujzraeegq8dth80";
+    const HOLD_HASH: &str = "732b1dcc5141913b20d4ea0f68e228a98c997729c7dd4a3561c0b4aad50cf94c";
+
+    #[tokio::test]
+    async fn private_hosts_are_refused() {
+        let public = "https://203.0.113.5:8080";
+        assert!(check_public_hosts(public, public).await.is_ok());
+        for private in [
+            "https://127.0.0.1:8080",
+            "https://10.0.0.5:8080",
+            "https://192.168.1.17:10009",
+            "https://172.25.0.5:8080",
+            "https://169.254.169.254",
+        ] {
+            let e = check_public_hosts(private, public).await.unwrap_err();
+            assert_eq!(e.code, "BRIDGE_URL_PRIVATE", "{private}");
+            let e = check_public_hosts(public, private).await.unwrap_err();
+            assert_eq!(e.code, "RECV_URL_PRIVATE", "{private}");
+        }
+    }
+
+    // The only test that sets BTCPAY_SSRF_ALLOW_HOSTS, with a host no other test checks, so
+    // tests running in parallel can't see each other's answer change.
+    #[tokio::test]
+    async fn allow_listed_test_host_passes() {
+        std::env::set_var("BTCPAY_SSRF_ALLOW_HOSTS", "10.9.8.7");
+        let r = check_public_hosts("https://10.9.8.7:8080", "https://203.0.113.5:8080").await;
+        std::env::remove_var("BTCPAY_SSRF_ALLOW_HOSTS");
+        assert!(r.is_ok());
+    }
+
+    #[test]
+    fn hold_invoice_must_match_hash_and_amount() {
+        assert!(hold_invoice_matches(HOLD, HOLD_HASH, 3_045_000));
+        let other_hash = HOLD_HASH.replace("732b", "0000");
+        assert!(!hold_invoice_matches(HOLD, &other_hash, 3_045_000));
+        assert!(!hold_invoice_matches(HOLD, HOLD_HASH, 3_044_000));
+        assert!(!hold_invoice_matches(
+            "lnbcrt1garbage",
+            HOLD_HASH,
+            3_045_000
+        ));
+        assert!(!hold_invoice_matches("", HOLD_HASH, 3_045_000));
+    }
 
     fn info(open: bool) -> BridgeInfo {
         BridgeInfo {
@@ -1086,6 +1247,19 @@ mod tests {
             recv_invoice_macaroon: MAC.into(),
             enabled: true,
         }
+    }
+
+    #[tokio::test]
+    async fn turning_the_bridge_off_skips_the_address_check() {
+        let mut off = input();
+        off.enabled = false;
+        let checked = check_settings(&off, false).unwrap();
+        let code = checked.code.clone().unwrap();
+        assert!(check_saved_hosts(&checked, &code).await.is_ok());
+
+        let checked = check_settings(&input(), false).unwrap();
+        let e = check_saved_hosts(&checked, &code).await.unwrap_err();
+        assert_eq!(e.code, "BRIDGE_URL_PRIVATE");
     }
 
     fn refused(i: &SettingsInput, has_row: bool) -> &'static str {
