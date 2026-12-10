@@ -70,28 +70,41 @@ function summarizeCall(call) {
 /** Only the raw lines, parsed fields, and short peer ids go in: names stay on the screen that showed them. */
 export function exportJson(room, filter, scope, lines, call = null) {
   const exported = [];
-  const lastPeriodicByPair = new Map();
+  const byPeer = new Map();
   let collapsedPeriodic = 0;
 
   for (const l of lines) {
     const fields = parseFields(l.text);
-    const pairId = `${fields.peer ?? ''}>${fields.other ?? ''}`;
+    const peer = fields.peer ?? '';
+    const other = fields.other ?? '';
+    const level = l.warn ? 'WARN' : 'INFO';
+    const entry = { at: l.at ?? null, level, text: l.text, fields };
     if (fields.trigger === 'periodic') {
+      let p = byPeer.get(peer);
+      if (!p) byPeer.set(peer, (p = { t: null, prev: new Set(), cur: new Set(), runs: new Map() }));
+      if (p.t !== fields.t) {
+        p.prev = p.cur;
+        p.cur = new Set();
+        p.t = fields.t;
+      }
+      p.cur.add(other);
+      // A pair missing from this person's previous heartbeat was broken in between: a
+      // "still alone" either side of a whole conversation once collapsed into one entry,
+      // as if the lawyer had been alone throughout.
+      if (!p.prev.has(other)) p.runs.delete(other);
       const key = periodicKey(fields);
-      const prev = lastPeriodicByPair.get(pairId);
-      if (prev && prev.key === key && prev.entry.level === (l.warn ? 'WARN' : 'INFO')) {
-        prev.entry.repeatCount = (prev.entry.repeatCount ?? 1) + 1;
-        prev.entry.lastAt = l.at ?? null;
+      const run = p.runs.get(other);
+      if (run && run.key === key && run.entry.level === level) {
+        run.entry.repeatCount = (run.entry.repeatCount ?? 1) + 1;
+        run.entry.lastAt = l.at ?? null;
         collapsedPeriodic += 1;
         continue;
       }
-      const entry = { at: l.at ?? null, level: l.warn ? 'WARN' : 'INFO', text: l.text, fields };
-      exported.push(entry);
-      lastPeriodicByPair.set(pairId, { key, entry });
+      p.runs.set(other, { key, entry });
     } else {
-      lastPeriodicByPair.delete(pairId);
-      exported.push({ at: l.at ?? null, level: l.warn ? 'WARN' : 'INFO', text: l.text, fields });
+      byPeer.delete(peer);
     }
+    exported.push(entry);
   }
 
   const summary = {
