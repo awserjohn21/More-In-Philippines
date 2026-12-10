@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What pr.sh push checks before it sends anything: the migration check, the
-# private-names check (CI cannot run it: the list is never committed) and, when
+# More-In-Philippines strip check,
+# the private-names check (CI cannot run it: the list is never committed) and, when
 # the push touches the backend, the Newman integration tests. tsc, lint and the
 # Rust unit tests run in ngit-ci and are not repeated here. All but private names
 # need Docker. Every step runs even after one fails, and a PASS/FAIL summary comes last.
@@ -87,6 +88,7 @@ EOF
 }
 
 step migrations migrations
+step "philippines strip" bash "$WEBRTC/scripts/philippines/check-strip.sh"
 SKIPPED_INTEGRATION=0
 step integration integration
 [ "$SKIPPED_INTEGRATION" = 1 ] && SUMMARY[${#SUMMARY[@]}-1]="SKIP integration (no backend change)"
