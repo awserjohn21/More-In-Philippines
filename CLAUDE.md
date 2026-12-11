@@ -330,9 +330,5 @@ actually done and every check that could not be run.
 
 ### Subagents
 
-- Spawn one only with my explicit approval, after saying why it is needed, its
-  exact task, and why doing it directly is worse.
-- 0 for simple work or a single file; 1 for focused research or independent
-  review; 2 at once only for genuinely parallel work with both approved; more
-  only if I approve. Keep each scoped to the current task, and verify its
-  output before using it.
+- Use them as the work needs; keep each scoped to the current task, and verify
+  its output before using it.
