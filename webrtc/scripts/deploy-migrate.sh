@@ -24,22 +24,26 @@ psql_db() {
 }
 
 psql_db -c "CREATE TABLE IF NOT EXISTS deploy_migrations (
-  filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+  filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())" </dev/null
 
 apply_dir() {
   local dir="$1" prefix="$2" f name key
+  local -a files=()
   [ -d "$dir" ] || return 0
-  while IFS= read -r f; do
+  # Read into an array rather than `while read ... < <(...)`: `docker compose exec -T` forwards
+  # stdin into the container and would otherwise drain every remaining filename on the first check.
+  mapfile -t files < <(find "$dir" -maxdepth 1 -type f -name '*.sql' | sort -V)
+  for f in "${files[@]}"; do
     [ -n "$f" ] || continue
     name=$(basename "$f")
     key="${prefix}${name}"
-    if [ -n "$(psql_db -c "SELECT 1 FROM deploy_migrations WHERE filename = '$key'")" ]; then
+    if [ -n "$(psql_db -c "SELECT 1 FROM deploy_migrations WHERE filename = '$key'" </dev/null)" ]; then
       continue
     fi
     echo "==> applying $key"
     { cat "$f"; echo; echo "INSERT INTO deploy_migrations (filename) VALUES ('$key');"; } \
       | psql_db --single-transaction
-  done < <(find "$dir" -maxdepth 1 -type f -name '*.sql' | sort -V)
+  done
 }
 
 apply_dir db/migrations ""

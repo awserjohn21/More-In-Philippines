@@ -26,6 +26,9 @@ if [[ "$args" == *" --single-transaction "* ]]; then
   cat >>"$T/applied-sql"
   exit 0
 fi
+# Real `docker compose exec -T` forwards stdin into the container until EOF; draining stdin here
+# catches any loop in deploy-migrate.sh that reads filenames from stdin.
+cat >/dev/null
 if [[ "$args" == *"SELECT 1 FROM deploy_migrations WHERE filename = '"* ]]; then
   name=${args#*filename = \'}
   name=${name%%\'*}
@@ -44,7 +47,7 @@ make_server_dir() {
 }
 
 run_migrate() {
-  OUT=$(cd / && PATH="$T/bin:$PATH" T="$T" FAKE_APPLIED="${1:-}" bash "$T/srv/scripts/deploy-migrate.sh" 2>&1)
+  OUT=$(cd / && PATH="$T/bin:$PATH" T="$T" FAKE_APPLIED="${1:-}" bash "$T/srv/scripts/deploy-migrate.sh" </dev/null 2>&1)
   STATUS=$?
 }
 
