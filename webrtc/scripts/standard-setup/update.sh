@@ -56,7 +56,7 @@ main() {
   trap 'rm -rf -- "$STAGE" "$MIL_UPDATE_COPY"' EXIT
   say "downloading the files of $tag"
   docker pull -q "$registry/setup:$tag" >/dev/null ||
-    die "could not download $registry/setup:$tag. Check the version and this server's internet access; nothing was changed"
+    die "could not download $registry/setup:$tag. Check the version and this server's internet access (if the registry is private, sign this server in to it as root); nothing was changed"
   docker run --rm "$registry/setup:$tag" >"$STAGE/setup.tgz"
   mkdir -p "$STAGE/new"
   tar xzf "$STAGE/setup.tgz" -C "$STAGE/new" || die "the files of $tag could not be unpacked; nothing was changed"
