@@ -24,11 +24,8 @@ ledger). Every other feature, including your own branding, is here.
 4. Apply to the MoreInLaw directory: [`webrtc/docs/badges/host-setup.md`](./webrtc/docs/badges/host-setup.md),
    step 3.
 
-New releases arrive as one commit on `main`, "release from MoreInLaw <commit>". Merge it into your
-fork to update.
-
-This repository has no `db/migrations`: a release does not update a database you already run.
-Start it, or rebuild it, from `webrtc/db/prod-schema.sql`.
+New releases arrive as one commit on `main` ("release from MoreInLaw <commit>") with a matching
+release tag (`v*`). Merge each release tag into your fork; `update.sh` applies its database changes.
 
 > ## 📖 The real documentation is one level down
 >

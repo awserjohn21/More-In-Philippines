@@ -166,8 +166,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     env:
-      # The team repository, whose main is the single commit from migration day on.
-      BASE_REPO_URL: https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git
+      # More-In-Philippines' own main, so PRs compare against PH's stripped migrations.
+      BASE_REPO_URL: https://relay.ngit.dev/npub1aq73egkudsuqap0vr3fpqmk776dwknxvtuttszhuhy7hxeffsxastym0jc/More-In-Philippines.git
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
